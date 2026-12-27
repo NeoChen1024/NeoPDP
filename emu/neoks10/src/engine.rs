@@ -687,8 +687,8 @@ impl Engine {
         let mut text = String::new();
         let mut list = Vec::new();
         for (k, name) in [(0, "disk"), (1, "tape")] {
-            for u in 0..8 {
-                if let Some((p, ro)) = &self.images[k][u] {
+            for (u, image) in self.images[k].iter().enumerate() {
+                if let Some((p, ro)) = image {
                     text += &format!(
                         "{name} {u}: {}{}\n",
                         p.display(),

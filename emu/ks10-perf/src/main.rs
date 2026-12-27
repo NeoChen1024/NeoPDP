@@ -253,9 +253,9 @@ impl Model {
         if let Some(d @ 1..=4) = near {
             n.distance[d as usize - 1] += 1;
         }
-        for k in 0..16 {
+        for (k, w) in self.writer.iter_mut().enumerate() {
             if i.ops.write >> k & 1 != 0 {
-                self.writer[k] = n.instructions;
+                *w = n.instructions;
             }
         }
         for p in &mut self.pipes {

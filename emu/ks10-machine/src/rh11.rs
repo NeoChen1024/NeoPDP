@@ -369,9 +369,9 @@ impl Rh11 {
                 }
             }
             r::AS => {
-                for k in 0..8 {
+                for (k, d) in self.drives.iter_mut().enumerate() {
                     if v & (1 << k) != 0
-                        && let Some(d) = self.drives[k].as_mut()
+                        && let Some(d) = d
                     {
                         d.attn = false;
                     }

@@ -318,8 +318,8 @@ fn new_case(rng: &mut Rng, m: &mut Machine, b: &mut Bench) -> Result<(), String>
         b.memory(a as u32, w)?;
     }
     system(rng, m, b, pc as u32)?;
-    for k in 0..16 {
-        m.ac[k] = if pc < 16 {
+    for (k, ac) in m.ac.iter_mut().enumerate() {
+        *ac = if pc < 16 {
             rng.instruction(k as u32)
         } else {
             rng.word(pc as u32)

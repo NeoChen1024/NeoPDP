@@ -12,7 +12,7 @@ use std::sync::mpsc::channel;
 
 use engine::program::{self, Front, RunOptions};
 use engine::script::Script;
-use engine::{Kind, Options, Pace, control};
+use engine::{Kind, Options, control};
 
 use cmd::TABLE;
 use config::Config;
@@ -31,15 +31,17 @@ takes the images from CONFIG (docs/common/engine.md).
 
   --ro              do not write to the images
   --memory KIB      the memory, 8 to 3840 (default 1024)
-  --pace PACE       realtime: a million instructions a second; fast: as fast as
-                    possible. The default is realtime, or fast with --script or
-                    --replay
+  --pace PACE       normal: as fast as possible, and the line clock follows the
+                    clock of the host; realtime: a million instructions a second;
+                    fast: as fast as possible, with a clock that is too fast.
+                    The default is normal, or fast with --script or --replay
+  --no-idle         do each instruction of a loop that only waits
   --script FILE     run the commands of a file; then the system starts only with
                     the command `boot disk`, or with [boot] in CONFIG
   --control PATH    the control socket (default: neokb11.sock in the directory of
                     CONFIG, or in the current directory)
   --no-control      no control socket
-  --record FILE     write the inputs with their times
+  --record FILE     write the inputs with their times; not with --pace normal
   --replay FILE     repeat a run from its record; it needs copies of the images
                     as at the start of that run
   --stats           the number of instructions, the time and a hash of the state
@@ -92,11 +94,8 @@ fn run(a: RunArgs) -> Result<i32, String> {
     };
     let connections = cfg.dz11.is_some();
     let options = Options {
-        pace: a.run.pace.unwrap_or(match a.run.waits(connections) {
-            true => Pace::Realtime,
-            false => Pace::Fast,
-        }),
-        idle: true,
+        pace: a.run.pace(connections)?,
+        idle: !a.run.no_idle,
         record: a.run.record.clone(),
         replay: a.run.replay.clone(),
     };

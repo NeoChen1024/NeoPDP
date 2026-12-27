@@ -89,7 +89,7 @@ const VECTOR_MEMORY: u16 = 0o250;
 /// The traps of one step, at most.
 const MAX_TRAPS: u32 = 16;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cpu {
     /// The registers of the current set, and the stack pointer of the current mode.
     pub(crate) r: [u16; 8],

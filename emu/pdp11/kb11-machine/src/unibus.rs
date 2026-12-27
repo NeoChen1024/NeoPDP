@@ -62,9 +62,23 @@ impl Unibus {
         self.plan();
     }
 
-    /// The state of a device changes from outside of a program: look at the devices at the
-    /// next step.
-    pub fn wake(&mut self) {
+    /// The last time before the next event of a device; `Time::MAX` without one.
+    pub(crate) fn quiet_until(&self) -> Time {
+        if self.next == Time::MAX {
+            return Time::MAX;
+        }
+        self.next.saturating_sub(1)
+    }
+
+    /// A word of the memory, and not of the I/O page.
+    pub(crate) fn memory_word(&mut self, address: u32) -> Option<u16> {
+        if address >= IO_PAGE {
+            return None;
+        }
+        self.word(address).copied()
+    }
+
+    pub(crate) fn wake(&mut self) {
         self.next = self.now;
     }
 

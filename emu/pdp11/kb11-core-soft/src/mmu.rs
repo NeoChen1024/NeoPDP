@@ -54,7 +54,7 @@ pub enum Mapping {
     Bits22,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Mmu {
     /// Page address and page descriptor: 8 pages for each space of each mode.
     pages: [(u16, u16); 64],

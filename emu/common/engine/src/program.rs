@@ -20,6 +20,7 @@ pub struct RunOptions {
     pub no_control: bool,
     pub script: Option<PathBuf>,
     pub stats: bool,
+    pub no_idle: bool,
 }
 
 impl RunOptions {
@@ -41,6 +42,7 @@ impl RunOptions {
             "--script" => self.script = Some(file()?),
             "--no-control" => self.no_control = true,
             "--stats" => self.stats = true,
+            "--no-idle" => self.no_idle = true,
             "--pace" => {
                 self.pace = Some(match value().as_deref() {
                     Some("normal") => Pace::Normal,
@@ -76,10 +78,24 @@ impl RunOptions {
         self.interactive() || !self.no_control || connections
     }
 
-    /// The run follows the wall clock if no option gives the pace. A script and a replay
-    /// do not wait.
-    pub fn waits(&self, connections: bool) -> bool {
-        self.script.is_none() && self.replay.is_none() && self.takes_requests(connections)
+    /// The pace, if no option gives it: a run that people or programs use takes the clock
+    /// from the wall clock. A script and a replay do not wait.
+    pub fn pace(&self, connections: bool) -> Result<Pace, String> {
+        if let Some(p) = self.pace {
+            return Ok(p);
+        }
+        if self.script.is_some() || self.replay.is_some() || !self.takes_requests(connections) {
+            return Ok(Pace::Fast);
+        }
+        // A record must be repeatable, and `normal` is not: the choice of the other two
+        // is for the user.
+        if self.record.is_some() {
+            return Err(
+                "a run with a terminal or a socket and --record needs --pace fast or realtime"
+                    .into(),
+            );
+        }
+        Ok(Pace::Normal)
     }
 }
 
@@ -194,9 +210,12 @@ mod tests {
             assert!(options(bad).is_err(), "{bad:?}");
         }
         // Only a run that people use follows the wall clock.
-        assert!(options(&[]).unwrap().waits(false));
-        assert!(!options(&["--script", "a"]).unwrap().waits(false));
-        assert!(!options(&["--replay", "a"]).unwrap().waits(false));
+        let pace = |args: &[&str]| options(args).unwrap().pace(false);
+        assert_eq!(pace(&[]), Ok(Pace::Normal));
+        assert_eq!(pace(&["--script", "a"]), Ok(Pace::Fast));
+        assert_eq!(pace(&["--replay", "a"]), Ok(Pace::Fast));
+        assert_eq!(pace(&["--pace", "realtime"]), Ok(Pace::Realtime));
+        assert!(pace(&["--record", "a"]).is_err());
     }
 
     #[test]

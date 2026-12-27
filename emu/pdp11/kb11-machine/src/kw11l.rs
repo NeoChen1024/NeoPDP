@@ -4,7 +4,7 @@ use crate::Time;
 use crate::devregs::kw11l::{VECTOR, lks};
 
 /// The frequency of the line, in Hz.
-const LINE: u64 = 60;
+pub const LINE: u64 = 60;
 /// The units of the time in one second.
 const SECOND: u64 = 1_000_000;
 
@@ -12,6 +12,8 @@ const SECOND: u64 = 1_000_000;
 pub struct Kw11l {
     /// The ticks so far. Tick `n` comes at `n` / LINE seconds.
     ticks: u64,
+    /// The ticks come from outside (`Machine::line_tick`).
+    pub(crate) outside: bool,
     monitor: bool,
     enable: bool,
     request: bool,
@@ -19,15 +21,22 @@ pub struct Kw11l {
 
 impl Kw11l {
     pub(crate) fn next(&self) -> Time {
+        if self.outside {
+            return Time::MAX;
+        }
         (self.ticks + 1) * SECOND / LINE
     }
 
     pub(crate) fn event(&mut self, now: Time) {
         while now >= self.next() {
-            self.ticks += 1;
-            self.monitor = true;
-            self.request |= self.enable;
+            self.tick();
         }
+    }
+
+    pub(crate) fn tick(&mut self) {
+        self.ticks += 1;
+        self.monitor = true;
+        self.request |= self.enable;
     }
 
     pub(crate) fn read(&self) -> u16 {

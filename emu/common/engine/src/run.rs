@@ -661,7 +661,11 @@ impl<M: Machine> Engine<M> {
                 let n = instructions_in(left, per_ms);
                 end = end.min(self.m.count() + n.max(1));
             }
-        } else if self.feed.watched() && !self.m.own_lamps() {
+        }
+        if (self.opts.pace != Pace::Normal || self.m.rate().is_none())
+            && self.feed.watched()
+            && !self.m.own_lamps()
+        {
             // The sample after the batch is at a random place: a guest can have a loop
             // whose length divides the batch. The place does not change what the guest
             // does.

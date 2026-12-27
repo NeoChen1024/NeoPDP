@@ -64,7 +64,8 @@ programs. This document gives the division, and what is different for `neokb11`.
 
 ## The pace
 
-A machine without a wall clock mode refuses `--pace normal`. With `--pace realtime`, a
+A run with a terminal or a socket uses `normal`, and a run with a script or a replay uses
+`fast`. A machine without a wall clock mode refuses `--pace normal`. With `--pace realtime`, a
 machine that is more than 100 ms later than the wall clock does not catch up, for example
 after a sleep of the host.
 
@@ -72,7 +73,7 @@ after a sleep of the host.
 
 | | `neoks10` | `neokb11` |
 |---|---|---|
-| Pace with a terminal or a socket | `normal` | `realtime`. It has no `normal`: the time of an instruction is fixed ([`architecture.md`](../pdp11/architecture.md), "Time") |
+| What follows the clock of the host with `normal` | The 1 ms clock | The line clock ([`architecture.md`](../pdp11/architecture.md), "Time") |
 | Quiet output | No service of the 8080 is due, and no character for 10000 instructions | The guest took all input, and no character for 200000 µs |
 | `mem examine` | Has no effect on the guest | Is a bus cycle, as the switch EXAM. A read of a device register has its effects, so the command is an input |
 | `mem deposit`, `cpu start` | Need a stopped processor | Do not need one |

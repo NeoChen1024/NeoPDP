@@ -11,6 +11,7 @@
 #[rustfmt::skip]
 pub mod devregs;
 mod dl11;
+mod idle;
 mod kw11l;
 mod memory;
 mod rk11;
@@ -21,7 +22,7 @@ use std::time::Duration;
 
 pub use dl11::Dl11;
 pub use kb11_core_soft::{Cpu, Fpp, Mapping, State};
-pub use kw11l::Kw11l;
+pub use kw11l::{Kw11l, LINE};
 pub use memory::Memory;
 pub use rk11::{DISK_BYTES, DRIVES, Rk11};
 pub use unibus::{Cycle, Unibus};
@@ -40,6 +41,7 @@ pub const MEMORY: usize = 0o4_000_000;
 pub struct Machine {
     pub cpu: Cpu,
     pub bus: Unibus,
+    idle: idle::Idle,
 }
 
 impl Machine {
@@ -49,6 +51,7 @@ impl Machine {
         Self {
             cpu: Cpu::new(memory as u32),
             bus: Unibus::new(memory),
+            idle: idle::Idle::default(),
         }
     }
 
@@ -88,19 +91,48 @@ impl Machine {
         self.cpu.access(&mut self.bus, address, write)
     }
 
+    /// The state of a device changes from outside of a program: look at the devices at the
+    /// next step.
+    pub fn wake(&mut self) {
+        self.bus.wake();
+        self.idle = idle::Idle::default();
+    }
+
+    /// The line clock gets its ticks from [`Machine::line_tick`], and not from the time of
+    /// the machine.
+    pub fn set_outside_clock(&mut self) {
+        self.bus.clock.outside = true;
+        self.wake();
+    }
+
+    /// One tick of the line clock. False if the program has not served the last one: then
+    /// this tick has no effect.
+    pub fn line_tick(&mut self) -> bool {
+        if self.bus.clock.request() {
+            return false;
+        }
+        self.bus.clock.tick();
+        self.idle = idle::Idle::default();
+        true
+    }
+
     pub fn time(&self) -> Time {
         self.bus.now
     }
 
     /// One instruction, or the time to the next event of a device in a WAIT, but
     /// not after the time `until`.
+    #[inline]
     pub fn step(&mut self, until: Time) -> State {
-        if self.cpu.state() == State::Wait {
+        let before = self.cpu.state();
+        if self.idle.waits && before == State::Wait {
             self.bus.advance_to_event(until);
         } else {
             self.bus.advance(1);
         }
-        self.cpu.step(&mut self.bus)
+        let state = self.cpu.step(&mut self.bus);
+        self.idle.waits = before == State::Wait && state == State::Wait;
+        state
     }
 
     /// Runs to the time `until`, or to a HALT.

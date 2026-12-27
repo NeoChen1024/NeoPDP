@@ -19,9 +19,14 @@ const BLOCK: u64 = 2 * WORDS as u64;
 /// The size of the image of a full RK05.
 pub const DISK_BYTES: u64 = CYLINDERS as u64 * 2 * SECTORS as u64 * BLOCK;
 
-/// The time of a function. It is much shorter than that of an RK05, on purpose:
-/// no system depends on the time of the heads.
-const FUNCTION: Time = 500;
+/// The time of a function. It is much shorter than that of an RK05, on purpose: the
+/// interrupt comes before a program can start to wait for it.
+///
+/// A time near that between the start of a transfer and the wait is bad. Unix V5 looks for
+/// a process to run (`swtch` in slp.c), and then it does a WAIT. If the interrupt comes
+/// between the two, the process waits for the next tick of the clock. With 500 here, that
+/// was so for most transfers **[measured]** (2026-12-27).
+const FUNCTION: Time = 100;
 /// The time of a seek after the interrupt for its start.
 const SEEK: Time = 500;
 /// The time of one sector under the heads: 1500 turns each minute.

@@ -9,7 +9,7 @@ use engine::command::Table;
 use engine::terminal::ESCAPE;
 use engine::{Dz11, Kind, Reply};
 use front_panel::Layout;
-use kb11_machine::{Cycle, DISK_BYTES, INSTRUCTION, MEMORY_MAX, Machine, State};
+use kb11_machine::{Cycle, DISK_BYTES, INSTRUCTION, LINE, MEMORY_MAX, Machine, State};
 use kb11_panel::table::LAYOUT;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -43,6 +43,28 @@ pub enum Own {
 pub struct Kb11 {
     pub machine: Machine,
     pub console: Console,
+    /// `--pace normal`: the line clock follows the clock of the host.
+    clock: Option<LineClock>,
+}
+
+/// The ticks of the line since the processor started.
+struct LineClock {
+    start: Instant,
+    ticks: u128,
+}
+
+impl LineClock {
+    fn new() -> Self {
+        LineClock {
+            start: Instant::now(),
+            ticks: 0,
+        }
+    }
+
+    /// A tick that the program does not have is due.
+    fn due(&self) -> bool {
+        self.start.elapsed().as_micros() * u128::from(LINE) / 1_000_000 > self.ticks
+    }
 }
 
 impl Kb11 {
@@ -50,6 +72,15 @@ impl Kb11 {
         Kb11 {
             machine: Machine::new(kb11_machine::MEMORY),
             console: Console::default(),
+            clock: None,
+        }
+    }
+
+    /// As after a stop of the host for the time `d`.
+    #[cfg(test)]
+    pub fn host_stops(&mut self, d: std::time::Duration) {
+        if let Some(c) = &mut self.clock {
+            c.start -= d;
         }
     }
 
@@ -67,15 +98,13 @@ impl Kb11 {
         Ok(word)
     }
 
-    /// A step to the count `limit` at most. Returns the time in a WAIT.
-    #[inline]
-    fn advance(&mut self, limit: u64) -> Result<u64, String> {
-        let m = &mut self.machine;
-        let (before, waits) = (m.time(), m.cpu.state() == State::Wait);
-        if m.step(limit) == State::Halt {
-            return Err(format!("HALT before {:06o}", m.cpu.registers()[7]));
+    /// The reason of a stop, if there was one.
+    fn stop(&self, state: State) -> Result<(), String> {
+        if state == State::Halt {
+            let pc = self.machine.cpu.registers()[7];
+            return Err(format!("HALT before {pc:06o}"));
         }
-        Ok(if waits { m.time() - before } else { 0 })
+        Ok(())
     }
 }
 
@@ -103,16 +132,43 @@ impl engine::Machine for Kb11 {
         if self.machine.cpu.state() == State::Halt {
             self.machine.cpu.resume();
         }
-        self.advance(self.machine.time() + 1).map(|_| ())
+        let state = self.machine.step(self.machine.time() + 1);
+        self.stop(state)
     }
 
     #[inline]
     fn step_idle(&mut self, limit: u64) -> Result<u64, String> {
-        self.advance(limit)
+        let (state, idle) = self.machine.step_idle(limit);
+        self.stop(state).map(|()| idle)
+    }
+
+    fn set_wall_clock(&mut self, on: bool) -> Result<(), String> {
+        self.clock = on.then(LineClock::new);
+        if on {
+            self.machine.set_outside_clock();
+        }
+        Ok(())
+    }
+
+    /// At most one tick of the line: after a stop of the host, the lost ticks come back
+    /// one at a time, and the program serves each one.
+    fn tick(&mut self) -> bool {
+        match &mut self.clock {
+            Some(c) if c.due() && self.machine.line_tick() => {
+                c.ticks += 1;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn idle(&self) -> bool {
+        // After a stop of the host, the ticks that are due come without a wait.
+        self.machine.idle() && !self.clock.as_ref().is_some_and(LineClock::due)
     }
 
     fn wake(&mut self) {
-        self.machine.bus.wake();
+        self.machine.wake();
     }
 
     fn output(&self) -> &[u8] {
@@ -243,6 +299,9 @@ impl engine::Machine for Kb11 {
                     return Err(format!("memory of {kib} KiB: 8 to {most} expected"));
                 }
                 e.m.machine = Machine::new(kib * 1024);
+                if e.m.clock.is_some() {
+                    e.m.machine.set_outside_clock();
+                }
                 Ok(format!("{kib} KiB of memory"))
             }
             Own::Boot { unit } => {
@@ -277,15 +336,20 @@ impl engine::Machine for Kb11 {
     }
 
     fn before(&mut self, input: &Input) {
-        // The lights show an access of the operator until the processor runs.
-        if matches!(
+        if !matches!(
             input,
             Input::Halt
                 | Input::Continue
                 | Input::Step(_)
                 | Input::Machine(Own::Start { .. } | Own::Boot { .. })
         ) {
-            self.console.access = None;
+            return;
+        }
+        // The lights show an access of the operator until the processor runs.
+        self.console.access = None;
+        // The program gets no ticks for the time in which it did not run.
+        if let Some(c) = &mut self.clock {
+            *c = LineClock::new();
         }
     }
 

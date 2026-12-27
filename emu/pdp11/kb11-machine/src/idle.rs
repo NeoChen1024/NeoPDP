@@ -1,0 +1,161 @@
+//! The loops in which a program only waits (docs/pdp11/architecture.md, "Time").
+//!
+//! Unix waits with a WAIT instruction, but RT-11 waits in a loop. If one pass of a loop
+//! leaves the processor and the memory as they were, and nothing in it touches a device,
+//! each next pass does the same until a device has an event. [`Machine::step_idle`] thus
+//! does the passes at once. The state after it is that of the single steps.
+
+use kb11_core_soft::{Bus, IO_PAGE, State};
+
+use crate::devregs::{dl11, kw11l};
+use crate::{Machine, Time, Unibus};
+
+/// The longest loop, in instructions. That of RT-11SJ V04.00C at its prompt has 113
+/// **[measured]** (2026-12-27, single steps).
+const LOOP: Time = 512;
+/// The times between two looks for a loop, while there is none: the look costs time.
+const PAUSE: std::ops::RangeInclusive<Time> = 4 * LOOP..=512 * LOOP;
+
+/// The state of the look for a loop.
+#[derive(Default)]
+pub(crate) struct Idle {
+    /// The time of the next look.
+    next: Time,
+    pause: Time,
+    /// The program was in such a loop at the last look.
+    found: bool,
+    /// A step in a WAIT found no interrupt to serve. The step of the WAIT itself does not
+    /// tell this: an SPL before it delays an interrupt until after the WAIT.
+    pub(crate) waits: bool,
+}
+
+/// The bus during a look: it notes what a pass changes.
+struct Watch<'a> {
+    bus: &'a mut Unibus,
+    /// The addresses that the pass writes, with their old words.
+    writes: Vec<(u32, u16)>,
+    /// The pass did something that is not only a wait.
+    works: bool,
+}
+
+impl Watch<'_> {
+    fn note(&mut self, address: u32) {
+        match self.bus.memory_word(address) {
+            Some(old) => self.writes.push((address & !1, old)),
+            None => self.works = true,
+        }
+    }
+
+    /// The memory is as it was before the pass.
+    fn same_memory(&mut self) -> bool {
+        // The first entry of an address has the word before the pass.
+        self.writes.sort_by_key(|w| w.0);
+        self.writes.dedup_by_key(|w| w.0);
+        let bus = &mut *self.bus;
+        self.writes
+            .iter()
+            .all(|&(address, old)| bus.memory_word(address) == Some(old))
+    }
+}
+
+impl Bus for Watch<'_> {
+    fn read(&mut self, address: u32) -> Option<u16> {
+        // These registers change only with an event, and a read has no effect.
+        const QUIET: [u32; 3] = [dl11::RCSR, dl11::XCSR, kw11l::LKS];
+        self.works |= address >= IO_PAGE && !QUIET.contains(&address);
+        self.bus.read(address)
+    }
+
+    fn write(&mut self, address: u32, word: u16) -> Option<()> {
+        self.note(address);
+        self.bus.write(address, word)
+    }
+
+    fn write_byte(&mut self, address: u32, byte: u8) -> Option<()> {
+        self.note(address);
+        self.bus.write_byte(address, byte)
+    }
+
+    fn request(&self) -> u8 {
+        self.bus.request()
+    }
+
+    fn acknowledge(&mut self, level: u8) -> u16 {
+        self.works = true;
+        self.bus.acknowledge(level)
+    }
+
+    fn reset(&mut self) {
+        self.works = true;
+        self.bus.reset();
+    }
+
+    fn unibus_map(&mut self, on: bool) {
+        self.works = true;
+        self.bus.unibus_map(on);
+    }
+}
+
+impl Machine {
+    /// As [`Machine::step`], or many instructions: one look for a loop, and its passes at
+    /// once. It does not go past the time `until`. The second value is the time in which the
+    /// program only waited.
+    #[inline]
+    pub fn step_idle(&mut self, until: Time) -> (State, Time) {
+        let before = self.time();
+        match self.cpu.state() {
+            State::Run if before < self.idle.next => (self.step(until), 0),
+            // An event during the look could change the devices.
+            State::Run if self.bus.quiet_until().min(until) >= before + LOOP => self.look(until),
+            State::Run => (self.step(until), 0),
+            _ => {
+                let state = self.step(until);
+                (state, self.time() - before)
+            }
+        }
+    }
+
+    #[cold]
+    fn look(&mut self, until: Time) -> (State, Time) {
+        let (start, cpu) = (self.time(), self.cpu.clone());
+        let mut bus = Watch {
+            bus: &mut self.bus,
+            writes: Vec::new(),
+            works: false,
+        };
+        while bus.bus.now < start + LOOP {
+            bus.bus.advance(1);
+            let state = self.cpu.step(&mut bus);
+            if state != State::Run || bus.works {
+                break;
+            }
+            if self.cpu != cpu {
+                continue;
+            }
+            if !bus.same_memory() {
+                break;
+            }
+            let pass = self.time() - start;
+            let rest = self.bus.quiet_until().min(until) - self.time();
+            let skipped = rest / pass * pass;
+            self.bus.now += skipped;
+            self.idle = Idle {
+                found: true,
+                ..Idle::default()
+            };
+            return (state, skipped);
+        }
+        let pause = (2 * self.idle.pause).clamp(*PAUSE.start(), *PAUSE.end());
+        self.idle = Idle {
+            next: self.time() + pause,
+            pause,
+            ..Idle::default()
+        };
+        (self.cpu.state(), 0)
+    }
+
+    /// The program only waits, and no device has work before the next input or tick.
+    pub fn idle(&self) -> bool {
+        (self.idle.found || self.idle.waits) && self.bus.quiet_until() == Time::MAX
+    }
+}

@@ -31,6 +31,9 @@ All are of 2026-12-27.
    comment in the code and a test name each such case.
 9. The front panel is a display only ([`front-panel.md`](../common/front-panel.md)). The
    console changes the switches and the two rotary switches.
+10. Each instruction takes the same time, 1 µs. A table with the time of each
+    instruction also needs a model of the cache, and no system needs it. `--pace normal`
+    gives the clock of the host to the line clock only ([Time](#time)).
 
 ## The program
 
@@ -63,14 +66,39 @@ lets a Telnet client connect to a line. A line without a client has no carrier.
 
 ## Time
 
-- An instruction takes 1 µs. This is a choice, and not a measurement of a KB11.
-  A WAIT ends at the next event of a device.
-- The time of the devices is a count of these units. The same script on the same
-  disk thus always does the same. With `--pace realtime`, the default of a run without a
-  script, the program waits for the clock of the host. With `--pace fast`, it does not wait, and the
-  clock of the guest is too fast.
-- The console terminal has 9600 bits per second. A function of the RK11 takes
-  0.5 ms, which is much less than on an RK05.
+- An instruction takes 1 µs. This is a choice, and not a measurement of a KB11. It is near
+  the real machine: the build of a Unix kernel has 2.08 memory cycles for each instruction
+  **[measured]** (2026-12-27), and the effective cycle of an average program is 0.41 µs
+  **[manual]** (Processor Handbook, 1977-78, page C-6). That is 0.85 µs, without the work
+  inside of the processor and the floating point **[estimate]**.
+- The time of the devices is a count of these units. The console terminal has 9600 bits
+  per second.
+- A function of the RK11 takes 0.1 ms, which is much less than on an RK05. The interrupt
+  then comes before a program waits for it. Unix V5 looks for a process to run, and then it
+  does a WAIT. If the interrupt comes between the two, the process waits for the next tick
+  of the clock. With 0.5 ms, that was so for most transfers: a build of the kernel with
+  `--pace normal` took 48.7 s, and with each of seven other times from 0.02 ms to 11 ms, it
+  took 13 s to 14 s **[measured]** (2026-12-27).
+
+| `--pace` | Speed | The line clock | The same script gives the same run |
+|---|---|---|---|
+| `normal`, the default with a terminal or a socket | All of the host | The clock of the host | No |
+| `realtime` | A million instructions a second | The count of the instructions; the program waits for the clock of the host | Yes |
+| `fast`, the default with `--script` or `--replay` | All of the host | The count of the instructions, so it is too fast | Yes |
+
+With `normal`, only the line clock follows the host. The other devices still count
+instructions. A driver thus sees the same number of instructions for each character and
+each transfer, and the terminal is faster than 9600 bits per second. After a stop of the
+host, the lost ticks come back one at a time. The time in which the processor is halted
+gives no ticks.
+
+**The program waits.** Unix waits with a WAIT, which ends at the next event of a device.
+RT-11 waits in a loop of 113 instructions. If one pass of a loop leaves the processor and
+the memory as they were, and it does nothing with a device, the next passes do the same.
+`Machine::step_idle` then does them at once, up to the next event. `--no-idle` does each
+instruction. Both give the same state, and `make rt11-boot` and `make unix-boot` compare
+them. With `normal`, the host sleeps while the program waits: at the prompt, RT-11 takes
+2 % of a processor of the host, and Unix V5 less than 1 % **[measured]** (2026-12-27).
 
 ## Front panel
 
@@ -274,9 +302,7 @@ machines must pass.
 
 ## Open points
 
-1. The time model: a fixed rate, as now, or a time for each instruction. `--pace normal`,
-   with the clock of the host, depends on it.
-2. What the KB11 does in the cases that no document gives, and in which this
+1. What the KB11 does in the cases that no document gives, and in which this
    processor does the same as SIMH:
    - a JSR with the SP as the link register;
    - the SP after a pop or an RTI that has an error;
@@ -288,8 +314,8 @@ machines must pass.
 
    `RESET` clears all bits of the FPS here. The handbook gives only the error bit, and
    SIMH does not change the FPS.
-3. If a DEC document gives the microcode of the KB11-C in a form that a program
+2. If a DEC document gives the microcode of the KB11-C in a form that a program
    can read.
-4. Which system a public demonstration can use. The licence of each image must
+3. Which system a public demonstration can use. The licence of each image must
    be read first.
-5. If a core in the PL is a goal of this machine.
+4. If a core in the PL is a goal of this machine.

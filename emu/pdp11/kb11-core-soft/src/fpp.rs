@@ -48,7 +48,7 @@ const HIGH: u64 = 0xffff_ffff_0000_0000;
 const EXCESS: i32 = 0o200;
 
 /// The state that a program can see.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Fpp {
     /// FPS.
     pub status: u16,

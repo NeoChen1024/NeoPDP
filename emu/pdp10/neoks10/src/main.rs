@@ -21,7 +21,7 @@ use std::sync::mpsc::channel;
 use config::{Config, MachineCfg};
 use engine::program::{self, Front, RunOptions};
 use engine::script::Script;
-use engine::{Kind, Options, Pace, control};
+use engine::{Kind, Options, control};
 use input::Own;
 use ks10::{Engine, Input, Ks10};
 use ks10_machine::time::Increment;
@@ -105,7 +105,6 @@ fn main() {
 struct RunArgs {
     config: Option<PathBuf>,
     run: RunOptions,
-    no_idle: bool,
     /// `--cpu`.
     cpu: Option<cpu::Kind>,
     /// `--mips`, as instructions for each millisecond of virtual time.
@@ -136,7 +135,6 @@ fn run_args(args: &[String]) -> Result<RunArgs, String> {
                 .ok_or_else(|| format!("{name} needs a file"))
         };
         match a.as_str() {
-            "--no-idle" => r.no_idle = true,
             "--mips" => r.per_ms = Some(per_ms(it.next().map_or("", String::as_str))?),
             "--ucycle-ns" => {
                 let t = it.next().map_or("", String::as_str);
@@ -238,30 +236,13 @@ fn run(args: &[String]) -> Result<i32, String> {
         Some(p) => Config::load(p)?,
         None => Config::default(),
     };
-    // A run that people or programs use through the terminal or the
-    // socket takes the clock from the wall clock.
     let connections = cfg.has_connections();
-    let pace = match a.run.pace {
-        Some(p) => p,
-        None if a.run.waits(connections) => {
-            // A record must be repeatable, and `normal` is not: the
-            // choice of the other two is for the user.
-            if a.run.record.is_some() {
-                return Err(
-                    "a run with a terminal or a socket and --record needs --pace fast or realtime"
-                        .into(),
-                );
-            }
-            Pace::Normal
-        }
-        None => Pace::Fast,
-    };
     let mut m = Ks10::new()?;
     m.replay_on = a.cpu.filter(|_| a.run.replay.is_some());
     m.pl_model = a.pl_model;
     let options = Options {
-        pace,
-        idle: !a.no_idle && cfg.machine.idle.unwrap_or(true),
+        pace: a.run.pace(connections)?,
+        idle: !a.run.no_idle && cfg.machine.idle.unwrap_or(true),
         record: a.run.record.clone(),
         replay: a.run.replay.clone(),
     };

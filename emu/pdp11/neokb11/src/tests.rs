@@ -4,10 +4,11 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::sync::mpsc::{Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use kb11_machine::State;
 
+use engine::script::Script;
 use engine::{Options, Pace, Reply, Request, sha256_file};
 
 use crate::cmd::TABLE;
@@ -21,6 +22,56 @@ fn engine(record: Option<PathBuf>, replay: Option<PathBuf>) -> Engine {
         replay,
     };
     Engine::new(Kb11::new(), options).unwrap()
+}
+
+// With `--pace normal`, the program gets 60 ticks for each second of the host. The ticks of
+// a stop of the host come at once, and then the host sleeps while the program waits.
+#[test]
+fn the_clock_of_the_host() {
+    for wait in ["1 776", "777"] {
+        let options = Options {
+            pace: Pace::Normal,
+            idle: true,
+            record: None,
+            replay: None,
+        };
+        let mut e = Engine::new(Kb11::new(), options).unwrap();
+        // The memory stays without a clock of its own if its size changes.
+        e.own_input(Own::Memory { kib: 256 }).unwrap();
+        for line in [
+            // MOV #1000,SP; MOV #100,@#LKS; WAIT and BR .-2, or BR .
+            &format!("mem deposit 1000 12706 1000 12737 100 177546 {wait}"),
+            // INC R4; RTI
+            "mem deposit 700 5204 2",
+            "mem deposit 100 700 340",
+            "cpu start 1000",
+        ] {
+            assert!(cmd(&mut e, line).ok);
+        }
+        e.m.host_stops(Duration::from_secs(1));
+        let script = "expect x --steps 100000\n";
+        e.set_script(Script::parse(&TABLE, "t", script).unwrap(), true);
+        let start = Instant::now();
+        serve(&mut e);
+        // 60 ticks of 1000 instructions without a wait, then 1000 instructions each ms.
+        let time = start.elapsed();
+        assert!(time > Duration::from_millis(30), "{wait}: {time:?}");
+        let most = 62 + (time.as_millis() * 60 / 1000) as u16;
+        let ticks = e.m.machine.cpu.registers()[4];
+        assert!((60..most).contains(&ticks), "{wait}: {ticks} ticks");
+        // While a tick is due, the host does not sleep.
+        e.m.host_stops(Duration::from_secs(1));
+        assert!(!engine::Machine::idle(&e.m));
+        // The time of a halt gives no ticks.
+        assert!(cmd(&mut e, "cpu halt").ok);
+        e.m.host_stops(Duration::from_secs(1));
+        assert!(cmd(&mut e, "cpu continue").ok);
+        e.quit = false;
+        e.set_script(Script::parse(&TABLE, "t", script).unwrap(), true);
+        serve(&mut e);
+        let more = e.m.machine.cpu.registers()[4] - ticks;
+        assert!(more < 60, "{wait}: {more} ticks");
+    }
 }
 
 fn test_dir(name: &str) -> PathBuf {

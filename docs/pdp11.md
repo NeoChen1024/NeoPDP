@@ -1,8 +1,10 @@
-# PDP-11/70: plan
+# NeoKB11: a PDP-11/70
 
-This document is the plan of a second machine, a PDP-11/70. No code of it
-exists yet. "Decisions" is decided. All other text is a proposal, and
-"Open points" lists what must be decided before the step that needs it.
+This document is the plan of the second machine, a PDP-11/70, and the state of
+its parts. Step 1 is done: the processor in software,
+`emu/pdp11/kb11-core-soft`. "Decisions" is decided. The steps that are not done
+are a proposal, and "Open points" lists what must be decided before the step
+that needs it.
 
 ## Decisions
 
@@ -21,7 +23,15 @@ All are of 2026-12-27.
    repository. A test takes the path of an image from a variable, as with
    `KS10_ITS_DISK`. Without the image, the test prints SKIPPED: a skip is not a
    pass.
-6. The front panel is a display only ([`front-panel.md`](front-panel.md)). The
+6. The name of the machine is NeoKB11: KS10 and KB11 are both names of a
+   processor. The crates have the names `kb11-*` and are in `emu/pdp11/`.
+7. There is no model of the cache. It always misses, and there is no parity
+   error: the error registers and the Hit/Miss register read 0, and the control
+   and maintenance registers keep their bits. EKBA writes the control register
+   before its first test.
+8. The behaviour of a KB11 that no program can need is not copied. The
+   comment in the code and a test name each such case.
+9. The front panel is a display only ([`front-panel.md`](front-panel.md)). The
    console changes the switches and the two rotary switches.
 
 ## What the first systems need
@@ -79,29 +89,41 @@ The method is that of the KS10 ([`verification.md`](verification.md)): the
 diagnostics, a differential run against another implementation, and the boot of
 a system by a script.
 
+| Command | Test |
+|---|---|
+| `make diag-pdp11 KB11_XXDP=<rk05.dsk>` | The diagnostics of the processor on `kb11-core-soft`, from a local XXDP+ RK05 image |
+| `make oracle-pdp11` | Gets SIMH from the network at the commit of `oracle/simh-pdp11.pin` and builds it with a trace hook |
+| `make check-oracle-pdp11` | Random programs on `kb11-core-soft` and on that SIMH (part of `make check`). It compares the PC, the PS, the registers, the CPU error register and all writes before each instruction |
+
+If the two differ and a DEC document or a diagnostic decides against SIMH, the
+difference is in a list in `tests/oracle.rs`, and it ends the comparison of
+that program. Such a rule can also hide an error of `kb11-core-soft`. This
+occurred one time: EKBB found it. Thus `tests/differences.rs` tests this side
+of each difference.
+
 **SIMH does not pass all the 11/70 diagnostics.** Thus a difference from SIMH is a
 case to examine, and not always an error. The table is the baseline
 **[measured]** (2026-12-27, SIMH 87eb7d5e, 11/70 with 1 MiB, 30 s to 85 s for each
 program). The titles come from the XXDP+ diagnostic index
 (`AH-FG66P-MC`, June 1992) **[manual]**.
 
-| Program | Title | SIMH |
-|---|---|---|
-| `EKBAD0` | 11/70 CPU #1 | 39 passes, no error |
-| `EKBBF0` | 11/70 CPU #2 | Errors. The first: condition codes in test 14 |
-| `EKBCD1` | 11/70 cache #1 | Errors. The first: the cache address registers |
-| `EKBDE0` | 11/70 cache #2 | Errors. The first: the abort of a parity error |
-| `EKBEE1` | 11/70 memory management | Errors. The first: `MMR0` reads 171200 after a write of 171000 |
-| `EKBFD1` | 11/70 Unibus map | Errors. The first: the cache address registers |
-| `EKBGC0` | 11/70 power fail | Waits for a power failure |
-| `EQKCE1` | 11/70 instruction exerciser | Waits for a character. Not run further |
-| `EFPAA0` | FP11-C part 1 | Errors. The first: a trap to 244 in test 1 |
-| `EFPBA1` | FP11-C part 2 | No message in 30 s |
-| `CKBAB0` to `CKBDC0` | SXT, SOB, XOR, MARK | No message in 30 s |
-| `CKBEC0` | RTI, RTT | Stops at a HALT |
-| `CKBIB0` | ASH | Repeats without an error |
-| `ZKWAG0` | KW11-L | Error in test 4: the monitor bit of `LKS` |
-| `ZDLAH0`, `ZKLAE0` | DL11 | Stop at a HALT |
+| Program | Title | SIMH | `kb11-core-soft` |
+|---|---|---|---|
+| `EKBAD0` | 11/70 CPU #1 | 39 passes, no error | Passes |
+| `EKBBF0` | 11/70 CPU #2 | Errors in the tests 14, 32, 35, 36 and 40 | Passes, with two known errors in test 14 |
+| `EKBCD1` | 11/70 cache #1 | Errors. The first: the cache address registers | Not run |
+| `EKBDE0` | 11/70 cache #2 | Errors. The first: the abort of a parity error | Not run |
+| `EKBEE1` | 11/70 memory management | Errors. The first: `MMR0` reads 171200 after a write of 171000 | Not run |
+| `EKBFD1` | 11/70 Unibus map | Errors. The first: the cache address registers | Not run |
+| `EKBGC0` | 11/70 power fail | Waits for a power failure | Not run |
+| `EQKCE1` | 11/70 instruction exerciser | Waits for a character. Not run further | Not run |
+| `EFPAA0` | FP11-C part 1 | Errors. The first: a trap to 244 in test 1 | Not run |
+| `EFPBA1` | FP11-C part 2 | No message in 30 s | Not run |
+| `CKBAB0` to `CKBDC0` | SXT, SOB, XOR, MARK | No message in 30 s | Passes |
+| `CKBEC0` | RTI, RTT | Stops at a HALT | Passes |
+| `CKBIB0` | ASH | Repeats without an error | Passes |
+| `ZKWAG0` | KW11-L | Error in test 4: the monitor bit of `LKS` | Not run |
+| `ZDLAH0`, `ZKLAE0` | DL11 | Stop at a HALT | Not run |
 
 - A diagnostic without a message is not a pass. Its listing or its switch
   settings must show how it reports the end of a pass.
@@ -109,13 +131,18 @@ program). The titles come from the XXDP+ diagnostic index
 - The implementation follows a diagnostic only where a program can need the
   behaviour. The tests of the cache data paths and of the parity errors are not
   a goal.
-- The first goal is `EKBA` without an error, as SIMH does.
+- `CKBA` to `CKBE` ring the bell at the end of a pass, and stop at a HALT if
+  they find an error.
+- The two known errors of `EKBB` are effects of the microcode in a DIV that
+  overflows. A KB11 leaves the complement of a negative dividend in the
+  registers, and it sets N and Z for 100000 000000 / 1. The handbook says only
+  that the instruction is aborted (page 4-31).
 
 ## Steps
 
 | Step | Contents | Test |
 |---|---|---|
-| 1 | The processor in software, as a crate that uses nothing of the KS10: the instructions, the traps, the two register sets, the three modes | `EKBA`; a differential run against SIMH on random programs |
+| 1. Done | The processor in software, as a crate that uses nothing of the KS10: the instructions, the traps, the two register sets, the three modes | `EKBA`, `EKBB` and the 11/45 tests above; 80000 random programs with 1.8 million instructions agree with SIMH, apart from the listed differences **[measured]** (2026-12-27) |
 | 2 | DL11, KW11-L, RK11 and a small program with a console and scripts | RT-11 starts from the RK05, and a script plays Dungeon. The panel window shows the lamps |
 | 3 | The move to the new directories and the new name | All tests of the KS10 pass. The generated files do not change |
 | 4 | Memory management and the Unibus map | The parts of `EKBE` and `EKBF` that apply; Unix V5 |
@@ -161,18 +188,16 @@ transfer to the memory. It does not test which machine it is in.
 
 ## Open points
 
-1. The names of the machine, the crates and the program. A proposal is NeoKB11:
-   KS10 and KB11 are both names of a processor. The documents of rank 1 are for
-   the KB11-C, and the diagnostics print "KB11-B/C" for both versions.
-2. Which tests of `EKBB`, `EKBE` and `EKBF` the processor must pass.
-3. What the registers of the cache and of the memory system read. The proposal
-   is a fixed value for each, and no model of the cache.
-4. The time model: a time for each instruction, or a fixed rate as the KS10 has
+1. The name of the program.
+2. Which tests of `EKBE` and `EKBF` the processor must pass.
+3. The time model: a time for each instruction, or a fixed rate as the KS10 has
    in software.
-5. The differential run: a trace patch for SIMH as in `oracle/`, or its
-   instruction history.
-6. If a DEC document gives the microcode of the KB11-C in a form that a program
+4. What the KB11 does in the cases that no document gives, and in which this
+   processor does the same as SIMH: a JSR with the SP as the link register, the
+   SP after a pop that has an address error, and the T bit in the PS of a trap
+   vector.
+5. If a DEC document gives the microcode of the KB11-C in a form that a program
    can read.
-7. Which system a public demonstration can use. The licence of each image must
+6. Which system a public demonstration can use. The licence of each image must
    be read first.
-8. If a core in the PL is a goal of this machine.
+7. If a core in the PL is a goal of this machine.

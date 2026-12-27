@@ -70,6 +70,10 @@ source.
    - The masks of each comparison come from `spec/impldef.toml` through a
      generator (`pdp10::impldef`). Do not write a mask by hand.
 
+The order above is for the KS10. `docs/pdp11.md`, "Sources", gives the order
+for the PDP-11/70, and `spec/pdp11/instructions.toml` is the only definition of
+its instruction set.
+
 The data of the board is in <https://github.com/NeoChen1024/PYNQ-Z2>. The
 submodule `3rdparty/PYNQ-Z2` pins the commit that this repository uses. Do not
 copy pin tables or measurements from it. Refer to it.
@@ -99,8 +103,8 @@ Each statement about the machine in `docs/` or in a code comment has a mark.
 
 | Path | Contents |
 |---|---|
-| `spec/` | Instruction table, register map (`regmap.toml`), the implementation differences (`impldef.toml`), the processor state of a checkpoint (`state.toml`), the check bits of the memory (`ecc.toml`), the front panel (`panel.toml`, `panel_font.txt`), and their generators. `micro.py` is the microcode assembler |
-| `emu/` | The Rust workspace: emulator, software processor, image tools. `pdp10` has the word type, the instruction tables and the implementation differences from `spec/`. `ks10-machine` is the machine around the processor: the memory size, the Unibus adapters, the devices, the 8080 console and boot commands. `ks10-core-soft` is the software processor. `ks10-core-uop` is the microcode-level model. `ks10-core-pl` is the driver of the pipelined core in the PL, on the board or on its Verilator model, with the register map. `ks10-perf` is the performance model of the pipelined core. `ks10-cosim` compares that core with `ks10-core-soft`. `ks10-csl` is the CSL board with the DEC 8080 console program, for tests only. `plio` is the access to the PL, with the trait `Regs` for a register window and `plio::sim` for the Verilator model of a design. `neoks10` is the program `neoks10`: configuration, operator console, control socket, scripts. `front-panel` has the lamps and the picture of a front panel, `front-panel-window` the program that shows it, and `ks10-panel` and `neoks10-panel` are the same for the KS10. `plio`, `front-panel` and `front-panel-window` know no machine: do not put a fact of the KS10 into them |
+| `spec/` | Instruction table, register map (`regmap.toml`), the implementation differences (`impldef.toml`), the processor state of a checkpoint (`state.toml`), the check bits of the memory (`ecc.toml`), the front panel (`panel.toml`, `panel_font.txt`), and their generators. `pdp11/` has the instruction table of the PDP-11/70. `micro.py` is the microcode assembler |
+| `emu/` | The Rust workspace: emulator, software processor, image tools. `pdp10` has the word type, the instruction tables and the implementation differences from `spec/`. `ks10-machine` is the machine around the processor: the memory size, the Unibus adapters, the devices, the 8080 console and boot commands. `ks10-core-soft` is the software processor. `ks10-core-uop` is the microcode-level model. `ks10-core-pl` is the driver of the pipelined core in the PL, on the board or on its Verilator model, with the register map. `ks10-perf` is the performance model of the pipelined core. `ks10-cosim` compares that core with `ks10-core-soft`. `ks10-csl` is the CSL board with the DEC 8080 console program, for tests only. `plio` is the access to the PL, with the trait `Regs` for a register window and `plio::sim` for the Verilator model of a design. `pdp11/` has the crates of the PDP-11/70 (`docs/pdp11.md`): `kb11-core-soft` is its software processor. It uses nothing of the KS10. `neoks10` is the program `neoks10`: configuration, operator console, control socket, scripts. `front-panel` has the lamps and the picture of a front panel, `front-panel-window` the program that shows it, and `ks10-panel` and `neoks10-panel` are the same for the KS10. `plio`, `front-panel` and `front-panel-window` know no machine: do not put a fact of the KS10 into them |
 | `rtl/` | SystemVerilog: core, memory bridge, panel. `rtl/core/` is the pipelined core. `rtl/panel/` is the front panel on HDMI, for any machine. `rtl/gen/` has generated files |
 | `tb/` | Verilator co-simulation, mutation scripts (`mutate.py`), SymbiYosys proofs. `tb/cachesim/` is the cache model of Part A of the memory path experiment. `tb/core/` is the testbench of `rtl/core/` for `ks10-cosim`, `tb/panel/` that of `rtl/panel/`. `tb/gen/` has generated files |
 | `fpga/` | Vivado scripts and constraints for the PYNQ-Z2. `fpga/core/` builds `rtl/core/` with `rtl/panel/` |
@@ -130,6 +134,8 @@ and `emu/ks10-machine/src/ecc.rs` and `rtl/gen/ks10_ecc_pkg.sv` from
 `rtl/gen/panel_pkg.sv`, `rtl/gen/panel_map.hex` and `rtl/gen/panel_tiles.hex` from
 `spec/panel.toml`, and the same files in `tests/panel/pdp1170/` from its
 `panel.toml`.
+It writes `emu/pdp11/kb11-core-soft/src/instructions.rs` from
+`spec/pdp11/instructions.toml`.
 It also writes `docs/console.md` from the command table
 of `emu/neoks10`. These files are in git, so that a build does not need
 the generators. Do not edit them. If they are not current, `make check`
@@ -142,6 +148,7 @@ fails.
 | A file in `spec/` | `make gen`, then all rows below |
 | The software processor or a device | `make check` |
 | The model of the CSL board (`emu/ks10-csl`) | `make check`, `make csl` |
+| The processor of the PDP-11/70 (`emu/pdp11`) | `make check`, `make diag-pdp11 KB11_XXDP=<rk05.dsk>` |
 | A file in `rtl/` | `make check`, `make cosim`, and `make formal` for the changed module |
 | A new behaviour in `rtl/` | Also `make mutate` for the changed module |
 | Before a merge | `make diag` and `make its-boot` |
@@ -156,6 +163,10 @@ fails.
   uses them, through the variables `KS10_ORACLE` and `KS10_ORACLE_KLH10`
   of `emu/ks10-core-soft/tests/oracle.rs`. Without one, `make check` prints
   SKIPPED for it: a skip is not a pass.
+- `make oracle-pdp11` gets the PDP-11 of SIMH from the network and builds it with
+  its trace patch. `make check` then runs random programs on it and on the
+  software processor of the PDP-11/70. `make diag-pdp11` runs the DEC diagnostics from
+  a local XXDP+ disk image, which is not in the repository.
 - `make microcode KS10_ITS_DISK=<rp0.dsk>` extracts the listing of the
   microcode from the dump tape of the ITS build (`output.tape`, next to
   `rp0.dsk`) and compares it with the assembly of `spec/micro.py`. It also

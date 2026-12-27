@@ -1,0 +1,530 @@
+//! The state of the processor, its access to the memory, and the traps.
+
+/// The physical address of the I/O page: the top 8 KiB of the 22 bits.
+pub const IO_PAGE: u32 = 0o17_760_000;
+/// Above this address, the Unibus answers and not the memory.
+const UNIBUS: u32 = 0o17_000_000;
+
+/// The memory and the devices, at physical addresses of 22 bits.
+///
+/// None says that nothing answers at the address.
+pub trait Bus {
+    /// Reads the word at an even address.
+    fn read(&mut self, address: u32) -> Option<u16>;
+    /// Writes the word at an even address.
+    fn write(&mut self, address: u32, word: u16) -> Option<()>;
+    /// Writes one byte.
+    fn write_byte(&mut self, address: u32, byte: u8) -> Option<()>;
+    /// The highest level at which a device requests an interrupt, or 0.
+    fn request(&self) -> u8;
+    /// Accepts the request at `level` and gives its vector.
+    fn acknowledge(&mut self, level: u8) -> u16;
+    /// The signal INIT of the RESET instruction.
+    fn reset(&mut self);
+}
+
+/// What the processor does after a step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Run,
+    /// A WAIT instruction waits for an interrupt.
+    Wait,
+    /// A HALT instruction in kernel mode stopped the processor.
+    Halt,
+}
+
+/// An error that ends an instruction before its end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Abort {
+    /// The access has an error. The CPU error register has the reason.
+    Bus,
+    /// A push below the red zone of the kernel stack.
+    RedZone,
+    /// A trap through a vector that the instruction itself causes.
+    Trap(u16),
+}
+
+pub(crate) type Access<T> = Result<T, Abort>;
+
+// The processor status word.
+pub(crate) const PS_C: u16 = 0o1;
+pub(crate) const PS_V: u16 = 0o2;
+pub(crate) const PS_Z: u16 = 0o4;
+pub(crate) const PS_N: u16 = 0o10;
+pub(crate) const PS_T: u16 = 0o20;
+const PS_CC: u16 = 0o17;
+const PS_PRIORITY: u16 = 0o340;
+const PS_SET: u16 = 0o4000;
+const PS_PREVIOUS: u16 = 0o30000;
+const PS_CURRENT: u16 = 0o140000;
+/// Bits 10 to 8 do not exist (Handbook, page 5-2).
+const PS_BITS: u16 = !0o3400;
+
+// The CPU error register (Handbook, pages 5-1 and 5-2).
+const ERR_HALT: u16 = 0o200;
+const ERR_ODD: u16 = 0o100;
+const ERR_MEMORY: u16 = 0o40;
+const ERR_TIMEOUT: u16 = 0o20;
+const ERR_YELLOW: u16 = 0o10;
+const ERR_RED: u16 = 0o4;
+
+const KERNEL: usize = 0;
+pub(crate) const SP: usize = 6;
+pub(crate) const PC: usize = 7;
+
+/// The vector of a bus error, of a stack error and of an illegal instruction.
+pub(crate) const VECTOR_ERROR: u16 = 0o4;
+const VECTOR_TRACE: u16 = 0o14;
+const VECTOR_PIRQ: u16 = 0o240;
+/// The traps of one step, at most.
+const MAX_TRAPS: u32 = 16;
+
+#[derive(Clone, Debug)]
+pub struct Cpu {
+    /// The registers of the current set, and the stack pointer of the current mode.
+    pub(crate) r: [u16; 8],
+    /// R0 to R5 of each set. The entry of the current set is not current.
+    sets: [[u16; 6]; 2],
+    /// The stack pointer of each mode. The entry of the current mode is not current.
+    stacks: [u16; 4],
+    pub(crate) ps: u16,
+    error: u16,
+    stack_limit: u16,
+    pirq: u16,
+    micro_break: u16,
+    /// The switches of the console, which a program reads at 177570.
+    pub switches: u16,
+    /// The display register of the console, which a program writes at 177570.
+    pub display: u16,
+    /// The System I/O register at 177764: a number of this machine.
+    pub system_id: u16,
+    /// The last block of 32 words of the memory (Handbook, page 5-2).
+    size: u16,
+    pub(crate) state: State,
+    /// A push into the yellow zone: a trap comes at the end of the instruction.
+    yellow: bool,
+    /// SPL: one more instruction comes before the traps and the interrupts
+    /// (EKBB, test 32).
+    pub(crate) hold: bool,
+    /// The T bit was on at the end of an instruction other than RTT.
+    pub(crate) trace: bool,
+}
+
+impl Cpu {
+    /// A processor with `memory` bytes of memory, after a power-on.
+    pub fn new(memory: u32) -> Self {
+        Self {
+            r: [0; 8],
+            sets: [[0; 6]; 2],
+            stacks: [0; 4],
+            ps: 0,
+            error: 0,
+            stack_limit: 0,
+            pirq: 0,
+            micro_break: 0,
+            switches: 0,
+            display: 0,
+            system_id: 0,
+            size: (memory / 64).saturating_sub(1) as u16,
+            state: State::Run,
+            yellow: false,
+            hold: false,
+            trace: false,
+        }
+    }
+
+    /// R0 to R5 of the current set, the stack pointer and the PC.
+    pub fn registers(&self) -> [u16; 8] {
+        self.r
+    }
+
+    pub fn set_register(&mut self, n: usize, value: u16) {
+        self.r[n] = value;
+    }
+
+    pub fn ps(&self) -> u16 {
+        self.ps
+    }
+
+    pub fn error(&self) -> u16 {
+        self.error
+    }
+
+    /// The Program Interrupt Request register.
+    pub fn program_requests(&self) -> u16 {
+        self.pirq
+    }
+
+    pub fn state(&self) -> State {
+        self.state
+    }
+
+    /// Starts the processor at `pc`, as the console does.
+    pub fn start(&mut self, pc: u16, ps: u16) {
+        self.set_ps(ps);
+        self.r[PC] = pc;
+        self.state = State::Run;
+        self.yellow = false;
+        self.hold = false;
+        self.trace = false;
+    }
+
+    // ---- The processor status word -------------------------------------------------
+
+    fn mode(&self) -> usize {
+        usize::from(self.ps >> 14)
+    }
+
+    pub(crate) fn kernel(&self) -> bool {
+        self.mode() == KERNEL
+    }
+
+    pub(crate) fn previous(&self) -> usize {
+        usize::from(self.ps >> 12 & 3)
+    }
+
+    /// Loads the PS, and exchanges the register set and the stack pointer.
+    pub(crate) fn set_ps(&mut self, value: u16) {
+        let value = value & PS_BITS;
+        let changed = self.ps ^ value;
+        if changed & PS_SET != 0 {
+            let old = usize::from(self.ps & PS_SET != 0);
+            self.sets[old].copy_from_slice(&self.r[..6]);
+            self.r[..6].copy_from_slice(&self.sets[1 - old]);
+        }
+        if changed & PS_CURRENT != 0 {
+            self.stacks[self.mode()] = self.r[SP];
+            self.r[SP] = self.stacks[usize::from(value >> 14)];
+        }
+        self.ps = value;
+    }
+
+    /// The PS that RTI and RTT load. Outside the kernel mode, a program cannot
+    /// change the priority or give itself more rights.
+    pub(crate) fn return_ps(&mut self, value: u16) {
+        let new = if self.kernel() {
+            value
+        } else {
+            let keep = PS_CURRENT | PS_PREVIOUS | PS_SET;
+            value & !(PS_PRIORITY | keep) | self.ps & PS_PRIORITY | (self.ps | value) & keep
+        };
+        self.set_ps(new);
+    }
+
+    pub(crate) fn set_priority(&mut self, level: u16) {
+        self.ps = self.ps & !PS_PRIORITY | level << 5;
+    }
+
+    /// Sets the condition codes of a result. An instruction does this before it
+    /// writes the result: if the result goes to the PS, the PS gets the data and
+    /// not the condition codes (TM, page II-3-8).
+    pub(crate) fn set_cc(&mut self, cc: u16) {
+        self.ps = self.ps & !PS_CC | cc;
+    }
+
+    /// The stack pointer of the previous mode.
+    pub(crate) fn previous_sp(&mut self) -> &mut u16 {
+        let mode = self.previous();
+        if mode == self.mode() {
+            &mut self.r[SP]
+        } else {
+            &mut self.stacks[mode]
+        }
+    }
+
+    // ---- The memory ----------------------------------------------------------------
+
+    /// The physical address without memory management: the top 4 Ki words are
+    /// the I/O page.
+    fn physical(address: u16) -> u32 {
+        if address >= 0o160000 {
+            u32::from(address) + 0o17_600_000
+        } else {
+            u32::from(address)
+        }
+    }
+
+    fn no_answer(&mut self, address: u32) -> Abort {
+        self.error |= if address >= UNIBUS {
+            ERR_TIMEOUT
+        } else {
+            ERR_MEMORY
+        };
+        Abort::Bus
+    }
+
+    pub(crate) fn read(&mut self, bus: &mut impl Bus, address: u16) -> Access<u16> {
+        if address & 1 != 0 {
+            self.error |= ERR_ODD;
+            return Err(Abort::Bus);
+        }
+        self.read_any(bus, address)
+    }
+
+    fn read_any(&mut self, bus: &mut impl Bus, address: u16) -> Access<u16> {
+        let pa = Self::physical(address & !1);
+        if pa >= IO_PAGE
+            && let Some(word) = self.read_internal(pa)
+        {
+            return Ok(word);
+        }
+        bus.read(pa).ok_or_else(|| self.no_answer(pa))
+    }
+
+    pub(crate) fn read_byte(&mut self, bus: &mut impl Bus, address: u16) -> Access<u16> {
+        let word = self.read_any(bus, address)?;
+        Ok(if address & 1 != 0 {
+            word >> 8
+        } else {
+            word & 0o377
+        })
+    }
+
+    pub(crate) fn write(&mut self, bus: &mut impl Bus, address: u16, word: u16) -> Access<()> {
+        if address & 1 != 0 {
+            self.error |= ERR_ODD;
+            return Err(Abort::Bus);
+        }
+        let pa = Self::physical(address);
+        if pa >= IO_PAGE && self.write_internal(pa, word, 0o177777) {
+            return Ok(());
+        }
+        bus.write(pa, word).ok_or_else(|| self.no_answer(pa))
+    }
+
+    pub(crate) fn write_byte(&mut self, bus: &mut impl Bus, address: u16, byte: u16) -> Access<()> {
+        let pa = Self::physical(address);
+        if pa >= IO_PAGE {
+            let (word, mask) = if pa & 1 != 0 {
+                (byte << 8, 0o177400)
+            } else {
+                (byte & 0o377, 0o377)
+            };
+            if self.write_internal(pa & !1, word, mask) {
+                return Ok(());
+            }
+        }
+        bus.write_byte(pa, byte as u8)
+            .ok_or_else(|| self.no_answer(pa))
+    }
+
+    /// The registers of the processor in the I/O page.
+    /// Those of the memory system (177740 to 177752) and of the Unibus map are
+    /// not here: they are behind [`Bus`].
+    fn read_internal(&self, address: u32) -> Option<u16> {
+        Some(match address & 0o17777 {
+            0o17570 => self.switches,
+            0o17760 => self.size,
+            0o17762 => 0,
+            0o17764 => self.system_id,
+            0o17766 => self.error,
+            0o17770 => self.micro_break,
+            0o17772 => self.pirq,
+            0o17774 => self.stack_limit,
+            0o17776 => self.ps,
+            _ => return None,
+        })
+    }
+
+    /// Writes the bits of `mask`. Returns false if the address is not a
+    /// register of the processor.
+    fn write_internal(&mut self, address: u32, word: u16, mask: u16) -> bool {
+        let merge = |old: u16| old & !mask | word & mask;
+        match address & 0o17777 {
+            0o17570 => self.display = merge(self.display),
+            0o17760 | 0o17762 | 0o17764 => {}
+            // A write of any value clears it.
+            0o17766 => self.error = 0,
+            0o17770 => self.micro_break = merge(self.micro_break) & 0o377,
+            0o17772 => self.set_pirq(merge(self.pirq)),
+            0o17774 => self.stack_limit = merge(self.stack_limit) & 0o177400,
+            0o17776 => {
+                // Table B, item 14: a write does not change the T bit.
+                self.set_ps(merge(self.ps) & !PS_T | self.ps & PS_T);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Bits 7 to 5 and 3 to 1 give the highest level of bits 15 to 9.
+    fn set_pirq(&mut self, value: u16) {
+        let requests = value & 0o177000;
+        let level = if requests == 0 {
+            0
+        } else {
+            7 - requests.leading_zeros() as u16
+        };
+        self.pirq = requests | level << 5 | level << 1;
+    }
+
+    // ---- The stack -----------------------------------------------------------------
+
+    /// The check of a write that R6 addresses, in kernel mode (TM, page II-6-8).
+    pub(crate) fn check_stack(&mut self, address: u16) -> Access<()> {
+        if !self.kernel() || address >= self.stack_limit.saturating_add(0o400) && address < 0o177776
+        {
+            return Ok(());
+        }
+        if address >= self.stack_limit + 0o340 && address < 0o177776 {
+            self.error |= ERR_YELLOW;
+            self.yellow = true;
+            return Ok(());
+        }
+        self.error |= ERR_RED;
+        Err(Abort::RedZone)
+    }
+
+    pub(crate) fn push(&mut self, bus: &mut impl Bus, word: u16) -> Access<()> {
+        self.r[SP] = self.r[SP].wrapping_sub(2);
+        self.check_stack(self.r[SP])?;
+        self.write(bus, self.r[SP], word)
+    }
+
+    /// The SP does not change if the read has an error, as in SIMH. No
+    /// document gives this case.
+    pub(crate) fn pop(&mut self, bus: &mut impl Bus) -> Access<u16> {
+        let word = self.read(bus, self.r[SP])?;
+        self.r[SP] = self.r[SP].wrapping_add(2);
+        Ok(word)
+    }
+
+    // ---- Traps and interrupts --------------------------------------------------------
+
+    /// Does the traps and the interrupts that wait at the end of an
+    /// instruction, in the order of their priority (Handbook, page 5-3).
+    /// Returns true if the next instruction can start.
+    ///
+    /// If a vector does not raise the priority, its trap comes again before the
+    /// first instruction of the handler, without an end. Thus the number of the
+    /// traps has a limit, and the caller gets the control back.
+    pub fn service(&mut self, bus: &mut impl Bus) -> bool {
+        if std::mem::take(&mut self.hold) {
+            return true;
+        }
+        for _ in 0..MAX_TRAPS {
+            if self.state == State::Halt {
+                return false;
+            }
+            let priority = (self.ps >> 5 & 7) as u8;
+            let program = (self.pirq >> 5 & 7) as u8;
+            let device = bus.request();
+            let vector = if self.yellow {
+                VECTOR_ERROR
+            } else if program > priority && program >= device {
+                VECTOR_PIRQ
+            } else if device > priority {
+                bus.acknowledge(device)
+            } else if self.trace && self.state != State::Wait {
+                // Table B, item 13: the T bit does not end a WAIT.
+                VECTOR_TRACE
+            } else {
+                return self.state == State::Run;
+            };
+            self.state = State::Run;
+            self.trap(bus, vector);
+        }
+        false
+    }
+
+    /// Ends the instruction that caused `abort`.
+    pub(crate) fn abort(&mut self, bus: &mut impl Bus, abort: Abort) {
+        match abort {
+            Abort::Trap(vector) => self.trap(bus, vector),
+            Abort::Bus => self.trap(bus, VECTOR_ERROR),
+            Abort::RedZone => self.fatal_stack_error(bus, self.ps, self.r[PC]),
+        }
+    }
+
+    /// Loads the PC and the PS from a vector, and saves the old ones on the
+    /// stack of the new mode. The previous mode is then the old mode.
+    fn trap(&mut self, bus: &mut impl Bus, vector: u16) {
+        let (old_ps, old_pc) = (self.ps, self.r[PC]);
+        // The pushes of a yellow zone trap cause no second one (Handbook, page 5-4).
+        let block = std::mem::take(&mut self.yellow);
+        self.trace = false;
+        let mut vector = vector;
+        loop {
+            let saved = self
+                .enter(bus, vector, old_ps)
+                .and_then(|()| self.push(bus, old_ps))
+                .and_then(|()| self.push(bus, old_pc));
+            if block {
+                self.yellow = false;
+            }
+            if saved.is_ok() {
+                return;
+            }
+            if self.kernel() || vector == VECTOR_ERROR {
+                return self.fatal_stack_error(bus, old_ps, old_pc);
+            }
+            // An error on another stack is a new trap, with the first PS and PC
+            // (TM, page II-6-5, "PS restore").
+            vector = VECTOR_ERROR;
+        }
+    }
+
+    fn enter(&mut self, bus: &mut impl Bus, vector: u16, old_ps: u16) -> Access<()> {
+        let pc = self.read(bus, vector)?;
+        let ps = self.read(bus, vector + 2)?;
+        self.set_ps(ps & !PS_PREVIOUS | old_ps >> 2 & PS_PREVIOUS);
+        self.r[PC] = pc;
+        Ok(())
+    }
+
+    /// A red zone, or an odd or missing kernel stack: the stack is at 4, and
+    /// the old PC and PS go to 0 and 2 (Handbook, page 5-4).
+    fn fatal_stack_error(&mut self, bus: &mut impl Bus, old_ps: u16, old_pc: u16) {
+        self.yellow = false;
+        self.trace = false;
+        if self.enter(bus, VECTOR_ERROR, old_ps).is_err() {
+            self.state = State::Halt;
+            return;
+        }
+        self.r[SP] = 0;
+        if self
+            .write(bus, 2, old_ps)
+            .and_then(|()| self.write(bus, 0, old_pc))
+            .is_err()
+        {
+            self.state = State::Halt;
+        }
+    }
+
+    // ---- The step ------------------------------------------------------------------
+
+    /// Does the waiting traps and one instruction.
+    pub fn step(&mut self, bus: &mut impl Bus) -> State {
+        if self.service(bus) {
+            self.execute(bus);
+        }
+        self.state
+    }
+
+    /// Does one instruction. The caller called [`Cpu::service`] before.
+    pub fn execute(&mut self, bus: &mut impl Bus) {
+        match self.fetch(bus).and_then(|word| self.instruction(bus, word)) {
+            Ok(()) => {}
+            Err(abort) => self.abort(bus, abort),
+        }
+    }
+
+    /// Reads the word at the PC. The PC changes also if the read has an error
+    /// (Table B, item 28).
+    pub(crate) fn fetch(&mut self, bus: &mut impl Bus) -> Access<u16> {
+        let address = self.r[PC];
+        self.r[PC] = address.wrapping_add(2);
+        self.read(bus, address)
+    }
+
+    pub(crate) fn halt_error(&mut self) {
+        self.error |= ERR_HALT;
+    }
+
+    /// RESET: clears the registers that INIT clears, and the devices.
+    pub(crate) fn init(&mut self, bus: &mut impl Bus) {
+        self.stack_limit = 0;
+        self.pirq = 0;
+        bus.reset();
+    }
+}

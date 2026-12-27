@@ -694,6 +694,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "kb11-core-soft"
+version = "0.1.0"
+
+[[package]]
 name = "ks10-core-pl"
 version = "0.1.0"
 dependencies = [

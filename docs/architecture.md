@@ -258,7 +258,7 @@ decisions.
 | Document | Contents |
 |---|---|
 | [`time.md`](time.md) | One time base in nanoseconds for all the cores |
-| [`pdp11.md`](pdp11.md) | The plan of a second machine, a PDP-11/70: decisions, sources, tests, steps, and the points to decide |
+| [`pdp11.md`](pdp11.md) | The second machine, a PDP-11/70: decisions, sources, tests, steps, and the points to decide |
 | [`dual-issue.md`](dual-issue.md) | Two instructions in each clock in the pipelined core: the measurements, the cost, the steps and the points to decide |
 | [`unified-core.md`](unified-core.md) | One processor in software: the microcode-level model with a fast path. Set aside on 2026-12-24 |
 

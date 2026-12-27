@@ -6,7 +6,7 @@ CARGO     ?= cargo
 VERILATOR ?= verilator
 NICE      ?= nice -n 19
 
-.PHONY: FORCE gen check check-gen check-py check-rust check-rtl check-cachesim check-oracle mem-trace perf cosim cosim-core cosim-pl cosim-panel ks10-cosim formal mutate synth cross references its-boot its-boot-soft its-boot-neoks10 its-checkpoint its-chaosnet its-tcp its-boot-core mips its-build microcode microcode-test diag diag-soft diag-uop diag-core csl verify verify-build verify-jobs oracle oracle-sims oracle-klh10
+.PHONY: FORCE gen check check-gen check-py check-rust check-rtl check-cachesim check-oracle check-oracle-pdp11 mem-trace perf cosim cosim-core cosim-pl cosim-panel ks10-cosim formal mutate synth cross references its-boot its-boot-soft its-boot-neoks10 its-checkpoint its-chaosnet its-tcp its-boot-core mips its-build microcode microcode-test diag diag-soft diag-uop diag-core csl verify verify-build verify-jobs oracle oracle-sims oracle-klh10 oracle-pdp11 diag-pdp11
 
 # The targets that need these give them to cargo themselves. Without this,
 # a variable on the command line reaches every recipe, and `cargo test` of
@@ -32,6 +32,7 @@ COSIM_SEEDS ?= 1 2 3 4
 gen:
 	$(PYTHON) spec/gen_regmap.py
 	$(PYTHON) spec/gen_instructions.py
+	$(PYTHON) spec/gen_pdp11.py
 	$(PYTHON) spec/gen_devices.py
 	$(PYTHON) spec/gen_microcode.py --its $(ITS_TREE)
 	$(PYTHON) spec/gen_impldef.py
@@ -43,7 +44,7 @@ gen:
 
 # Format, lint, unit tests, a check that the generated files are current,
 # and a short random differential run against the reference emulator.
-check: check-gen check-py check-rust check-rtl check-cachesim check-oracle
+check: check-gen check-py check-rust check-rtl check-cachesim check-oracle check-oracle-pdp11
 
 # The instruction table is also compared with the ITS sources of the
 # submodule 3rdparty/its (microcode, MIDAS, KSDEFS).
@@ -51,6 +52,7 @@ ITS_TREE = 3rdparty/its
 check-gen:
 	$(PYTHON) spec/gen_regmap.py --check
 	$(PYTHON) spec/gen_instructions.py --check --its $(ITS_TREE)
+	$(PYTHON) spec/gen_pdp11.py --check
 	$(PYTHON) spec/gen_devices.py --check --its $(ITS_TREE)
 	$(PYTHON) spec/gen_microcode.py --check --its $(ITS_TREE)
 	$(PYTHON) spec/gen_impldef.py --check
@@ -82,6 +84,18 @@ check-oracle:
 	    cd emu && env $$vars KS10_ORACLE_CASES=$(ORACLE_CASES) \
 	        $(NICE) $(CARGO) test -q --locked --release -p ks10-core-soft --test oracle -- --nocapture; \
 	fi
+
+# Random programs on the software processor of the PDP-11/70 and on SIMH
+# (emu/pdp11/kb11-core-soft/tests/oracle.rs): PDP11_CASES programs for each seed.
+PDP11_SEEDS ?= 1 2 3 4
+PDP11_CASES ?= 5000
+check-oracle-pdp11:
+	@if [ ! -x $(ORACLE_PDP11) ]; then \
+	    echo "check-oracle-pdp11: SKIPPED, $(ORACLE_PDP11) is missing (make oracle-pdp11)"; exit 0; fi; \
+	cd emu && for seed in $(PDP11_SEEDS); do \
+	    env KB11_ORACLE=$(ORACLE_PDP11) KB11_SEED=$$seed KB11_CASES=$(PDP11_CASES) \
+	        $(NICE) $(CARGO) test -q --locked --release -p kb11-core-soft --test oracle -- --nocapture || exit 1; \
+	done
 
 check-rtl:
 	$(VERILATOR) --lint-only -Wall rtl/gen/regmap_pkg.sv
@@ -472,6 +486,13 @@ $(TOPS10_TAPE): $(wildcard $(TOPS10_TAPE_BZ2)) $(DIAG_STAMP)
 	bunzip2 -c $(TOPS10_TAPE_BZ2) > $@
 
 UCODE_V130 ?= $(abspath 3rdparty/KS10FPGA/microcode/V130/ks10.mcr)
+# The DEC diagnostics of the PDP-11/70 processor. KB11_XXDP names the image of an
+# XXDP+ RK05; it is not in the repository.
+diag-pdp11:
+	@test -f "$(KB11_XXDP)" || { echo "diag-pdp11: KB11_XXDP must name an XXDP+ RK05 image" >&2; exit 2; }
+	cd emu && KB11_XXDP=$(abspath $(KB11_XXDP)) $(NICE) $(CARGO) test --locked --release -p kb11-core-soft \
+	    --test diag -- --nocapture
+
 diag-uop: $(DIAG_STAMP) $(UCODE_V123_STAMP) $(TOPS10_TAPE)
 	cd emu && KS10_DIAG_DIR=$(DIAG_DIR)/files KS10_UCODE_V130=$(UCODE_V130) \
 	    KS10_UCODE_V123=$(UCODE_V123_DIR)/files/ks10.ram KS10_TOPS10_TAPE=$(TOPS10_TAPE) \
@@ -537,6 +558,19 @@ oracle-sims:
 	git -C $(SIMS) archive HEAD | tar -x -C $(ORACLE_DIR)/sims
 	cd $(ORACLE_DIR)/sims && patch -p1 < $(CURDIR)/oracle/sims-trace.patch
 	$(NICE) $(MAKE) -C $(ORACLE_DIR)/sims pdp10-ks
+
+# The PDP-11 of SIMH, for emu/pdp11/. It is not in a submodule: this gets it
+# from the network.
+SIMH11_DIR = $(ORACLE_DIR)/simh-pdp11
+SIMH11_URL = $(shell sed -n 's/^url //p' oracle/simh-pdp11.pin)
+SIMH11_COMMIT = $(shell sed -n 's/^commit //p' oracle/simh-pdp11.pin)
+ORACLE_PDP11 = $(SIMH11_DIR)/BIN/pdp11
+oracle-pdp11:
+	rm -rf $(SIMH11_DIR) && git init -q $(SIMH11_DIR)
+	git -C $(SIMH11_DIR) fetch -q --depth 1 $(SIMH11_URL) $(SIMH11_COMMIT)
+	git -C $(SIMH11_DIR) checkout -q FETCH_HEAD
+	cd $(SIMH11_DIR) && patch -p1 --binary < $(CURDIR)/oracle/simh-pdp11-trace.patch
+	$(NICE) $(MAKE) -C $(SIMH11_DIR) pdp11 TESTS=0 NONETWORK=1 NOVIDEO=1
 
 # The configuration of the ITS tree (its Makefile, target $(KLH10)).
 oracle-klh10:

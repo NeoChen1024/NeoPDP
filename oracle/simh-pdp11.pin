@@ -1,0 +1,5 @@
+# The reference emulator of the PDP-11/70: SIMH, target pdp11.
+# `make oracle-pdp11` gets this commit from the network, applies
+# simh-pdp11-trace.patch and builds it in the build output.
+url https://github.com/open-simh/simh
+commit 87eb7d5e96f9ce0ee6ac183e20160e5c486b0712

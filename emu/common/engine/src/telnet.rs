@@ -1,4 +1,4 @@
-//! The host side of the DZ11 lines (docs/pdp10/emulator.md, "DZ11 lines"): one
+//! The terminal lines on the network (docs/pdp10/emulator.md, "DZ11 lines"): one
 //! TCP listener for each line, one connection on a line at a time, and
 //! the Telnet protocol (RFC 854) in character mode.
 //!
@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
-use crate::engine::Request;
+use crate::{Machine, Request};
 
 /// Telnet commands (RFC 854) and options.
 const IAC: u8 = 255;
@@ -111,7 +111,11 @@ impl Drop for Listener {
 }
 
 /// Listen on `addr` for line `line`.
-pub fn listen(line: usize, addr: &str, tx: Sender<Request>) -> Result<Listener, String> {
+pub fn listen<M: Machine>(
+    line: usize,
+    addr: &str,
+    tx: Sender<Request<M>>,
+) -> Result<Listener, String> {
     let l = TcpListener::bind(addr).map_err(|e| format!("dz line {line}: {addr}: {e}"))?;
     let local = l.local_addr().map_err(|e| e.to_string())?;
     l.set_nonblocking(true).map_err(|e| e.to_string())?;
@@ -138,7 +142,7 @@ pub fn listen(line: usize, addr: &str, tx: Sender<Request>) -> Result<Listener, 
     })
 }
 
-fn connection(line: usize, mut s: TcpStream, peer: SocketAddr, tx: Sender<Request>) {
+fn connection<M: Machine>(line: usize, mut s: TcpStream, peer: SocketAddr, tx: Sender<Request<M>>) {
     let _ = s.set_nonblocking(false);
     let _ = s.set_nodelay(true);
     let (otx, orx) = channel::<Vec<u8>>();
@@ -159,13 +163,13 @@ fn connection(line: usize, mut s: TcpStream, peer: SocketAddr, tx: Sender<Reques
     let id = match rrx.recv() {
         Ok(Ok(id)) => id,
         Ok(Err(e)) => {
-            let _ = s.write_all(format!("\r\nneoks10: {e}\r\n").as_bytes());
+            let _ = s.write_all(format!("\r\n{}: {e}\r\n", M::NAME).as_bytes());
             return;
         }
         Err(_) => return,
     };
     let _ = s.write_all(&GREETING);
-    let _ = s.write_all(format!("\r\nneoks10: DZ11 line {line}\r\n").as_bytes());
+    let _ = s.write_all(format!("\r\n{}: DZ11 line {line}\r\n", M::NAME).as_bytes());
     // The writer: the output of the line, until the machine thread ends
     // the connection (it drops the sender).
     let Ok(mut w) = s.try_clone() else { return };
@@ -230,7 +234,7 @@ mod tests {
     #[test]
     fn listen_again() {
         let (tx, _rx) = channel();
-        let a = listen(0, "127.0.0.1:0", tx.clone()).unwrap();
+        let a = listen::<crate::toy::Toy>(0, "127.0.0.1:0", tx.clone()).unwrap();
         let addr = a.addr.to_string();
         drop(a);
         let b = listen(0, &addr, tx).unwrap();

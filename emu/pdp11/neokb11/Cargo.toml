@@ -11,7 +11,12 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+engine = { path = "../../common/engine" }
 front-panel = { path = "../../common/front-panel" }
 kb11-machine = { path = "../kb11-machine" }
 kb11-panel = { path = "../kb11-panel" }
-crossterm = { version = "0.29.0", default-features = false }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+[dev-dependencies]
+toml = "1.2.3"

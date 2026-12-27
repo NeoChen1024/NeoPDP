@@ -23,7 +23,7 @@ pub use dl11::Dl11;
 pub use kb11_core_soft::{Cpu, Fpp, Mapping, State};
 pub use kw11l::Kw11l;
 pub use memory::Memory;
-pub use rk11::{DRIVES, Rk11};
+pub use rk11::{DISK_BYTES, DRIVES, Rk11};
 pub use unibus::{Cycle, Unibus};
 
 /// The time that each instruction takes. This is a choice and not a

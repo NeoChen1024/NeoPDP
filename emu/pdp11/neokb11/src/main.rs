@@ -1,124 +1,178 @@
 //! `neokb11`: the PDP-11/70 emulator (docs/pdp11/architecture.md, "The program").
 
-mod command;
-mod control;
-mod engine;
+mod cmd;
+mod config;
+mod kb11;
 mod panel;
-mod terminal;
+#[cfg(test)]
+mod tests;
 
 use std::path::PathBuf;
-use std::process::ExitCode;
 use std::sync::mpsc::channel;
 
-use kb11_machine::{MEMORY, MEMORY_MAX, Machine};
+use engine::program::{self, Front, RunOptions};
+use engine::script::Script;
+use engine::{Kind, Options, Pace, control};
 
-use command::Command;
-use engine::{Engine, Pace};
+use cmd::TABLE;
+use config::Config;
+use kb11::{Engine, Input, Kb11, Own};
 
 const USAGE: &str = "\
-Usage: neokb11 [options] [DISK ...]
+usage: neokb11 [OPTION...] DISK...
+       neokb11 run [CONFIG] [OPTION...]
+       neokb11 console [--control PATH]
+       neokb11 ctl [--control PATH] [--json] COMMAND...
+       neokb11 help [--markdown]
 
-Run a PDP-11/70. The images of RK05 disks go to the units 0, 1 and so on, and
-the system starts from unit 0. The guest writes to the images.
+Run a PDP-11/70. DISK is the image of an RK05: the images go to the units 0, 1 and
+so on, and the system starts from unit 0. The guest writes to the images. `run`
+takes the images from CONFIG (docs/common/engine.md).
 
   --ro              do not write to the images
-  --memory KIB      the memory, at most 3840 (default 1024)
-  --pace PACE       realtime (default): a million instructions a second;
-                    fast: as fast as possible
-  --script FILE     run the commands of a file; then nothing starts without
-                    the command boot
-  --control PATH    the socket for neokb11-panel (default: NEOKB11_CONTROL, else
-                    neokb11.sock)
-  --no-control      no socket
+  --memory KIB      the memory, 8 to 3840 (default 1024)
+  --pace PACE       realtime: a million instructions a second; fast: as fast as
+                    possible. The default is realtime, or fast with --script or
+                    --replay
+  --script FILE     run the commands of a file; then the system starts only with
+                    the command `boot disk`, or with [boot] in CONFIG
+  --control PATH    the control socket (default: neokb11.sock in the directory of
+                    CONFIG, or in the current directory)
+  --no-control      no control socket
+  --record FILE     write the inputs with their times
+  --replay FILE     repeat a run from its record; it needs copies of the images
+                    as at the start of that run
+  --stats           the number of instructions, the time and a hash of the state
+
+On the terminal, Ctrl-] opens the operator prompt; `help` there lists the commands.
+`console` and `ctl` use NEOKB11_CONTROL, or neokb11.sock in the current directory, if
+--control is not given.
 ";
 
-struct Options {
+#[derive(Default)]
+struct RunArgs {
+    config: Option<PathBuf>,
     disks: Vec<PathBuf>,
+    run: RunOptions,
     read_only: bool,
-    memory: usize,
-    pace: Pace,
-    script: Option<PathBuf>,
-    control: Option<PathBuf>,
+    memory: Option<usize>,
 }
 
-fn options(args: impl Iterator<Item = String>) -> Result<Options, String> {
-    let control = std::env::var_os("NEOKB11_CONTROL").unwrap_or("neokb11.sock".into());
-    let mut o = Options {
-        disks: Vec::new(),
-        read_only: false,
-        memory: MEMORY,
-        pace: Pace::Realtime,
-        script: None,
-        control: Some(control.into()),
-    };
-    let mut args = args;
-    while let Some(a) = args.next() {
-        let mut value = || args.next().ok_or_else(|| format!("{a}: no value"));
+/// `config`: the argument is a configuration file and not a disk.
+fn run_args(args: &[String], config: bool) -> Result<RunArgs, String> {
+    let mut r = RunArgs::default();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if r.run.take(a, &mut || it.next().cloned())? {
+            continue;
+        }
         match a.as_str() {
-            "--ro" => o.read_only = true,
+            "--ro" => r.read_only = true,
             "--memory" => {
-                let v = value()?;
-                o.memory = match v.parse::<usize>() {
-                    Ok(kib @ 8..) if kib * 1024 <= MEMORY_MAX => kib * 1024,
-                    _ => return Err(format!("--memory {v}: not a number from 8 to 3840")),
-                };
+                let kib = it.next().and_then(|v| v.parse().ok());
+                r.memory = Some(kib.ok_or("--memory needs a number of KiB")?);
             }
-            "--pace" => {
-                o.pace = match value()?.as_str() {
-                    "realtime" => Pace::Realtime,
-                    "fast" => Pace::Fast,
-                    v => return Err(format!("--pace {v}: not realtime or fast")),
-                }
-            }
-            "--script" => o.script = Some(value()?.into()),
-            "--control" => o.control = Some(value()?.into()),
-            "--no-control" => o.control = None,
-            _ if a.starts_with('-') => return Err(format!("{a}: not an option")),
-            _ => o.disks.push(a.into()),
+            x if x.starts_with('-') => return Err(format!("unknown option {x}\n{USAGE}")),
+            x if !config => r.disks.push(x.into()),
+            x if r.config.is_none() => r.config = Some(x.into()),
+            _ => return Err(format!("one configuration file only\n{USAGE}")),
         }
     }
-    Ok(o)
+    r.run.check()?;
+    if r.run.replay.is_some() && (r.memory.is_some() || r.read_only || !r.disks.is_empty()) {
+        return Err("a replay takes the memory and the images from its record".into());
+    }
+    Ok(r)
 }
 
-fn run(o: Options) -> Result<u8, String> {
-    let mut engine = Engine::new(Machine::new(o.memory), o.pace);
-    let boot = o.script.is_none() && !o.disks.is_empty();
-    for (unit, path) in o.disks.into_iter().enumerate() {
-        engine.command(Command::Attach(unit, path, o.read_only))?;
+fn run(a: RunArgs) -> Result<i32, String> {
+    let cfg = match &a.config {
+        Some(p) => Config::load(p)?,
+        None => Config::default(),
+    };
+    let connections = cfg.dz11.is_some();
+    let options = Options {
+        pace: a.run.pace.unwrap_or(match a.run.waits(connections) {
+            true => Pace::Realtime,
+            false => Pace::Fast,
+        }),
+        idle: true,
+        record: a.run.record.clone(),
+        replay: a.run.replay.clone(),
+    };
+    let mut e = Engine::new(Kb11::new(), options)?;
+    // The configuration is an input too: a replay has it in its record.
+    if !e.replaying() {
+        if let Some(kib) = a.memory.or(cfg.machine.memory_kib) {
+            e.own_input(Own::Memory { kib })?;
+        }
+        let units = engine::config::units(&cfg.disk);
+        let units = units.map(|(unit, i)| (unit, cfg.dir.join(&i.image), i.read_only));
+        let disks = a.disks.iter().cloned().enumerate();
+        let disks = disks.map(|(unit, path)| (unit, path, false));
+        for (unit, path, read_only) in units.chain(disks) {
+            e.input(Input::Attach {
+                kind: Kind::Disk,
+                unit,
+                path: std::path::absolute(path).map_err(|x| x.to_string())?,
+                read_only: read_only || a.read_only,
+                create: false,
+                sha256: None,
+            })?;
+        }
+        let short = !a.disks.is_empty() && a.run.script.is_none();
+        if let Some(unit) = cfg.boot.map(|b| b.unit).or(short.then_some(0)) {
+            e.own_input(Own::Boot { unit })?;
+        }
     }
-    if let Some(path) = &o.script {
-        let name = path.display().to_string();
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{name}: {e}"))?;
-        let steps = command::script(&name, &text)?;
-        engine.set_script(name, steps);
+    if let Some(p) = &a.run.script {
+        e.set_script(Script::load(&TABLE, p)?, true);
     }
-    if boot {
-        engine.command(Command::Boot(0))?;
+    let requests = channel();
+    if a.run.takes_requests(connections) && !e.replaying() {
+        e.requests = Some(requests.0.clone());
+        if let Some(d) = &cfg.dz11 {
+            for (line, address) in d.addresses()?.iter().enumerate() {
+                eprintln!("neokb11: {}", e.dz_listen(line, address)?);
+            }
+        }
     }
-    let (requests, queue) = channel();
-    if let Some(path) = &o.control {
-        control::listen(path, requests.clone())?;
-    }
-    terminal::start(requests);
-    let status = engine.run(&queue);
-    terminal::restore();
-    if let Some(path) = &o.control {
-        let _ = std::fs::remove_file(path);
-    }
-    Ok(status)
+    let control = (!a.run.no_control).then(|| {
+        let file = cfg.control.socket.clone();
+        let file = file.unwrap_or_else(|| control::socket_name::<Kb11>().into());
+        a.run.control.clone().unwrap_or_else(|| cfg.dir.join(file))
+    });
+    let front = Front {
+        terminal: a.run.interactive(),
+        control,
+        stats: a.run.stats,
+    };
+    program::run(e, requests, front)
 }
 
-fn main() -> ExitCode {
+fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--help" || a == "-h") {
-        print!("{USAGE}");
-        return ExitCode::SUCCESS;
-    }
-    match options(args.into_iter()).and_then(run) {
-        Ok(status) => status.into(),
-        Err(e) => {
-            eprintln!("neokb11: {e}");
-            ExitCode::from(2)
+    let rest = args.get(1..).unwrap_or(&[]);
+    let code = match args.first().map(String::as_str) {
+        Some("console") => control::console::<Kb11>(rest),
+        Some("ctl") => control::ctl::<Kb11>(rest),
+        Some("run") => run_args(rest, true).and_then(run),
+        Some("help") if rest.first().is_some_and(|a| a == "--markdown") => {
+            print!("{}", TABLE.markdown());
+            Ok(0)
         }
-    }
+        Some("help" | "--help" | "-h") => {
+            println!("{USAGE}\nOperator commands:\n{}", TABLE.help());
+            Ok(0)
+        }
+        None => {
+            eprint!("{USAGE}");
+            Ok(2)
+        }
+        _ => run_args(&args, false).and_then(run),
+    };
+    std::process::exit(code.unwrap_or_else(|e| {
+        eprintln!("neokb11: {e}");
+        2
+    }));
 }

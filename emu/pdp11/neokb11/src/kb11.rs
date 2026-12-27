@@ -1,0 +1,310 @@
+//! The PDP-11/70 as a machine of the engine (`engine::Machine`).
+
+use std::convert::Infallible;
+use std::fs::File;
+use std::path::Path;
+use std::time::Instant;
+
+use engine::command::Table;
+use engine::terminal::ESCAPE;
+use engine::{Dz11, Kind, Reply};
+use front_panel::Layout;
+use kb11_machine::{Cycle, DISK_BYTES, INSTRUCTION, MEMORY_MAX, Machine, State};
+use kb11_panel::table::LAYOUT;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::cmd::{Cmd, TABLE};
+use crate::panel::{Console, sample};
+
+pub type Engine = engine::Engine<Kb11>;
+pub type Input = engine::Input<Own>;
+
+/// An input that only the PDP-11/70 has, as the record file has it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Own {
+    /// The size of the memory in KiB, before the other inputs.
+    Memory { kib: usize },
+    /// Start the system on a disk unit.
+    Boot { unit: usize },
+    /// The switch START.
+    Start { addr: u32 },
+    /// The switch EXAM, at each word from `first` to `last`: a read of a device register
+    /// has its effects.
+    Examine { first: u32, last: u32 },
+    /// The switch DEP.
+    Deposit { addr: u32, word: u16 },
+    /// The switch register.
+    Switches(u16),
+}
+
+/// The machine with the rotary switches of its front panel.
+pub struct Kb11 {
+    pub machine: Machine,
+    pub console: Console,
+}
+
+impl Kb11 {
+    pub fn new() -> Kb11 {
+        Kb11 {
+            machine: Machine::new(kb11_machine::MEMORY),
+            console: Console::default(),
+        }
+    }
+
+    /// An access of the operator, as EXAM and DEP do.
+    fn access(&mut self, address: u32, write: Option<u16>) -> Result<u16, String> {
+        let word = self
+            .machine
+            .access(address, write)
+            .ok_or_else(|| format!("{address:o}: nothing answers"))?;
+        self.console.access = Some(Cycle {
+            address,
+            data: word,
+            no_answer: false,
+        });
+        Ok(word)
+    }
+
+    /// A step to the count `limit` at most. Returns the time in a WAIT.
+    #[inline]
+    fn advance(&mut self, limit: u64) -> Result<u64, String> {
+        let m = &mut self.machine;
+        let (before, waits) = (m.time(), m.cpu.state() == State::Wait);
+        if m.step(limit) == State::Halt {
+            return Err(format!("HALT before {:06o}", m.cpu.registers()[7]));
+        }
+        Ok(if waits { m.time() - before } else { 0 })
+    }
+}
+
+impl engine::Machine for Kb11 {
+    type Command = Cmd;
+    type Input = Own;
+    type Request = Infallible;
+
+    const NAME: &'static str = "neokb11";
+    const TABLE: &'static Table<Cmd> = &TABLE;
+    const PANEL: &'static Layout = &LAYOUT;
+    const ESCAPES: &'static [u8] = &[ESCAPE];
+    const BATCH: u64 = 1000;
+    const QUIET: u64 = 200_000;
+
+    fn count(&self) -> u64 {
+        self.machine.time()
+    }
+
+    fn virtual_ns(&self) -> u64 {
+        self.machine.time() * INSTRUCTION.as_nanos() as u64
+    }
+
+    fn step(&mut self) -> Result<(), String> {
+        if self.machine.cpu.state() == State::Halt {
+            self.machine.cpu.resume();
+        }
+        self.advance(self.machine.time() + 1).map(|_| ())
+    }
+
+    #[inline]
+    fn step_idle(&mut self, limit: u64) -> Result<u64, String> {
+        self.advance(limit)
+    }
+
+    fn wake(&mut self) {
+        self.machine.bus.wake();
+    }
+
+    fn output(&self) -> &[u8] {
+        &self.machine.bus.console.output
+    }
+
+    fn type_text(&mut self, text: &[u8]) {
+        self.machine.bus.type_text(text);
+    }
+
+    fn input_taken(&self) -> bool {
+        self.machine.bus.console.input_done()
+    }
+
+    fn quiet_at(&self, quiet: u64) -> Option<u64> {
+        // The program can print an echo of the characters that wait.
+        self.input_taken().then(|| self.quiet_bound(quiet))
+    }
+
+    fn quiet_bound(&self, quiet: u64) -> u64 {
+        self.machine.bus.console.output_at + quiet
+    }
+
+    fn place(&self) -> String {
+        format!("PC {:06o}", self.machine.cpu.registers()[7])
+    }
+
+    fn resume(&mut self) {
+        self.machine.cpu.resume();
+    }
+
+    fn show(e: &Engine) -> Reply {
+        let cpu = &e.m.machine.cpu;
+        let registers = cpu.registers();
+        let names = ["R0", "R1", "R2", "R3", "R4", "R5", "SP", "PC"];
+        let text = names.iter().zip(registers);
+        let text: Vec<String> = text.map(|(n, r)| format!("{n} {r:06o}")).collect();
+        let state = match cpu.state() {
+            State::Wait if e.running => "in a WAIT".into(),
+            _ => e.state(),
+        };
+        let count = e.m.machine.time();
+        let octal = |word: u16| format!("{word:06o}");
+        Reply::ok(
+            format!(
+                "{}\nPS {:06o}  CPU error {:06o}  {state} at {count} instructions",
+                text.join("  "),
+                cpu.ps(),
+                cpu.error(),
+            ),
+            json!({
+                "registers": registers.map(octal),
+                "ps": octal(cpu.ps()),
+                "cpu_error": octal(cpu.error()),
+                "running": e.running,
+                "stopped": e.stopped,
+                "instructions": count,
+            }),
+        )
+    }
+
+    fn attach(
+        &mut self,
+        kind: Kind,
+        unit: usize,
+        file: File,
+        read_only: bool,
+    ) -> Result<(), String> {
+        match kind {
+            Kind::Disk => self.machine.attach_disk(unit, file, read_only),
+            Kind::Tape => Err("this machine has no tape".into()),
+        }
+    }
+
+    fn detach(&mut self, kind: Kind, unit: usize) -> Result<(), String> {
+        match kind {
+            Kind::Disk => self.machine.bus.disk.detach(unit),
+            Kind::Tape => return Err("this machine has no tape".into()),
+        }
+        Ok(())
+    }
+
+    fn create(kind: Kind, path: &Path) -> Result<(), String> {
+        match kind {
+            Kind::Disk => engine::new_image(path, DISK_BYTES),
+            Kind::Tape => Err("this machine has no tape".into()),
+        }
+    }
+
+    fn lines(&mut self) -> &mut Dz11 {
+        &mut self.machine.bus.multiplexer
+    }
+
+    fn command(e: &mut Engine, command: Cmd) -> Reply {
+        let ok = || Reply::ok("", Value::Null);
+        match command {
+            Cmd::Boot(unit) => e.own_input(Own::Boot { unit }).into(),
+            Cmd::Start(addr) => e.own_input(Own::Start { addr }).into(),
+            Cmd::Examine(first, last) => e.own_input(Own::Examine { first, last }).into(),
+            Cmd::Deposit(addr, words) => {
+                for (addr, word) in (addr & !1..).step_by(2).zip(words) {
+                    if let Err(t) = e.own_input(Own::Deposit { addr, word }) {
+                        return Reply::err(t);
+                    }
+                }
+                ok()
+            }
+            Cmd::Switches(word) => e.own_input(Own::Switches(word)).into(),
+            Cmd::AddressSelect(p) => {
+                e.m.console.address_select = p;
+                ok()
+            }
+            Cmd::DataSelect(p) => {
+                e.m.console.data_select = p;
+                ok()
+            }
+        }
+    }
+
+    fn apply(e: &mut Engine, input: Own) -> Result<String, String> {
+        match input {
+            Own::Memory { kib } => {
+                if e.m.machine.time() != 0 || e.images.iter().flatten().any(Option::is_some) {
+                    return Err("the memory is set before the other inputs".into());
+                }
+                if !(8..=MEMORY_MAX / 1024).contains(&kib) {
+                    let most = MEMORY_MAX / 1024;
+                    return Err(format!("memory of {kib} KiB: 8 to {most} expected"));
+                }
+                e.m.machine = Machine::new(kib * 1024);
+                Ok(format!("{kib} KiB of memory"))
+            }
+            Own::Boot { unit } => {
+                e.m.machine.boot_disk(unit)?;
+                e.start_running();
+                Ok(format!("booted from disk {unit}"))
+            }
+            Own::Start { addr } => {
+                let pc = u16::try_from(addr)
+                    .map_err(|_| "cpu start: an address up to 177777 expected")?;
+                e.m.machine.start(pc);
+                e.start_running();
+                Ok(format!("running from {}", engine::Machine::place(&e.m)))
+            }
+            Own::Examine { first, last } => {
+                let mut text = String::new();
+                for (n, address) in (first & !1..=last).step_by(2).enumerate() {
+                    if n % 8 == 0 {
+                        let end = if n == 0 { "" } else { "\n" };
+                        text += &format!("{end}{address:08o}:");
+                    }
+                    text += &format!(" {:06o}", e.m.access(address, None)?);
+                }
+                Ok(text)
+            }
+            Own::Deposit { addr, word } => e.m.access(addr & !1, Some(word)).map(|_| String::new()),
+            Own::Switches(word) => {
+                e.m.machine.cpu.switches = word;
+                Ok(String::new())
+            }
+        }
+    }
+
+    fn before(&mut self, input: &Input) {
+        // The lights show an access of the operator until the processor runs.
+        if matches!(
+            input,
+            Input::Halt
+                | Input::Continue
+                | Input::Step(_)
+                | Input::Machine(Own::Start { .. } | Own::Boot { .. })
+        ) {
+            self.console.access = None;
+        }
+    }
+
+    fn request(_: &mut Engine, request: Infallible) {
+        match request {}
+    }
+
+    /// The hash of the memory and of the registers, which a replay must give too.
+    fn report(&mut self) -> Vec<String> {
+        let m = &self.machine;
+        let words = m.cpu.registers().into_iter().chain([m.cpu.ps()]);
+        let words = words.chain(m.bus.memory.words().iter().copied());
+        let bytes: Vec<u8> = words.flat_map(u16::to_le_bytes).collect();
+        let hash = engine::sha256(&bytes);
+        vec![format!("state {} at {}", &hash[..16], m.time())]
+    }
+
+    fn lamps(e: &mut Engine, now: Instant) {
+        let s = sample(&e.m.machine, &e.m.console, e.running);
+        e.feed.sample(s, now);
+    }
+}

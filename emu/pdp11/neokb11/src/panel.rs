@@ -12,8 +12,8 @@ const IO_PAGE: u32 = 0o17_760_000;
 
 /// The rotary switches and the console address.
 pub struct Console {
-    /// The position of each rotary switch, in the order of `command::ADDRESS`
-    /// and `command::DATA`.
+    /// The position of each rotary switch, in the order of `cmd::ADDRESS`
+    /// and `cmd::DATA`.
     pub address_select: usize,
     pub data_select: usize,
     /// The last access of the operator, until the processor runs.

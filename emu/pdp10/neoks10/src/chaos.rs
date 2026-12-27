@@ -10,12 +10,11 @@ use std::io::ErrorKind;
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::Sender;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ks10_machine::ch11::check_word;
 
-use crate::engine::Request;
+use crate::ks10::{Net as Incoming, Request, Requests};
 
 /// The header of CHUDP: version 1, function 1 (a packet), two arguments
 /// that are 0. Then the words of the message, the high byte first, with the
@@ -108,7 +107,7 @@ pub fn open(
     listen: Option<&str>,
     hosts: &BTreeMap<u16, String>,
     time: bool,
-    tx: Sender<Request>,
+    tx: Requests,
 ) -> Result<Net, String> {
     let Some(listen) = listen else {
         if !hosts.is_empty() {
@@ -161,7 +160,7 @@ pub fn open(
             match decode(&buf[..n]).filter(|_| known && n <= DATAGRAM) {
                 Some(msg) => {
                     seen.received.fetch_add(1, Ordering::SeqCst);
-                    if tx.send(Request::Chaos(msg)).is_err() {
+                    if tx.send(Request::Machine(Incoming::Chaos(msg))).is_err() {
                         return;
                     }
                 }
@@ -297,7 +296,7 @@ mod tests {
         peer.send_to(b"hello", addr).unwrap();
         peer.send_to(&good, addr).unwrap();
         match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
-            Request::Chaos(m) => assert_eq!(m, [1, 0o177002, 0o177003, 9]),
+            Request::Machine(Incoming::Chaos(m)) => assert_eq!(m, [1, 0o177002, 0o177003, 9]),
             _ => panic!(),
         }
         let c = |n: &AtomicU64| n.load(Ordering::SeqCst);

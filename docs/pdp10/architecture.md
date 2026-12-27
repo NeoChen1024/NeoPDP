@@ -251,6 +251,7 @@ decisions.
 | [`perf-model.md`](perf-model.md) | The performance model of the pipelined core: the method, the instruction mix and the candidates |
 | [`memory-word.md`](memory-word.md) | The storage word in the PS memory, the ECC of the KS10 and the watch registers |
 | [`checkpoint.md`](checkpoint.md) | Checkpoints: contents, loading, test items |
+| [`engine.md`](../common/engine.md) | The program around the machine that both machines use: the loop, the console, the records, the configuration of `neokb11` |
 | [`front-panel.md`](../common/front-panel.md) | The front panel: the lamps, the drawing model, the samples, the host program and HDMI |
 | [`console-interface.md`](console-interface.md) | The effects of the high-level console, against the DEC 8080 program, and the plan of their comparison |
 | [`csl-model.md`](csl-model.md) | The model of the CSL board (`emu/pdp10/ks10-csl`), for tests only: the 8080 program, the model, the results |

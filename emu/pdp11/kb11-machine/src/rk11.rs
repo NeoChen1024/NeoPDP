@@ -16,7 +16,8 @@ const SECTORS: u16 = 12;
 const WORDS: usize = 256;
 /// The bytes of a sector and of a disk.
 const BLOCK: u64 = 2 * WORDS as u64;
-const SIZE: u64 = CYLINDERS as u64 * 2 * SECTORS as u64 * BLOCK;
+/// The size of the image of a full RK05.
+pub const DISK_BYTES: u64 = CYLINDERS as u64 * 2 * SECTORS as u64 * BLOCK;
 
 /// The time of a function. It is much shorter than that of an RK05, on purpose:
 /// no system depends on the time of the heads.
@@ -80,9 +81,9 @@ impl Rk11 {
             .get_mut(n)
             .ok_or("an RK11 has the drives 0 to 7")?;
         let size = file.metadata().map_err(|e| e.to_string())?.len();
-        if size > SIZE || size % BLOCK != 0 {
+        if size > DISK_BYTES || size % BLOCK != 0 {
             return Err(format!(
-                "{size} bytes is not the size of an RK05 image: at most {SIZE}, in blocks of 512"
+                "{size} bytes is not the size of an RK05 image: at most {DISK_BYTES}, in blocks of 512"
             ));
         }
         *drive = Drive {
@@ -97,10 +98,6 @@ impl Rk11 {
         if let Some(d) = self.drives.get_mut(n) {
             *d = Drive::default();
         }
-    }
-
-    pub fn attached(&self, n: usize) -> bool {
-        self.drives.get(n).is_some_and(|d| d.file.is_some())
     }
 
     /// Reads a block of an image. After the end of a short image, the words are 0.

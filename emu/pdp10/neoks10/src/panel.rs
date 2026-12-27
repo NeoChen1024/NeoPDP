@@ -1,17 +1,16 @@
 //! The samples of the front panel (docs/common/front-panel.md, "On the host").
 //!
 //! The machine thread takes a sample between two instructions, about one
-//! each millisecond, and only reads the machine for it. `front_panel::Feed`
-//! has the times of the samples and sends the frames.
+//! each millisecond, and only reads the machine for it. The engine has the times
+//! of the samples and sends the frames.
 //!
 //! The core in the PL computes the brightness of its lamps for the panel on
 //! HDMI. It gets the lamps that only the PS knows, and the connections get its
 //! brightness.
 
-use std::sync::mpsc::SyncSender;
 use std::time::{Duration, Instant};
 
-use front_panel::{Feed, MAX_LAMPS, Sample, Shares, Signal};
+use front_panel::{MAX_LAMPS, Sample, Signal};
 use ks10_core_soft::flags::Flags;
 use ks10_core_soft::pager;
 use ks10_machine::memory::Memory;
@@ -21,7 +20,7 @@ use ks10_panel::table::{self, LAMPS};
 use pdp10::{Half, W36};
 
 use crate::cpu;
-use crate::engine::{Engine, Pace};
+use crate::ks10::Engine;
 
 /// A lamp of a device is on for this time after its last work, so that one
 /// short command shows.
@@ -30,7 +29,6 @@ const DEVICE_ON: Duration = Duration::from_millis(40);
 const INDIRECT_WORDS: usize = 8;
 
 pub struct Panel {
-    feed: Feed,
     /// The last work of the device of each lamp.
     work: [Option<Instant>; LAMPS],
     /// The numbers of the last commands: 8 drives, the tape formatter.
@@ -40,7 +38,6 @@ pub struct Panel {
 impl Default for Panel {
     fn default() -> Self {
         Panel {
-            feed: Feed::default(),
             work: [None; LAMPS],
             serials: None,
         }
@@ -48,11 +45,6 @@ impl Default for Panel {
 }
 
 impl Panel {
-    /// Send the frames to `s` from now on.
-    pub fn connect(&mut self, s: SyncSender<Shares>) {
-        self.feed.connect(s);
-    }
-
     /// Lamp `k` of a device signal: the device did something.
     pub fn note(&mut self, s: Signal, k: usize) {
         self.work[s.first + k] = Some(Instant::now());
@@ -107,58 +99,40 @@ fn register(s: &Sample) -> u32 {
     bits.iter().fold(0, |v, b| v | b)
 }
 
-impl Engine {
-    /// Take a sample if it is due, or in any case with `force`.
-    pub(crate) fn panel_tick(&mut self, force: bool) {
-        let pl = self.m.pl().is_some();
-        if !self.panel.feed.watched() && !pl {
-            return;
+/// Give a sample to the feed, or for the core in the PL the brightness of its lamps.
+pub fn lamps(e: &mut Engine, now: Instant) {
+    let pl = e.m.pl().is_some();
+    let mut s = Sample::default();
+    if !pl {
+        // The model has no complete state between two microinstructions of
+        // an instruction, for example at a stop there: the lamps stay.
+        match e.m.machine_state() {
+            Ok((p, mem, _, io)) => processor(&mut s, &p, mem, io.requests()),
+            Err(_) => s = e.feed.last(),
         }
-        let fast = self.running && self.opts.pace == Pace::Fast;
-        let Some(now) = self.panel.feed.due(fast, force) else {
-            return;
-        };
-        let mut s = Sample::default();
-        if !pl {
-            // The model has no complete state between two microinstructions of
-            // an instruction, for example at a stop there: the lamps stay.
-            match self.m.machine_state() {
-                Ok((p, mem, _, io)) => processor(&mut s, &p, mem, io.requests()),
-                Err(_) => s = self.panel.feed.last(),
-            }
-        }
-        self.panel.devices(&mut s, self.m.io_ref(), now);
-        let halt = self.stopped.as_deref().map(cpu::is_halt);
-        s.set(
-            table::STOP,
-            match halt {
-                Some(true) if !self.running => 0b10,
-                Some(false) if !self.running => 0b01,
-                _ => 0,
-            },
-        );
-        s.set(table::RUN, u64::from(self.running));
-        s.set(table::POWER, 1);
-        if let Some(m) = self.m.pl() {
-            m.set_panel(register(&s));
-            if self.panel.feed.frame_due(now) {
-                let mut f = [0; MAX_LAMPS];
-                m.brightness(&mut f[..LAMPS]);
-                self.panel.feed.send(f);
-            }
-            return;
-        }
-        self.panel.feed.sample(s, now);
     }
-
-    /// The most time to the next sample, for the length of a batch.
-    pub(crate) fn panel_wait(&mut self) -> Duration {
-        // The PL needs no sample at a random time.
-        if self.m.pl().is_some() {
-            return Duration::MAX;
+    e.m.panel.devices(&mut s, e.m.cpu.io_ref(), now);
+    let halt = e.stopped.as_deref().map(cpu::is_halt);
+    s.set(
+        table::STOP,
+        match halt {
+            Some(true) if !e.running => 0b10,
+            Some(false) if !e.running => 0b01,
+            _ => 0,
+        },
+    );
+    s.set(table::RUN, u64::from(e.running));
+    s.set(table::POWER, 1);
+    if let Some(m) = e.m.pl() {
+        m.set_panel(register(&s));
+        if e.feed.frame_due(now) {
+            let mut f = [0; MAX_LAMPS];
+            m.brightness(&mut f[..LAMPS]);
+            e.feed.send(f);
         }
-        self.panel.feed.wait()
+        return;
     }
+    e.feed.sample(s, now);
 }
 
 /// The lamps of the processor: its state before the instruction at the PC.
@@ -238,35 +212,36 @@ fn processor(s: &mut Sample, p: &ProcState, mem: &Memory, bus: u8) {
 mod tests {
     use std::sync::mpsc::{Receiver, sync_channel};
 
+    use engine::{Machine, Options, Pace};
+    use front_panel::Shares;
     use ks10_panel::table::*;
 
     use super::*;
     use crate::cmd::Space;
-    use crate::engine::{Input, Options, Pace, Request};
+    use crate::input::Own;
+    use crate::ks10::{Input, Ks10, Request};
 
     fn engine(kind: cpu::Kind, program: &[(u32, u64)]) -> Engine {
-        let mut e = Engine::new(Options {
+        let options = Options {
             pace: Pace::Fast,
             idle: true,
             record: None,
             replay: None,
-            replay_on: None,
-            pl_model: None,
-        })
-        .unwrap();
-        e.input(Input::Cpu(kind)).unwrap();
+        };
+        let mut e = Engine::new(Ks10::new().unwrap(), options).unwrap();
+        e.own_input(Own::Cpu(kind)).unwrap();
         for &(addr, word) in program {
             let space = Space::Phys;
-            e.input(Input::Deposit { space, addr, word }).unwrap();
+            e.own_input(Own::Deposit { space, addr, word }).unwrap();
         }
         let (space, addr) = (Space::Phys, 0o1000);
-        e.input(Input::Start { space, addr }).unwrap();
+        e.own_input(Own::Start { space, addr }).unwrap();
         e
     }
 
     fn connect(e: &mut Engine) -> Receiver<Shares> {
         let (tx, rx) = sync_channel(4);
-        e.panel.connect(tx);
+        e.feed.connect(tx);
         rx
     }
 
@@ -288,7 +263,7 @@ mod tests {
             let _rx = connect(&mut e);
             e.m.step().unwrap();
             e.panel_tick(true);
-            let s = e.panel.feed.last();
+            let s = e.feed.last();
             let got = [
                 PC,
                 INSTRUCTION,
@@ -323,10 +298,7 @@ mod tests {
         // Returns at the halt: no sender is left.
         e.serve(&requests);
         e.panel_tick(true);
-        assert_eq!(
-            (e.panel.feed.last().get(STOP), e.panel.feed.last().get(RUN)),
-            (0b10, 0)
-        );
+        assert_eq!((e.feed.last().get(STOP), e.feed.last().get(RUN)), (0b10, 0));
     }
 
     // The panel only reads: the state of the machine is the same with it.
@@ -346,20 +318,20 @@ mod tests {
                     if k == 100 {
                         e.input(Input::Cty(b"x".to_vec())).unwrap();
                     }
-                    e.panel.feed.next_frame = Instant::now();
+                    e.feed.next_frame = Instant::now();
                     e.panel_tick(true);
                     if panel && k == 100 {
-                        assert_ne!(e.panel.feed.last().get(LINES) & 0o400, 0, "the CTY lamp");
+                        assert_ne!(e.feed.last().get(LINES) & 0o400, 0, "the CTY lamp");
                     }
                 }
                 if let Some(rx) = rx {
                     assert_eq!(rx.try_iter().count(), 4, "the frames that fit");
                     drop(rx);
-                    e.panel.feed.next_frame = Instant::now();
+                    e.feed.next_frame = Instant::now();
                     e.panel_tick(true);
-                    assert!(!e.panel.feed.watched(), "the connection ended");
+                    assert!(!e.feed.watched(), "the connection ended");
                 }
-                e.report()
+                e.m.report()
             };
             assert_eq!(run(false), run(true), "{}", kind.name());
         }

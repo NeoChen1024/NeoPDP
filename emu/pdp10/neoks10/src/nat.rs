@@ -26,7 +26,7 @@ use smoltcp::wire::{
     UdpPacket, UdpRepr,
 };
 
-use crate::engine::Request;
+use crate::ks10::{Net, Request, Requests};
 
 /// The longest datagram for ITS (imp.369, `%IMMTU`).
 const MTU: usize = 1004;
@@ -104,7 +104,7 @@ impl Nat {
     pub fn open(
         address: Address,
         forwards: &[(String, u16)],
-        requests: Sender<Request>,
+        requests: Requests,
     ) -> Result<Nat, String> {
         let (events, rx) = channel();
         let mut nat = Nat {
@@ -275,7 +275,7 @@ struct Stack {
     address: Address,
     gateway: Ipv4Addr,
     events: Sender<Event>,
-    requests: Sender<Request>,
+    requests: Requests,
     counts: Arc<Counts>,
     start: std::time::Instant,
     iface: Interface,
@@ -290,7 +290,7 @@ impl Stack {
     fn new(
         address: Address,
         events: Sender<Event>,
-        requests: Sender<Request>,
+        requests: Requests,
         counts: Arc<Counts>,
     ) -> Stack {
         let mut device = Queue::default();
@@ -353,7 +353,7 @@ impl Stack {
         self.iface.poll(now, &mut self.device, &mut self.sockets);
         for d in self.device.tx.drain(..) {
             self.counts.to_its.fetch_add(1, Ordering::SeqCst);
-            let _ = self.requests.send(Request::Ip(d));
+            let _ = self.requests.send(Request::Machine(Net::Ip(d)));
         }
     }
 
@@ -619,7 +619,7 @@ impl Stack {
                         Ok(n) => {
                             let d = udp_datagram(key.host, key.its, &b[..n]);
                             counts.to_its.fetch_add(1, Ordering::SeqCst);
-                            if tx.send(Request::Ip(d)).is_err() {
+                            if tx.send(Request::Machine(Net::Ip(d))).is_err() {
                                 break;
                             }
                         }
@@ -684,7 +684,7 @@ mod tests {
 
     fn answer(rx: &Receiver<Request>) -> Vec<u8> {
         match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
-            Request::Ip(d) => d,
+            Request::Machine(Net::Ip(d)) => d,
             _ => panic!(),
         }
     }

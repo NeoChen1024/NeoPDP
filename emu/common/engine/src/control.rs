@@ -11,19 +11,23 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Sender, channel, sync_channel};
 
-use ks10_panel::table::LAYOUT;
 use reedline::Signal;
 use serde_json::Value;
 
-use crate::cmd::{self, Command, Units};
-use crate::engine::{Reply, Request};
-use crate::term;
+use crate::command::{UNITS, Units};
+use crate::{Command, Machine, Reply, Request, relative, terminal};
 
-/// The default socket path for clients: `NEOKS10_CONTROL`, else
-/// `neoks10.sock` in the current directory.
-pub fn client_path(arg: Option<PathBuf>) -> PathBuf {
-    arg.or_else(|| std::env::var_os("NEOKS10_CONTROL").map(PathBuf::from))
-        .unwrap_or_else(|| PathBuf::from("neoks10.sock"))
+/// The name of the socket in the directory of a run: `neoks10.sock`.
+pub fn socket_name<M: Machine>() -> String {
+    format!("{}.sock", M::NAME)
+}
+
+/// The default socket path for clients: the variable `NEOKS10_CONTROL`, else
+/// `neoks10.sock` in the current directory, with the name of the machine.
+pub fn client_path<M: Machine>(arg: Option<PathBuf>) -> PathBuf {
+    let variable = format!("{}_CONTROL", M::NAME.to_uppercase());
+    arg.or_else(|| std::env::var_os(variable).map(PathBuf::from))
+        .unwrap_or_else(|| socket_name::<M>().into())
 }
 
 /// A path that `bind` and `connect` accept: a Unix socket path has at most
@@ -32,7 +36,7 @@ pub fn client_path(arg: Option<PathBuf>) -> PathBuf {
 fn short(path: &Path) -> PathBuf {
     let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let cwd = std::env::current_dir().unwrap_or_default();
-    let rel = crate::engine::relative(&abs, &cwd);
+    let rel = relative(&abs, &cwd);
     if rel.as_os_str().len() < abs.as_os_str().len() {
         rel
     } else {
@@ -42,7 +46,7 @@ fn short(path: &Path) -> PathBuf {
 
 /// Listen on `path`. A socket file of a program that has ended is
 /// removed; a socket that answers is an error.
-pub fn listen(path: &Path, tx: Sender<Request>) -> Result<(), String> {
+pub fn listen<M: Machine>(path: &Path, tx: Sender<Request<M>>) -> Result<(), String> {
     let p = short(path);
     if let Ok(md) = std::fs::symlink_metadata(&p) {
         if !md.file_type().is_socket() {
@@ -50,8 +54,9 @@ pub fn listen(path: &Path, tx: Sender<Request>) -> Result<(), String> {
         }
         if UnixStream::connect(&p).is_ok() {
             return Err(format!(
-                "{}: another neoks10 uses this socket",
-                path.display()
+                "{}: another {} uses this socket",
+                path.display(),
+                M::NAME
             ));
         }
         std::fs::remove_file(&p).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -73,20 +78,19 @@ pub fn remove(path: &Path) {
     let _ = std::fs::remove_file(short(path));
 }
 
-fn serve(s: UnixStream, tx: Sender<Request>) {
+fn serve<M: Machine>(s: UnixStream, tx: Sender<Request<M>>) {
     let Ok(mut w) = s.try_clone() else { return };
     let mut from = 0usize;
     for line in BufReader::new(s).lines() {
         let Ok(line) = line else { break };
-        let reply = match cmd::parse(&line) {
+        let reply = match M::TABLE.parse(&line) {
             Ok(None) => continue,
-            Ok(Some(Command::Cty)) => Reply::ok("", Value::Null),
-            Ok(Some(Command::Panel)) => return panel(w, &tx),
-            Ok(Some(cmd)) => {
+            Ok(Some(c)) if c.command == Command::Panel => return panel(w, &tx),
+            Ok(Some(call)) => {
                 let (rtx, rrx) = channel();
                 if tx
                     .send(Request::Command {
-                        cmd,
+                        call,
                         from,
                         reply: rtx,
                     })
@@ -114,14 +118,14 @@ fn serve(s: UnixStream, tx: Sender<Request>) {
 /// The connection of a front panel (docs/common/front-panel.md, "The frames"): the
 /// reply gives the signals, then each line is one frame, with two
 /// hexadecimal digits for the share of time of each lamp.
-fn panel(mut w: UnixStream, tx: &Sender<Request>) {
+fn panel<M: Machine>(mut w: UnixStream, tx: &Sender<Request<M>>) {
     let (ftx, frames) = sync_channel(4);
     let (rtx, filtered) = channel();
     let sent = tx.send(Request::Panel(ftx, rtx)).is_ok();
     let r = match filtered.recv() {
         Ok(filtered) if sent => Reply::ok(
             "",
-            serde_json::json!({ "signals": LAYOUT.names(), "filtered": filtered }),
+            serde_json::json!({ "signals": M::PANEL.names(), "filtered": filtered }),
         ),
         _ => Reply::err("the machine has stopped"),
     };
@@ -132,7 +136,7 @@ fn panel(mut w: UnixStream, tx: &Sender<Request>) {
             return;
         }
         let Ok(f) = frames.recv() else { return };
-        line = LAYOUT.frame_text(&f);
+        line = M::PANEL.frame_text(&f);
     }
 }
 
@@ -179,25 +183,16 @@ fn quote(a: &str) -> String {
 
 /// The line with its file argument made absolute: the server has another
 /// current directory than the client.
-fn absolutize(line: &str) -> String {
-    let path = match cmd::parse(line) {
-        Ok(Some(Command::DiskAttach { path, .. }))
-        | Ok(Some(Command::TapeMount { path, .. }))
-        | Ok(Some(Command::ScriptRun(path))) => path,
-        _ => return line.to_string(),
-    };
-    let Ok(mut w) = cmd::words(line) else {
+pub fn absolutize<M: Machine>(line: &str) -> String {
+    let Some((mut w, n)) = M::TABLE.file(line) else {
         return line.to_string();
     };
-    let abs = std::path::absolute(&path).unwrap_or_else(|_| PathBuf::from(&path));
-    if let Some(x) = w.iter_mut().skip(2).find(|x| **x == path) {
-        *x = abs.to_string_lossy().into_owned();
-    }
+    w[n] = crate::absolute(&w[n]).to_string_lossy().into_owned();
     w.iter().map(|x| quote(x)).collect::<Vec<_>>().join(" ")
 }
 
-/// `neoks10 ctl [--control PATH] [--json] COMMAND...`.
-pub fn ctl(args: &[String]) -> Result<i32, String> {
+/// `ctl [--control PATH] [--json] COMMAND...`.
+pub fn ctl<M: Machine>(args: &[String]) -> Result<i32, String> {
     let mut path = None;
     let mut raw = false;
     let mut words = Vec::new();
@@ -210,12 +205,16 @@ pub fn ctl(args: &[String]) -> Result<i32, String> {
         }
     }
     if words.is_empty() {
-        return Err("usage: neoks10 ctl [--control PATH] [--json] COMMAND...".into());
+        return Err(format!(
+            "usage: {} ctl [--control PATH] [--json] COMMAND...",
+            M::NAME
+        ));
     }
-    let mut c = Client::connect(&client_path(path))?;
-    let line = absolutize(&words.join(" "));
+    let mut c = Client::connect(&client_path::<M>(path))?;
+    let line = absolutize::<M>(&words.join(" "));
     let v = c.send(&line)?;
-    if v["ok"].as_bool() == Some(true) && cmd::parse(&line) == Ok(Some(Command::Panel)) {
+    let panel = |line| matches!(M::TABLE.parse(line), Ok(Some(c)) if c.command == Command::Panel);
+    if v["ok"].as_bool() == Some(true) && panel(&line) {
         // The connection of a panel in another place, for example through
         // ssh (`neoks10-panel --command`): the lines as they come, until one
         // of the two ends stops.
@@ -245,7 +244,7 @@ pub fn ctl(args: &[String]) -> Result<i32, String> {
 
 fn remote_units(c: &mut Client) -> Units {
     let mut u = Units::default();
-    for k in 0..8 {
+    for k in 0..UNITS {
         u.disk.push((k, "-".into()));
         u.tape.push((k, "-".into()));
         u.line.push((k, "-".into()));
@@ -300,20 +299,20 @@ fn remote_units(c: &mut Client) -> Units {
     u
 }
 
-/// `neoks10 console [--control PATH]`: the prompt on another terminal.
+/// `console [--control PATH]`: the prompt on another terminal.
 /// Ctrl-D ends it; `quit` ends the emulator.
-pub fn console(args: &[String]) -> Result<i32, String> {
+pub fn console<M: Machine>(args: &[String]) -> Result<i32, String> {
     let path = match args {
         [] => None,
         [f, p] if f == "--control" => Some(PathBuf::from(p)),
-        _ => return Err("usage: neoks10 console [--control PATH]".into()),
+        _ => return Err(format!("usage: {} console [--control PATH]", M::NAME)),
     };
-    let path = client_path(path);
+    let path = client_path::<M>(path);
     let mut c = Client::connect(&path)?;
     let shared = std::sync::Arc::new(std::sync::Mutex::new(remote_units(&mut c)));
-    let mut ed = term::editor(shared.clone());
-    let prompt = term::prompt();
-    println!("neoks10 console on {}; Ctrl-D ends it", path.display());
+    let mut ed = terminal::editor::<M>(shared.clone());
+    let prompt = terminal::prompt::<M>();
+    println!("{} console on {}; Ctrl-D ends it", M::NAME, path.display());
     loop {
         let line = match ed.read_line(&prompt) {
             Ok(Signal::Success(l)) => l,
@@ -321,14 +320,15 @@ pub fn console(args: &[String]) -> Result<i32, String> {
             Ok(_) => return Ok(0),
             Err(e) => return Err(e.to_string()),
         };
-        match cmd::parse(&line) {
-            Ok(None) | Ok(Some(Command::Cty)) => continue,
+        match M::TABLE.parse(&line) {
+            Ok(None) => continue,
+            Ok(Some(c)) if c.command == Command::Cty => continue,
             Err(e) => {
                 println!("{e}");
                 continue;
             }
-            Ok(Some(cmd)) => {
-                let v = c.send(&absolutize(&line))?;
+            Ok(Some(call)) => {
+                let v = c.send(&absolutize::<M>(&line))?;
                 let r = reply_of(&v);
                 let t = r.text.trim_end();
                 if r.ok {
@@ -338,7 +338,7 @@ pub fn console(args: &[String]) -> Result<i32, String> {
                 } else {
                     println!("error: {t}");
                 }
-                if cmd == Command::Quit {
+                if call.command == Command::Quit {
                     return Ok(0);
                 }
                 if let Ok(mut u) = shared.lock() {
@@ -352,21 +352,7 @@ pub fn console(args: &[String]) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn absolute_files() {
-        let cwd = std::env::current_dir().unwrap();
-        let want = format!(
-            "tape 0 mount {} --ro",
-            quote(&cwd.join("x.tape").to_string_lossy())
-        );
-        assert_eq!(absolutize("tape 0 mount x.tape --ro"), want);
-        assert_eq!(
-            absolutize("tape 0 mount /a/x.tape"),
-            "tape 0 mount /a/x.tape"
-        );
-        assert_eq!(absolutize("cpu show"), "cpu show");
-    }
+    use crate::command::words;
 
     #[test]
     fn quoting() {
@@ -374,6 +360,6 @@ mod tests {
         assert_eq!(quote("its\\r"), "its\\r");
         assert_eq!(quote("a b"), "\"a b\"");
         assert_eq!(quote("say \"hi\""), "\"say \\\"hi\\\"\"");
-        assert_eq!(cmd::words(&quote("say \"hi\"")).unwrap(), ["say \"hi\""]);
+        assert_eq!(words(&quote("say \"hi\"")).unwrap(), ["say \"hi\""]);
     }
 }

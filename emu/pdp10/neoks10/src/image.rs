@@ -2,26 +2,20 @@
 //! `neoks10 image create` and the flag `--create` of `disk attach` and
 //! `tape mount`.
 
-use std::fs::OpenOptions;
 use std::path::Path;
 
-use crate::engine::Kind;
+use engine::Kind;
 
-/// Make a new empty image at `path`. The file must not exist, so that
-/// an image is never written over. A disk image has the full size of an
-/// RP06, as a sparse file of zero words; a tape image is empty, a tape
-/// at its load point with no data.
+/// Make a new empty image at `path`. A disk image has the full size of an RP06, a tape
+/// image is empty: a tape at its load point with no data.
 pub fn create(kind: Kind, path: &Path) -> Result<(), String> {
-    let f = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    if kind == Kind::Disk {
-        f.set_len(ks10_machine::rh11::IMAGE_BYTES)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-    }
-    Ok(())
+    engine::new_image(
+        path,
+        match kind {
+            Kind::Disk => ks10_machine::rh11::IMAGE_BYTES,
+            Kind::Tape => 0,
+        },
+    )
 }
 
 /// `neoks10 image create rp06|tape FILE`.

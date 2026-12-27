@@ -1,10 +1,8 @@
-//! The terminal of `neoks10 run` (docs/pdp10/emulator.md, "Operator console"):
+//! The terminal of a run (docs/pdp10/emulator.md, "Operator console"):
 //! CTY mode and command mode.
 //!
 //! - CTY mode: raw mode; each key goes to the CTY, the CTY output goes to
-//!   the terminal. The escape character Ctrl-] (035) opens the prompt.
-//!   Ctrl-\ (034) opens it too: it is the key of the console mode of the
-//!   8080 program, and the prompt has the functions of that mode.
+//!   the terminal. An escape character (`Machine::ESCAPES`) opens the prompt.
 //! - Command mode: the reedline prompt. The guest goes on; its CTY output
 //!   waits until the prompt closes. An empty line, `cty`, Ctrl-C or Ctrl-D
 //!   close the prompt.
@@ -21,28 +19,24 @@ use reedline::{
     ReedlineMenu, Signal, Span, Suggestion, default_emacs_keybindings,
 };
 
-use crate::cmd::{self, Command, Units};
-use crate::engine::{Out, Reply, Request};
+use crate::command::{Table, Units};
+use crate::{Call, Command, Machine, Out, Reply, Request};
 
-/// The escape character of the operator prompt (docs/pdp10/emulator.md, design
+/// Ctrl-], an escape character of all machines (docs/pdp10/emulator.md, design
 /// decision 3).
 pub const ESCAPE: u8 = 0o35;
 
-/// Ctrl-\: the 8080 program leaves user mode with it and gives its prompt
-/// `KS10>` **[its]** (hcore.m80, `USER`, `CNBCK`). The high-level console
-/// has no such mode, so this key opens the operator prompt too.
-pub const CONSOLE_ESCAPE: u8 = 0o34;
-
 /// The completer of the console: the command table and the units. The
 /// console updates the units after each command.
-pub struct Complete {
-    pub units: Arc<Mutex<Units>>,
+struct Complete<C: 'static> {
+    table: &'static Table<C>,
+    units: Arc<Mutex<Units>>,
 }
 
-impl Completer for Complete {
+impl<C> Completer for Complete<C> {
     fn complete(&mut self, line: &str, pos: usize) -> CompletionResult {
         let units = self.units.lock().map(|u| u.clone()).unwrap_or_default();
-        let (start, cands) = cmd::complete(line, pos, &units);
+        let (start, cands) = self.table.complete(line, pos, &units);
         let v: Vec<Suggestion> = cands
             .into_iter()
             .map(|c| Suggestion {
@@ -59,7 +53,7 @@ impl Completer for Complete {
 
 /// A line editor with the command completion, a menu on Tab, and hints
 /// from the history.
-pub fn editor(units: Arc<Mutex<Units>>) -> Reedline {
+pub(crate) fn editor<M: Machine>(units: Arc<Mutex<Units>>) -> Reedline {
     let menu = ColumnarMenu::default().with_name("completion_menu");
     let mut keys = default_emacs_keybindings();
     keys.add_binding(
@@ -72,7 +66,10 @@ pub fn editor(units: Arc<Mutex<Units>>) -> Reedline {
     );
     let history = FileBackedHistory::new(1000).map(Box::new);
     let mut ed = Reedline::create()
-        .with_completer(Box::new(Complete { units }))
+        .with_completer(Box::new(Complete {
+            table: M::TABLE,
+            units,
+        }))
         .with_menu(ReedlineMenu::EngineCompleter(Box::new(menu)))
         .with_hinter(Box::new(DefaultHinter::default()))
         .with_edit_mode(Box::new(Emacs::new(keys)))
@@ -84,19 +81,19 @@ pub fn editor(units: Arc<Mutex<Units>>) -> Reedline {
     ed
 }
 
-pub fn prompt() -> DefaultPrompt {
+pub(crate) fn prompt<M: Machine>() -> DefaultPrompt {
     DefaultPrompt::new(
-        DefaultPromptSegment::Basic("neoks10".into()),
+        DefaultPromptSegment::Basic(M::NAME.into()),
         DefaultPromptSegment::Empty,
     )
 }
 
 /// Ask the engine and wait for the reply.
-pub fn ask(tx: &Sender<Request>, cmd: Command) -> Reply {
+fn ask<M: Machine>(tx: &Sender<Request<M>>, call: Call<M::Command>) -> Reply {
     let (rtx, rrx) = channel();
     if tx
         .send(Request::Command {
-            cmd,
+            call,
             from: 0,
             reply: rtx,
         })
@@ -109,29 +106,31 @@ pub fn ask(tx: &Sender<Request>, cmd: Command) -> Reply {
         .unwrap_or_else(|_| Reply::err("no reply"))
 }
 
-fn units(tx: &Sender<Request>) -> Units {
+fn units<M: Machine>(tx: &Sender<Request<M>>) -> Units {
     let (utx, urx) = channel();
     let _ = tx.send(Request::Units(utx));
     urx.recv().unwrap_or_default()
 }
 
-/// Print the CTY output and the notices; hold them while `held` is set.
+/// Write one message of the engine. The terminal has 7 bits for a character. `raw`: the
+/// terminal is in raw mode.
+pub(crate) fn show(o: &Out, raw: bool) {
+    let mut so = std::io::stdout().lock();
+    let _ = match o {
+        Out::Cty(b) => {
+            let b: Vec<u8> = b.iter().map(|c| c & 0o177).filter(|&c| c != 0).collect();
+            so.write_all(&b)
+        }
+        Out::Notice(t) if raw => write!(so, "\r\n{t}\r\n"),
+        Out::Notice(t) => writeln!(so, "\n{t}"),
+        Out::Flush => Ok(()),
+    };
+    let _ = so.flush();
+}
+
+/// Print the output and the notices; hold them while `held` is set.
 fn printer(rx: Receiver<Out>, held: Arc<AtomicBool>) {
     let mut wait: Vec<Out> = Vec::new();
-    let show = |o: &Out| {
-        let mut so = std::io::stdout().lock();
-        match o {
-            Out::Cty(b) => {
-                let b: Vec<u8> = b.iter().map(|c| c & 0o177).filter(|&c| c != 0).collect();
-                let _ = so.write_all(&b);
-            }
-            Out::Notice(t) => {
-                let _ = write!(so, "\r\n{t}\r\n");
-            }
-            Out::Flush => {}
-        }
-        let _ = so.flush();
-    };
     for o in rx {
         if held.load(Ordering::SeqCst) {
             if o != Out::Flush {
@@ -140,22 +139,10 @@ fn printer(rx: Receiver<Out>, held: Arc<AtomicBool>) {
             continue;
         }
         for w in wait.drain(..) {
-            show(&w);
+            show(&w, true);
         }
-        show(&o);
+        show(&o, true);
     }
-}
-
-/// The terminal loop. Returns when the operator quits or the machine
-/// thread ends.
-/// The bytes that a key sends on a terminal, for the CTY. `None` for
-/// the escape characters and for keys without bytes.
-pub fn key_bytes(k: &KeyEvent) -> Option<Vec<u8>> {
-    terminal_bytes(k).filter(|b| !is_escape_bytes(b))
-}
-
-fn is_escape_bytes(b: &[u8]) -> bool {
-    b == [ESCAPE] || b == [CONSOLE_ESCAPE]
 }
 
 /// The bytes that a key sends on a terminal.
@@ -193,8 +180,19 @@ fn terminal_bytes(k: &KeyEvent) -> Option<Vec<u8>> {
     Some(b)
 }
 
-fn is_escape(k: &KeyEvent) -> bool {
-    terminal_bytes(k).is_some_and(|b| is_escape_bytes(&b))
+/// What a key is: an escape character, or bytes for the guest.
+enum Key {
+    Escape,
+    Bytes(Vec<u8>),
+}
+
+/// `None` for a key without bytes.
+fn key(k: &KeyEvent, escapes: &[u8]) -> Option<Key> {
+    let b = terminal_bytes(k)?;
+    Some(match b[..] {
+        [c] if escapes.contains(&c) => Key::Escape,
+        _ => Key::Bytes(b),
+    })
 }
 
 /// Text in raw mode: each line ends with CR LF.
@@ -209,11 +207,11 @@ fn say(t: &str) {
 /// The terminal loop. Returns when the operator quits or the machine
 /// thread ends. One reader: crossterm reads the keys in both modes, so
 /// that no key waits in a buffer of the other mode.
-pub fn run(tx: Sender<Request>, ended: &AtomicBool) {
+pub(crate) fn run<M: Machine>(tx: Sender<Request<M>>, ended: &AtomicBool) {
     // Raw mode before the first CTY output, so that the terminal does not
     // change its line ends.
     if crossterm::terminal::enable_raw_mode().is_err() {
-        eprintln!("neoks10: the terminal has no raw mode");
+        eprintln!("{}: the terminal has no raw mode", M::NAME);
         return;
     }
     let held = Arc::new(AtomicBool::new(false));
@@ -222,8 +220,8 @@ pub fn run(tx: Sender<Request>, ended: &AtomicBool) {
     let h = held.clone();
     std::thread::spawn(move || printer(orx, h));
     let shared = Arc::new(Mutex::new(units(&tx)));
-    let mut ed = editor(shared.clone());
-    let prompt = prompt();
+    let mut ed = editor::<M>(shared.clone());
+    let prompt = prompt::<M>();
     loop {
         if ended.load(Ordering::SeqCst) {
             break;
@@ -240,13 +238,13 @@ pub fn run(tx: Sender<Request>, ended: &AtomicBool) {
         if k.kind == KeyEventKind::Release {
             continue;
         }
-        if !is_escape(&k) {
-            if let Some(b) = key_bytes(&k)
-                && tx.send(Request::Keys(b)).is_err()
-            {
-                break;
-            }
-            continue;
+        match key(&k, M::ESCAPES) {
+            Some(Key::Escape) => {}
+            Some(Key::Bytes(b)) => match tx.send(Request::Keys(b)) {
+                Ok(()) => continue,
+                Err(_) => break,
+            },
+            None => continue,
         }
         held.store(true, Ordering::SeqCst);
         say("");
@@ -263,8 +261,8 @@ pub fn run(tx: Sender<Request>, ended: &AtomicBool) {
 /// The prompt, until it closes. True if the operator quits. The terminal
 /// is in raw mode also while a command runs, so that Ctrl-C and Ctrl-\
 /// (SIGQUIT) do not stop the program.
-fn command_mode(
-    tx: &Sender<Request>,
+fn command_mode<M: Machine>(
+    tx: &Sender<Request<M>>,
     ed: &mut Reedline,
     prompt: &DefaultPrompt,
     shared: &Mutex<Units>,
@@ -276,20 +274,21 @@ fn command_mode(
             Ok(Signal::Success(l)) => l,
             Ok(_) => return false,
             Err(e) => {
-                say(&format!("neoks10: {e}"));
+                say(&format!("{}: {e}", M::NAME));
                 return false;
             }
         };
-        let cmd = match cmd::parse(&line) {
-            Ok(None) | Ok(Some(Command::Cty)) => return false,
+        let call = match M::TABLE.parse(&line) {
+            Ok(None) => return false,
+            Ok(Some(c)) if c.command == Command::Cty => return false,
             Ok(Some(c)) => c,
             Err(e) => {
                 say(&e);
                 continue;
             }
         };
-        let quit = cmd == Command::Quit;
-        let r = ask(tx, cmd);
+        let quit = call.command == Command::Quit;
+        let r = ask(tx, call);
         print_reply(&r);
         if quit {
             return true;
@@ -301,7 +300,7 @@ fn command_mode(
     }
 }
 
-pub fn print_reply(r: &Reply) {
+fn print_reply(r: &Reply) {
     if r.ok {
         say(&r.text);
     } else {
@@ -313,32 +312,35 @@ pub fn print_reply(r: &Reply) {
 mod tests {
     use super::*;
 
-    fn key(c: KeyCode, m: KeyModifiers) -> KeyEvent {
-        KeyEvent::new(c, m)
+    fn bytes(c: KeyCode, m: KeyModifiers, escapes: &[u8]) -> Option<Vec<u8>> {
+        match key(&KeyEvent::new(c, m), escapes)? {
+            Key::Escape => None,
+            Key::Bytes(b) => Some(b),
+        }
     }
 
     #[test]
     fn keys() {
         let n = KeyModifiers::NONE;
         let c = KeyModifiers::CONTROL;
-        assert_eq!(key_bytes(&key(KeyCode::Char('a'), n)), Some(b"a".to_vec()));
-        assert_eq!(key_bytes(&key(KeyCode::Char('z'), c)), Some(vec![0o32]));
-        assert_eq!(key_bytes(&key(KeyCode::Char('c'), c)), Some(vec![3]));
-        assert_eq!(key_bytes(&key(KeyCode::Char('6'), c)), Some(vec![0o36]));
-        assert_eq!(key_bytes(&key(KeyCode::Enter, n)), Some(b"\r".to_vec()));
-        assert_eq!(key_bytes(&key(KeyCode::Backspace, n)), Some(vec![0o177]));
-        assert_eq!(
-            key_bytes(&key(KeyCode::Char('g'), KeyModifiers::ALT)),
-            Some(b"\x1bg".to_vec())
-        );
-        // Ctrl-] (035) and Ctrl-\ (034) open the prompt; they are not
-        // keys for the CTY. A terminal reports them as Ctrl-5 and Ctrl-4,
-        // or as Ctrl-] and Ctrl-\.
-        for ch in ['5', ']', '4', '\\'] {
-            assert!(is_escape(&key(KeyCode::Char(ch), c)), "{ch}");
-            assert_eq!(key_bytes(&key(KeyCode::Char(ch), c)), None, "{ch}");
+        let both = &[0o35, 0o34];
+        for (code, modifiers, expected) in [
+            (KeyCode::Char('a'), n, &b"a"[..]),
+            (KeyCode::Char('z'), c, &[0o32]),
+            (KeyCode::Char('c'), c, &[3]),
+            (KeyCode::Char('6'), c, &[0o36]),
+            (KeyCode::Enter, n, b"\r"),
+            (KeyCode::Backspace, n, &[0o177]),
+            (KeyCode::Char('g'), KeyModifiers::ALT, b"\x1bg"),
+            (KeyCode::Char(']'), n, b"]"),
+        ] {
+            assert_eq!(bytes(code, modifiers, both), Some(expected.to_vec()));
         }
-        assert!(!is_escape(&key(KeyCode::Char('6'), c)));
-        assert!(!is_escape(&key(KeyCode::Char(']'), n)));
+        // Ctrl-] (035) and Ctrl-\ (034): a terminal reports them as Ctrl-5 and Ctrl-4,
+        // or as Ctrl-] and Ctrl-\. An escape character is not a key for the guest.
+        for ch in ['5', ']', '4', '\\'] {
+            assert_eq!(bytes(KeyCode::Char(ch), c, both), None, "{ch}");
+        }
+        assert_eq!(bytes(KeyCode::Char('4'), c, &[ESCAPE]), Some(vec![0o34]));
     }
 }

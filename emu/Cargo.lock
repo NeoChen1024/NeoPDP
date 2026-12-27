@@ -426,6 +426,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "edf234dd1594d6dd434a8fb8cada51ddbbc593e40e4a01556a0b31c62da2775b"
 
 [[package]]
+name = "engine"
+version = "0.1.0"
+dependencies = [
+ "crossterm",
+ "front-panel",
+ "reedline",
+ "serde",
+ "serde_json",
+ "sha2",
+ "toml",
+ "unibus-devices",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -917,10 +931,13 @@ dependencies = [
 name = "neokb11"
 version = "0.1.0"
 dependencies = [
- "crossterm",
+ "engine",
  "front-panel",
  "kb11-machine",
  "kb11-panel",
+ "serde",
+ "serde_json",
+ "toml",
 ]
 
 [[package]]
@@ -935,7 +952,7 @@ dependencies = [
 name = "neoks10"
 version = "0.1.0"
 dependencies = [
- "crossterm",
+ "engine",
  "front-panel",
  "ks10-core-pl",
  "ks10-core-soft",
@@ -943,7 +960,6 @@ dependencies = [
  "ks10-machine",
  "ks10-panel",
  "pdp10",
- "reedline",
  "serde",
  "serde_json",
  "sha2",

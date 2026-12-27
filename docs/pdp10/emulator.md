@@ -38,7 +38,8 @@ The crates of `emu/`:
 | `ks10-core-soft` | `Machine`: the software processor (interpreter), paging, APR, PI, timers. It is the reference of the pipelined core |
 | `ks10-core-uop` | The microcode-level model ([`microcode-model.md`](microcode-model.md)) |
 | `ks10-csl` | For tests only: the CSL board with the DEC 8080 console program, on `ks10-core-uop` ([`csl-model.md`](csl-model.md)) |
-| `neoks10` (the binary `neoks10`) | Command line, configuration, operator console, control socket, scripts, image tools, the host layer (record and replay) |
+| `engine` | The program around any machine: the loop, the operator console, the control socket, the scripts, the host layer with record and replay, the Telnet listeners ([`engine.md`](../common/engine.md)) |
+| `neoks10` (the binary `neoks10`) | `engine` with the KS10: command line, configuration, the choice of the processor, checkpoints, the Chaosnet, the IMP, image tools |
 | `front-panel`, `front-panel-window` | A front panel of any machine: its lamps and picture, and the program that shows it ([`front-panel.md`](../common/front-panel.md)) |
 | `ks10-panel`, `neoks10-panel` | The same for the KS10: the table of its lamps, and the program with its name |
 | `ks10-core-pl` | The driver of the pipelined core ([`core.md`](core.md), "Step P6"), with its register map |
@@ -411,7 +412,7 @@ There are no SIMH names and no abbreviations; completion replaces them.
 Numbers for guest addresses and words are octal
 ([`AGENTS.md`](../../AGENTS.md), "Conventions").
 
-**One command table.** A table in Rust gives each command, the type of
+**One command table.** A table in Rust (`emu/pdp10/neoks10/src/cmd.rs`) gives each command, the type of
 each argument, a one-line help text and the source of the completion. The
 parser, the completion, `help` and `docs/pdp10/console.md` come from this
 table. `docs/pdp10/console.md` is generated and in git, like the files of
@@ -737,7 +738,7 @@ guest:
 - A `send` comes after the previous step of the script, when the CTY
   output is quiet ("Input without loss"). If the output does not stop
   within 1000000000 instructions of the previous step, the script stops
-  with an error.
+  with an error. It also stops if the processor stops.
 - Other commands run at once, at the count of the previous step.
 - If a step of a `run --script` script fails, `run` ends with exit
   status 1 and names the file and the line. If a step of a `script run`

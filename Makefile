@@ -54,18 +54,20 @@ define generators
 	$(PYTHON) spec/pdp11/gen_pdp11.py $(1)
 	$(PYTHON) spec/common/gen_panel.py $(1) spec/pdp11/panel.toml emu/pdp11/kb11-panel/src/table.rs rtl/pdp11/gen
 endef
-CONSOLE_MD = cd emu && $(CARGO) run -q --locked -p neoks10 -- help --markdown
+CONSOLE_MD = cd emu && $(CARGO) run -q --locked -p $(1) -- help --markdown
 
 .PHONY: gen check check-gen check-py check-rust
 gen: ## Write the files that come from spec/
 	$(call generators,)
-	$(CONSOLE_MD) > ../docs/pdp10/console.md
+	$(call CONSOLE_MD,neoks10) > ../docs/pdp10/console.md
+	$(call CONSOLE_MD,neokb11) > ../docs/pdp11/console.md
 
 check: check-gen check-py check-rust check-rtl check-cachesim check-oracle-pdp10 check-oracle-pdp11 ## Format, lint, unit tests, generated files, short random runs
 
 check-gen:
 	$(call generators,--check)
-	$(CONSOLE_MD) | diff -u ../docs/pdp10/console.md -
+	$(call CONSOLE_MD,neoks10) | diff -u ../docs/pdp10/console.md -
+	$(call CONSOLE_MD,neokb11) | diff -u ../docs/pdp11/console.md -
 
 check-py:
 	for d in common pdp10 pdp11; do $(PYTHON) -m unittest discover -s spec/$$d || exit 1; done

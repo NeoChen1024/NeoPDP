@@ -2,24 +2,25 @@
 
 use std::path::Path;
 
+use engine::Reply;
 use ks10_machine::debug::{Break, Mode, Watch};
-use serde_json::{Value, json};
+use serde_json::json;
 
-use super::{Engine, Reply};
 use crate::cmd::Space;
+use crate::ks10::{Engine, Ks10};
 
 /// The source of the control RAM of a new model.
-pub(super) const BUILT_IN: &str = "the ITS microcode built into the program";
+pub const BUILT_IN: &str = "the ITS microcode built into the program";
 
 /// The note of a boot or a load of the control RAM.
-pub(super) fn microcode_note(its: Option<bool>) -> &'static str {
+pub fn microcode_note(its: Option<bool>) -> &'static str {
     match its {
         Some(false) => ", not the ITS microcode",
         _ => "",
     }
 }
 
-pub(super) fn break_text(b: Break) -> String {
+pub fn break_text(b: Break) -> String {
     match b {
         Break::Phys(a) => format!("the fetch from {a:o}"),
         Break::Pc { pc, mode } => {
@@ -33,7 +34,7 @@ pub(super) fn break_text(b: Break) -> String {
     }
 }
 
-pub(super) fn watch_text(w: Watch) -> String {
+pub fn watch_text(w: Watch) -> String {
     let kind = match (w.read, w.write) {
         (true, true) => "reads and writes",
         (true, false) => "reads",
@@ -42,32 +43,19 @@ pub(super) fn watch_text(w: Watch) -> String {
     format!("{kind} of {:o}", w.addr)
 }
 
-impl Engine {
-    /// Continue after a stop of the operator; with `steps`, stop again
-    /// after that number of instructions.
-    pub(super) fn debug_resume(&mut self, steps: Option<u64>) -> Reply {
-        let count = self.m.count();
-        let d = self.m.debug();
-        d.hit = None;
-        if let Some(n) = steps {
-            d.set_stop_at(Some(count.saturating_add(n)));
-        }
-        self.start_running();
-        Reply::ok(format!("running from PC {}", self.m.pc()), Value::Null)
-    }
-
-    pub(super) fn stop_at(&mut self, n: u64) -> Result<String, String> {
-        let count = self.m.count();
+impl Ks10 {
+    pub fn stop_at(&mut self, n: u64) -> Result<String, String> {
+        let count = self.count();
         if n <= count {
             return Err(format!(
                 "cpu stop-at: {count} instructions are done already"
             ));
         }
-        self.m.debug().set_stop_at(Some(n));
+        self.debug().set_stop_at(Some(n));
         Ok(format!("stop before instruction {n}"))
     }
 
-    pub(super) fn break_set(&mut self, space: Space, addr: u32) -> Result<String, String> {
+    pub fn break_set(&mut self, space: Space, addr: u32) -> Result<String, String> {
         let b = match space {
             Space::Phys => Break::Phys(addr),
             Space::Exec | Space::User if addr > 0o777777 => {
@@ -82,11 +70,11 @@ impl Engine {
                 mode: Mode::User,
             },
         };
-        self.m.debug().set_break(Some(b));
+        self.debug().set_break(Some(b));
         Ok(format!("breakpoint: {}", break_text(b)))
     }
 
-    pub(super) fn watch_set(
+    pub fn watch_set(
         &mut self,
         space: Space,
         addr: u32,
@@ -99,7 +87,7 @@ impl Engine {
         if addr < 0o20 {
             return Err("watch set: an AC is not memory (docs/pdp10/memory-word.md)".into());
         }
-        self.m.debug().set_watch(Some(Watch { addr, read, write }));
+        self.debug().set_watch(Some(Watch { addr, read, write }));
         Ok(format!(
             "watch: {}",
             watch_text(Watch { addr, read, write })
@@ -108,58 +96,14 @@ impl Engine {
 
     /// The physical address of `a` in `space`; `None` if the page table
     /// gives no access.
-    pub(super) fn physical(&self, space: Space, a: u32) -> Result<Option<u32>, String> {
+    pub fn physical(&self, space: Space, a: u32) -> Result<Option<u32>, String> {
         match space {
             Space::Phys => Ok(Some(a)),
-            Space::Exec | Space::User => self.m.peek(a, space == Space::User),
+            Space::Exec | Space::User => self.peek(a, space == Space::User),
         }
     }
 
-    pub(super) fn cpu_show(&self) -> Reply {
-        let state = if self.running {
-            "running".to_string()
-        } else {
-            format!(
-                "stopped ({})",
-                self.stopped.as_deref().unwrap_or("not started")
-            )
-        };
-        let (more, fields) = self.m.show();
-        let d = self.m.debug_ref();
-        let stops = [
-            d.brk.map(|b| format!("breakpoint {}", break_text(b))),
-            d.watch.map(|w| format!("watch {}", watch_text(w))),
-            d.stop_at.map(|n| format!("stop at instruction {n}")),
-        ];
-        let stops: Vec<String> = stops.into_iter().flatten().collect();
-        let stops = if stops.is_empty() {
-            "none".to_string()
-        } else {
-            stops.join(", ")
-        };
-        let text = format!(
-            "PC {}  {state}  processor {}\ninstructions {} ({} idle passes at once)  {more}\nstops: {stops}",
-            self.m.pc(),
-            self.m.kind().name(),
-            self.m.count(),
-            self.skipped,
-        );
-        let mut result = json!({
-            "pc": format!("{:06o}", self.m.pc().get()),
-            "cpu": self.m.kind().name(),
-            "running": self.running,
-            "stopped": self.stopped,
-            "instructions": self.m.count(),
-            "idle_skipped": self.skipped,
-            "stops": stops,
-        });
-        for (k, v) in fields {
-            result[k] = v;
-        }
-        Reply::ok(text, result)
-    }
-
-    pub(super) fn examine(&self, space: Space, a: u32, b: u32) -> Reply {
+    pub fn examine(&self, space: Space, a: u32, b: u32) -> Reply {
         let mut text = String::new();
         let mut words = Vec::new();
         for v in a..=b {
@@ -170,16 +114,16 @@ impl Engine {
             let (shown, w) = match p {
                 // A virtual address below 20 is an AC.
                 Some(_) if space != Space::Phys && v < 0o20 => {
-                    ("ac".into(), Some(self.m.ac(v as usize)))
+                    ("ac".into(), Some(self.ac(v as usize)))
                 }
-                Some(p) => (format!("{p:o}"), self.m.phys_read(p)),
+                Some(p) => (format!("{p:o}"), self.phys_read(p)),
                 None => ("-".into(), None),
             };
             let mut wt = w.map_or("no access".to_string(), |w| w.halves_text());
             // A word whose check bits are not those of its data.
             let code = p
-                .filter(|&p| w.is_some() && (p as usize) < self.m.memory().len())
-                .map(|p| self.m.memory().stored(p as usize).code())
+                .filter(|&p| w.is_some() && (p as usize) < self.memory().len())
+                .map(|p| self.memory().stored(p as usize).code())
                 .filter(|&c| c != 0 && !(space != Space::Phys && v < 0o20));
             if let Some(c) = code {
                 wt += &format!("  correction code {c:03o}");
@@ -205,8 +149,8 @@ impl Engine {
     /// `microcode show`: where the control RAM came from, the SHA-256 of
     /// its RAM file (8-byte little-endian words, as the test of the ITS
     /// microcode computes it), and whether it is the ITS microcode.
-    pub(super) fn microcode_show(&self) -> Reply {
-        let Some(cram) = self.m.control_ram() else {
+    pub fn microcode_show(&self) -> Reply {
+        let Some(cram) = self.control_ram() else {
             return Reply::err("the software processor has no control RAM");
         };
         use sha2::{Digest, Sha256};
@@ -215,7 +159,7 @@ impl Engine {
             h.update(w.get().to_le_bytes());
         }
         let sha: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
-        let its = self.m.its_microcode() == Some(true);
+        let its = self.its_microcode() == Some(true);
         Reply::ok(
             format!(
                 "control RAM from {}\nSHA-256 of its RAM file: {sha}\nthe ITS microcode: {}\n",
@@ -233,8 +177,8 @@ impl Engine {
     /// `microcode verify FILE`: the words of the control RAM that differ
     /// from those of the file (8080 VD and VT compare with a disk or a
     /// tape; this command compares with a file of the host).
-    pub(super) fn microcode_verify(&self, path: &Path) -> Reply {
-        let Some(cram) = self.m.control_ram() else {
+    pub fn microcode_verify(&self, path: &Path) -> Reply {
+        let Some(cram) = self.control_ram() else {
             return Reply::err("the software processor has no control RAM");
         };
         let result = std::fs::read(path)
@@ -264,4 +208,42 @@ impl Engine {
             result: json!({"differ": differ}),
         }
     }
+}
+
+/// `cpu show`.
+pub fn cpu_show(e: &Engine) -> Reply {
+    let state = e.state();
+    let (more, fields) = e.m.show();
+    let d = e.m.debug_ref();
+    let stops = [
+        d.brk.map(|b| format!("breakpoint {}", break_text(b))),
+        d.watch.map(|w| format!("watch {}", watch_text(w))),
+        d.stop_at.map(|n| format!("stop at instruction {n}")),
+    ];
+    let stops: Vec<String> = stops.into_iter().flatten().collect();
+    let stops = if stops.is_empty() {
+        "none".to_string()
+    } else {
+        stops.join(", ")
+    };
+    let text = format!(
+        "PC {}  {state}  processor {}\ninstructions {} ({} idle passes at once)  {more}\nstops: {stops}",
+        e.m.pc(),
+        e.m.kind().name(),
+        e.m.count(),
+        e.skipped,
+    );
+    let mut result = json!({
+        "pc": format!("{:06o}", e.m.pc().get()),
+        "cpu": e.m.kind().name(),
+        "running": e.running,
+        "stopped": e.stopped,
+        "instructions": e.m.count(),
+        "idle_skipped": e.skipped,
+        "stops": stops,
+    });
+    for (k, v) in fields {
+        result[k] = v;
+    }
+    Reply::ok(text, result)
 }

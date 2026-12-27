@@ -1,7 +1,7 @@
 # NeoKB11: a PDP-11/70
 
 This document is the plan of the second machine, a PDP-11/70, and the state of
-its parts. The steps 1 to 6 are done: `neokb11` starts RT-11 and Unix V5 from an RK05.
+its parts. The steps 1 to 7 are done: `neokb11` starts RT-11 and Unix V5 from an RK05.
 "Decisions" is decided. The steps that are not done are a proposal, and "Open
 points" lists what must be decided before the step that needs it.
 
@@ -34,16 +34,14 @@ All are of 2026-12-27.
 
 ## The program
 
-`neokb11 [options] [DISK ...]` runs the machine. The images of RK05 disks go to
-the units 0, 1 and so on, and the system starts from unit 0. `neokb11 --help`
+`neokb11 [OPTION...] DISK...` runs the machine. The images of RK05 disks go to
+the units 0, 1 and so on, and the system starts from unit 0. `neokb11 help`
 lists the options. The guest writes to the images; `--ro` protects them.
+`neokb11 run CONFIG` takes the images from a file.
 
-- The terminal is the console terminal of the guest. Ctrl-] opens the operator
-  console, and an empty line closes it. `help` lists its commands. A command
-  that `neoks10` also has, has the same name.
-- `--script FILE` runs a file of commands, with `send` and `expect`. `expect`
-  waits for a text on the terminal. If the text does not come, the program ends
-  with the status 1.
+- The loop, the operator console, the control socket and the scripts are those of
+  `neoks10`: the common crate `engine` ([`engine.md`](../common/engine.md)). [`console.md`](console.md)
+  lists the commands.
 - `neokb11-panel` shows the front panel of the running machine in a window.
 - The memory has 1 MiB. `--memory` selects 8 KiB to 3840 KiB, the maximum of an
   11/70.
@@ -60,16 +58,16 @@ has the place on the bus, and `spec/common/unibus.toml` has the registers.
 
 The DZ11 has 8 lines, the address 17760100 and the vectors 300 and 304: those of the first
 DZ11 without another device in the floating address space **[manual]** (DZ11 User's Guide,
-EK-DZ110-UG-002, 3.1.1). No terminal can connect to it before step 7: `neokb11` has no
-listeners, and the program on the bus sees 8 lines without a carrier.
+EK-DZ110-UG-002, 3.1.1). `[dz11]` in the configuration, or the command `dz line N listen`,
+lets a Telnet client connect to a line. A line without a client has no carrier.
 
 ## Time
 
 - An instruction takes 1 µs. This is a choice, and not a measurement of a KB11.
   A WAIT ends at the next event of a device.
 - The time of the devices is a count of these units. The same script on the same
-  disk thus always does the same. With `--pace realtime`, the default, the program
-  waits for the clock of the host. With `--pace fast`, it does not wait, and the
+  disk thus always does the same. With `--pace realtime`, the default of a run without a
+  script, the program waits for the clock of the host. With `--pace fast`, it does not wait, and the
   clock of the guest is too fast.
 - The console terminal has 9600 bits per second. A function of the RK11 takes
   0.5 ms, which is much less than on an RK05.
@@ -236,7 +234,7 @@ program). The titles come from the XXDP+ diagnostic index
 | 4. Done | Memory management and the Unibus map | `EKBE`, and the parts of `EKBF` that apply; Unix V5 to a shell. 80000 random programs with 1.6 million instructions agree with SIMH, apart from the listed differences **[measured]** (2026-12-27) |
 | 5. Done | The FP11-C | The parts of `EFPA` and `EFPB` that apply; the kernel of Unix V5, built on Unix V5, has the checksums of the same build on SIMH, and it starts. 120000 random programs with 2.1 million instructions agree with SIMH, apart from the listed differences **[measured]** (2026-12-27) |
 | 6. Done | One DZ11 for both machines, in `emu/common/unibus-devices` | `CZDZA` on the 11/70 and `DSDZA` on the KS10, both without an error; a terminal logs in to ITS on a line of the DZ11 **[measured]** (2026-12-27) |
-| 7 | One engine and one console for both machines. The proposal is in [`engine.md`](../common/engine.md) | The tests of each part of the step, in the proposal |
+| 7. Done | One engine and one console for both machines, in `emu/common/engine` ([`engine.md`](../common/engine.md)) | Records of the earlier `neoks10` replay to the same state. The sessions of RT-11 and Unix V5 print the same as before, and a replay of each one ends in the same state. The echo test of `CZDZA` works through Telnet **[measured]** (2026-12-27) |
 
 Later work, without an order: RH70 with RP06, larger systems, a core in the PL.
 
@@ -253,7 +251,7 @@ for the KS10.
 | `ch11.rs` | Uses no 36-bit word. It uses the event type and the register table of `ks10-machine` |
 | `rh11.rs`, `tm03.rs` | Use 36-bit words in the transfer and in the data formats |
 | `unibus.rs`, `imp.rs` | Parts of the KS10. They stay with it |
-| The engine, the console, the scripts, the control socket | The text is mostly neutral. The engine uses the type `Cpu` of the KS10 |
+| `engine` | The loop, the console, the scripts, the control socket. It knows the DZ11, and no machine |
 
 A shared device has functions for a read and a write of a register, for the time of its
 next work, and for the work that is due. The unit of the time is a choice of the machine.
@@ -267,7 +265,7 @@ machine it is in.
 
 | Part | Contents |
 |---|---|
-| `common/` | What knows no machine: the front panel, `plio`, the DZ11. Later: the engine and the console |
+| `common/` | What knows no machine: the engine with the console, the front panel, `plio`, the DZ11 |
 | `pdp10/` | NeoKS10 |
 | `pdp11/` | NeoKB11 |
 
@@ -276,9 +274,9 @@ machines must pass.
 
 ## Open points
 
-1. The name of the program. `neokb11` is the name until the decision.
-2. The time model: a fixed rate, as now, or a time for each instruction.
-3. What the KB11 does in the cases that no document gives, and in which this
+1. The time model: a fixed rate, as now, or a time for each instruction. `--pace normal`,
+   with the clock of the host, depends on it.
+2. What the KB11 does in the cases that no document gives, and in which this
    processor does the same as SIMH:
    - a JSR with the SP as the link register;
    - the SP after a pop or an RTI that has an error;
@@ -290,8 +288,8 @@ machines must pass.
 
    `RESET` clears all bits of the FPS here. The handbook gives only the error bit, and
    SIMH does not change the FPS.
-4. If a DEC document gives the microcode of the KB11-C in a form that a program
+3. If a DEC document gives the microcode of the KB11-C in a form that a program
    can read.
-5. Which system a public demonstration can use. The licence of each image must
+4. Which system a public demonstration can use. The licence of each image must
    be read first.
-6. If a core in the PL is a goal of this machine.
+5. If a core in the PL is a goal of this machine.

@@ -1,0 +1,121 @@
+//! The parts of a configuration file that all machines have (docs/pdp10/emulator.md,
+//! "Configuration file"). Each program has its own file format, made of these.
+//!
+//! Paths in the file are relative to the directory of the file. The file formats refuse
+//! unknown keys, so that a typing error does not pass silently.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+
+use crate::Kind;
+use crate::command::UNITS;
+
+/// The units of a kind by their numbers: `[disk.0]`.
+pub type Units = BTreeMap<String, Image>;
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Image {
+    pub image: PathBuf,
+    #[serde(default)]
+    pub read_only: bool,
+    /// The type of the unit.
+    #[serde(default, rename = "type")]
+    pub kind: Option<String>,
+}
+
+/// `[dz11]`: the listeners of the 8 lines.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Dz11 {
+    /// `HOST:PORT` of line 0; line k listens on PORT + k.
+    pub listen: String,
+}
+
+impl Dz11 {
+    /// The address of each line.
+    pub fn addresses(&self) -> Result<Vec<String>, String> {
+        let bad = || format!("[dz11] listen = \"{}\": HOST:PORT expected", self.listen);
+        let (host, port) = self.listen.rsplit_once(':').ok_or_else(bad)?;
+        let port: u16 = port.parse().map_err(|_| bad())?;
+        if port > u16::MAX - 7 {
+            return Err(format!("[dz11] listen: port {port} + 7 is above 65535"));
+        }
+        Ok((0..8).map(|k| format!("{host}:{}", port + k)).collect())
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Control {
+    /// The path of the control socket.
+    pub socket: Option<PathBuf>,
+}
+
+fn unit_number(k: &str) -> Option<usize> {
+    k.parse::<usize>().ok().filter(|&n| n < UNITS)
+}
+
+/// Look at the units of `kind`: their numbers, and their type if they have one.
+pub fn check_units(kind: Kind, units: &Units, known: Option<&str>) -> Result<(), String> {
+    let kind = kind.name();
+    for (k, image) in units {
+        unit_number(k).ok_or_else(|| format!("{kind}.{k}: the unit must be 0 to 7"))?;
+        if let Some(t) = &image.kind
+            && Some(t.as_str()) != known
+        {
+            return Err(format!("{kind}.{k}: type \"{t}\" is not known"));
+        }
+    }
+    Ok(())
+}
+
+/// The units with their numbers.
+pub fn units(units: &Units) -> impl Iterator<Item = (usize, &Image)> {
+    units
+        .iter()
+        .filter_map(|(k, v)| unit_number(k).map(|n| (n, v)))
+}
+
+/// Read a file. Returns also its directory.
+pub fn load<T: DeserializeOwned>(path: &Path) -> Result<(T, PathBuf), String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let config = toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok((
+        config,
+        path.parent().map(Path::to_path_buf).unwrap_or_default(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dz_addresses() {
+        let addresses = |listen: &str| {
+            let listen = listen.into();
+            Dz11 { listen }.addresses()
+        };
+        let a = addresses("127.0.0.1:10004").unwrap();
+        assert_eq!((&*a[0], &*a[7]), ("127.0.0.1:10004", "127.0.0.1:10011"));
+        assert!(addresses("[::1]:65530").is_err());
+        assert!(addresses("localhost").is_err());
+    }
+
+    #[test]
+    fn the_units_of_a_file() {
+        let parse = |t: &str| toml::from_str::<Units>(t).map_err(|e| e.to_string());
+        let good = parse("[3]\nimage = \"x\"\ntype = \"rk05\"\nread_only = true\n").unwrap();
+        check_units(Kind::Disk, &good, Some("rk05")).unwrap();
+        assert!(units(&good).all(|(n, i)| n == 3 && i.read_only));
+        assert!(check_units(Kind::Disk, &good, Some("rp06")).is_err());
+        assert!(check_units(Kind::Tape, &good, None).is_err());
+        let bad = parse("[8]\nimage = \"x\"\n").unwrap();
+        assert!(check_units(Kind::Disk, &bad, None).is_err());
+        assert!(parse("[0]\nimgae = \"x\"\n").is_err());
+    }
+}

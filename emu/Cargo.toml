@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "common/plio",
     "common/unibus-devices",
+    "common/engine",
     "common/front-panel",
     "common/front-panel-window",
     "pdp10/pdp10",

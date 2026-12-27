@@ -62,6 +62,12 @@ impl Unibus {
         self.plan();
     }
 
+    /// The state of a device changes from outside of a program: look at the devices at the
+    /// next step.
+    pub fn wake(&mut self) {
+        self.next = self.now;
+    }
+
     #[inline]
     pub(crate) fn advance(&mut self, time: Time) {
         self.now += time;

@@ -1,0 +1,256 @@
+//! The tests of the engine with a PDP-11/70.
+
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::PathBuf;
+use std::sync::mpsc::{Sender, channel};
+use std::time::Duration;
+
+use kb11_machine::State;
+
+use engine::{Options, Pace, Reply, Request, sha256_file};
+
+use crate::cmd::TABLE;
+use crate::kb11::{Engine, Input, Kb11, Own};
+
+fn engine(record: Option<PathBuf>, replay: Option<PathBuf>) -> Engine {
+    let options = Options {
+        pace: Pace::Fast,
+        idle: true,
+        record,
+        replay,
+    };
+    Engine::new(Kb11::new(), options).unwrap()
+}
+
+fn test_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("neokb11-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn cmd(e: &mut Engine, line: &str) -> Reply {
+    let (tx, rx) = channel();
+    e.command(TABLE.parse(line).unwrap().unwrap(), 0, tx);
+    rx.try_recv().unwrap().0
+}
+
+/// Run to the end of a replay, or until the processor stops.
+fn serve(e: &mut Engine) {
+    let (tx, rx) = channel::<Request<Kb11>>();
+    drop(tx);
+    e.serve(&rx);
+}
+
+fn report(e: &mut Engine) -> Vec<String> {
+    engine::Machine::report(&mut e.m)
+}
+
+#[test]
+fn the_operator() {
+    let mut e = engine(None, None);
+    assert_eq!(cmd(&mut e, "mem deposit 1001 12700 1234 0 1").text, "");
+    assert_eq!(
+        cmd(&mut e, "mem examine 1000..1006").text,
+        "00001000: 012700 001234 000000 000001"
+    );
+    // Bit 0 of an address has no effect.
+    assert_eq!(cmd(&mut e, "mem examine 1003").text, "00001002: 001234");
+    assert!(e.m.console.access.is_some());
+    let e10 = "17760000: nothing answers";
+    assert_eq!(cmd(&mut e, "mem examine 17760000").text, e10);
+    assert_eq!(cmd(&mut e, "cpu start 1000").text, "running from PC 001000");
+    assert!(e.m.console.access.is_none(), "the lights show the program");
+    // MOV #1234,R0; HALT; WAIT
+    serve(&mut e);
+    assert_eq!(e.stopped.as_deref(), Some("HALT before 001006"));
+    let show = cmd(&mut e, "cpu show");
+    assert!(show.text.starts_with("R0 001234  R1 000000"));
+    assert!(show.text.contains("stopped (HALT before 001006)"));
+    // A step leaves the HALT, as CONT with the switch HALT does.
+    assert_eq!(
+        cmd(&mut e, "cpu step").text,
+        "PC 001010 after 3 instructions"
+    );
+    assert!(!cmd(&mut e, "cpu start 200000").ok, "not a 16-bit address");
+    for (kib, good) in [(7, false), (3840, true), (3841, false)] {
+        let mut e = engine(None, None);
+        assert_eq!(e.own_input(Own::Memory { kib }).is_ok(), good, "{kib}");
+    }
+    assert!(e.own_input(Own::Memory { kib: 256 }).is_err());
+}
+
+// A new image has the size of an RK05, and an image that exists stays.
+#[test]
+fn a_new_disk() {
+    let dir = test_dir("new");
+    let path = dir.join("rk.dsk");
+    let line = format!("disk 1 attach {} --create", path.display());
+    let mut e = engine(None, None);
+    assert!(cmd(&mut e, &line).ok);
+    // 203 cylinders, 2 heads, 12 sectors, 256 words (PDP-11 Peripherals Handbook, RK05)
+    let bytes = std::fs::metadata(&path).unwrap().len();
+    assert_eq!(bytes, 203 * 2 * 12 * 512);
+    assert!(cmd(&mut e, &line).text.contains("exists"));
+    let late = e.own_input(Own::Memory { kib: 256 });
+    assert!(late.is_err(), "the new memory would lose the disk");
+    assert!(cmd(&mut e, "show devices").text.starts_with("disk 1: "));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Characters that the program did not read: the output is not quiet, however late.
+#[test]
+fn input_that_waits_is_not_quiet() {
+    let mut e = engine(None, None);
+    assert!(cmd(&mut e, "mem deposit 1000 777").ok); // BR .
+    assert!(cmd(&mut e, "cpu start 1000").ok);
+    let quiet = |e: &Engine| engine::Machine::quiet_at(&e.m, 100);
+    assert_eq!(quiet(&e), Some(100));
+    e.input(Input::Cty(b"x".to_vec())).unwrap();
+    for _ in 0..5000 {
+        e.m.machine.step(5000);
+    }
+    assert_eq!(quiet(&e), None);
+    // The program reads the character: TST @#177562
+    assert!(cmd(&mut e, "mem examine 17777562").ok);
+    assert_eq!(quiet(&e), Some(100));
+}
+
+// A character for a line of the DZ11 ends a WAIT: the machine looks at its devices after
+// an input.
+#[test]
+fn an_input_ends_a_wait() {
+    let mut e = engine(None, None);
+    for line in [
+        // MOV #1000,SP; MOV #140,@#160100: MSE and RIE; MOV #17032,@#160102: line 2;
+        // WAIT; HALT
+        "mem deposit 1000 12706 1000 12737 140 160100 12737 17032 160102 1 0",
+        "mem deposit 300 1022 340",
+        "cpu start 1000",
+    ] {
+        assert!(cmd(&mut e, line).ok);
+    }
+    let run = |e: &mut Engine| {
+        let end = e.m.machine.time() + 5000;
+        e.m.machine.run(end)
+    };
+    assert_eq!(run(&mut e), State::Wait);
+    let data = b"a".to_vec();
+    e.input(Input::DzData { line: 2, data }).unwrap();
+    assert_eq!(run(&mut e), State::Halt);
+}
+
+/// Send the characters of line 2 of the DZ11 back.
+const ECHO: &str = "mem deposit 1000 \
+    12737 40 160100 \
+    12737 17032 160102 \
+    12737 4 160104 \
+    105737 160100 \
+    100375 \
+    13700 160102 \
+    5737 160100 \
+    100375 \
+    110037 160106 \
+    765";
+
+fn read_until(c: &mut TcpStream, text: &[u8]) -> Vec<u8> {
+    let (mut got, mut byte) = (Vec::new(), [0]);
+    while !got.ends_with(text) {
+        c.read_exact(&mut byte).unwrap();
+        got.push(byte[0]);
+    }
+    got
+}
+
+// A client on line 2 gets its characters back from the program of the guest. The replay
+// has no client, and it ends in the same state.
+#[test]
+fn an_echo_on_a_terminal_line() {
+    let dir = test_dir("dz");
+    let record = dir.join("run.rec");
+    let mut e = engine(Some(record.clone()), None);
+    let (tx, rx) = channel::<Request<Kb11>>();
+    e.requests = Some(tx.clone());
+    e.dz_listen(2, "127.0.0.1:0").unwrap();
+    let address = e.lines.address(2).unwrap();
+    assert!(cmd(&mut e, ECHO).ok);
+    assert!(cmd(&mut e, "cpu start 1000").ok);
+    let machine = std::thread::spawn(move || {
+        e.serve(&rx);
+        report(&mut e)
+    });
+    let mut c = TcpStream::connect(address).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    read_until(&mut c, b"line 2\r\n");
+    c.write_all(b"The quick brown fox").unwrap();
+    assert_eq!(read_until(&mut c, b"fox"), b"The quick brown fox");
+    drop(c);
+    quit(&tx);
+    let state = machine.join().unwrap();
+    let mut b = engine(None, Some(record));
+    serve(&mut b);
+    assert_eq!(report(&mut b), state);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn quit(tx: &Sender<Request<Kb11>>) {
+    let (reply, _) = channel();
+    tx.send(Request::Command {
+        call: TABLE.parse("quit").unwrap().unwrap(),
+        from: 0,
+        reply,
+    })
+    .unwrap();
+}
+
+// The memory size, the switches and an examine of a device register are inputs, and the
+// record has the hash of a disk.
+#[test]
+fn the_record() {
+    let dir = test_dir("rec");
+    let (record, disk) = (dir.join("run.rec"), dir.join("rk.dsk"));
+    std::fs::write(&disk, [0; 512]).unwrap();
+    let mut e = engine(Some(record.clone()), None);
+    e.own_input(Own::Memory { kib: 256 }).unwrap();
+    e.input(Input::Attach {
+        kind: engine::Kind::Disk,
+        unit: 0,
+        path: disk.clone(),
+        read_only: true,
+        create: false,
+        sha256: None,
+    })
+    .unwrap();
+    assert!(cmd(&mut e, "panel switches 123").ok);
+    assert!(
+        cmd(&mut e, "mem examine 17777570")
+            .text
+            .ends_with(" 000123")
+    );
+    assert!(cmd(&mut e, "panel data display").ok);
+    assert!(cmd(&mut e, "quit").ok);
+    let text = std::fs::read_to_string(&record).unwrap();
+    let inputs: Vec<&str> = text
+        .lines()
+        .map(|l| &l[l.find("input").unwrap()..])
+        .collect();
+    let attach = format!(
+        r#"input":{{"attach":{{"kind":"disk","unit":0,"path":"rk.dsk","read_only":true,"sha256":"{}"}}}}}}"#,
+        sha256_file(&disk).unwrap()
+    );
+    assert_eq!(
+        inputs,
+        [
+            r#"input":{"memory":{"kib":256}}}"#,
+            &attach,
+            r#"input":{"switches":83}}"#,
+            r#"input":{"examine":{"first":4194168,"last":4194168}}}"#,
+            r#"input":"quit"}"#,
+        ]
+    );
+    let mut b = engine(None, Some(record));
+    serve(&mut b);
+    assert_eq!(b.m.machine.bus.memory.words().len(), 128 * 1024);
+    assert_eq!((b.m.machine.cpu.switches, b.exit), (0o123, 0));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

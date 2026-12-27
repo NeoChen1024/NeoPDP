@@ -1,0 +1,201 @@
+//! The commands of the operator console: those that only the PDP-11/70 has, and the table
+//! of all (`engine::command`).
+
+use engine::command::{Args, Space, Spec, Table, Tok::*, Unit, octal};
+
+pub type Command = engine::Command<Cmd>;
+
+/// The positions of the rotary switches, in the order of their lamps
+/// (`spec/pdp11/panel.toml`).
+pub const ADDRESS: &[&str] = &[
+    "user-d", "super-d", "kernel-d", "cons-phy", "user-i", "super-i", "kernel-i", "prog-phy",
+];
+pub const DATA: &[&str] = &["paths", "bus", "micro", "display"];
+
+/// The commands that only the PDP-11/70 has.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Cmd {
+    Boot(usize),
+    Start(u32),
+    Examine(u32, u32),
+    Deposit(u32, Vec<u16>),
+    /// The position of ADDRESS SELECT, of DATA SELECT, the switches.
+    AddressSelect(usize),
+    DataSelect(usize),
+    Switches(u16),
+}
+
+fn own(c: Cmd) -> Result<Command, String> {
+    Ok(Command::Machine(c))
+}
+
+fn examine(a: &Args) -> Result<Command, String> {
+    let (_, first, last) = a.range()?;
+    own(Cmd::Examine(first, last))
+}
+
+/// The words of a command: `Table::word` lets no larger one through.
+fn words(a: &Args) -> impl Iterator<Item = u16> {
+    a.words().map(|w| w as u16)
+}
+
+pub static TABLE: Table<Cmd> = Table {
+    commands: &[
+        Spec::HELP,
+        Spec::CTY,
+        Spec {
+            help: "Send the lamps of the front panel from now on (control socket, for neokb11-panel)",
+            ..Spec::PANEL
+        },
+        Spec {
+            toks: &[Lit("panel"), Lit("address"), Name("POSITION", ADDRESS)],
+            help: "Turn the switch ADDRESS SELECT: user-d, super-d, kernel-d, cons-phy, user-i, super-i, kernel-i or prog-phy",
+            halted: false,
+            input: false,
+            make: |a| own(Cmd::AddressSelect(a.name())),
+        },
+        Spec {
+            toks: &[Lit("panel"), Lit("data"), Name("POSITION", DATA)],
+            help: "Turn the switch DATA SELECT: paths, bus, micro or display",
+            halted: false,
+            input: false,
+            make: |a| own(Cmd::DataSelect(a.name())),
+        },
+        Spec {
+            toks: &[Lit("panel"), Lit("switches"), Word],
+            help: "Set the switch register",
+            halted: false,
+            input: true,
+            make: |a| own(Cmd::Switches(words(a).next().unwrap_or(0))),
+        },
+        Spec::QUIT,
+        Spec::CPU_SHOW,
+        Spec {
+            help: "Stop the processor (the switch HALT)",
+            ..Spec::CPU_HALT
+        },
+        Spec {
+            help: "Continue the processor (the switch CONT)",
+            ..Spec::CPU_CONTINUE
+        },
+        Spec::CPU_STEP,
+        Spec {
+            toks: &[Lit("cpu"), Lit("start"), Addr],
+            help: "INIT, then start at an address (the switch START)",
+            halted: false,
+            input: true,
+            make: |a| own(Cmd::Start(a.addr().1)),
+        },
+        Spec {
+            toks: &[Lit("boot"), Lit("disk"), OptUnit(Unit::Disk)],
+            help: "Start the system on a disk unit",
+            halted: false,
+            input: true,
+            make: |a| own(Cmd::Boot(a.unit())),
+        },
+        Spec::DISK_ATTACH,
+        Spec::DISK_DETACH,
+        Spec {
+            toks: &[Lit("mem"), Lit("examine"), Range],
+            help: "Show words at physical addresses (the switch EXAM); a read of a device register has its effects",
+            halted: false,
+            input: true,
+            make: examine,
+        },
+        Spec {
+            toks: &[Lit("mem"), Lit("deposit"), Addr, Words],
+            help: "Write words at physical addresses (the switch DEP)",
+            halted: false,
+            input: true,
+            make: |a| own(Cmd::Deposit(a.addr().1, words(a).collect())),
+        },
+        Spec::CTY_SEND,
+        Spec::SEND,
+        Spec::CTY_READ,
+        Spec::EXPECT,
+        Spec::SHOW_DEVICES,
+        Spec::RECORD_MARK,
+        Spec::SCRIPT_RUN,
+        Spec::SCRIPT_STOP,
+        Spec::SCRIPT_SHOW,
+        Spec::DZ_SHOW,
+        Spec::DZ_LISTEN,
+        Spec::DZ_CLOSE,
+        Spec::DZ_DISCONNECT,
+    ],
+    nouns: &[
+        ("boot", "Start the system on a disk"),
+        ("cpu", "The processor: show, halt, continue, step, start"),
+        ("cty", "The console terminal"),
+        ("disk", "The RK05 disk units"),
+        ("dz", "The DZ11 lines: Telnet listeners and connections"),
+        ("expect", "Wait for text in the CTY output"),
+        ("help", "List the commands"),
+        ("mem", "The memory and the device registers"),
+        ("panel", "The front panel: its switches"),
+        ("quit", "End the program"),
+        ("record", "The record file"),
+        ("script", "Run a script file while the machine runs"),
+        ("send", "Type text on the CTY"),
+        ("show", "Show the devices"),
+    ],
+    spaces: &[Space {
+        name: "phys",
+        help: "Physical address",
+        last: 0o17_777_777,
+    }],
+    word: |s| octal(s, 0o177777),
+    word_text: "an octal word up to 177777",
+    markdown: (
+        "Generated by `neokb11 help --markdown` from `emu/pdp11/neokb11/src/cmd.rs`. \
+         Do not edit. The design is in `docs/common/engine.md`.",
+        "ADDR is the octal physical address of a byte; bit 0 has no effect. \
+         WORD is octal. UNIT is 0 to 7. \
+         TEXT is one word, or text in double quotes.",
+    ),
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commands() {
+        let parse = |line: &str| TABLE.parse(line).map(|c| c.unwrap());
+        for (line, command) in [
+            ("boot disk 2", Cmd::Boot(2)),
+            ("cpu start 1000", Cmd::Start(0o1000)),
+            ("mem examine 100..110", Cmd::Examine(0o100, 0o110)),
+            (
+                "mem deposit 17777570 1 2",
+                Cmd::Deposit(0o17777570, vec![1, 2]),
+            ),
+            ("panel address prog-phy", Cmd::AddressSelect(7)),
+            ("panel data bus", Cmd::DataSelect(1)),
+            ("panel switches 177777", Cmd::Switches(0o177777)),
+        ] {
+            assert_eq!(parse(line).unwrap().command, Command::Machine(command));
+        }
+        // `panel` alone is the stream of the lamps.
+        assert_eq!(parse("panel").unwrap().command, Command::Panel);
+        assert!(parse("mem examine phys:0").is_err(), "one address space");
+        // A read of a device register changes the guest: a record has it.
+        assert!(parse("mem examine 0").unwrap().input);
+        for (line, error) in [
+            (
+                "mem deposit 0 200000",
+                "\"200000\": an octal word up to 177777 expected",
+            ),
+            (
+                "mem examine 20000000",
+                "\"20000000\": an octal address up to 17777777 expected",
+            ),
+            (
+                "panel data x",
+                "\"x\": one of paths, bus, micro, display expected",
+            ),
+        ] {
+            assert_eq!(parse(line).unwrap_err(), error);
+        }
+    }
+}

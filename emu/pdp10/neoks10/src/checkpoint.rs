@@ -17,6 +17,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
+use engine::{Kind, sha256_file};
 use ks10_machine::console::Console;
 use ks10_machine::memory::{ControllerState, Memory};
 use ks10_machine::state::{ProcState, SOURCE_SHA256};
@@ -26,7 +27,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::cpu;
-use crate::engine::{Kind, sha256_file};
 
 const MAGIC: &str = "neoks10 checkpoint";
 

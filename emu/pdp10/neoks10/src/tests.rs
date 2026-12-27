@@ -1,24 +1,32 @@
-//! The tests of the engine.
+//! The tests of the engine with a KS10.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use ks10_machine::imp::Address;
 use ks10_machine::time::Increment;
 use pdp10::W36;
+use serde_json::json;
 
-use super::lines::{HOLD_HIGH, HOLD_LOW};
-use super::run::{instructions_in, virtual_time};
-use super::*;
-use crate::cmd::Space;
-use crate::dz;
-use crate::script::Script;
+use engine::script::Script;
+use engine::{
+    Call, HOLD_HIGH, HOLD_LOW, Kind, Options, Out, Pace, Reply, ScriptRun, instructions_in,
+    relative, sha256_file, telnet, virtual_time,
+};
+
+use crate::cmd::{Cmd, Space, TABLE};
+use crate::input::{MAX_PER_MS, Own};
+use crate::ks10::{Engine, Input, Ks10, Net, Request};
+use crate::{chaos, cpu};
 
 // A subscriber that comes after the first CTY output gets it too
 // (the terminal subscribes after the control socket starts).
 #[test]
 fn late_subscriber_gets_old_output() {
-    let mut e = Engine::new(options(None, None)).unwrap();
+    let mut e = engine(options(None, None)).unwrap();
     e.m.soft().console.output.extend_from_slice(b"\r\n DSKDMP");
     e.distribute();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -43,9 +51,11 @@ fn options(record: Option<PathBuf>, replay: Option<PathBuf>) -> Options {
         idle: true,
         record,
         replay,
-        replay_on: None,
-        pl_model: None,
     }
+}
+
+fn engine(o: Options) -> Result<Engine, String> {
+    Engine::new(Ks10::new()?, o)
 }
 
 // A run records its inputs; a replay of the record ends at the same
@@ -57,14 +67,14 @@ fn record_and_replay() {
     let dir = std::env::temp_dir().join(format!("neoks10-rec-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let rec = dir.join("run.rec");
-    let mut a = Engine::new(options(Some(rec.clone()), None)).unwrap();
-    a.input(Input::Deposit {
+    let mut a = engine(options(Some(rec.clone()), None)).unwrap();
+    a.own_input(Own::Deposit {
         space: Space::Phys,
         addr: 0o1000,
         word: 0o254000_001000,
     })
     .unwrap();
-    a.input(Input::Start {
+    a.own_input(Own::Start {
         space: Space::Phys,
         addr: 0o1000,
     })
@@ -82,7 +92,7 @@ fn record_and_replay() {
     let (count, w32) = (a.m.soft().count, a.m.soft().mem[0o32]);
     assert_ne!(w32, W36::ZERO, "the 8080 gave a key");
     drop(a);
-    let mut b = Engine::new(options(None, Some(rec))).unwrap();
+    let mut b = engine(options(None, Some(rec))).unwrap();
     let (tx, rx) = std::sync::mpsc::channel::<Request>();
     drop(tx);
     b.serve(&rx);
@@ -100,7 +110,7 @@ fn a_record_in_another_directory() {
     std::fs::create_dir_all(dir.join("run")).unwrap();
     std::fs::write(dir.join("run/t.tape"), [1u8, 2, 3, 4]).unwrap();
     let rec = dir.join("run/../run.rec");
-    let mut a = Engine::new(options(Some(rec.clone()), None)).unwrap();
+    let mut a = engine(options(Some(rec.clone()), None)).unwrap();
     a.input(Input::Attach {
         kind: Kind::Tape,
         unit: 0,
@@ -127,14 +137,14 @@ fn a_replay_stops_and_continues() {
     let dir = std::env::temp_dir().join(format!("neoks10-dbgrep-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let rec = dir.join("run.rec");
-    let mut a = Engine::new(options(Some(rec.clone()), None)).unwrap();
-    a.input(Input::Deposit {
+    let mut a = engine(options(Some(rec.clone()), None)).unwrap();
+    a.own_input(Own::Deposit {
         space: Space::Phys,
         addr: 0o1000,
         word: 0o254000_001000,
     })
     .unwrap();
-    a.input(Input::Start {
+    a.own_input(Own::Start {
         space: Space::Phys,
         addr: 0o1000,
     })
@@ -151,7 +161,7 @@ fn a_replay_stops_and_continues() {
     a.input(Input::Halt).unwrap();
     let (count, w32) = (a.m.count(), a.m.phys_read(0o32));
     drop(a);
-    let mut b = Engine::new(options(None, Some(rec))).unwrap();
+    let mut b = engine(options(None, Some(rec))).unwrap();
     assert!(cmd(&mut b, "cpu stop-at 1000").ok);
     run_to_stop(&mut b);
     assert_eq!(b.m.count(), 1000);
@@ -185,13 +195,13 @@ fn state_hash(e: &Engine) -> u64 {
 /// on unit 0 and a writable tape on unit 1, saved in `dir/a.ckpt`
 /// after 3000 instructions and two keys, on the processor `kind`, with
 /// the time setting `time` if given. Returns the engine.
-fn saved_run_on(dir: &Path, kind: cpu::Kind, time: Option<Input>) -> Engine {
+fn saved_run_on(dir: &Path, kind: cpu::Kind, time: Option<Own>) -> Engine {
     std::fs::write(dir.join("ro.tape"), [1u8, 2, 3, 4]).unwrap();
     std::fs::write(dir.join("rw.tape"), [5u8; 16]).unwrap();
-    let mut a = Engine::new(options(None, None)).unwrap();
-    a.input(Input::Cpu(kind)).unwrap();
+    let mut a = engine(options(None, None)).unwrap();
+    a.own_input(Own::Cpu(kind)).unwrap();
     if let Some(t) = time {
-        a.input(t).unwrap();
+        a.own_input(t).unwrap();
     }
     for (unit, name, read_only) in [(0, "ro.tape", true), (1, "rw.tape", false)] {
         a.input(Input::Attach {
@@ -205,13 +215,13 @@ fn saved_run_on(dir: &Path, kind: cpu::Kind, time: Option<Input>) -> Engine {
         .unwrap();
     }
     a.m.io().tape.slaves[1].pos = 8;
-    a.input(Input::Deposit {
+    a.own_input(Own::Deposit {
         space: Space::Phys,
         addr: 0o1000,
         word: 0o254000_001000,
     })
     .unwrap();
-    a.input(Input::Start {
+    a.own_input(Own::Start {
         space: Space::Phys,
         addr: 0o1000,
     })
@@ -252,22 +262,22 @@ fn loaded_on(file: &Path, kind: cpu::Kind, record: Option<PathBuf>) -> Result<En
 fn loaded_with(
     file: &Path,
     kind: cpu::Kind,
-    time: Option<Input>,
+    time: Option<Own>,
     record: Option<PathBuf>,
 ) -> Result<Engine, String> {
     let record_model = record.is_some() && kind == cpu::Kind::Uop;
-    let mut b = Engine::new(options(record, None)).unwrap();
-    b.input(Input::Cpu(kind))?;
+    let mut b = engine(options(record, None)).unwrap();
+    b.own_input(Own::Cpu(kind))?;
     match time {
         Some(t) => {
-            b.input(t)?;
+            b.own_input(t)?;
         }
         None if record_model => {
-            b.input(Input::UcycleNs(Increment::default()))?;
+            b.own_input(Own::UcycleNs(Increment::default()))?;
         }
         None => {}
     }
-    b.input(Input::Load {
+    b.own_input(Own::Load {
         path: file.to_path_buf(),
         sha256: None,
     })?;
@@ -331,11 +341,11 @@ fn a_loaded_checkpoint_runs_on_as_the_saved_run() {
         e.m.soft().console.output.extend_from_slice(b"new");
         e.distribute();
     }
-    let mut c = Engine::new(options(None, None)).unwrap();
+    let mut c = engine(options(None, None)).unwrap();
     let (tc, rc) = std::sync::mpsc::channel();
     c.request(Request::Subscribe(tc));
-    c.input(Input::Cpu(cpu::Kind::Soft)).unwrap();
-    c.input(Input::Load {
+    c.own_input(Own::Cpu(cpu::Kind::Soft)).unwrap();
+    c.own_input(Own::Load {
         path: dir.join("a.ckpt"),
         sha256: None,
     })
@@ -372,15 +382,15 @@ fn a_loaded_checkpoint_runs_on_as_the_saved_run() {
 #[test]
 fn a_new_model_has_the_1ms_clock() {
     for kind in [cpu::Kind::Soft, cpu::Kind::Uop] {
-        let mut e = Engine::new(options(None, None)).unwrap();
-        e.input(Input::Cpu(kind)).unwrap();
-        e.input(Input::Deposit {
+        let mut e = engine(options(None, None)).unwrap();
+        e.own_input(Own::Cpu(kind)).unwrap();
+        e.own_input(Own::Deposit {
             space: Space::Phys,
             addr: 0o1000,
             word: 0o254000_001000,
         })
         .unwrap();
-        e.input(Input::Start {
+        e.own_input(Own::Start {
             space: Space::Phys,
             addr: 0o1000,
         })
@@ -434,8 +444,8 @@ fn checkpoints_load_into_each_processor() {
         let dir = test_dir(&format!("ckpt-{}-{}", from.name(), to.name()));
         let fast = |k: cpu::Kind| {
             (from != to).then(|| match k {
-                Uop => Input::UcycleNs(Increment::parse("1/25").unwrap()),
-                _ => Input::Rate { per_ms: MAX_PER_MS },
+                Uop => Own::UcycleNs(Increment::parse("1/25").unwrap()),
+                _ => Own::Rate { per_ms: MAX_PER_MS },
             })
         };
         // The state, without the time base and the state of the model
@@ -503,10 +513,10 @@ fn memory_errors_in_a_checkpoint() {
     for (from, to) in [(Soft, Soft), (Soft, Uop), (Uop, Soft), (Uop, Uop)] {
         let what = format!("{} to {}", from.name(), to.name());
         let dir = test_dir(&format!("ecc-{}-{}", from.name(), to.name()));
-        let mut a = Engine::new(options(None, None)).unwrap();
-        a.input(Input::Cpu(from)).unwrap();
+        let mut a = engine(options(None, None)).unwrap();
+        a.own_input(Own::Cpu(from)).unwrap();
         let r = a
-            .input(Input::Inject {
+            .own_input(Own::Inject {
                 space: Space::Phys,
                 addr: 0o1000,
                 data: 3,
@@ -555,10 +565,10 @@ fn checkpoints_refuse_what_they_cannot_repeat() {
     );
     assert_eq!(std::fs::read(dir.join("b.ckpt.tape1")).unwrap(), b"keep");
     assert!(!dir.join("b.ckpt").exists() && !dir.join("b.ckpt.tape0").exists());
-    let mut b = Engine::new(options(None, None)).unwrap();
-    b.input(Input::Cpu(cpu::Kind::Soft)).unwrap();
+    let mut b = engine(options(None, None)).unwrap();
+    b.own_input(Own::Cpu(cpu::Kind::Soft)).unwrap();
     b.input(Input::Mark("x".into())).unwrap();
-    let late = b.input(Input::Load {
+    let late = b.own_input(Own::Load {
         path: file.clone(),
         sha256: None,
     });
@@ -630,7 +640,7 @@ fn a_run_from_a_checkpoint_replays() {
     let text = std::fs::read_to_string(&rec).unwrap();
     assert!(text.contains("\"path\":\"a.ckpt\""), "{text}");
     assert!(text.contains(&sha256_file(&dir.join("a.ckpt")).unwrap()));
-    let mut c = Engine::new(options(None, Some(rec))).unwrap();
+    let mut c = engine(options(None, Some(rec))).unwrap();
     let (tx, rx) = std::sync::mpsc::channel::<Request>();
     drop(tx);
     c.serve(&rx);
@@ -642,7 +652,7 @@ fn a_run_from_a_checkpoint_replays() {
         "{\"count\":0,\"input\":{\"cpu\":\"soft\"}}\n{\"count\":0,\"input\":{\"load\":{\"path\":\"missing.ckpt\"}}}\n{\"count\":0,\"input\":{\"deposit\":{\"space\":\"phys\",\"addr\":512,\"word\":1}}}\n",
     )
     .unwrap();
-    let mut d = Engine::new(options(None, Some(lost))).unwrap();
+    let mut d = engine(options(None, Some(lost))).unwrap();
     let (tx, rx) = std::sync::mpsc::channel::<Request>();
     drop(tx);
     d.serve(&rx);
@@ -671,13 +681,13 @@ fn sha256_of_abc() {
 #[test]
 fn an_answer_waits_for_quiet_output() {
     use ks10_machine::console::QUIET;
-    let mut e = Engine::new(options(None, None)).unwrap();
+    let mut e = engine(options(None, None)).unwrap();
     let (tx, _rx) = std::sync::mpsc::channel();
-    e.command(Command::CtyAnswer(b"ab".to_vec(), QUIET), 0, tx.clone());
-    e.command(Command::CtyAnswer(b"c".to_vec(), QUIET), 0, tx.clone());
+    e.command(call("cty send ab --when-quiet"), 0, tx.clone());
+    e.command(call("cty send c --when-quiet"), 0, tx.clone());
     // A plain send while texts wait comes after them, at once after
     // the one before it.
-    e.command(Command::CtySend(b"z".to_vec()), 0, tx.clone());
+    e.command(call("cty send z"), 0, tx.clone());
     assert!(e.m.soft().console.input.is_empty());
     // The batch ends where the output can be quiet, not BATCH later.
     e.m.soft().count = QUIET / 2;
@@ -711,7 +721,7 @@ fn an_answer_waits_for_quiet_output() {
     );
     assert!(e.answers.is_empty());
     // With nothing waiting, a plain send goes at once.
-    e.command(Command::CtySend(b"y".to_vec()), 0, tx.clone());
+    e.command(call("cty send y"), 0, tx.clone());
     assert_eq!(
         e.m.soft()
             .console
@@ -723,7 +733,8 @@ fn an_answer_waits_for_quiet_output() {
     );
     // `--quiet N` waits for N instructions of quiet output.
     e.m.soft().console.input.clear();
-    e.command(Command::CtyAnswer(b"d".to_vec(), 3 * QUIET), 0, tx);
+    let quiet = format!("cty send d --quiet {}", 3 * QUIET);
+    e.command(call(&quiet), 0, tx);
     e.m.soft().count = 2 * QUIET + QUIET / 2;
     assert_eq!(e.batch_end(), 3 * QUIET);
     e.m.soft().count = 3 * QUIET - 1;
@@ -748,9 +759,10 @@ fn an_answer_waits_for_quiet_output() {
 #[test]
 fn a_script_send_waits_for_a_late_service() {
     use ks10_machine::console::QUIET;
-    let mut e = Engine::new(options(None, None)).unwrap();
+    let mut e = engine(options(None, None)).unwrap();
+    e.start_running();
     e.script = Some(ScriptRun {
-        s: Script::parse("test", "send \"a\"\n").unwrap(),
+        s: Script::parse(&TABLE, "test", "send \"a\"\n").unwrap(),
         from: 0,
         at: 0,
         wait: None,
@@ -781,12 +793,12 @@ fn attach_with_create_makes_a_new_image() {
         create: true,
         sha256: None,
     };
-    let mut a = Engine::new(options(Some(rec.clone()), None)).unwrap();
+    let mut a = engine(options(Some(rec.clone()), None)).unwrap();
     assert!(a.input(attach(&dir.join("ro.tape"), true)).is_err());
     assert!(!dir.join("ro.tape").exists());
     a.input(attach(&tape, false)).unwrap();
     assert_eq!(std::fs::metadata(&tape).unwrap().len(), 0);
-    assert!(a.images[kind_index(Kind::Tape)][0].is_some());
+    assert!(a.images[Kind::Tape as usize][0].is_some());
     assert!(
         a.input(attach(&tape, false))
             .unwrap_err()
@@ -810,7 +822,7 @@ fn replay_checks_the_image() {
     let rec = dir.join("run.rec");
     let tape = dir.join("t.tape");
     std::fs::write(&tape, [4, 0, 0, 0, 1, 2, 3, 4, 4, 0, 0, 0]).unwrap();
-    let mut a = Engine::new(options(Some(rec.clone()), None)).unwrap();
+    let mut a = engine(options(Some(rec.clone()), None)).unwrap();
     a.input(Input::Attach {
         kind: Kind::Tape,
         unit: 0,
@@ -825,7 +837,7 @@ fn replay_checks_the_image() {
     let text = std::fs::read_to_string(&rec).unwrap();
     assert!(text.contains(&sha256_file(&tape).unwrap()), "{text}");
     let replay = || {
-        let mut b = Engine::new(options(None, Some(rec.clone()))).unwrap();
+        let mut b = engine(options(None, Some(rec.clone()))).unwrap();
         let (tx, rx) = std::sync::mpsc::channel::<Request>();
         drop(tx);
         b.serve(&rx);
@@ -846,22 +858,22 @@ fn replay_checks_the_image() {
 fn the_processor_and_the_rate_are_in_the_record() {
     let dir = test_dir("rate");
     let rec = dir.join("run.rec");
-    let mut a = Engine::new(options(Some(rec.clone()), None)).unwrap();
-    a.input(Input::Cpu(cpu::Kind::Soft)).unwrap();
-    assert!(a.input(Input::Rate { per_ms: 0 }).is_err());
+    let mut a = engine(options(Some(rec.clone()), None)).unwrap();
+    a.own_input(Own::Cpu(cpu::Kind::Soft)).unwrap();
+    assert!(a.own_input(Own::Rate { per_ms: 0 }).is_err());
     assert!(
-        a.input(Input::Rate {
+        a.own_input(Own::Rate {
             per_ms: MAX_PER_MS + 1
         })
         .is_err()
     );
-    assert!(a.input(Input::UcycleNs(Increment::default())).is_err());
-    a.input(Input::Rate { per_ms: 300 }).unwrap();
-    assert!(a.input(Input::Cpu(cpu::Kind::Uop)).is_err());
+    assert!(a.own_input(Own::UcycleNs(Increment::default())).is_err());
+    a.own_input(Own::Rate { per_ms: 300 }).unwrap();
+    assert!(a.own_input(Own::Cpu(cpu::Kind::Uop)).is_err());
     assert_eq!((a.m.kind(), a.m.rate()), (cpu::Kind::Soft, Some(300)));
     a.input(Input::Quit).unwrap();
     drop(a);
-    let mut b = Engine::new(options(None, Some(rec.clone()))).unwrap();
+    let mut b = engine(options(None, Some(rec.clone()))).unwrap();
     let (tx, rx) = std::sync::mpsc::channel::<Request>();
     drop(tx);
     b.serve(&rx);
@@ -869,20 +881,20 @@ fn the_processor_and_the_rate_are_in_the_record() {
         (b.exit, b.m.kind(), b.m.rate()),
         (0, cpu::Kind::Soft, Some(300))
     );
-    let mut c = Engine::new(options(None, None)).unwrap();
+    let mut c = engine(options(None, None)).unwrap();
     c.m.step().unwrap();
-    assert!(c.input(Input::Rate { per_ms: 2000 }).is_err());
+    assert!(c.own_input(Own::Rate { per_ms: 2000 }).is_err());
     assert_eq!(c.m.rate(), Some(ks10_machine::INSTRUCTIONS_PER_MS));
     // The model.
-    let mut d = Engine::new(options(None, None)).unwrap();
-    d.input(Input::Cpu(cpu::Kind::Uop)).unwrap();
-    assert!(d.input(Input::Rate { per_ms: 300 }).is_err());
+    let mut d = engine(options(None, None)).unwrap();
+    d.own_input(Own::Cpu(cpu::Kind::Uop)).unwrap();
+    assert!(d.own_input(Own::Rate { per_ms: 300 }).is_err());
     let inc = Increment::parse("250").unwrap();
-    d.input(Input::UcycleNs(inc)).unwrap();
-    assert!(d.input(Input::Cpu(cpu::Kind::Soft)).is_err());
+    d.own_input(Own::UcycleNs(inc)).unwrap();
+    assert!(d.own_input(Own::Cpu(cpu::Kind::Soft)).is_err());
     assert_eq!((d.m.ucycle_ns(), d.m.rate()), (Some(inc), None));
     d.m.step().unwrap();
-    assert!(d.input(Input::UcycleNs(Increment::default())).is_err());
+    assert!(d.own_input(Own::UcycleNs(Increment::default())).is_err());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -901,7 +913,7 @@ fn a_record_of_the_model_without_ucycle_ns_is_refused() {
         "{\"count\":0,\"input\":{\"cpu\":\"uop\"}}\n{\"count\":0,\"input\":\"quit\"}\n",
     )
     .unwrap();
-    match Engine::new(options(None, Some(old))) {
+    match engine(options(None, Some(old))) {
         Ok(_) => panic!("a record of the model without ucycle_ns was taken"),
         Err(e) => assert!(e.contains("ucycle_ns") && e.contains("old.rec"), "{e}"),
     }
@@ -911,15 +923,15 @@ fn a_record_of_the_model_without_ucycle_ns_is_refused() {
         "{\"count\":0,\"input\":{\"cpu\":\"soft\"}}\n{\"count\":0,\"input\":\"quit\"}\n",
     )
     .unwrap();
-    assert!(Engine::new(options(None, Some(soft))).is_ok());
+    assert!(engine(options(None, Some(soft))).is_ok());
     let new = dir.join("new.rec");
-    let mut a = Engine::new(options(Some(new.clone()), None)).unwrap();
-    a.input(Input::Cpu(cpu::Kind::Uop)).unwrap();
+    let mut a = engine(options(Some(new.clone()), None)).unwrap();
+    a.own_input(Own::Cpu(cpu::Kind::Uop)).unwrap();
     assert!(a.input(Input::Quit).is_err());
-    a.input(Input::UcycleNs(Increment::default())).unwrap();
+    a.own_input(Own::UcycleNs(Increment::default())).unwrap();
     a.input(Input::Quit).unwrap();
     drop(a);
-    assert!(Engine::new(options(None, Some(new))).is_ok());
+    assert!(engine(options(None, Some(new))).is_ok());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -933,16 +945,16 @@ fn a_record_of_the_model_replays_at_its_ucycle_ns() {
         let dir = test_dir(&format!("ucycle-{}", t.replace('/', "-")));
         let rec = dir.join("run.rec");
         let inc = Increment::parse(t).unwrap();
-        let mut a = Engine::new(options(Some(rec.clone()), None)).unwrap();
-        a.input(Input::Cpu(cpu::Kind::Uop)).unwrap();
-        a.input(Input::UcycleNs(inc)).unwrap();
-        a.input(Input::Deposit {
+        let mut a = engine(options(Some(rec.clone()), None)).unwrap();
+        a.own_input(Own::Cpu(cpu::Kind::Uop)).unwrap();
+        a.own_input(Own::UcycleNs(inc)).unwrap();
+        a.own_input(Own::Deposit {
             space: Space::Phys,
             addr: 0o1000,
             word: 0o254000_001000,
         })
         .unwrap();
-        a.input(Input::Start {
+        a.own_input(Own::Start {
             space: Space::Phys,
             addr: 0o1000,
         })
@@ -969,7 +981,7 @@ fn a_record_of_the_model_replays_at_its_ucycle_ns() {
         let text = std::fs::read_to_string(&rec).unwrap();
         let second = text.lines().nth(1).unwrap_or_default();
         assert!(second.contains("ucycle_ns"), "{t}: {text}");
-        let mut b = Engine::new(options(None, Some(rec))).unwrap();
+        let mut b = engine(options(None, Some(rec))).unwrap();
         let (tx, rx) = std::sync::mpsc::channel::<Request>();
         drop(tx);
         b.serve(&rx);
@@ -998,10 +1010,10 @@ fn a_record_of_the_model_replays_at_its_ucycle_ns() {
 fn a_soft_checkpoint_at_any_rate_loads_on_the_model_with_a_rounded_time() {
     use cpu::Kind::{Soft, Uop};
     let dir = test_dir("ckpt-7000");
-    let a = saved_run_on(&dir, Soft, Some(Input::Rate { per_ms: 7000 }));
+    let a = saved_run_on(&dir, Soft, Some(Own::Rate { per_ms: 7000 }));
     assert_eq!(a.m.count(), 3000);
     let inc = Increment::parse("250").unwrap();
-    let mut b = loaded_with(&dir.join("a.ckpt"), Uop, Some(Input::UcycleNs(inc)), None).unwrap();
+    let mut b = loaded_with(&dir.join("a.ckpt"), Uop, Some(Own::UcycleNs(inc)), None).unwrap();
     let (p, _, _, _) = b.m.machine_state().unwrap();
     // 3000 instructions after the last tick at 0: 3000 × 4096 / 7000 =
     // 1755.4 counts.
@@ -1033,21 +1045,21 @@ fn the_model_halts_and_continues_with_8080_commands() {
     let op = |n: &str| u64::from(OPS.iter().find(|o| o.name == n).unwrap().code) << 27;
     let halt = AC_OPS.iter().find(|o| o.name == "HALT").unwrap();
     let halt = u64::from(halt.code) << 27 | u64::from(halt.ac) << 23;
-    let mut e = Engine::new(options(None, None)).unwrap();
-    e.input(Input::Cpu(cpu::Kind::Uop)).unwrap();
+    let mut e = engine(options(None, None)).unwrap();
+    e.own_input(Own::Cpu(cpu::Kind::Uop)).unwrap();
     for (addr, word) in [
         (0o1000, op("MOVEI") | 1 << 23 | 0o123),
         (0o1001, halt | 0o1002),
         (0o1002, op("JRST") | 0o1002),
     ] {
-        e.input(Input::Deposit {
+        e.own_input(Own::Deposit {
             space: Space::Phys,
             addr,
             word,
         })
         .unwrap();
     }
-    e.input(Input::Start {
+    e.own_input(Own::Start {
         space: Space::Phys,
         addr: 0o1000,
     })
@@ -1078,9 +1090,9 @@ fn the_control_ram_loads_from_a_file_and_replays() {
     use ks10_core_uop::cram::{self, Microword};
     let dir = std::env::temp_dir().join(format!("neoks10-ucode-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let mut a = Engine::new(options(Some(dir.join("run.rec")), None)).unwrap();
-    a.input(Input::Cpu(cpu::Kind::Uop)).unwrap();
-    a.input(Input::UcycleNs(Increment::default())).unwrap();
+    let mut a = engine(options(Some(dir.join("run.rec")), None)).unwrap();
+    a.own_input(Own::Cpu(cpu::Kind::Uop)).unwrap();
+    a.own_input(Own::UcycleNs(Increment::default())).unwrap();
     let built_in = cmd(&mut a, "microcode show");
     assert!(
         built_in.ok && built_in.result["its"] == true,
@@ -1112,7 +1124,7 @@ fn the_control_ram_loads_from_a_file_and_replays() {
     assert!(cmd(&mut a, &format!("microcode verify {}", file.display())).ok);
     let other = dir.join("its.ram");
     let its: Vec<u8> = cram::ram_file_of(
-        Cpu::new(cpu::Kind::Uop, None)
+        cpu::Cpu::new(cpu::Kind::Uop, None)
             .unwrap()
             .control_ram()
             .unwrap(),
@@ -1132,14 +1144,14 @@ fn the_control_ram_loads_from_a_file_and_replays() {
         "{text}"
     );
 
-    let mut b = Engine::new(options(None, Some(dir.join("run.rec")))).unwrap();
+    let mut b = engine(options(None, Some(dir.join("run.rec")))).unwrap();
     let (tx, rx) = std::sync::mpsc::channel::<Request>();
     drop(tx);
     b.serve(&rx);
     assert_eq!(b.exit, 0);
     assert_eq!(b.m.control_ram().unwrap()[unused], c[unused]);
 
-    let mut s = Engine::new(options(None, None)).unwrap();
+    let mut s = engine(options(None, None)).unwrap();
     assert!(!cmd(&mut s, &format!("microcode load {}", file.display())).ok);
     assert!(!cmd(&mut s, "microcode show").ok);
     std::fs::remove_dir_all(&dir).unwrap();
@@ -1150,15 +1162,15 @@ fn the_control_ram_loads_from_a_file_and_replays() {
 fn debug_program(kind: cpu::Kind) -> Engine {
     use pdp10::instructions::OPS;
     let op = |n: &str| u64::from(OPS.iter().find(|o| o.name == n).unwrap().code) << 27;
-    let mut e = Engine::new(options(None, None)).unwrap();
-    e.input(Input::Cpu(kind)).unwrap();
+    let mut e = engine(options(None, None)).unwrap();
+    e.own_input(Own::Cpu(kind)).unwrap();
     for (addr, word) in [
         (0o1000, op("MOVEI") | 1 << 23 | 5),
         (0o1001, op("MOVEM") | 1 << 23 | 0o2000),
         (0o1002, op("MOVE") | 2 << 23 | 0o2000),
         (0o1003, op("JRST") | 0o1003),
     ] {
-        e.input(Input::Deposit {
+        e.own_input(Own::Deposit {
             space: Space::Phys,
             addr,
             word,
@@ -1169,10 +1181,13 @@ fn debug_program(kind: cpu::Kind) -> Engine {
 }
 
 /// A console command, with its reply.
+fn call(line: &str) -> Call<Cmd> {
+    TABLE.parse(line).unwrap().unwrap()
+}
+
 fn cmd(e: &mut Engine, line: &str) -> Reply {
-    let c = crate::cmd::parse(line).unwrap().unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
-    e.command(c, 0, tx);
+    e.command(call(line), 0, tx);
     rx.try_recv().unwrap().0
 }
 
@@ -1197,7 +1212,7 @@ fn breakpoints_and_watches_stop_both_processors() {
             let mut e = debug_program(kind);
             assert!(cmd(&mut e, brk).ok, "{kind:?} {brk}");
             assert!(cmd(&mut e, "cpu stop-at 1000000").ok);
-            e.input(Input::Start {
+            e.own_input(Own::Start {
                 space: Space::Phys,
                 addr: 0o1000,
             })
@@ -1219,6 +1234,10 @@ fn breakpoints_and_watches_stop_both_processors() {
             assert_eq!(e.m.count(), n + 1, "{kind:?} {brk}");
             assert_eq!(e.m.ac(2).get(), 5, "{kind:?} {brk}");
             assert_eq!(e.m.pc().get(), 0o1003, "{kind:?} {brk}");
+            // After `cpu halt`, `cpu continue` is an input again.
+            assert!(e.m.debug().hit.is_some());
+            assert!(cmd(&mut e, "cpu halt").ok);
+            assert!(e.m.debug().hit.is_none(), "{kind:?} {brk}");
         }
         for (watch, pc, text) in [
             (
@@ -1235,7 +1254,7 @@ fn breakpoints_and_watches_stop_both_processors() {
             let mut e = debug_program(kind);
             assert!(cmd(&mut e, watch).ok);
             assert!(cmd(&mut e, "cpu stop-at 1000000").ok);
-            e.input(Input::Start {
+            e.own_input(Own::Start {
                 space: Space::Phys,
                 addr: 0o1000,
             })
@@ -1249,7 +1268,7 @@ fn breakpoints_and_watches_stop_both_processors() {
         assert!(cmd(&mut e, "cpu stop-at 1000000").ok);
         assert!(!cmd(&mut e, "watch set 17").ok, "an AC");
         assert!(!cmd(&mut e, "watch set exec:2000").ok, "a virtual address");
-        e.input(Input::Start {
+        e.own_input(Own::Start {
             space: Space::Phys,
             addr: 0o1000,
         })
@@ -1272,9 +1291,9 @@ fn a_stop_count_stops_and_is_not_recorded() {
     let dir = std::env::temp_dir().join(format!("neoks10-stop-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let rec = dir.join("run.rec");
-    let mut e = Engine::new(options(Some(rec.clone()), None)).unwrap();
-    e.input(Input::Cpu(cpu::Kind::Soft)).unwrap();
-    e.input(Input::Start {
+    let mut e = engine(options(Some(rec.clone()), None)).unwrap();
+    e.own_input(Own::Cpu(cpu::Kind::Soft)).unwrap();
+    e.own_input(Own::Start {
         space: Space::Phys,
         addr: 0o1003,
     })
@@ -1312,10 +1331,10 @@ fn virtual_time_follows_the_rate() {
 fn normal_has_no_record() {
     let mut o = options(Some(std::env::temp_dir().join("neoks10-never.rec")), None);
     o.pace = Pace::Normal;
-    assert!(Engine::new(o).is_err());
+    assert!(engine(o).is_err());
     let mut o = options(None, None);
     o.pace = Pace::Normal;
-    assert!(Engine::new(o).unwrap().m.soft().wall_clock);
+    assert!(engine(o).unwrap().m.soft().wall_clock);
 }
 
 // In `normal` the model takes the events of the host time into its
@@ -1325,9 +1344,9 @@ fn normal_has_no_record() {
 fn the_model_takes_the_host_time_in_normal() {
     let mut o = options(None, None);
     o.pace = Pace::Normal;
-    let mut e = Engine::new(o).unwrap();
-    e.input(Input::Cpu(cpu::Kind::Uop)).unwrap();
-    e.input(Input::UcycleNs(Increment::parse("250").unwrap()))
+    let mut e = engine(o).unwrap();
+    e.own_input(Own::Cpu(cpu::Kind::Uop)).unwrap();
+    e.own_input(Own::UcycleNs(Increment::parse("250").unwrap()))
         .unwrap();
     assert!(e.m.uop_ref().wall_clock);
     e.wall_ticks();
@@ -1348,7 +1367,7 @@ fn the_model_takes_the_host_time_in_normal() {
 fn normal_catches_up() {
     let mut o = options(None, None);
     o.pace = Pace::Normal;
-    let mut e = Engine::new(o).unwrap();
+    let mut e = engine(o).unwrap();
     e.m.soft().timer.period = W36::wrap(10 << 12);
     e.m.soft().timer.ttg = e.m.soft().timer.period;
     e.base.0 = Instant::now() - Duration::from_secs(5);
@@ -1373,11 +1392,11 @@ fn dz_connection() {
     let dir = std::env::temp_dir().join(format!("neoks10-dz-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let rec = dir.join("run.rec");
-    let mut e = Engine::new(options(Some(rec.clone()), None)).unwrap();
+    let mut e = engine(options(Some(rec.clone()), None)).unwrap();
     let (tx, rx) = std::sync::mpsc::channel::<Request>();
-    e.set_requests(tx.clone());
+    e.requests = Some(tx.clone());
     e.dz_listen(3, "127.0.0.1:0").unwrap();
-    let addr = e.dz[3].listener.as_ref().unwrap().addr;
+    let addr = e.lines.address(3).unwrap();
     let machine = std::thread::spawn(move || {
         e.serve(&rx);
         e
@@ -1390,7 +1409,7 @@ fn dz_connection() {
         assert!(n > 0);
         got.extend_from_slice(&buf[..n]);
     }
-    assert!(got.starts_with(&dz::GREETING));
+    assert!(got.starts_with(&telnet::GREETING));
     c.write_all(&[b'a', 255, 251, 3, b'b', b'\r', b'\n'])
         .unwrap();
     let mut second = std::net::TcpStream::connect(addr).unwrap();
@@ -1402,7 +1421,7 @@ fn dz_connection() {
     loop {
         let (rtx, rrx) = std::sync::mpsc::channel();
         tx.send(Request::Command {
-            cmd: Command::DzShow,
+            call: call("dz show"),
             from: 0,
             reply: rtx,
         })
@@ -1416,7 +1435,7 @@ fn dz_connection() {
     }
     let (rtx, _rrx) = std::sync::mpsc::channel();
     tx.send(Request::Command {
-        cmd: Command::Quit,
+        call: call("quit"),
         from: 0,
         reply: rtx,
     })
@@ -1440,7 +1459,7 @@ fn dz_connection() {
 #[test]
 fn the_end_of_a_hold_frees_the_line_at_the_next_step() {
     use ks10_machine::devregs::dz11 as d;
-    let mut e = Engine::new(options(None, None)).unwrap();
+    let mut e = engine(options(None, None)).unwrap();
     e.m.soft().mem.set(0o1000, W36::wrap(0o254000_001000)); // JRST 1000
     e.m.soft().pc = pdp10::Half::wrap(0o1000);
     let z = &mut e.m.soft().io.dz;
@@ -1463,7 +1482,7 @@ fn dz_input_comes_at_the_same_count() {
     use ks10_machine::devregs::dz11 as d;
     let dir = test_dir("dz-input");
     let run = |each_step: bool| {
-        let mut e = Engine::new(options(None, None)).unwrap();
+        let mut e = engine(options(None, None)).unwrap();
         let m = e.m.soft();
         m.devices_each_step = each_step;
         m.wall_clock = true;
@@ -1505,8 +1524,8 @@ fn chaosnet_message_and_answer() {
     let rec = dir.join("run.rec");
     let host = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     host.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    let mut e = Engine::new(options(Some(rec.clone()), None)).unwrap();
-    e.input(Input::ChaosAddress(0o177001)).unwrap();
+    let mut e = engine(options(Some(rec.clone()), None)).unwrap();
+    e.own_input(Own::ChaosAddress(0o177001)).unwrap();
     // ch11.defs1: CAICSR 764140, CAIWBF +2, CAIRBF +4, CAIXMT +12.
     let program = [
         0o201040_001234, // MOVEI 1,1234
@@ -1522,15 +1541,13 @@ fn chaosnet_message_and_answer() {
     ];
     for (addr, word) in (0o1000..).zip(program) {
         let space = Space::Phys;
-        e.input(Input::Deposit { space, addr, word }).unwrap();
+        e.own_input(Own::Deposit { space, addr, word }).unwrap();
     }
     let hosts = BTreeMap::from([(0o177003, host.local_addr().unwrap().to_string())]);
-    let refused = e.chaos_open(Some("127.0.0.1:0"), &hosts, false);
-    assert!(refused.is_err(), "a run without requests");
     let (tx, rx) = std::sync::mpsc::channel();
-    e.set_requests(tx);
-    e.chaos_open(Some("127.0.0.1:0"), &hosts, false).unwrap();
-    e.input(Input::Start {
+    e.m.chaos_open(Some("127.0.0.1:0"), &hosts, false, tx)
+        .unwrap();
+    e.own_input(Own::Start {
         space: Space::Phys,
         addr: 0o1000,
     })
@@ -1561,7 +1578,7 @@ fn chaosnet_message_and_answer() {
     let want = end(&mut e);
     assert_eq!(want.1, 0o4321);
     drop(e);
-    let mut b = Engine::new(options(None, Some(rec))).unwrap();
+    let mut b = engine(options(None, Some(rec))).unwrap();
     let (tx, rx) = std::sync::mpsc::channel::<Request>();
     drop(tx);
     b.serve(&rx);
@@ -1576,10 +1593,11 @@ fn a_datagram_replays() {
     use ks10_machine::devregs::lhdh as l;
     let dir = test_dir("imp");
     let rec = dir.join("run.rec");
-    let mut e = Engine::new(options(Some(rec.clone()), None)).unwrap();
+    let mut e = engine(options(Some(rec.clone()), None)).unwrap();
     assert_eq!(cmd(&mut e, "imp show").text, "imp: not connected\n");
     let (ip, prefix) = ([10, 0, 2, 15], 24);
-    e.input(Input::ImpAddress(Address { ip, prefix })).unwrap();
+    e.own_input(Own::ImpAddress(Address { ip, prefix }))
+        .unwrap();
     // The guest closes the relay and starts an input of 4 words to 400.
     let go = l::ics::HRC | l::ics::SE | l::ics::GO;
     let program = [
@@ -1595,14 +1613,14 @@ fn a_datagram_replays() {
     ];
     for (addr, word) in (0o1000..).zip(program) {
         let space = Space::Phys;
-        e.input(Input::Deposit { space, addr, word }).unwrap();
+        e.own_input(Own::Deposit { space, addr, word }).unwrap();
     }
     let (space, addr) = (Space::Phys, 0o1000);
-    e.input(Input::Start { space, addr }).unwrap();
+    e.own_input(Own::Start { space, addr }).unwrap();
     for _ in 0..50 {
         e.m.step().unwrap();
     }
-    e.request(Request::Ip(vec![0x45, 1, 2, 3]));
+    e.request(Request::Machine(Net::Ip(vec![0x45, 1, 2, 3])));
     for _ in 0..50 {
         e.m.step().unwrap();
     }
@@ -1613,7 +1631,7 @@ fn a_datagram_replays() {
     let want = end(&mut e);
     assert_eq!(want.1, 0x4501_0203 << 4);
     drop(e);
-    let mut b = Engine::new(options(None, Some(rec))).unwrap();
+    let mut b = engine(options(None, Some(rec))).unwrap();
     let (tx, rx) = std::sync::mpsc::channel::<Request>();
     drop(tx);
     b.serve(&rx);
@@ -1628,7 +1646,7 @@ fn dz_hold() {
     let dir = std::env::temp_dir().join(format!("neoks10-hold-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let rec = dir.join("run.rec");
-    let mut e = Engine::new(options(Some(rec.clone()), None)).unwrap();
+    let mut e = engine(options(Some(rec.clone()), None)).unwrap();
     let (out, orx) = std::sync::mpsc::channel();
     let (reply, rrx) = std::sync::mpsc::channel();
     let pending = Arc::new(AtomicUsize::new(0));

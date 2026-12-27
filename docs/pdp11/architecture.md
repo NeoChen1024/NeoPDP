@@ -236,7 +236,7 @@ program). The titles come from the XXDP+ diagnostic index
 | 4. Done | Memory management and the Unibus map | `EKBE`, and the parts of `EKBF` that apply; Unix V5 to a shell. 80000 random programs with 1.6 million instructions agree with SIMH, apart from the listed differences **[measured]** (2026-12-27) |
 | 5. Done | The FP11-C | The parts of `EFPA` and `EFPB` that apply; the kernel of Unix V5, built on Unix V5, has the checksums of the same build on SIMH, and it starts. 120000 random programs with 2.1 million instructions agree with SIMH, apart from the listed differences **[measured]** (2026-12-27) |
 | 6. Done | One DZ11 for both machines, in `emu/common/unibus-devices` | `CZDZA` on the 11/70 and `DSDZA` on the KS10, both without an error; a terminal logs in to ITS on a line of the DZ11 **[measured]** (2026-12-27) |
-| 7 | The interface between the engine of `neoks10` and a machine | One console, one set of commands for both machines |
+| 7 | One engine and one console for both machines. The proposal is in [`engine.md`](../common/engine.md) | The tests of each part of the step, in the proposal |
 
 Later work, without an order: RH70 with RP06, larger systems, a core in the PL.
 

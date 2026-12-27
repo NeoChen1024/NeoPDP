@@ -308,7 +308,10 @@ maker.
 - That kernel counts 50 ticks of the clock in a second, and the machine has 60. So its clock
   is too fast: `sleep 20` takes 16.7 s of the host **[measured]** (2026-12-27). The kernel of
   `deuna.script` counts 60.
-- Its boot program needs a unit 0 too: without one, it stops, on SIMH also.
+
+The boot program of 2.11BSD needs a unit 0, also if the system is on unit 1: without one, it
+does not start the kernel. That is so for this image, on SIMH too, and for the distribution
+tape of patch level 500 **[measured]** (2026-12-27).
 
 **The tapes.** The hash of a tape comes from the tape that the same commands write on SIMH
 **[measured]** (2026-12-27): the `tp` tape of Unix V5, and the first tape of 2.11BSD with a

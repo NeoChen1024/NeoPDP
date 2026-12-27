@@ -3,7 +3,7 @@
 This directory has the first core of NeoKS10 in the PL: the KS10 data path
 in SystemVerilog, which runs the assembled ITS microcode. Its work ended
 at step R2f on 2026-12-24. The pipelined core replaces it
-([`docs/architecture.md`](../../docs/architecture.md), "Design decisions",
+([`docs/architecture.md`](../../docs/pdp10/architecture.md), "Design decisions",
 decision 3).
 
 Nobody maintains these files. No target of the `Makefile` builds them, no

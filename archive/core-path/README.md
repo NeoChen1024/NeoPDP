@@ -2,7 +2,7 @@
 
 This directory has the design that gave the number of stages of the pipelined
 core. The experiment ended with that decision.
-[`docs/core.md`](../../docs/core.md), "The timing experiment", has the
+[`docs/core.md`](../../docs/pdp10/core.md), "The timing experiment", has the
 results.
 
 Nobody maintains these files. No target of the `Makefile` builds them, and

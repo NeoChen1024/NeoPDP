@@ -9,28 +9,28 @@ It is not a museum replica. Nothing here copies the speed or the timing of a rea
 needs are not reproduced bug for bug. What counts is that ITS is happy: it boots on the board, talks TELNET and FTP,
 compiles MUDDLE, and rebuilds itself from source.
 
-![The front panel while ITS runs the MUDDLE compiler](docs/images/front-panel.png)
+![The front panel while ITS runs the MUDDLE compiler](docs/pdp10/images/front-panel.png)
 
 No board? The same Rust program is also a complete emulator that runs on a Linux PC.
 
 ## What's in here
 
-* `neoks10` ([docs](docs/emulator.md)): the emulator, and the program that runs on the board. One machine with three
+* `neoks10` ([docs](docs/pdp10/emulator.md)): the emulator, and the program that runs on the board. One machine with three
   interchangeable processors:
   * `--cpu soft`: a fast interpreter in Rust, and the reference that everything else is compared with.
   * `--cpu pl`: the pipelined core in the FPGA.
   * `--cpu uop`: a model of the KS10 data path that runs the real microcode, one microinstruction at a time.
-* The core ([docs](docs/core.md)): 6 stages at 100 MHz, in SystemVerilog, with paging, a 16 Ki-word cache, a table of
+* The core ([docs](docs/pdp10/core.md)): 6 stages at 100 MHz, in SystemVerilog, with paging, a 16 Ki-word cache, a table of
   jump targets and floating point in hardware. The ARM side does the devices and the rare instructions.
-* Networking ([Chaosnet](docs/emulator.md#chaosnet), [TCP/IP](docs/emulator.md#tcpip)): Chaosnet over UDP, and TCP/IP
+* Networking ([Chaosnet](docs/pdp10/emulator.md#chaosnet), [TCP/IP](docs/pdp10/emulator.md#tcpip)): Chaosnet over UDP, and TCP/IP
   through a user-mode NAT like the one in QEMU, so it needs no root and no TUN device. TELNET, FTP, SMTP and FINGER
   work.
-* The front panel ([docs](docs/front-panel.md)): blinkenlights in the style of the KI10, in a window on your desktop
+* The front panel ([docs](docs/common/front-panel.md)): blinkenlights in the style of the KI10, in a window on your desktop
   or straight from the FPGA over HDMI. The real KS10 has three lamps, which is no way to live.
-* `neokb11` ([docs](docs/pdp11.md)): the beginning of a second machine, a PDP-11/70. It boots RT-11 from an RK05 and
+* `neokb11` ([docs](docs/pdp11/architecture.md)): the beginning of a second machine, a PDP-11/70. It boots RT-11 from an RK05 and
   plays Dungeon, with its own front panel. No Unix yet: the memory management is next.
 * Tools for when things go wrong: record and replay of a complete run, checkpoints, breakpoints, scripts, and a control
-  socket ([docs](docs/emulator.md#operator-console)).
+  socket ([docs](docs/pdp10/emulator.md#operator-console)).
 * [`archive/`](archive): things that ended. The big one is my [first core](archive/ucode-core/README.md), which ran the
   original microcode on the original data path. It was faithful, and much too slow.
 
@@ -70,7 +70,7 @@ Your terminal is now the console terminal of the KS10. To boot:
 2. At `DSKDMP`, type `its` and Return, then `ESC` and `g`.
 3. Wait until ITS is up and prints the time (`IT IS NOW ...`), press `Ctrl-Z`, and log in with `:login yourname`.
 
-`Ctrl-]` and `quit` ends it; [docs/console.md](docs/console.md) has the other commands. For the lamps, run this in
+`Ctrl-]` and `quit` ends it; [docs/pdp10/console.md](docs/pdp10/console.md) has the other commands. For the lamps, run this in
 another terminal:
 
 ```shell
@@ -102,7 +102,7 @@ The front panel comes up on HDMI by itself (1280×720).
 I don't trust a processor just because it boots, so there is a lot of machinery to catch it lying:
 
 * The emulator runs the DEC KS10 processor diagnostics, and random instructions against two other emulators, SIMH
-  `pdp10-ks` and KLH10. Every disagreement is fixed or written down in [docs/discrepancies.md](docs/discrepancies.md).
+  `pdp10-ks` and KLH10. Every disagreement is fixed or written down in [docs/pdp10/discrepancies.md](docs/pdp10/discrepancies.md).
 * The FPGA core runs in Verilator next to the emulator, which checks each instruction: random programs, the DEC
   diagnostics that need no paging, and a boot of ITS with a login and an assembly.
 * A run on the board can be recorded and replayed on a PC. The final state, the output and the disk must be the same.
@@ -110,7 +110,7 @@ I don't trust a processor just because it boots, so there is a lot of machinery 
   monitor.
 
 Not everything is perfect: some of the DEC device diagnostics still find faults in my device model.
-[docs/verification.md](docs/verification.md) has the full list, including what fails.
+[docs/pdp10/verification.md](docs/pdp10/verification.md) has the full list, including what fails.
 
 ## Rough numbers
 
@@ -129,10 +129,10 @@ Not everything is perfect: some of the DEC device diagnostics still find faults 
 
 ## Docs and roadmap
 
-* Start with [docs/architecture.md](docs/architecture.md): the parts, the design decisions, the plan, and an index of
+* Start with [docs/pdp10/architecture.md](docs/pdp10/architecture.md): the parts, the design decisions, the plan, and an index of
   everything else.
-* [docs/conformance.md](docs/conformance.md) says what a core must do to count as a KS10, and what it may ignore.
-* Parked ideas: [two instructions in each clock](docs/dual-issue.md), where a first prototype gained only about 1 %,
+* [docs/pdp10/conformance.md](docs/pdp10/conformance.md) says what a core must do to count as a KS10, and what it may ignore.
+* Parked ideas: [two instructions in each clock](docs/pdp10/dual-issue.md), where a first prototype gained only about 1 %,
   and running TOPS-10 or TOPS-20 on the FPGA core.
 * `make check` runs the lint, the unit tests and short random runs. [AGENTS.md](AGENTS.md) has the other targets and the
   rules of the repository.

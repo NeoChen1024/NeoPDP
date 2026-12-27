@@ -1,6 +1,6 @@
 # The console panel of the PDP-11/70, for neokb11-panel. It is also the second
-# layout for the tests of the parts that know no machine (docs/front-panel.md,
-# "The parts"). spec/panel.toml describes the keys.
+# layout for the tests of the parts that know no machine (docs/common/front-panel.md,
+# "The parts"). spec/pdp10/panel.toml describes the keys.
 #
 # The lamps and their order are those of the console [manual] (PDP-11/70
 # Processor Handbook 1977-78, chapter 11, and the photograph on page 10-18).

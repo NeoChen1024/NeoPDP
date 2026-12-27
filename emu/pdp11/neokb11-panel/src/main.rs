@@ -1,4 +1,4 @@
-//! The front panel of a running `neokb11` (docs/pdp11.md, "Front panel").
+//! The front panel of a running `neokb11` (docs/pdp11/architecture.md, "Front panel").
 
 use std::process::ExitCode;
 

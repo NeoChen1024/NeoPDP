@@ -1,6 +1,6 @@
 # The instruction set of the PDP-11/70. This file is the only definition of the
 # instruction set of the KB11 (AGENTS.md). `make gen` writes the Rust table
-# from it (spec/gen_pdp11.py).
+# from it (spec/pdp11/gen_pdp11.py).
 #
 # Source: PDP-11/70 Processor Handbook, 1977-78, chapter 4. The floating point
 # instructions (17xxxx, chapter 8) are not in the table yet: without an entry,

@@ -7,13 +7,13 @@ the formal tasks of the module if they exist. A mutant is killed if a test
 fails. A mutant that does not compile is not counted.
 
 Usage: mutate.py --module NAME [--count N] [--seed S] [--jobs J] [--match REGEX]
-  NAME is a file rtl/core/NAME.sv or rtl/panel/NAME.sv. With --match,
+  NAME is a file rtl/pdp10/core/NAME.sv or rtl/common/panel/NAME.sv. With --match,
   only the lines whose code matches REGEX get mutants (for the code of a new
   behaviour).
-  For rtl/core, the test is ks10-cosim with tb/core (seeds 1 to 3); `make
+  For rtl/pdp10/core, the test is ks10-cosim with tb/pdp10/core (seeds 1 to 3); `make
   mutate` builds it. For pdp10_regs and pdp10_panel, the tests are the proof of
-  the registers and emu/ks10-core-pl/tests/small.rs. For the other modules of
-  rtl/panel, the test is emu/ks10-panel/tests/pl.rs.
+  the registers and emu/pdp10/ks10-core-pl/tests/small.rs. For the other modules of
+  rtl/common/panel, the test is emu/pdp10/ks10-panel/tests/pl.rs.
 
 The module without a change must pass the same tests first.
 
@@ -58,15 +58,15 @@ OPERATORS = [
     ("<< to >>", r"<<", ">>"),
 ]
 
-CORE_RTL = ["rtl/core/pdp10_pkg.sv", "rtl/gen/pdp10_ops_pkg.sv", "rtl/core/pdp10_decode.sv",
-            "rtl/core/pdp10_alu.sv", "rtl/core/pdp10_divide.sv", "rtl/core/pdp10_long.sv",
-            "rtl/core/pdp10_float.sv", "rtl/core/pdp10_sys.sv", "rtl/core/pdp10_page.sv",
-            "rtl/core/pdp10_core.sv", "rtl/gen/ks10_ecc_pkg.sv", "rtl/core/pdp10_ram.sv", "rtl/core/pdp10_mem.sv",
-            "rtl/core/pdp10_cpu.sv"]
-PL_RTL = CORE_RTL + ["rtl/gen/regmap_pkg.sv", "rtl/gen/panel_pkg.sv", "rtl/core/pdp10_panel.sv",
-                     "rtl/panel/panel_lamps.sv", "rtl/core/pdp10_regs.sv", "rtl/core/pdp10_pl.sv"]
-PANEL_RTL = ["rtl/gen/panel_pkg.sv", "rtl/panel/panel_video.sv", "rtl/panel/panel_tmds.sv", "rtl/panel/panel_dvi.sv",
-             "rtl/panel/panel_lamps.sv", "tb/panel/panel_sim.sv"]
+CORE_RTL = ["rtl/pdp10/core/pdp10_pkg.sv", "rtl/pdp10/gen/pdp10_ops_pkg.sv", "rtl/pdp10/core/pdp10_decode.sv",
+            "rtl/pdp10/core/pdp10_alu.sv", "rtl/pdp10/core/pdp10_divide.sv", "rtl/pdp10/core/pdp10_long.sv",
+            "rtl/pdp10/core/pdp10_float.sv", "rtl/pdp10/core/pdp10_sys.sv", "rtl/pdp10/core/pdp10_page.sv",
+            "rtl/pdp10/core/pdp10_core.sv", "rtl/pdp10/gen/ks10_ecc_pkg.sv", "rtl/pdp10/core/pdp10_ram.sv", "rtl/pdp10/core/pdp10_mem.sv",
+            "rtl/pdp10/core/pdp10_cpu.sv"]
+PL_RTL = CORE_RTL + ["rtl/pdp10/gen/regmap_pkg.sv", "rtl/pdp10/gen/panel_pkg.sv", "rtl/pdp10/core/pdp10_panel.sv",
+                     "rtl/common/panel/panel_lamps.sv", "rtl/pdp10/core/pdp10_regs.sv", "rtl/pdp10/core/pdp10_pl.sv"]
+PANEL_RTL = ["rtl/pdp10/gen/panel_pkg.sv", "rtl/common/panel/panel_video.sv", "rtl/common/panel/panel_tmds.sv", "rtl/common/panel/panel_dvi.sv",
+             "rtl/common/panel/panel_lamps.sv", "tb/common/panel/panel_sim.sv"]
 COSIM = ROOT / "emu/target/release/ks10-cosim"
 COSIM_SEEDS = (1, 2, 3)
 
@@ -121,17 +121,17 @@ def run(cmd, cwd, timeout):
 
 
 def test_panel_mutant(module, text, workdir):
-    """Return 'killed: reason', 'survived' or 'invalid: reason'. The test of a module of rtl/panel is the picture, against
-    that of emu/ks10-panel."""
+    """Return 'killed: reason', 'survived' or 'invalid: reason'. The test of a module of rtl/common/panel is the picture, against
+    that of emu/pdp10/ks10-panel."""
     tree = Path(workdir)
-    for rel in PANEL_RTL + ["tb/panel/tb_panel.cpp", "rtl/gen/panel_map.hex", "rtl/gen/panel_tiles.hex"]:
+    for rel in PANEL_RTL + ["tb/common/panel/tb_panel.cpp", "rtl/pdp10/gen/panel_map.hex", "rtl/pdp10/gen/panel_tiles.hex"]:
         (tree / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / rel, tree / rel)
-    (tree / f"rtl/panel/{module}.sv").write_text(text)
+    (tree / f"rtl/common/panel/{module}.sv").write_text(text)
     rc, out = run(["nice", "-n", "19", "verilator", "--cc", "--exe", "--build", "-j", "2", "-O3", "-Wno-fatal", "--top-module",
-                   "panel_sim", f'-GMAP_FILE="{tree}/rtl/gen/panel_map.hex"', f'-GTILES_FILE="{tree}/rtl/gen/panel_tiles.hex"',
+                   "panel_sim", f'-GMAP_FILE="{tree}/rtl/pdp10/gen/panel_map.hex"', f'-GTILES_FILE="{tree}/rtl/pdp10/gen/panel_tiles.hex"',
                    "-Mdir", "obj", "-o", "../tb_panel", "-CFLAGS", "-O2", "-CFLAGS", "-std=c++17"] + PANEL_RTL
-                  + ["tb/panel/tb_panel.cpp"], tree, 600)
+                  + ["tb/common/panel/tb_panel.cpp"], tree, 600)
     if rc != 0:
         return "invalid: does not compile"
     return driver_test("ks10-panel", "pl", {"PANEL_MODEL": f"{tree}/tb_panel"})
@@ -148,40 +148,40 @@ def driver_test(package, name, env):
     return "survived"
 
 
-def test_regs_mutant(text, workdir, module="rtl/core/pdp10_regs"):
+def test_regs_mutant(text, workdir, module="rtl/pdp10/core/pdp10_regs"):
     """As test_panel_mutant, for the registers of the core and the signals of the panel: the proof of the registers, then the
     driver of the PS with short programs."""
     tree = Path(workdir)
-    for rel in PL_RTL + ["tb/core/tb_pl.cpp", "tb/core/axi_memory.h", "tb/gen/regmap.h", "tb/core/pdp10_regs.sby",
-                         "tb/core/pdp10_regs_formal.sv"]:
+    for rel in PL_RTL + ["tb/pdp10/core/tb_pl.cpp", "tb/pdp10/core/axi_memory.h", "tb/pdp10/gen/regmap.h", "tb/pdp10/core/pdp10_regs.sby",
+                         "tb/pdp10/core/pdp10_regs_formal.sv"]:
         (tree / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / rel, tree / rel)
     (tree / f"{module}.sv").write_text(text)
     rc, out = run(["nice", "-n", "19", "verilator", "--cc", "--exe", "--build", "-j", "2", "-Wno-fatal", "--assert",
                    "--top-module", "pdp10_pl", "-Mdir", "obj", "-o", "../tb_pl", "-CFLAGS", "-O1", "-CFLAGS", "-std=c++17",
-                   "-CFLAGS", f"-I{tree}/tb/gen", "-CFLAGS", f"-I{tree}/tb/core"] + PL_RTL + ["tb/core/tb_pl.cpp"], tree, 600)
+                   "-CFLAGS", f"-I{tree}/tb/pdp10/gen", "-CFLAGS", f"-I{tree}/tb/pdp10/core"] + PL_RTL + ["tb/pdp10/core/tb_pl.cpp"], tree, 600)
     if rc != 0:
         return "invalid: does not compile"
-    rc, out = run(["nice", "-n", "19", "sby", "-f", "-d", "formal", "pdp10_regs.sby", "prove"], tree / "tb/core", 600)
+    rc, out = run(["nice", "-n", "19", "sby", "-f", "-d", "formal", "pdp10_regs.sby", "prove"], tree / "tb/pdp10/core", 600)
     if rc is not None and rc != 0:
         return "killed: formal" if "failed assertion" in out else "invalid: formal tools fail"
     return driver_test("ks10-core-pl", "small", {"KS10_PL_MODEL": f"{tree}/tb_pl"})
 
 
 def test_core_mutant(module, text, workdir):
-    """As test_panel_mutant, for a module of rtl/core."""
+    """As test_panel_mutant, for a module of rtl/pdp10/core."""
     if module == "pdp10_regs":
         return test_regs_mutant(text, workdir)
     tree = Path(workdir)
-    for rel in CORE_RTL + ["tb/core/tb_core.cpp", "tb/core/axi_memory.h"]:
+    for rel in CORE_RTL + ["tb/pdp10/core/tb_core.cpp", "tb/pdp10/core/axi_memory.h"]:
         (tree / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / rel, tree / rel)
-    (tree / f"rtl/core/{module}.sv").write_text(text)
+    (tree / f"rtl/pdp10/core/{module}.sv").write_text(text)
     # Lines come and go often in the small cache. The test of the clocks needs the complete one.
     small = module == "pdp10_mem"
     rc, out = run(["nice", "-n", "19", "verilator", "--cc", "--exe", "--build", "-j", "2", "-Wno-fatal", "--assert"]
                   + ["-GSET_BITS=2"] * small + ["--top-module", "pdp10_cpu", "-Mdir", "obj", "-o", "../tb_core", "-CFLAGS", "-O1",
-                   "-CFLAGS", "-std=c++17", "-CFLAGS", f"-I{tree}/tb/core"] + CORE_RTL + ["tb/core/tb_core.cpp"], tree, 600)
+                   "-CFLAGS", "-std=c++17", "-CFLAGS", f"-I{tree}/tb/pdp10/core"] + CORE_RTL + ["tb/pdp10/core/tb_core.cpp"], tree, 600)
     if rc != 0:
         return "invalid: does not compile"
     for s in COSIM_SEEDS:
@@ -192,7 +192,7 @@ def test_core_mutant(module, text, workdir):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Mutation test of a module of rtl/core or rtl/panel.")
+    ap = argparse.ArgumentParser(description="Mutation test of a module of rtl/pdp10/core or rtl/common/panel.")
     ap.add_argument("--module", required=True)
     ap.add_argument("--count", type=int, default=20)
     ap.add_argument("--seed", type=int, default=1)
@@ -200,8 +200,8 @@ def main(argv=None):
     ap.add_argument("--match", help="mutate only the lines whose code matches this regular expression")
     args = ap.parse_args(argv)
 
-    part = "core" if (ROOT / f"rtl/core/{args.module}.sv").exists() else "panel"
-    src = ROOT / f"rtl/{part}/{args.module}.sv"
+    part = "core" if (ROOT / f"rtl/pdp10/core/{args.module}.sv").exists() else "panel"
+    src = ROOT / {"core": "rtl/pdp10/core", "panel": "rtl/common/panel"}[part] / f"{args.module}.sv"
     if not src.exists():
         print(f"no file {src}", file=sys.stderr)
         return 2
@@ -211,9 +211,9 @@ def main(argv=None):
     chosen = rng.sample(cands, min(args.count, len(cands)))
     where = f" in lines that match {args.match!r}" if args.match else ""
     if args.module in ("pdp10_regs", "pdp10_panel"):
-        tests = "emu/ks10-core-pl/tests/small.rs; formal yes"
+        tests = "emu/pdp10/ks10-core-pl/tests/small.rs; formal yes"
     elif part == "panel":
-        tests = "emu/ks10-panel/tests/pl.rs; formal no"
+        tests = "emu/pdp10/ks10-panel/tests/pl.rs; formal no"
     else:
         tests = f"cosim seeds {COSIM_SEEDS}; formal no"
     print(f"{args.module}: {len(cands)} possible mutants{where}, testing {len(chosen)} "
@@ -222,7 +222,7 @@ def main(argv=None):
     def test(mtext):
         with tempfile.TemporaryDirectory(prefix="mutant-") as d:
             if args.module == "pdp10_panel":
-                return test_regs_mutant(mtext, d, "rtl/core/pdp10_panel")
+                return test_regs_mutant(mtext, d, "rtl/pdp10/core/pdp10_panel")
             if part == "panel":
                 return test_panel_mutant(args.module, mtext, d)
             return test_core_mutant(args.module, mtext, d)

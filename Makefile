@@ -14,34 +14,34 @@ NICE      ?= nice -n 19
 unexport KS10_ITS_DISK KS10_DIAG_DIR KS10_ORACLE KS10_ORACLE_KLH10 KS10_UCODE_V123 KS10_UCODE_V130 KS10_TOPS10_TAPE
 
 BUILD_DIR ?= build
-# The pipelined core (docs/core.md).
-CORE_RTL = rtl/core/pdp10_pkg.sv rtl/gen/pdp10_ops_pkg.sv rtl/core/pdp10_decode.sv \
-           rtl/core/pdp10_alu.sv rtl/core/pdp10_divide.sv rtl/core/pdp10_long.sv \
-           rtl/core/pdp10_float.sv rtl/core/pdp10_sys.sv \
-           rtl/core/pdp10_page.sv rtl/core/pdp10_core.sv rtl/gen/ks10_ecc_pkg.sv \
-           rtl/core/pdp10_ram.sv rtl/core/pdp10_mem.sv rtl/core/pdp10_cpu.sv
-CORE_PL_RTL = rtl/gen/regmap_pkg.sv rtl/gen/panel_pkg.sv rtl/core/pdp10_panel.sv rtl/panel/panel_lamps.sv \
-              rtl/core/pdp10_regs.sv rtl/core/pdp10_pl.sv
+# The pipelined core (docs/pdp10/core.md).
+CORE_RTL = rtl/pdp10/core/pdp10_pkg.sv rtl/pdp10/gen/pdp10_ops_pkg.sv rtl/pdp10/core/pdp10_decode.sv \
+           rtl/pdp10/core/pdp10_alu.sv rtl/pdp10/core/pdp10_divide.sv rtl/pdp10/core/pdp10_long.sv \
+           rtl/pdp10/core/pdp10_float.sv rtl/pdp10/core/pdp10_sys.sv \
+           rtl/pdp10/core/pdp10_page.sv rtl/pdp10/core/pdp10_core.sv rtl/pdp10/gen/ks10_ecc_pkg.sv \
+           rtl/pdp10/core/pdp10_ram.sv rtl/pdp10/core/pdp10_mem.sv rtl/pdp10/core/pdp10_cpu.sv
+CORE_PL_RTL = rtl/pdp10/gen/regmap_pkg.sv rtl/pdp10/gen/panel_pkg.sv rtl/pdp10/core/pdp10_panel.sv rtl/common/panel/panel_lamps.sv \
+              rtl/pdp10/core/pdp10_regs.sv rtl/pdp10/core/pdp10_pl.sv
 # The picture of the front panel, without and with the cells of the FPGA.
-PANEL_RTL = rtl/gen/panel_pkg.sv rtl/panel/panel_video.sv rtl/panel/panel_tmds.sv rtl/panel/panel_dvi.sv
+PANEL_RTL = rtl/pdp10/gen/panel_pkg.sv rtl/common/panel/panel_video.sv rtl/common/panel/panel_tmds.sv rtl/common/panel/panel_dvi.sv
 # A second layout, for the tests of the parts that know no machine.
 PDP1170_RS = emu/pdp11/kb11-panel/src/table.rs
-PDP1170 = rtl/gen/pdp11
+PDP1170 = rtl/pdp11/gen
 COSIM_SEEDS ?= 1 2 3 4
 
 # Write the files that come from spec/.
 gen:
-	$(PYTHON) spec/gen_regmap.py
-	$(PYTHON) spec/gen_instructions.py
-	$(PYTHON) spec/gen_pdp11.py
-	$(PYTHON) spec/gen_devices.py
-	$(PYTHON) spec/gen_microcode.py --its $(ITS_TREE)
-	$(PYTHON) spec/gen_impldef.py
-	$(PYTHON) spec/gen_state.py
-	$(PYTHON) spec/gen_ecc.py --its $(ITS_TREE)
-	$(PYTHON) spec/gen_panel.py spec/panel.toml emu/ks10-panel/src/table.rs rtl/gen
-	$(PYTHON) spec/gen_panel.py spec/pdp11/panel.toml $(PDP1170_RS) $(PDP1170)
-	cd emu && $(CARGO) run -q --locked -p neoks10 -- help --markdown > ../docs/console.md
+	$(PYTHON) spec/pdp10/gen_regmap.py
+	$(PYTHON) spec/pdp10/gen_instructions.py
+	$(PYTHON) spec/pdp11/gen_pdp11.py
+	$(PYTHON) spec/pdp10/gen_devices.py
+	$(PYTHON) spec/pdp10/gen_microcode.py --its $(ITS_TREE)
+	$(PYTHON) spec/pdp10/gen_impldef.py
+	$(PYTHON) spec/pdp10/gen_state.py
+	$(PYTHON) spec/pdp10/gen_ecc.py --its $(ITS_TREE)
+	$(PYTHON) spec/common/gen_panel.py spec/pdp10/panel.toml emu/pdp10/ks10-panel/src/table.rs rtl/pdp10/gen
+	$(PYTHON) spec/common/gen_panel.py spec/pdp11/panel.toml $(PDP1170_RS) $(PDP1170)
+	cd emu && $(CARGO) run -q --locked -p neoks10 -- help --markdown > ../docs/pdp10/console.md
 
 # Format, lint, unit tests, a check that the generated files are current,
 # and a short random differential run against the reference emulator.
@@ -51,20 +51,20 @@ check: check-gen check-py check-rust check-rtl check-cachesim check-oracle check
 # submodule 3rdparty/its (microcode, MIDAS, KSDEFS).
 ITS_TREE = 3rdparty/its
 check-gen:
-	$(PYTHON) spec/gen_regmap.py --check
-	$(PYTHON) spec/gen_instructions.py --check --its $(ITS_TREE)
-	$(PYTHON) spec/gen_pdp11.py --check
-	$(PYTHON) spec/gen_devices.py --check --its $(ITS_TREE)
-	$(PYTHON) spec/gen_microcode.py --check --its $(ITS_TREE)
-	$(PYTHON) spec/gen_impldef.py --check
-	$(PYTHON) spec/gen_state.py --check
-	$(PYTHON) spec/gen_ecc.py --check --its $(ITS_TREE)
-	$(PYTHON) spec/gen_panel.py --check spec/panel.toml emu/ks10-panel/src/table.rs rtl/gen
-	$(PYTHON) spec/gen_panel.py --check spec/pdp11/panel.toml $(PDP1170_RS) $(PDP1170)
-	cd emu && $(CARGO) run -q --locked -p neoks10 -- help --markdown | diff -u ../docs/console.md -
+	$(PYTHON) spec/pdp10/gen_regmap.py --check
+	$(PYTHON) spec/pdp10/gen_instructions.py --check --its $(ITS_TREE)
+	$(PYTHON) spec/pdp11/gen_pdp11.py --check
+	$(PYTHON) spec/pdp10/gen_devices.py --check --its $(ITS_TREE)
+	$(PYTHON) spec/pdp10/gen_microcode.py --check --its $(ITS_TREE)
+	$(PYTHON) spec/pdp10/gen_impldef.py --check
+	$(PYTHON) spec/pdp10/gen_state.py --check
+	$(PYTHON) spec/pdp10/gen_ecc.py --check --its $(ITS_TREE)
+	$(PYTHON) spec/common/gen_panel.py --check spec/pdp10/panel.toml emu/pdp10/ks10-panel/src/table.rs rtl/pdp10/gen
+	$(PYTHON) spec/common/gen_panel.py --check spec/pdp11/panel.toml $(PDP1170_RS) $(PDP1170)
+	cd emu && $(CARGO) run -q --locked -p neoks10 -- help --markdown | diff -u ../docs/pdp10/console.md -
 
 check-py:
-	$(PYTHON) -m unittest discover -s spec
+	for d in common pdp10 pdp11; do $(PYTHON) -m unittest discover -s spec/$$d || exit 1; done
 
 check-rust:
 	cd emu && $(CARGO) fmt --check
@@ -72,7 +72,7 @@ check-rust:
 	cd emu && $(NICE) $(CARGO) test --locked
 
 # 2000 random instructions against each reference emulator that `make
-# oracle` built (emu/ks10-core-soft/tests/oracle.rs). Without one, the target says
+# oracle` built (emu/pdp10/ks10-core-soft/tests/oracle.rs). Without one, the target says
 # SKIPPED for it and does not fail.
 ORACLE_CASES ?= 2000
 check-oracle:
@@ -99,22 +99,22 @@ check-oracle-pdp11:
 	done
 
 check-rtl:
-	$(VERILATOR) --lint-only -Wall rtl/gen/regmap_pkg.sv
-	$(VERILATOR) --lint-only -Wall rtl/gen/ks10_ecc_pkg.sv
+	$(VERILATOR) --lint-only -Wall rtl/pdp10/gen/regmap_pkg.sv
+	$(VERILATOR) --lint-only -Wall rtl/pdp10/gen/ks10_ecc_pkg.sv
 	$(VERILATOR) --lint-only -Wall -Wno-UNUSEDSIGNAL -Wno-PINMISSING --top-module pdp10_top \
-	    tb/core/lint_stubs.sv $(CORE_RTL) $(CORE_PL_RTL) \
-	    $(filter-out rtl/gen/panel_pkg.sv,$(PANEL_RTL)) rtl/panel/panel_hdmi.sv rtl/core/pdp10_top.sv
+	    tb/pdp10/core/lint_stubs.sv $(CORE_RTL) $(CORE_PL_RTL) \
+	    $(filter-out rtl/pdp10/gen/panel_pkg.sv,$(PANEL_RTL)) rtl/common/panel/panel_hdmi.sv rtl/pdp10/core/pdp10_top.sv
 
-# The cache model of Part A of docs/mem-path-experiment.md and its tests.
+# The cache model of Part A of docs/pdp10/mem-path-experiment.md and its tests.
 CACHESIM = $(BUILD_DIR)/tb/cachesim/cachesim
-$(CACHESIM): tb/cachesim/cachesim.cpp
+$(CACHESIM): tb/pdp10/cachesim/cachesim.cpp
 	mkdir -p $(dir $@)
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ $<
 
 check-cachesim: $(CACHESIM)
 	$(CACHESIM) --test
 
-# Part A of docs/mem-path-experiment.md: the trace of the ITS boot on the
+# Part A of docs/pdp10/mem-path-experiment.md: the trace of the ITS boot on the
 # microcode-level model (a copy of the disk image), and the cache model.
 MEM_TRACE_DIR = $(abspath $(BUILD_DIR))/mem-trace
 mem-trace: $(CACHESIM)
@@ -124,7 +124,7 @@ mem-trace: $(CACHESIM)
 	$(NICE) emu/target/release/examples/mem_trace "$(KS10_ITS_DISK)" $(MEM_TRACE_DIR)/rp0.dsk $(MEM_TRACE_DIR)/its-boot.trace
 	$(NICE) $(CACHESIM) $(MEM_TRACE_DIR)/its-boot.trace
 
-# The performance model of the pipelined core (docs/perf-model.md): the
+# The performance model of the pipelined core (docs/pdp10/perf-model.md): the
 # workload of `make mips` on ks10-core-soft, and the clocks for each
 # instruction of each candidate pipeline. It fails if the decoder of the
 # model does not agree with the processor.
@@ -137,42 +137,42 @@ perf:
 	    rc=$$?; cat $(PERF_DIR)/report.txt; exit $$rc
 
 # The pipelined core with random programs: ks10-cosim runs the testbench and
-# compares each instruction with ks10-core-soft (docs/core.md).
+# compares each instruction with ks10-core-soft (docs/pdp10/core.md).
 TB_PDP10 = $(BUILD_DIR)/tb/core/tb_core
 CORE_RECORDS ?= 300000
-$(TB_PDP10): $(CORE_RTL) tb/core/tb_core.cpp tb/core/axi_memory.h
+$(TB_PDP10): $(CORE_RTL) tb/pdp10/core/tb_core.cpp tb/pdp10/core/axi_memory.h
 	mkdir -p $(BUILD_DIR)/tb/core/obj
 	$(NICE) $(VERILATOR) --cc --exe --build -j 0 -Wall -Wno-UNUSEDSIGNAL --assert \
 	    --top-module pdp10_cpu -Mdir $(BUILD_DIR)/tb/core/obj -o ../tb_core \
-	    -CFLAGS -O2 -CFLAGS -std=c++17 -CFLAGS -I$(CURDIR)/tb/core $(CORE_RTL) tb/core/tb_core.cpp
+	    -CFLAGS -O2 -CFLAGS -std=c++17 -CFLAGS -I$(CURDIR)/tb/pdp10/core $(CORE_RTL) tb/pdp10/core/tb_core.cpp
 
 # The same core with a cache of 64 words, so that lines go and come often.
 TB_PDP10_SMALL = $(BUILD_DIR)/tb/core/tb_small
-$(TB_PDP10_SMALL): $(CORE_RTL) tb/core/tb_core.cpp tb/core/axi_memory.h
+$(TB_PDP10_SMALL): $(CORE_RTL) tb/pdp10/core/tb_core.cpp tb/pdp10/core/axi_memory.h
 	mkdir -p $(BUILD_DIR)/tb/core/obj2
 	$(NICE) $(VERILATOR) --cc --exe --build -j 0 -Wall -Wno-UNUSEDSIGNAL --assert \
 	    -GSET_BITS=2 --top-module pdp10_cpu -Mdir $(BUILD_DIR)/tb/core/obj2 -o ../tb_small \
-	    -CFLAGS -O2 -CFLAGS -std=c++17 -CFLAGS -I$(CURDIR)/tb/core $(CORE_RTL) tb/core/tb_core.cpp
+	    -CFLAGS -O2 -CFLAGS -std=c++17 -CFLAGS -I$(CURDIR)/tb/pdp10/core $(CORE_RTL) tb/pdp10/core/tb_core.cpp
 
-# The same core with form 1 of the waits (docs/core.md, "Waits and bypasses").
+# The same core with form 1 of the waits (docs/pdp10/core.md, "Waits and bypasses").
 TB_PDP10_FORM1 = $(BUILD_DIR)/tb/core/tb_form1
-$(TB_PDP10_FORM1): $(CORE_RTL) tb/core/tb_core.cpp tb/core/axi_memory.h
+$(TB_PDP10_FORM1): $(CORE_RTL) tb/pdp10/core/tb_core.cpp tb/pdp10/core/axi_memory.h
 	mkdir -p $(BUILD_DIR)/tb/core/obj1
 	$(NICE) $(VERILATOR) --cc --exe --build -j 0 -Wall -Wno-UNUSEDSIGNAL --assert \
 	    -GBYPASS=0 -GAHEAD=0 -GSET_BITS=2 --top-module pdp10_cpu -Mdir $(BUILD_DIR)/tb/core/obj1 -o ../tb_form1 \
-	    -CFLAGS -O2 -CFLAGS -std=c++17 -CFLAGS -I$(CURDIR)/tb/core $(CORE_RTL) tb/core/tb_core.cpp
+	    -CFLAGS -O2 -CFLAGS -std=c++17 -CFLAGS -I$(CURDIR)/tb/pdp10/core $(CORE_RTL) tb/pdp10/core/tb_core.cpp
 
 ks10-cosim:
 	cd emu && $(NICE) $(CARGO) build --locked --release -p ks10-cosim
 
 # The core with its registers, for the program of the PS.
 TB_PDP10_PL = $(BUILD_DIR)/tb/core/tb_pl
-$(TB_PDP10_PL): $(CORE_RTL) $(CORE_PL_RTL) tb/core/tb_pl.cpp tb/core/axi_memory.h tb/gen/regmap.h
+$(TB_PDP10_PL): $(CORE_RTL) $(CORE_PL_RTL) tb/pdp10/core/tb_pl.cpp tb/pdp10/core/axi_memory.h tb/pdp10/gen/regmap.h
 	mkdir -p $(BUILD_DIR)/tb/core/objp
 	$(NICE) $(VERILATOR) --cc --exe --build -j 0 -O3 -Wall -Wno-UNUSEDSIGNAL --assert \
 	    --top-module pdp10_pl -Mdir $(BUILD_DIR)/tb/core/objp -o ../tb_pl \
-	    -CFLAGS -O2 -CFLAGS -std=c++17 -CFLAGS -I$(CURDIR)/tb/gen -CFLAGS -I$(CURDIR)/tb/core \
-	    $(CORE_RTL) $(CORE_PL_RTL) tb/core/tb_pl.cpp
+	    -CFLAGS -O2 -CFLAGS -std=c++17 -CFLAGS -I$(CURDIR)/tb/pdp10/gen -CFLAGS -I$(CURDIR)/tb/pdp10/core \
+	    $(CORE_RTL) $(CORE_PL_RTL) tb/pdp10/core/tb_pl.cpp
 
 cosim-core: $(TB_PDP10) $(TB_PDP10_SMALL) $(TB_PDP10_FORM1) ks10-cosim
 	@pids=; for s in $(COSIM_SEEDS); do \
@@ -188,12 +188,12 @@ cosim: cosim-core cosim-pl cosim-panel
 cosim-pl: $(TB_PDP10_PL)
 	cd emu && KS10_PL_MODEL=$(abspath $(TB_PDP10_PL)) $(NICE) $(CARGO) test -q --locked --release -p ks10-core-pl --test small
 
-# The picture of a front panel in the PL, against that of emu/front-panel: the
+# The picture of a front panel in the PL, against that of emu/common/front-panel: the
 # panel of the KS10 and the second layout. $(1) is the program, $(2) the
 # directory of the generated files.
 TB_PANEL = $(BUILD_DIR)/tb/panel/tb_panel
 TB_PANEL_1170 = $(BUILD_DIR)/tb/panel/tb_panel_1170
-PANEL_SIM = $(filter-out rtl/gen/panel_pkg.sv,$(PANEL_RTL)) rtl/panel/panel_lamps.sv tb/panel/panel_sim.sv tb/panel/tb_panel.cpp
+PANEL_SIM = $(filter-out rtl/pdp10/gen/panel_pkg.sv,$(PANEL_RTL)) rtl/common/panel/panel_lamps.sv tb/common/panel/panel_sim.sv tb/common/panel/tb_panel.cpp
 define panel_sim
 $(1): $(2)/panel_pkg.sv $(PANEL_SIM) $(2)/panel_map.hex $(2)/panel_tiles.hex
 	mkdir -p $(1).obj
@@ -201,7 +201,7 @@ $(1): $(2)/panel_pkg.sv $(PANEL_SIM) $(2)/panel_map.hex $(2)/panel_tiles.hex
 	    -GMAP_FILE='"$(CURDIR)/$(2)/panel_map.hex"' -GTILES_FILE='"$(CURDIR)/$(2)/panel_tiles.hex"' \
 	    -Mdir $(1).obj -o ../$(notdir $(1)) -CFLAGS -O2 -CFLAGS -std=c++17 $(2)/panel_pkg.sv $(PANEL_SIM)
 endef
-$(eval $(call panel_sim,$(TB_PANEL),rtl/gen))
+$(eval $(call panel_sim,$(TB_PANEL),rtl/pdp10/gen))
 $(eval $(call panel_sim,$(TB_PANEL_1170),$(PDP1170)))
 
 cosim-panel: $(TB_PANEL) $(TB_PANEL_1170)
@@ -212,19 +212,19 @@ cosim-panel: $(TB_PANEL) $(TB_PANEL_1170)
 # (the timeout option of the .sby file). A timeout is not a pass. All modules
 # run; the exit status is 1 if a task of any module did not pass.
 # MODULE selects one of FORMAL_MODULES. Without MODULE, all run. The file is
-# tb/core/<MODULE>.sby.
+# tb/pdp10/core/<MODULE>.sby.
 FORMAL_MODULES = pdp10_mem pdp10_regs
 formal:
 	@mkdir -p $(CURDIR)/$(BUILD_DIR)/formal
 	@fail=0; for m in $(or $(MODULE),$(FORMAL_MODULES)); do \
 	    log=$(CURDIR)/$(BUILD_DIR)/formal/$$m.log; \
-	    (cd tb/core && $(NICE) sby -f --prefix $(CURDIR)/$(BUILD_DIR)/formal/$$m $$m.sby) \
+	    (cd tb/pdp10/core && $(NICE) sby -f --prefix $(CURDIR)/$(BUILD_DIR)/formal/$$m $$m.sby) \
 	        > $$log 2>&1; rc=$$?; \
 	    grep -E "DONE \(" $$log | sed "s/^/$$m: /"; \
 	    if [ $$rc -ne 0 ]; then echo "$$m: sby exit status $$rc, see $$log"; fail=1; fi; \
 	done; exit $$fail
 
-# Mutation test of one module of rtl/core or rtl/panel: make mutate
+# Mutation test of one module of rtl/pdp10/core or rtl/common/panel: make mutate
 # MODULE=pdp10_mem. MATCH=<regex> mutates only the lines that match it
 # (the code of a new behaviour).
 MUTANTS ?= 20
@@ -238,7 +238,7 @@ mutate: ks10-cosim
 PERIODS ?= 10
 synth:
 	@for p in $(PERIODS); do \
-	    PERIOD=$$p OUT=$(CURDIR)/$(BUILD_DIR)/fpga/core-$$p sh fpga/core/build.sh || exit 1; \
+	    PERIOD=$$p OUT=$(CURDIR)/$(BUILD_DIR)/fpga/core-$$p sh fpga/pdp10/core/build.sh || exit 1; \
 	done
 
 # The programs of emu/ for the board: a static armv7 musl binary in
@@ -259,9 +259,9 @@ cross:
 # names its rp0.dsk; dskdmp.tape and minsys.tape are in the same
 # directory. The image is a third-party file, so the target uses copies
 # in the build output.
-# 1. The tests of emu/ks10-core-soft that need the image (boot, idle loop,
+# 1. The tests of emu/pdp10/ks10-core-soft that need the image (boot, idle loop,
 #    device work between events, tapes).
-# 2. neoks10 runs tests/its-boot/boot.script with a record; a replay of
+# 2. neoks10 runs tests/pdp10/its-boot/boot.script with a record; a replay of
 #    the record on a fresh copy must give the same CTY output.
 ITS_BOOT_DIR = $(abspath $(BUILD_DIR))/its-boot
 NEOKS10 = $(CURDIR)/emu/target/release/neoks10
@@ -276,7 +276,7 @@ its-boot-neoks10:
 	@test -n "$(KS10_ITS_DISK)" || { echo "its-boot: KS10_ITS_DISK must name rp0.dsk of the ITS build" >&2; exit 2; }
 	cd emu && $(NICE) $(CARGO) build --locked --release -p neoks10
 	rm -rf $(ITS_BOOT_DIR) && mkdir -p $(ITS_BOOT_DIR)
-	cp tests/its-boot/its.toml tests/its-boot/boot.script $(ITS_BOOT_DIR)/
+	cp tests/pdp10/its-boot/its.toml tests/pdp10/its-boot/boot.script $(ITS_BOOT_DIR)/
 	cp "$(KS10_ITS_DISK)" $(ITS_BOOT_DIR)/rp0.start
 	cd $(ITS_BOOT_DIR) && for cpu in soft uop; do \
 	    cp rp0.start rp0.dsk && \
@@ -290,31 +290,31 @@ its-boot-neoks10:
 	rm -f $(ITS_BOOT_DIR)/rp0.start $(ITS_BOOT_DIR)/rp0.dsk
 	@echo "its-boot: ITS booted on soft and uop, listed SYS;, and each replay gave the same output"
 
-# Checkpoints of both processors (docs/emulator.md, "Checkpoints"):
-# tests/its-boot/checkpoint.sh saves one on each processor when ITS is up,
+# Checkpoints of both processors (docs/pdp10/emulator.md, "Checkpoints"):
+# tests/pdp10/its-boot/checkpoint.sh saves one on each processor when ITS is up,
 # loads each on both processors, and replays each of these runs.
 ITS_CKPT_DIR = $(abspath $(BUILD_DIR))/its-checkpoint
 its-checkpoint:
 	@test -n "$(KS10_ITS_DISK)" || { echo "its-checkpoint: KS10_ITS_DISK must name rp0.dsk of the ITS build" >&2; exit 2; }
 	cd emu && $(NICE) $(CARGO) build --locked --release -p neoks10
-	$(NICE) sh tests/its-boot/checkpoint.sh $(NEOKS10) "$(abspath $(KS10_ITS_DISK))" $(ITS_CKPT_DIR)
+	$(NICE) sh tests/pdp10/its-boot/checkpoint.sh $(NEOKS10) "$(abspath $(KS10_ITS_DISK))" $(ITS_CKPT_DIR)
 
-# Two machines with ITS on one Chaosnet (docs/emulator.md, "Chaosnet").
+# Two machines with ITS on one Chaosnet (docs/pdp10/emulator.md, "Chaosnet").
 ITS_CHAOS_DIR = $(abspath $(BUILD_DIR))/its-chaosnet
 its-chaosnet:
 	@test -n "$(KS10_ITS_DISK)" || { echo "its-chaosnet: KS10_ITS_DISK must name rp0.dsk of the ITS build" >&2; exit 2; }
 	cd emu && $(NICE) $(CARGO) build --locked --release -p neoks10
-	$(NICE) sh tests/its-boot/chaosnet.sh $(NEOKS10) "$(abspath $(KS10_ITS_DISK))" $(ITS_CHAOS_DIR)
+	$(NICE) sh tests/pdp10/its-boot/chaosnet.sh $(NEOKS10) "$(abspath $(KS10_ITS_DISK))" $(ITS_CHAOS_DIR)
 
-# ITS and programs of the host connect to each other (docs/emulator.md, "TCP/IP").
+# ITS and programs of the host connect to each other (docs/pdp10/emulator.md, "TCP/IP").
 ITS_TCP_DIR = $(abspath $(BUILD_DIR))/its-tcp
 its-tcp:
 	@test -n "$(KS10_ITS_DISK)" || { echo "its-tcp: KS10_ITS_DISK must name rp0.dsk of the ITS build" >&2; exit 2; }
 	cd emu && $(NICE) $(CARGO) build --locked --release -p neoks10
-	$(NICE) python3 tests/its-boot/tcp.py $(NEOKS10) "$(abspath $(KS10_ITS_DISK))" $(ITS_TCP_DIR)
+	$(NICE) python3 tests/pdp10/its-boot/tcp.py $(NEOKS10) "$(abspath $(KS10_ITS_DISK))" $(ITS_TCP_DIR)
 
 # The boot, a login and MIDAS on the pipelined core in simulation, against
-# ks10-core-soft (docs/core.md, "The comparison"). The parts run in parallel.
+# ks10-core-soft (docs/pdp10/core.md, "The comparison"). The parts run in parallel.
 ITS_CORE_DIR = $(abspath $(BUILD_DIR))/its-core
 ITS_CORE_PARTS ?= 8
 its-boot-core: $(TB_PDP10) ks10-cosim
@@ -323,7 +323,7 @@ its-boot-core: $(TB_PDP10) ks10-cosim
 	$(NICE) emu/target/release/ks10-cosim $(TB_PDP10) --its "$(abspath $(KS10_ITS_DISK))" $(ITS_CORE_DIR) $(ITS_CORE_PARTS)
 
 # The speed of a processor: neoks10 runs the fixed workload of
-# tests/mips/mips.script three times on fresh copies of the disk image of
+# tests/pdp10/mips/mips.script three times on fresh copies of the disk image of
 # the ITS build, and prints the statistics of each run (`run --stats`).
 # The number of instructions is the same in each run. MIPS_CPU is the
 # --cpu of neoks10 (soft or uop). No nice: the times are the result.
@@ -333,7 +333,7 @@ mips:
 	@test -n "$(KS10_ITS_DISK)" || { echo "mips: KS10_ITS_DISK must name rp0.dsk of the ITS build" >&2; exit 2; }
 	cd emu && $(NICE) $(CARGO) build --locked --release -p neoks10
 	rm -rf $(MIPS_DIR) && mkdir -p $(MIPS_DIR)
-	cp tests/mips/its.toml tests/mips/mips.script $(MIPS_DIR)/
+	cp tests/pdp10/mips/its.toml tests/pdp10/mips/mips.script $(MIPS_DIR)/
 	for k in 1 2 3; do \
 	    cp "$(KS10_ITS_DISK)" $(MIPS_DIR)/rp0.dsk && \
 	    (cd $(MIPS_DIR) && $(NEOKS10) run its.toml --cpu $(MIPS_CPU) --no-control --script mips.script --stats \
@@ -377,12 +377,12 @@ its-build:
 	grep -q "MAIN BUILD SCRIPT DONE" $(ITS_BUILD_DIR)/build.log
 	@echo "its-build: done, $(ITS_BUILD_DIR)/out/neoks10/rp0.dsk"
 
-# The microcode of the ITS build (emu/ks10-core-uop). KS10_ITS_DISK names rp0.dsk
+# The microcode of the ITS build (emu/pdp10/ks10-core-uop). KS10_ITS_DISK names rp0.dsk
 # of the ITS build; output.tape, the dump tape of the build, is in the same
 # directory. itstar (the submodule tools/itstar of 3rdparty/its, pinned
 # there) extracts the listing KSHACK; MCR 262 into the build output.
-# spec/micro.py compares its assembly with the listing, line by line. The
-# test emu/ks10-core-uop/tests/ram_file.rs reads the RAM file from the disk as
+# spec/pdp10/micro.py compares its assembly with the listing, line by line. The
+# test emu/pdp10/ks10-core-uop/tests/ram_file.rs reads the RAM file from the disk as
 # the 8080 does and compares it with the assembly (ucode.rs), and
 # its_boot.rs boots ITS from the disk on the model. The listing is
 # extracted again only if output.tape is newer.
@@ -404,15 +404,15 @@ $(MICROCODE_LISTING): $(wildcard $(ITS_TAPE))
 
 microcode-test: $(if $(KS10_ITS_DISK),$(MICROCODE_LISTING))
 	@test -n "$(KS10_ITS_DISK)" || { echo "microcode: KS10_ITS_DISK must name rp0.dsk of the ITS build" >&2; exit 2; }
-	$(PYTHON) spec/micro.py --its $(ITS_TREE) --compare $(MICROCODE_LISTING)
+	$(PYTHON) spec/pdp10/micro.py --its $(ITS_TREE) --compare $(MICROCODE_LISTING)
 	cd emu && KS10_ITS_DISK="$(abspath $(KS10_ITS_DISK))" \
 	    $(NICE) $(CARGO) test --locked -p ks10-core-uop --test ram_file --test its_boot --test resume -- --nocapture
 
-# The DEC KS10 processor diagnostics (docs/verification.md, "Diagnostics").
+# The DEC KS10 processor diagnostics (docs/pdp10/verification.md, "Diagnostics").
 # The tape comes from `make references`. t10backup of tapeutils (the
 # submodule tools/tapeutils of 3rdparty/its, pinned there) extracts the
-# files into the build output. The test emu/ks10-core-soft/tests/diag.rs runs the
-# programs of the run file SMCPU.CMD. emu/ks10-core-uop/tests/diag.rs runs
+# files into the build output. The test emu/pdp10/ks10-core-soft/tests/diag.rs runs the
+# programs of the run file SMCPU.CMD. emu/pdp10/ks10-core-uop/tests/diag.rs runs
 # them on the microcode-level model: with the ITS microcode, with the DEC
 # microcode V117 of the same tape, with V123 of the microcode tape
 # BB-M917A-BK (also from `make references`), and with V130 from its listing
@@ -441,7 +441,7 @@ diag-soft: $(DIAG_STAMP)
 	    --test diag -- --nocapture
 
 # The same work on the core with its registers, with the driver of the PS
-# (emu/ks10-core-pl/tests/its_boot.rs). Then neoks10 runs the start of the boot on
+# (emu/pdp10/ks10-core-pl/tests/its_boot.rs). Then neoks10 runs the start of the boot on
 # it with a record, and the replay on the software processor must give the same
 # state.
 ITS_PL_DIR = $(abspath $(BUILD_DIR))/its-pl
@@ -452,7 +452,7 @@ its-boot-pl: $(TB_PDP10_PL)
 	    KS10_PL_PARTS=$(ITS_PL_PARTS) $(NICE) $(CARGO) test --locked --release -p ks10-core-pl --test its_boot -- --nocapture
 	cd emu && $(NICE) $(CARGO) build --locked --release -p neoks10
 	rm -rf $(ITS_PL_DIR) && mkdir -p $(ITS_PL_DIR)
-	cp tests/its-boot/its.toml tests/its-boot/pl.script $(ITS_PL_DIR)/
+	cp tests/pdp10/its-boot/its.toml tests/pdp10/its-boot/pl.script $(ITS_PL_DIR)/
 	cd $(ITS_PL_DIR) && cp "$(abspath $(KS10_ITS_DISK))" rp0.dsk && \
 	    $(NICE) $(NEOKS10) run its.toml --cpu pl --pl-model $(abspath $(TB_PDP10_PL)) --no-control --stats \
 	        --script pl.script --record pl.rec < /dev/null > pl.out 2> pl.err && \
@@ -464,7 +464,7 @@ its-boot-pl: $(TB_PDP10_PL)
 	@echo "its-boot-pl: the replay on soft gave the same output and the same state"
 
 # The DEC diagnostics without paging on the pipelined core, up to
-# DIAG_PASSES passes of each program (docs/core.md, "The comparison").
+# DIAG_PASSES passes of each program (docs/pdp10/core.md, "The comparison").
 DIAG_PASSES ?= 2
 diag-core: $(TB_PDP10) ks10-cosim $(DIAG_STAMP)
 	KS10_DIAG_DIR=$(DIAG_DIR)/files $(NICE) emu/target/release/ks10-cosim $(TB_PDP10) --diag $(DIAG_PASSES)
@@ -506,12 +506,12 @@ rt11-boot:
 	rm -rf $(RT11_DIR) && mkdir -p $(RT11_DIR)
 	@for s in dungeon files; do \
 	    cp "$(KB11_RT11)" $(RT11_DIR)/$$s.dsk && chmod u+w $(RT11_DIR)/$$s.dsk && \
-	    $(NICE) emu/target/release/neokb11 --no-control --pace fast --script tests/rt11/$$s.script \
+	    $(NICE) emu/target/release/neokb11 --no-control --pace fast --script tests/pdp11/rt11/$$s.script \
 	        $(RT11_DIR)/$$s.dsk < /dev/null > $(RT11_DIR)/$$s.out || exit 1; \
 	    echo "rt11-boot: $$s.script is done"; \
 	done
 	cd $(RT11_DIR) && { head -c 19456 files.dsk; tail -c +32257 files.dsk; } > files.part && \
-	    sha256sum -c $(CURDIR)/tests/rt11/files.sha256
+	    sha256sum -c $(CURDIR)/tests/pdp11/rt11/files.sha256
 
 diag-uop: $(DIAG_STAMP) $(UCODE_V123_STAMP) $(TOPS10_TAPE)
 	cd emu && KS10_DIAG_DIR=$(DIAG_DIR)/files KS10_UCODE_V130=$(UCODE_V130) \
@@ -520,7 +520,7 @@ diag-uop: $(DIAG_STAMP) $(UCODE_V123_STAMP) $(TOPS10_TAPE)
 	    --test diag --test tops10_tape --test dsxla -- --nocapture
 
 # The DEC 8080 console program for the model of the CSL board
-# (emu/ks10-csl, docs/csl-model.md, "The program"): the ROM images
+# (emu/pdp10/ks10-csl, docs/pdp10/csl-model.md, "The program"): the ROM images
 # of version 5.2 and the tape with its listing and sources, both from
 # `make references`. The zipfile module of Python unpacks the images;
 # t10backup (built for the diagnostics) extracts the tape. The files are

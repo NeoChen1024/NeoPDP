@@ -1,0 +1,15 @@
+[package]
+name = "neoks10-panel"
+version = "0.1.0"
+description = "The front panel of a running neoks10, on the screen of the host"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+front-panel-window = { path = "../../common/front-panel-window" }
+ks10-panel = { path = "../ks10-panel" }

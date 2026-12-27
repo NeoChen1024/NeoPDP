@@ -32,13 +32,13 @@ if [info exists env(NEOKS10_CPU)] {
 }
 set control "$out/neoks10.sock"
 # Instructions for each µs of virtual time: about the rate of SIMH and of
-# the soft core (docs/verification.md, "Tests", `make mips`). At 1, the
+# the soft core (docs/pdp10/verification.md, "Tests", `make mips`). At 1, the
 # guest is too slow for the CPU time limits of the build.
 set mips 30
 if [info exists env(NEOKS10_MIPS)] {
     set mips $env(NEOKS10_MIPS)
 }
-# The time of a microcycle of the model in ns (docs/time.md): 40 is the
+# The time of a microcycle of the model in ns (docs/pdp10/time.md): 40 is the
 # default of neoks10.
 set ucycle_ns 40
 if [info exists env(NEOKS10_UCYCLE_NS)] {
@@ -142,7 +142,7 @@ proc quit_emulator {} {
 }
 
 # The text of `type` for an operator command: each character that is
-# not a letter or a digit as \xHH (docs/console.md). Then `exec` does not
+# not a letter or a digit as \xHH (docs/pdp10/console.md). Then `exec` does not
 # take a word such as ">" as a redirection, and the line protocol of the
 # control socket gets no control character.
 proc neoks10_text s {
@@ -161,7 +161,7 @@ proc neoks10_text s {
 # The `type` of build/build.tcl waits 0.1 s before each text and 0.03 s
 # after each character, in host time. Here the wait before the text
 # stays: the hardware does not show when a program is ready to read the
-# first character (docs/emulator.md, "The ITS build"). The wait after
+# first character (docs/pdp10/emulator.md, "The ITS build"). The wait after
 # each character goes: the echo of a character shows that the guest read
 # it. As in build/build.tcl, each character waits for its echo before
 # the next one. The characters go through the control socket, not the

@@ -1,4 +1,4 @@
-//! The lamps of the front panel (docs/pdp11.md, "Front panel"). A sample only reads the
+//! The lamps of the front panel (docs/pdp11/architecture.md, "Front panel"). A sample only reads the
 //! machine.
 //!
 //! "Handbook" is the PDP-11/70 Processor Handbook of 1977-78.

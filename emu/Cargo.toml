@@ -1,6 +1,26 @@
 [workspace]
 resolver = "3"
-members = ["pdp10", "ks10-machine", "ks10-core-soft", "ks10-core-uop", "ks10-core-pl", "ks10-csl", "ks10-perf", "ks10-cosim", "plio", "front-panel", "front-panel-window", "ks10-panel", "neoks10", "neoks10-panel", "pdp11/kb11-core-soft", "pdp11/kb11-machine", "pdp11/kb11-panel", "pdp11/neokb11", "pdp11/neokb11-panel"]
+members = [
+    "common/plio",
+    "common/front-panel",
+    "common/front-panel-window",
+    "pdp10/pdp10",
+    "pdp10/ks10-machine",
+    "pdp10/ks10-core-soft",
+    "pdp10/ks10-core-uop",
+    "pdp10/ks10-core-pl",
+    "pdp10/ks10-csl",
+    "pdp10/ks10-perf",
+    "pdp10/ks10-cosim",
+    "pdp10/ks10-panel",
+    "pdp10/neoks10",
+    "pdp10/neoks10-panel",
+    "pdp11/kb11-core-soft",
+    "pdp11/kb11-machine",
+    "pdp11/kb11-panel",
+    "pdp11/neokb11",
+    "pdp11/neokb11-panel",
+]
 
 [workspace.package]
 edition = "2024"

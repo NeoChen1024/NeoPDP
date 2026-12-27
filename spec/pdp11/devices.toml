@@ -1,7 +1,7 @@
-# The device registers of the PDP-11/70 (docs/pdp11.md).
+# The device registers of the PDP-11/70 (docs/pdp11/architecture.md).
 #
 # This is the only definition of these registers in the repository (AGENTS.md,
-# "Sources of truth"). spec/gen_pdp11.py writes the Rust constants
+# "Sources of truth"). spec/pdp11/gen_pdp11.py writes the Rust constants
 # (emu/pdp11/kb11-machine/src/devregs.rs) from it. The registers of the processor
 # itself are in emu/pdp11/kb11-core-soft/src/cpu.rs.
 #

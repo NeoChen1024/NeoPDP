@@ -1,5 +1,5 @@
 //! The commands of the operator console and of the scripts. A command that
-//! `neoks10` also has, has the same name (docs/console.md).
+//! `neoks10` also has, has the same name (docs/pdp10/console.md).
 
 use std::path::PathBuf;
 

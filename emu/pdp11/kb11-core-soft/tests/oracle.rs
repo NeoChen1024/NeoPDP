@@ -1,4 +1,4 @@
-//! The random differential run against the PDP-11/70 of SIMH (docs/pdp11.md).
+//! The random differential run against the PDP-11/70 of SIMH (docs/pdp11/architecture.md).
 //!
 //! KB11_ORACLE names the program `pdp11` with the trace hook of oracle/
 //! (`make oracle-pdp11` builds it). Without it, the test prints SKIPPED, and

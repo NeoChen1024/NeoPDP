@@ -1,5 +1,5 @@
 //! The DEC diagnostics of the 11/70 and of its devices, from an XXDP+ disk
-//! (docs/pdp11.md).
+//! (docs/pdp11/architecture.md).
 //!
 //! KB11_XXDP names the image of an XXDP+ RL01 or RK05. Without it, the test prints
 //! SKIPPED, and passes: that is not a pass of the diagnostic.

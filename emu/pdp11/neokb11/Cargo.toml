@@ -11,7 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-front-panel = { path = "../../front-panel" }
+front-panel = { path = "../../common/front-panel" }
 kb11-machine = { path = "../kb11-machine" }
 kb11-panel = { path = "../kb11-panel" }
 crossterm = { version = "0.29.0", default-features = false }

@@ -1,0 +1,265 @@
+# The processor state of a checkpoint (docs/pdp10/checkpoint.md). This file is
+# the only list of it (AGENTS.md, "Sources of truth"). spec/pdp10/gen_state.py
+# checks it and writes the Rust form (emu/pdp10/ks10-machine/src/state.rs) and
+# docs/pdp10/state.md.
+#
+# The list has the state that each processor of this project has at an
+# instruction boundary, with the meaning that the ITS microcode gives it.
+# At the end, the fields with `implementation` are the state of one
+# processor: the page table and a latch of the microcode-level model
+# (docs/pdp10/checkpoint.md, "Contents").
+#
+# field:
+#   name    lower case, digits and "_"
+#   kind    "word" (36 bits), "half" (18 bits), "bits" (an unsigned
+#           number of `width` bits), "flag" (one bit), "count" (a 64-bit
+#           count of the host, not a guest value)
+#   width   for "bits": 1 to 16
+#   count   the number of values (default 1)
+#   doc     the meaning
+#   source  where the ITS microcode keeps it, with an evidence mark
+#   implementation  "ks10-core-uop" for state of the microcode-level model
+#           only; the other processors give 0 and ignore it on a load
+#
+# The state hash: FNV-1a 64 (the offset basis and prime of
+# `algorithm`) over the bytes of each value in the order of this file,
+# each value as 8 bytes, least significant first, then over each word of
+# the memory in the same form. A checkpoint and a test item give it
+# (docs/pdp10/checkpoint.md, "A test item").
+
+[hash]
+algorithm = "fnv-1a-64"
+offset_basis = 0xcbf29ce484222325
+prime = 0x00000100000001b3
+
+[[field]]
+name = "ac"
+kind = "word"
+count = 128
+doc = "The accumulators of the 8 AC blocks: AC k of block b is value 16 b + k."
+source = "[microcode] ks10.47, the RAM file locations 0 to 177 (the AC blocks)"
+
+[[field]]
+name = "pc"
+kind = "half"
+doc = "The PC of the next instruction."
+source = "[microcode] ks10.47, the 2901 register PC (A/PC=1)"
+
+[[field]]
+name = "flags"
+kind = "half"
+doc = "The left half of a PC word: the program flags in bits 0 to 12."
+source = "[microcode] ks10.47, DBUS/PC FLAGS (\"PC FLAGS IN LEFT HALF\"), SPEC/FLAGS; [manual] M8620-0-DPE9 rev A1, E209, E210, E305 (the flag register)"
+
+[[field]]
+name = "oneproc"
+kind = "bits"
+width = 2
+doc = "The one-proceed state: 0 off, 1 armed by JRSTF (the next instruction runs), 2 running (trap before the next instruction)."
+source = "[microcode] ks10.47, FLG.1PROC and FLG.2PROC: bits 8 and 10 of the 2901 register FLG (A/FLG=13); simple.42 uses them"
+
+[[field]]
+name = "apr_enables"
+kind = "bits"
+width = 8
+doc = "The enables of the APR flags (RDAPR bits 6 to 13)."
+source = "[microcode] inout.50, WRAPR: WORK[APR] (location 230)"
+
+[[field]]
+name = "apr_flags"
+kind = "bits"
+width = 8
+doc = "The APR flags (RDAPR bits 24 to 31)."
+source = "[microcode] inout.50, WRAPR, RDAPR: the APR flags of the hardware"
+
+[[field]]
+name = "apr_level"
+kind = "bits"
+width = 3
+doc = "The PI level of the APR interrupt (RDAPR bits 33 to 35)."
+source = "[microcode] inout.50, WRAPR: WORK[APR] (location 230)"
+
+[[field]]
+name = "pi_on"
+kind = "flag"
+doc = "The PI system is on (RDPI bit 28)."
+source = "[microcode] inout.50, WRPI, RDPI: the 2901 register PI (A/PI=14)"
+
+[[field]]
+name = "pi_active"
+kind = "bits"
+width = 7
+doc = "The active PI levels (RDPI bits 29 to 35; bit 7 - n is level n)."
+source = "[microcode] inout.50, WRPI, RDPI: the 2901 register PI (A/PI=14)"
+
+[[field]]
+name = "pi_requested"
+kind = "bits"
+width = 7
+doc = "The program requests of WRPI (RDPI bits 11 to 17; bit 7 - n is level n)."
+source = "[microcode] inout.50, WRPI, RDPI: the 2901 register PI (A/PI=14)"
+
+[[field]]
+name = "pi_in_progress"
+kind = "bits"
+width = 7
+doc = "The PI levels in progress (RDPI bits 21 to 27; bit 7 - n is level n)."
+source = "[microcode] inout.50, WRPI, RDPI: the 2901 register PI (A/PI=14)"
+
+[[field]]
+name = "paging"
+kind = "flag"
+doc = "The pager and the traps are enabled."
+source = "[microcode] ks10.47, WORK[APR] (location 230) bits 2.5 and 2.4; inout.50, WREBR"
+
+[[field]]
+name = "ebr"
+kind = "word"
+doc = "The EBR as the microcode keeps it (the WREBR operand shifted left 9 places)."
+source = "[microcode] ks10.47, the 2901 register EBR (A/EBR=10); inout.50, WREBR"
+
+[[field]]
+name = "ubr"
+kind = "word"
+doc = "The UBR: the current AC block in bits 6 to 8, the previous block in bits 9 to 11, the UPT address in bits 16 to 35."
+source = "[microcode] ks10.47, the 2901 register UBR (A/UBR=11); inout.50, WRUBR"
+
+[[field]]
+name = "dbr"
+kind = "word"
+count = 4
+doc = "The ITS page table pointers DBR1 to DBR4."
+source = "[microcode] ks10.47, WORK[DBR1] to WORK[DBR4] (locations 215 to 220); inout.50, LDBRn"
+
+[[field]]
+name = "hsb"
+kind = "word"
+doc = "The address of the halt status block."
+source = "[microcode] ks10.47, WORK[HSBADR] (location 227); inout.50, WRHSB"
+
+[[field]]
+name = "pcst"
+kind = "word"
+doc = "The AOBJN pointer of the PC sample table."
+source = "[microcode] ks10.47, WORK[PCST] (location 233)"
+
+[[field]]
+name = "time"
+kind = "word"
+count = 2
+doc = "The time base without the hardware part: the high and the low 36 bits."
+source = "[microcode] ks10.47, WORK[TIME0] and WORK[TIME1] (locations 300 and 301)"
+
+[[field]]
+name = "period"
+kind = "word"
+doc = "The interval of the interval timer."
+source = "[microcode] ks10.47, WORK[PERIOD] (location 302)"
+
+[[field]]
+name = "ttg"
+kind = "word"
+doc = "The time to go to the next interval interrupt."
+source = "[microcode] ks10.47, WORK[TTG] (location 303)"
+
+[[field]]
+name = "quantum"
+kind = "word"
+doc = "The ITS quantum counter."
+source = "[microcode] ks10.47, WORK[QUAN] (location 304)"
+
+[[field]]
+name = "count"
+kind = "count"
+doc = "The instructions done. The stamps of the inputs of a record and the waits of a script count them."
+source = "[estimate] the count of the emulators (docs/pdp10/time.md, \"Records and checkpoints\"), not a microcode value"
+
+[[field]]
+name = "last_tick"
+kind = "count"
+doc = "The instruction count of the last tick of the 1 ms clock. ks10-core-soft ticks again per_ms instructions after it. 0 from the microcode-level model, which ticks at the carry of the MSEC counter."
+source = "[estimate] the time base of ks10-core-soft (docs/pdp10/time.md, \"The software processor\")"
+
+[[field]]
+name = "per_ms"
+kind = "count"
+doc = "The rate of ks10-core-soft: instructions in one millisecond of its time base. 0 from the microcode-level model, which has no rate."
+source = "[estimate] the rate of ks10-core-soft (docs/pdp10/time.md, \"The software processor\")"
+
+[[field]]
+name = "time_ns"
+kind = "count"
+doc = "The device time in ns: time_ns of the microcode-level model; 1000 ns for each instruction of ks10-core-soft. The device times of the console and the devices in a checkpoint are in this time."
+source = "[estimate] the time base of the emulators (docs/pdp10/time.md, \"Two counters, one event\")"
+
+[[field]]
+name = "time_rem"
+kind = "count"
+doc = "The remainder of time_ns, in units of 1/ucycle_d ns. 0 from ks10-core-soft."
+source = "[estimate] the time base of the emulators (docs/pdp10/time.md, \"Two counters, one event\")"
+
+[[field]]
+name = "msec"
+kind = "bits"
+width = 12
+doc = "The MSEC counter: 12 bits of 4.1 MHz. RDTIME reads its bits 24 to 33. ks10-core-soft gives the part of its millisecond since the last tick, rounded down."
+source = "[manual] M8621-0-DPMC rev D, E181, E189, E180; [its] ksdefs.194, RDTIM"
+
+[[field]]
+name = "msec_rem"
+kind = "count"
+doc = "The remainder of the MSEC counter, in units of 1/(10000 ucycle_d) counts. 0 from ks10-core-soft."
+source = "[estimate] the time base of the emulators (docs/pdp10/time.md, \"Two counters, one event\")"
+
+[[field]]
+name = "ucycle_q"
+kind = "count"
+doc = "ucycle_ns of the microcode-level model is ucycle_q + ucycle_r/ucycle_d ns: the increment of time_ns at each microcycle. All three are 0 from ks10-core-soft, which has no microcycles."
+source = "[estimate] the setting of device time (docs/pdp10/time.md, \"Device time and the wall clock\")"
+
+[[field]]
+name = "ucycle_r"
+kind = "count"
+doc = "The numerator of the fraction of ucycle_ns."
+source = "[estimate] the setting of device time (docs/pdp10/time.md, \"Device time and the wall clock\")"
+
+[[field]]
+name = "ucycle_d"
+kind = "count"
+doc = "The denominator of the fraction of ucycle_ns, 1 to 65535."
+source = "[estimate] the setting of device time (docs/pdp10/time.md, \"Device time and the wall clock\")"
+
+[[field]]
+name = "tick_due"
+kind = "flag"
+doc = "A tick of the 1 ms clock that the processor has not taken yet: the 1 ms flag is set at the boundary. 0 from ks10-core-soft, which takes a tick at the boundary, unless it loaded a tick that is due and has run no instruction since. ks10-core-soft takes a due tick before the next instruction."
+source = "[manual] M8621-0-DPMC rev D, E1 (the 1 ms flag); [microcode] itspag.98, PF-INT"
+
+# The state of one implementation: the microcode-level model. A field
+# with `implementation` is not processor state of the KS10 architecture.
+# The model gives it, so that a run from a checkpoint of the model repeats
+# the run that saved it (docs/pdp10/checkpoint.md, decision 4). Each other
+# processor gives the value 0 and ignores the field on a load.
+
+[[field]]
+name = "uop_state"
+kind = "flag"
+implementation = "ks10-core-uop"
+doc = "The fields of ks10-core-uop below have values: the checkpoint comes from the microcode-level model. If 0, the model clears its page table on a load and takes the copy of the 1 ms flag from tick_due."
+source = "[estimate] the checkpoint of the microcode-level model (docs/pdp10/checkpoint.md, decision 4)"
+
+[[field]]
+name = "uop_page_table"
+kind = "bits"
+width = 14
+count = 512
+implementation = "ks10-core-uop"
+doc = "The page table of the pager by VMA 18 to 26: bits 0 to 10 the physical page (DP 25 to 35), bit 11 USER, bit 12 writeable (DP 21), bit 13 valid (DP 18). The entry has no cacheable bit and no parity, and each entry is 0 (not valid) at power on (archive/ucode-core/docs/pl-core.md, decision 33)."
+source = "[manual] M8621-0-DPM6 rev C (the page table RAM), M8621-0-DPMA E119, E134 (PAGE WRITE); [microcode] itspag, PAGE-REFILL"
+
+[[field]]
+name = "uop_one_ms_copy"
+kind = "flag"
+implementation = "ks10-core-uop"
+doc = "The copy of the 1 ms flag (DPMC E3) before the first word of the loaded model. If the model stopped with the fetch of its NICOND word in progress, the loaded model runs START first: then the field is the 1 ms flag that DPM6 E16 latched for that fetch, and tick_due is the copy."
+source = "[manual] M8621-0-DPMC rev D, E1, E3; M8621-0-DPM6 rev C, E16"

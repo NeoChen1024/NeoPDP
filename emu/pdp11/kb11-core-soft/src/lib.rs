@@ -1,4 +1,4 @@
-//! The software processor of the PDP-11/70 (the KB11), docs/pdp11.md.
+//! The software processor of the PDP-11/70 (the KB11), docs/pdp11/architecture.md.
 //!
 //! The processor owns its registers and the registers at the top of the I/O
 //! page. The memory and the devices are behind the trait [`Bus`].

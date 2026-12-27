@@ -1,0 +1,18 @@
+[package]
+name = "ks10-csl"
+version = "0.1.0"
+description = "The CSL board of the KS10 for tests: the DEC 8080 console program on a model of the board"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The 8080 of the board (docs/pdp10/csl-model.md, design decision 2).
+x80-core = "0.1.0"
+ks10-core-uop = { path = "../ks10-core-uop" }
+ks10-machine = { path = "../ks10-machine" }
+pdp10 = { path = "../pdp10" }

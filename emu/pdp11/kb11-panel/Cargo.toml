@@ -11,4 +11,4 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-front-panel = { path = "../../front-panel" }
+front-panel = { path = "../../common/front-panel" }

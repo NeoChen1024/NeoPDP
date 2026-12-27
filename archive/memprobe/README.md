@@ -4,7 +4,7 @@ This directory has the test design and the program of Part B of the memory
 path experiment. The experiment ended on 2026-12-26: the pipelined core runs
 ITS on the board with the cache that its results gave. The method and the
 results stay in
-[`docs/mem-path-experiment.md`](../../docs/mem-path-experiment.md), and the
+[`docs/mem-path-experiment.md`](../../docs/pdp10/mem-path-experiment.md), and the
 data files in `docs/data/`.
 
 Nobody maintains these files. No target of the `Makefile` builds them, no

@@ -1,5 +1,5 @@
 //! The control socket. Its only command is `panel`: the frames of the front panel
-//! for `neokb11-panel` (docs/front-panel.md, "The frames").
+//! for `neokb11-panel` (docs/common/front-panel.md, "The frames").
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;

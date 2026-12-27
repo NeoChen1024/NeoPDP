@@ -1,0 +1,26 @@
+# RT-11SJ V04.00C starts from an RK05, and Dungeon runs (make rt11-boot). The
+# texts are those that the same disk gives on SIMH 87eb7d5e (docs/pdp11/architecture.md).
+boot disk
+expect "RT-11SJ  V04.00C" --steps 50000000
+expect "do NOT require such modification." --steps 50000000
+expect ".D 56=0" --steps 50000000
+expect "." --steps 50000000
+send "DIR/BRIEF\r"
+expect " 117 Files, 3312 Blocks\r\n 1450 Free blocks" --steps 50000000
+send "RUN DUNGEO\r"
+expect "Welcome to Dungeon." --steps 50000000
+expect "There is a small mailbox here." --steps 50000000
+send "OPEN MAILBOX\r"
+expect "Opening the mailbox reveals:\r\n  A leaflet." --steps 50000000
+send "READ LEAFLET\r"
+expect "No DECsystem should be without one!" --steps 50000000
+expect "HELP and INFO." --steps 50000000
+send "SOUTH\r"
+expect "You are facing the south side of a white house." --steps 50000000
+send "SCORE\r"
+expect "Your score is   0 [total of 560 points], in    4 moves." --steps 50000000
+send "QUIT\r"
+expect "Do you wish to leave the game?" --steps 50000000
+send "Y\r"
+expect "." --steps 50000000
+quit

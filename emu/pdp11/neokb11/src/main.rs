@@ -1,4 +1,4 @@
-//! `neokb11`: the PDP-11/70 emulator (docs/pdp11.md, "The program").
+//! `neokb11`: the PDP-11/70 emulator (docs/pdp11/architecture.md, "The program").
 
 mod command;
 mod control;

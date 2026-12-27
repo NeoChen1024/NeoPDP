@@ -180,7 +180,7 @@ differs does not compile.
 - `ks10_uop_set_ucycle_ns` sets `ucycle_ns` as Q + R/D ns, and
   `ks10_uop_set_time` sets `time_ns`, the MSEC counter and their
   remainders. Each refuses a value outside the range of
-  [`time.md`](../../../docs/time.md) with `KS10_BAD_ARG`. The microcycle record has
+  [`time.md`](../../../docs/pdp10/time.md) with `KS10_BAD_ARG`. The microcycle record has
   the four counters after the microcycle and the bit `tick`: the MSEC
   counter carried at the end of the microcycle.
 - A stop of the model gives `KS10_STOP`, and `ks10_uop_stop_text` gives

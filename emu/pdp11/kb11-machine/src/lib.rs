@@ -1,4 +1,4 @@
-//! The PDP-11/70 (docs/pdp11.md): the processor of `kb11-core-soft`, the memory and
+//! The PDP-11/70 (docs/pdp11/architecture.md): the processor of `kb11-core-soft`, the memory and
 //! the devices on the Unibus.
 //!
 //! The time of the devices is a count: one instruction takes [`INSTRUCTION`]. The
@@ -25,7 +25,7 @@ pub use rk11::{DRIVES, Rk11};
 pub use unibus::{Cycle, Unibus};
 
 /// The time that each instruction takes. This is a choice and not a
-/// measurement of a KB11 (docs/pdp11.md, "Time").
+/// measurement of a KB11 (docs/pdp11/architecture.md, "Time").
 pub const INSTRUCTION: Duration = Duration::from_micros(1);
 /// The time of the machine: instructions, and the same units in a WAIT.
 pub type Time = u64;

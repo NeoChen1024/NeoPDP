@@ -18,6 +18,11 @@ opt_design
 place_design -directive ExtraTimingOpt
 phys_opt_design -directive AggressiveExplore
 route_design -directive AggressiveExplore
+# The placement changes with each name and each constant of the design, so the slack
+# does too, by more than 0.1 ns. This step repairs a small miss.
+if {[get_property SLACK [get_timing_paths]] < 0} {
+    phys_opt_design -directive AggressiveExplore
+}
 report_timing_summary -max_paths 20 -file timing.rpt
 report_clocks -file clocks.rpt
 report_cdc -details -file cdc.rpt

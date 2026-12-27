@@ -211,7 +211,7 @@ class Output(unittest.TestCase):
     def test_rust(self):
         rs = g.render_rust(self.blocks)
         for text in (
-            "pub mod t {\n    use crate::{Field, Mem, Reg};\n",
+            "pub mod t {\n    use plio::{Field, Mem, Reg};\n",
             "    pub const MODE: Reg = Reg {\n        offset: 0x004,\n        reset: 0x0000_0021,\n    };\n",
             "    pub mod mode {\n        use super::Field;\n",
             "        pub const X: Field = Field {\n            lsb: 4,\n            width: 2,\n        };\n",

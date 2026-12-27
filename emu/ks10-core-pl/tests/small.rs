@@ -84,7 +84,7 @@ fn lamps_after(
 }
 
 /// The lamps of a signal that are on for at least a third of the time of RUN.
-fn on(lamps: &[u8], s: ks10_panel::Signal) -> u64 {
+fn on(lamps: &[u8], s: front_panel::Signal) -> u64 {
     let least = lamps[ks10_panel::table::RUN.first] / 3;
     assert!(least > 5, "{lamps:?}");
     lamps[s.first..s.first + s.count]
@@ -96,8 +96,8 @@ fn on(lamps: &[u8], s: ks10_panel::Signal) -> u64 {
 // by hand.
 #[test]
 fn the_lamps_of_the_panel() {
+    use ks10_core_pl::regmap::core::panel;
     use ks10_panel::table::*;
-    use plio::regmap::core::panel;
     // MOVE 3,@100(2) and JRST 1000: C(105) is 200.
     let program = [0o200162_000100, 0o254000_001000];
     let words = [(0o105, 0o200), (0o200, 0o123456_765432)];
@@ -158,8 +158,8 @@ fn pi_ok(lamps: &[u8]) -> bool {
 // PI OK needs no level in progress and no request, and the block is that of UBR.
 #[test]
 fn the_pi_lamps_of_the_panel() {
+    use ks10_core_pl::regmap::core::panel;
     use ks10_panel::table::*;
-    use plio::regmap::core::panel;
     for (in_progress, block) in [(0o24, 0), (0, 5)] {
         let Some(mut b) = with_dark_lamps(&[0o254000_001000], &[], &[]) else {
             return;

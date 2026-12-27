@@ -8,8 +8,9 @@ use plio::Regs;
 use plio::afi::{Afi, Channel};
 use plio::board;
 use plio::mmio::Mapping;
-use plio::regmap::core as map;
 use plio::sim::PipeRegs;
+
+use crate::regmap::core as map;
 
 /// The registers of the core and the guest memory that it uses.
 pub struct Place {

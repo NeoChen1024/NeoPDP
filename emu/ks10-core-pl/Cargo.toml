@@ -14,6 +14,7 @@ pdp10 = { path = "../pdp10" }
 plio = { path = "../plio" }
 
 [dev-dependencies]
+front-panel = { path = "../front-panel" }
 ks10-panel = { path = "../ks10-panel" }
 
 [lints]

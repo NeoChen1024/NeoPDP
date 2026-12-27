@@ -8,8 +8,19 @@ from pathlib import Path
 import gen_panel as gp
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA = tomllib.loads((ROOT / gp.SOURCE).read_text())
-FONTS = gp.load_fonts((ROOT / gp.FONT).read_text())
+DATA = tomllib.loads((ROOT / "spec/panel.toml").read_text())
+PDP1170 = tomllib.loads((ROOT / "tests/panel/pdp1170/panel.toml").read_text())
+FONTS = gp.load_fonts(gp.FONT.read_text())
+
+
+def pixels(b, x, y, w, h):
+    """The text pixels of a part of the picture, as the rows of a glyph."""
+
+    def pixel(px, py):
+        c = b["cells"][py // 16 * b["grid"][0] + px // 8]
+        return b["tiles"][c & 0x1FF][py % 16] >> (7 - px % 8) & 1
+
+    return ["".join(".#"[pixel(x + dx, y + dy)] for dx in range(w)) for dy in range(h)]
 
 
 class TestPanel(unittest.TestCase):
@@ -48,14 +59,25 @@ class TestPanel(unittest.TestCase):
         # The label "18" of PC: 5 + 1 + 5 pixels in the middle of the 31
         # pixels after the line, so "1" starts at pixel 11 of the column.
         x, y = 8 * (8 + 4 * 18) + 11, 23 * 16 + 4
-        cols = b["grid"][0]
+        self.assertEqual(pixels(b, x, y, 5, 7), FONTS["label"]["1"])
 
-        def pixel(px, py):
-            c = b["cells"][py // 16 * cols + px // 8]
-            return b["tiles"][c & 0x1FF][py % 16] >> (7 - px % 8) & 1
+    def test_the_numbers_of_the_bits_can_go_down(self):
+        # Bit 21 of ADDRESS of the PDP-11 is at the left. 5 + 1 + 5 pixels in 31.
+        b = gp.build(PDP1170, FONTS)
+        y = 21 * 16 + 4
+        self.assertEqual(pixels(b, 8 * 8 + 11, y, 5, 7), FONTS["label"]["2"])
+        self.assertEqual(pixels(b, 8 * 8 + 17, y, 5, 7), FONTS["label"]["1"])
+        # Bit 0: 5 pixels in 31.
+        self.assertEqual(pixels(b, 8 * (8 + 4 * 21) + 14, y, 5, 7), FONTS["label"]["0"])
 
-        got = ["".join(".#"[pixel(x + dx, y + dy)] for dx in range(5)) for dy in range(7)]
-        self.assertEqual(got, FONTS["label"]["1"])
+    def test_the_positions_of_a_switch_go_down(self):
+        b = gp.build(PDP1170, FONTS)
+        g = next(g for g in b["groups"] if g["signal"] == "data_select")
+        at = b["lamps"][g["first"] : g["first"] + g["count"]]
+        x, y = 8 * (8 + 4 * 24 + 1), 16 * 29
+        self.assertEqual(at, [(x, y), (x, y + 32), (x + 192, y), (x + 192, y + 32)])
+        # BUS REG starts 3 cells after the start of its lamp: "B" has 6 x 9 pixels.
+        self.assertEqual(pixels(b, x + 24, y + 32 + 3, 6, 9), FONTS["title"]["B"])
 
     def test_errors(self):
         self.group("pc")["row"] = 17

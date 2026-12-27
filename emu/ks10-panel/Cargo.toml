@@ -1,7 +1,7 @@
 [package]
 name = "ks10-panel"
 version = "0.1.0"
-description = "The front panel: its lamps, and the picture of them"
+description = "The lamps and the layout of the front panel of the KS10"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -9,3 +9,6 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+front-panel = { path = "../front-panel" }

@@ -11,6 +11,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Sender, channel, sync_channel};
 
+use ks10_panel::table::LAYOUT;
 use reedline::Signal;
 use serde_json::Value;
 
@@ -120,7 +121,7 @@ fn panel(mut w: UnixStream, tx: &Sender<Request>) {
     let r = match filtered.recv() {
         Ok(filtered) if sent => Reply::ok(
             "",
-            serde_json::json!({ "signals": ks10_panel::signals(), "filtered": filtered }),
+            serde_json::json!({ "signals": LAYOUT.names(), "filtered": filtered }),
         ),
         _ => Reply::err("the machine has stopped"),
     };
@@ -131,7 +132,7 @@ fn panel(mut w: UnixStream, tx: &Sender<Request>) {
             return;
         }
         let Ok(f) = frames.recv() else { return };
-        line = ks10_panel::frame_text(&f);
+        line = LAYOUT.frame_text(&f);
     }
 }
 

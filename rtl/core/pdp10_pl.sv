@@ -75,7 +75,7 @@ module pdp10_pl
   logic [31:0] panel;
   logic [7:0] lamp_a, lamp_q;
   logic [0:panel_pkg::LAMPS-1] lamps;
-  panel_signals signals (.ps(panel), .*);
+  pdp10_panel signals (.ps(panel), .*);
   panel_lamps brightness (.a(lamp_a), .q(lamp_q), .*);
   // Two ways of 8 words for each number of a set.
   pdp10_regs #(.BUILD(BUILD), .CLK_MHZ(CLK_MHZ), .CACHE_LOG2(SET_BITS + 4)) regs (.*);

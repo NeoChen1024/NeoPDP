@@ -39,8 +39,10 @@ The crates of `emu/`:
 | `ks10-core-uop` | The microcode-level model ([`microcode-model.md`](microcode-model.md)) |
 | `ks10-csl` | For tests only: the CSL board with the DEC 8080 console program, on `ks10-core-uop` ([`csl-model.md`](csl-model.md)) |
 | `neoks10` (the binary `neoks10`) | Command line, configuration, operator console, control socket, scripts, image tools, the host layer (record and replay) |
-| `ks10-panel`, `neoks10-panel` | The front panel: its lamps and picture, and the program that shows it ([`front-panel.md`](front-panel.md)) |
-| `plio` | Access to the PL: the register map, the register window, the memory region |
+| `front-panel`, `front-panel-window` | A front panel of any machine: its lamps and picture, and the program that shows it ([`front-panel.md`](front-panel.md)) |
+| `ks10-panel`, `neoks10-panel` | The same for the KS10: the table of its lamps, and the program with its name |
+| `ks10-core-pl` | The driver of the pipelined core ([`core.md`](core.md), "Step P6"), with its register map |
+| `plio` | Access to the PL for any design: the register window, the memory region |
 | `ks10-cosim` | The comparison of the pipelined core with `ks10-core-soft` ([`core.md`](core.md), "The comparison") |
 | `ks10-perf` | The performance model of the pipelined core ([`perf-model.md`](perf-model.md)) |
 

@@ -1,0 +1,138 @@
+# The console panel of the PDP-11/70, as a second layout for the tests of the
+# parts that know no machine (docs/front-panel.md, "The parts"). No emulator
+# has this panel. spec/panel.toml describes the keys.
+#
+# The lamps and their order are those of the console [manual] (PDP-11/70
+# Processor Handbook 1977-78, chapter 11, and the photograph on page 10-18).
+# The lamps of a rotary switch show its position, as on the console. The switch
+# register, the keys and the power switch are not here. Some labels are
+# shorter, to fit over a lamp. The colours are by eye.
+
+[picture]
+left = 8
+
+[lamp]
+tau_ms = 30
+off = ["101012", "1e2422", "2c3632", "35403b"]
+on = ["101012", "a01008", "f52014", "ff8a6a"]
+
+[palette]
+black = "101012"
+white = "e8ece6"
+frame = "d8d2c4"
+rose = "b03a5b"
+magenta = "6e2a5e"
+
+[[area]]
+at = [0, 0]
+size = [160, 45]
+colour = "frame"
+
+[[area]]
+at = [2, 10]
+size = [156, 25]
+colour = "black"
+
+[[text]]
+at = [7, 12]
+size = [40, 4]
+font = "plate"
+text = "PDP-11/70"
+
+[[group]]
+signal = "errors"
+title = "ERROR"
+row = 13
+column = 10
+labels = ["PAR", "ADRS"]
+colours = ["magenta"]
+source = "A parity error, an address error"
+
+[[group]]
+signal = "cpu"
+title = ""
+row = 13
+column = 12
+labels = ["RUN", "PAUSE", "MSTR"]
+colours = ["rose"]
+source = "RUN, PAUSE and MASTER: the CPU has the control of the Unibus"
+
+[[group]]
+signal = "mode"
+title = ""
+row = 13
+column = 15
+labels = ["USER", "SUPER", "KERN"]
+colours = ["magenta"]
+source = "The mode of the CPU"
+
+[[group]]
+signal = "d_space"
+title = ""
+row = 13
+column = 18
+labels = ["DATA"]
+colours = ["rose"]
+source = "The last memory reference was to the D space"
+
+[[group]]
+signal = "addressing"
+title = "ADDRESSING"
+row = 13
+column = 19
+labels = ["16", "18", "22"]
+colours = ["magenta"]
+source = "The mapping: 16, 18 or 22 bits"
+
+[[group]]
+signal = "address"
+title = "ADDRESS"
+row = 20
+column = 0
+count = 22
+first = 21
+step = -1
+colours = ["rose", "magenta"]
+breaks = [1, 4, 7, 10, 13, 16, 19]
+source = "The address display"
+
+[[group]]
+signal = "parity"
+title = "PARITY"
+row = 27
+column = 3
+labels = ["HIGH", "LOW"]
+colours = ["magenta"]
+source = "The parity bits of the two bytes"
+
+[[group]]
+signal = "data"
+title = "DATA"
+row = 27
+column = 6
+count = 16
+first = 15
+step = -1
+colours = ["magenta", "rose"]
+breaks = [1, 4, 7, 10, 13]
+source = "The data display"
+
+[[group]]
+signal = "address_select"
+title = "ADDRESS SELECT"
+row = 13
+column = 24
+down = 4
+across = 6
+labels = ["USER D", "SUPER D", "KERNEL D", "CONS PHY", "USER I", "SUPER I", "KERNEL I", "PROG PHY"]
+source = "The position of the address select switch"
+
+[[group]]
+signal = "data_select"
+title = "DATA SELECT"
+row = 27
+column = 24
+down = 2
+across = 6
+labels = ["DATA PATHS", "BUS REG", "µADRS FPP/CPU", "DISPLAY REGISTER"]
+source = "The position of the data select switch"

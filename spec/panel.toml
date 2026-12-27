@@ -12,8 +12,6 @@
 # "Indicators"). The lamps are those that a KS10 with ITS can have.
 
 [picture]
-width = 1280
-height = 720
 left = 8
 
 [lamp]
@@ -78,8 +76,11 @@ text = "PDP-10 COMPATIBLE PROCESSOR"
 #   signal   the name in the generated code
 #   row      the row of cells of the title
 #   column   the lamp column of the first lamp
-#   labels   the text for each lamp, or `count` with `first` for numbers
+#   labels   the text for each lamp, or `count` with `first` for numbers, and
+#            `step` if it is not 1
 #   colours  the strip; the next colour starts at each lamp of `breaks`
+#   down     in place of a row with a strip: columns of this many lamps, each
+#            with its label to the right, and `across` lamp columns between them
 #   source   what the lamp shows
 [[group]]
 signal = "flags"

@@ -11,7 +11,7 @@ Usage: mutate.py --module NAME [--count N] [--seed S] [--jobs J] [--match REGEX]
   only the lines whose code matches REGEX get mutants (for the code of a new
   behaviour).
   For rtl/core, the test is ks10-cosim with tb/core (seeds 1 to 3); `make
-  mutate` builds it. For pdp10_regs and panel_signals, the tests are the proof of
+  mutate` builds it. For pdp10_regs and pdp10_panel, the tests are the proof of
   the registers and emu/ks10-core-pl/tests/small.rs. For the other modules of
   rtl/panel, the test is emu/ks10-panel/tests/pl.rs.
 
@@ -63,7 +63,7 @@ CORE_RTL = ["rtl/core/pdp10_pkg.sv", "rtl/gen/pdp10_ops_pkg.sv", "rtl/core/pdp10
             "rtl/core/pdp10_float.sv", "rtl/core/pdp10_sys.sv", "rtl/core/pdp10_page.sv",
             "rtl/core/pdp10_core.sv", "rtl/gen/ks10_ecc_pkg.sv", "rtl/core/pdp10_ram.sv", "rtl/core/pdp10_mem.sv",
             "rtl/core/pdp10_cpu.sv"]
-PL_RTL = CORE_RTL + ["rtl/gen/regmap_pkg.sv", "rtl/gen/panel_pkg.sv", "rtl/panel/panel_signals.sv",
+PL_RTL = CORE_RTL + ["rtl/gen/regmap_pkg.sv", "rtl/gen/panel_pkg.sv", "rtl/core/pdp10_panel.sv",
                      "rtl/panel/panel_lamps.sv", "rtl/core/pdp10_regs.sv", "rtl/core/pdp10_pl.sv"]
 PANEL_RTL = ["rtl/gen/panel_pkg.sv", "rtl/panel/panel_video.sv", "rtl/panel/panel_tmds.sv", "rtl/panel/panel_dvi.sv",
              "rtl/panel/panel_lamps.sv", "tb/panel/panel_sim.sv"]
@@ -134,7 +134,7 @@ def test_panel_mutant(module, text, workdir):
                   + ["tb/panel/tb_panel.cpp"], tree, 600)
     if rc != 0:
         return "invalid: does not compile"
-    return driver_test("ks10-panel", "pl", {"KS10_PANEL_MODEL": f"{tree}/tb_panel"})
+    return driver_test("ks10-panel", "pl", {"PANEL_MODEL": f"{tree}/tb_panel"})
 
 
 def driver_test(package, name, env):
@@ -210,7 +210,7 @@ def main(argv=None):
     rng = random.Random(args.seed)
     chosen = rng.sample(cands, min(args.count, len(cands)))
     where = f" in lines that match {args.match!r}" if args.match else ""
-    if args.module in ("pdp10_regs", "panel_signals"):
+    if args.module in ("pdp10_regs", "pdp10_panel"):
         tests = "emu/ks10-core-pl/tests/small.rs; formal yes"
     elif part == "panel":
         tests = "emu/ks10-panel/tests/pl.rs; formal no"
@@ -221,8 +221,8 @@ def main(argv=None):
 
     def test(mtext):
         with tempfile.TemporaryDirectory(prefix="mutant-") as d:
-            if args.module == "panel_signals":
-                return test_regs_mutant(mtext, d, "rtl/panel/panel_signals")
+            if args.module == "pdp10_panel":
+                return test_regs_mutant(mtext, d, "rtl/core/pdp10_panel")
             if part == "panel":
                 return test_panel_mutant(args.module, mtext, d)
             return test_core_mutant(args.module, mtext, d)

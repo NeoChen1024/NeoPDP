@@ -3,7 +3,7 @@
 
 /// The pipelined core with its memory bridge (docs/core.md, "Step P6"). The PS gives it the state and a limit, does the I/O instructions, and does the instructions that the logic does not have.
 pub mod core {
-    use crate::{Field, Mem, Reg};
+    use plio::{Field, Mem, Reg};
 
     /// Size of the register window in bytes.
     pub const WINDOW_BYTES: usize = 0x0010_0000;

@@ -13,13 +13,13 @@
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::time::{Duration, Instant};
 
+use front_panel::{MAX_LAMPS, Meter, Sample, Shares, Signal};
 use ks10_core_soft::flags::Flags;
 use ks10_core_soft::pager;
 use ks10_machine::memory::Memory;
 use ks10_machine::state::ProcState;
 use ks10_machine::unibus::Io;
 use ks10_panel::table::{self, LAMPS};
-use ks10_panel::{Meter, Sample, Shares, Signal};
 use pdp10::{Half, W36};
 
 use crate::cpu;
@@ -146,7 +146,7 @@ impl Panel {
 
 /// The register PANEL of the core in the PL.
 fn register(s: &Sample) -> u32 {
-    use plio::regmap::core::panel;
+    use ks10_core_pl::regmap::core::panel;
     let fields = [
         (table::RUN, panel::RUN),
         (table::STOP, panel::STOP),
@@ -203,8 +203,8 @@ impl Engine {
         if let Some(m) = self.m.pl() {
             m.set_panel(register(&s));
             if self.panel.frame_due(now) {
-                let mut f = [0; LAMPS];
-                m.brightness(&mut f);
+                let mut f = [0; MAX_LAMPS];
+                m.brightness(&mut f[..LAMPS]);
                 self.panel.send(f);
             }
             return;

@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, SyncSender};
 use std::time::Instant;
 
-use ks10_panel::Shares;
+use front_panel::Shares;
 use ks10_panel::table::{CHAOS, IMP, LINES};
 use serde_json::{Value, json};
 

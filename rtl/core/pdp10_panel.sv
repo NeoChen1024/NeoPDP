@@ -1,6 +1,7 @@
-// The signals of the front panel in the order of the lamps (spec/panel.toml).
+// The signals of the core and of the PS for the lamps of the front panel, in the
+// order of spec/panel.toml. rtl/panel/ shows them.
 /* verilator lint_off ASCRANGE */  // lamp 0 is the first one
-module panel_signals
+module pdp10_panel
   import panel_pkg::*;
   import pdp10_pkg::*;
   import core_regmap_pkg::*;

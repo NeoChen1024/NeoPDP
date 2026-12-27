@@ -27,6 +27,7 @@ module panel_video
   localparam int VS_FIRST = HEIGHT + 5 - 1;
   localparam int VS_END = VS_FIRST + 5;
   localparam int CELLS = COLS * ROWS;
+  localparam int TILE_BITS = $clog2(TILES * 16);
 
   (* rom_style = "block" *) logic [15:0] map[CELLS];
   (* rom_style = "block" *) logic [7:0] tiles[TILES*16];
@@ -84,14 +85,14 @@ module panel_video
   end
 
   // 4 to 6: the bit of the tile, or the part and the level of the lamp.
-  logic [12:0] tile_a;
+  logic [TILE_BITS-1:0] tile_a;
   logic [7:0] tile_q, level5, level6, rest6;  // rest6 = 255 - level6
   logic [1:0] part4, part5;
   logic [23:0] off, on;
   logic one, lamp7;
   assign lamp = cell3[7:0];
   always_ff @(posedge clk) begin
-    tile_a <= {cell3[8:0], p[3].y};
+    tile_a <= TILE_BITS'({cell3[8:0], p[3].y});
     part4 <= SHAPE[{p[3].y, cell3[14], p[3].x}];
 
     tile_q <= tiles[tile_a];

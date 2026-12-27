@@ -1,0 +1,11 @@
+[package]
+name = "front-panel"
+version = "0.1.0"
+description = "A front panel of any machine: its lamps, and the picture of them"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

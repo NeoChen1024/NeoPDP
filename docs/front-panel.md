@@ -10,9 +10,9 @@ The system gets a front panel with lamps, in two forms:
 |---|---|
 | The table of the lamps and its generator (`spec/panel.toml`, `spec/gen_panel.py`) | Built |
 | The samples in `neoks10` (`emu/neoks10/src/panel.rs`) | Built |
-| The picture (`emu/ks10-panel`) | Built |
-| The host program (`emu/neoks10-panel`) | Built |
-| The lamps in the PL (`rtl/panel/panel_signals.sv`, `panel_lamps.sv`) | Built |
+| The picture (`emu/front-panel`) | Built |
+| The host program (`emu/front-panel-window`, `emu/neoks10-panel`) | Built |
+| The lamps in the PL (`rtl/core/pdp10_panel.sv`, `rtl/panel/panel_lamps.sv`) | Built |
 | The picture on HDMI (`rtl/panel/panel_video.sv`, `panel_tmds.sv`, `panel_hdmi.sv`) | Built |
 
 ## Decisions
@@ -37,11 +37,34 @@ The system gets a front panel with lamps, in two forms:
 6. HDMI also shows the activity of the devices. The PS writes it to a
    register of the PL, because the devices are on the PS.
 
+2026-12-27:
+
+7. The parts that know no machine are apart from those of the KS10, so that a
+   panel of a different machine can use them ("The parts").
+8. The panel has no controls, on HDMI and in the window. A panel can show the
+   position of a switch with lamps. Only a command of the operator console
+   changes the position.
+
 Rules that exist:
 
 - The front panel is a display only. It must not change the state of the
   processor (AGENTS.md, "Rules for the logic").
 - On HDMI, the PL makes the video signal.
+
+## The parts
+
+| Part | Knows no machine | For the KS10 |
+|---|---|---|
+| Definition | `spec/gen_panel.py`, `spec/panel_font.txt` | `spec/panel.toml` |
+| Lamps, brightness, picture | `emu/front-panel` | `emu/ks10-panel`: the generated table |
+| Window | `emu/front-panel-window` | `emu/neoks10-panel`: the name and the table |
+| PL | `rtl/panel/` | `rtl/core/pdp10_panel.sv`: the signals of the lamps |
+| Samples of the machine | | `emu/neoks10/src/panel.rs` |
+
+`tests/panel/pdp1170/` has a second layout, the console panel of the
+PDP-11/70. No emulator has this panel. The tests of the parts in the middle
+column use it, so an assumption about the KS10 in them shows. This panel also
+has two rotary switches, with one lamp for each position.
 
 ## The layout
 
@@ -171,10 +194,6 @@ lamps of `PANEL` at its end.
 - The samples depend on the wall clock. They are not part of a record, and
   no test compares them.
 - Without a panel, the emulator takes no samples.
-- The host program can have controls that HDMI does not have (halt,
-  continue, examine). They are in a part of the window that is clearly
-  apart from the panel, and they use the commands of the operator
-  console.
 
 ## The host program
 
@@ -235,4 +254,4 @@ The panel uses about 700 LUTs, 560 registers and 8 block RAMs of 36 Kibit.
 `make cosim-panel` runs the logic without the core and without the cells of
 the FPGA (`tb/panel/`). The testbench decodes the TMDS characters, checks
 them and the video mode, and the test compares each pixel with the picture
-of `emu/ks10-panel`. `make cosim-pl` checks the signals with short programs.
+of `emu/front-panel`, for both layouts. `make cosim-pl` checks the signals with short programs.

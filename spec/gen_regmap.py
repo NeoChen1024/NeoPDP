@@ -3,7 +3,7 @@
 
 Outputs (paths relative to the repository root):
   rtl/gen/regmap_pkg.sv      one SystemVerilog package for each block
-  emu/plio/src/regmap.rs     one Rust module for each block
+  emu/ks10-core-pl/src/regmap.rs  one Rust module for each block
   tb/gen/regmap.h            C macros for the testbenches
   docs/regmap.md             the tables for people
 
@@ -22,7 +22,7 @@ from pathlib import Path
 
 SOURCE = "spec/regmap.toml"
 OUT_SV = "rtl/gen/regmap_pkg.sv"
-OUT_RS = "emu/plio/src/regmap.rs"
+OUT_RS = "emu/ks10-core-pl/src/regmap.rs"
 OUT_MD = "docs/regmap.md"
 OUT_H = "tb/gen/regmap.h"
 
@@ -449,9 +449,9 @@ def render_rust(blocks):
             out.append(_rs_doc(f"{n['title']}: {n['text']}", ""))
         out.append(f"pub mod {b['name']} {{")
         if len(used) == 1:
-            out.append(f"    use crate::{used[0]};")
+            out.append(f"    use plio::{used[0]};")
         elif used:
-            out.append(f"    use crate::{{{', '.join(used)}}};")
+            out.append(f"    use plio::{{{', '.join(used)}}};")
         out.append("")
         out.append("    /// Size of the register window in bytes.")
         out.append(f"    pub const WINDOW_BYTES: usize = {_rs_hex(b['window_bytes'])};")

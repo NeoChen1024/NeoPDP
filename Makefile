@@ -20,10 +20,12 @@ CORE_RTL = rtl/core/pdp10_pkg.sv rtl/gen/pdp10_ops_pkg.sv rtl/core/pdp10_decode.
            rtl/core/pdp10_float.sv rtl/core/pdp10_sys.sv \
            rtl/core/pdp10_page.sv rtl/core/pdp10_core.sv rtl/gen/ks10_ecc_pkg.sv \
            rtl/core/pdp10_ram.sv rtl/core/pdp10_mem.sv rtl/core/pdp10_cpu.sv
-CORE_PL_RTL = rtl/gen/regmap_pkg.sv rtl/gen/panel_pkg.sv rtl/panel/panel_signals.sv rtl/panel/panel_lamps.sv \
+CORE_PL_RTL = rtl/gen/regmap_pkg.sv rtl/gen/panel_pkg.sv rtl/core/pdp10_panel.sv rtl/panel/panel_lamps.sv \
               rtl/core/pdp10_regs.sv rtl/core/pdp10_pl.sv
 # The picture of the front panel, without and with the cells of the FPGA.
 PANEL_RTL = rtl/gen/panel_pkg.sv rtl/panel/panel_video.sv rtl/panel/panel_tmds.sv rtl/panel/panel_dvi.sv
+# A second layout, for the tests of the parts that know no machine.
+PDP1170 = tests/panel/pdp1170
 COSIM_SEEDS ?= 1 2 3 4
 
 # Write the files that come from spec/.
@@ -35,7 +37,8 @@ gen:
 	$(PYTHON) spec/gen_impldef.py
 	$(PYTHON) spec/gen_state.py
 	$(PYTHON) spec/gen_ecc.py --its $(ITS_TREE)
-	$(PYTHON) spec/gen_panel.py
+	$(PYTHON) spec/gen_panel.py spec/panel.toml emu/ks10-panel/src/table.rs rtl/gen
+	$(PYTHON) spec/gen_panel.py $(PDP1170)/panel.toml $(PDP1170)/table.rs $(PDP1170)
 	cd emu && $(CARGO) run -q --locked -p neoks10 -- help --markdown > ../docs/console.md
 
 # Format, lint, unit tests, a check that the generated files are current,
@@ -53,7 +56,8 @@ check-gen:
 	$(PYTHON) spec/gen_impldef.py --check
 	$(PYTHON) spec/gen_state.py --check
 	$(PYTHON) spec/gen_ecc.py --check --its $(ITS_TREE)
-	$(PYTHON) spec/gen_panel.py --check
+	$(PYTHON) spec/gen_panel.py --check spec/panel.toml emu/ks10-panel/src/table.rs rtl/gen
+	$(PYTHON) spec/gen_panel.py --check $(PDP1170)/panel.toml $(PDP1170)/table.rs $(PDP1170)
 	cd emu && $(CARGO) run -q --locked -p neoks10 -- help --markdown | diff -u ../docs/console.md -
 
 check-py:
@@ -169,18 +173,25 @@ cosim: cosim-core cosim-pl cosim-panel
 cosim-pl: $(TB_PDP10_PL)
 	cd emu && KS10_PL_MODEL=$(abspath $(TB_PDP10_PL)) $(NICE) $(CARGO) test -q --locked --release -p ks10-core-pl --test small
 
-# The picture of the front panel in the PL, against that of emu/ks10-panel.
+# The picture of a front panel in the PL, against that of emu/front-panel: the
+# panel of the KS10 and the second layout. $(1) is the program, $(2) the
+# directory of the generated files.
 TB_PANEL = $(BUILD_DIR)/tb/panel/tb_panel
-$(TB_PANEL): $(PANEL_RTL) rtl/panel/panel_lamps.sv tb/panel/panel_sim.sv tb/panel/tb_panel.cpp \
-             rtl/gen/panel_map.hex rtl/gen/panel_tiles.hex
-	mkdir -p $(BUILD_DIR)/tb/panel/obj
+TB_PANEL_1170 = $(BUILD_DIR)/tb/panel/tb_panel_1170
+PANEL_SIM = $(filter-out rtl/gen/panel_pkg.sv,$(PANEL_RTL)) rtl/panel/panel_lamps.sv tb/panel/panel_sim.sv tb/panel/tb_panel.cpp
+define panel_sim
+$(1): $(2)/panel_pkg.sv $(PANEL_SIM) $(2)/panel_map.hex $(2)/panel_tiles.hex
+	mkdir -p $(1).obj
 	$(NICE) $(VERILATOR) --cc --exe --build -j 0 -O3 -Wall --top-module panel_sim \
-	    -GMAP_FILE='"$(CURDIR)/rtl/gen/panel_map.hex"' -GTILES_FILE='"$(CURDIR)/rtl/gen/panel_tiles.hex"' \
-	    -Mdir $(BUILD_DIR)/tb/panel/obj -o ../tb_panel -CFLAGS -O2 -CFLAGS -std=c++17 \
-	    $(PANEL_RTL) rtl/panel/panel_lamps.sv tb/panel/panel_sim.sv tb/panel/tb_panel.cpp
+	    -GMAP_FILE='"$(CURDIR)/$(2)/panel_map.hex"' -GTILES_FILE='"$(CURDIR)/$(2)/panel_tiles.hex"' \
+	    -Mdir $(1).obj -o ../$(notdir $(1)) -CFLAGS -O2 -CFLAGS -std=c++17 $(2)/panel_pkg.sv $(PANEL_SIM)
+endef
+$(eval $(call panel_sim,$(TB_PANEL),rtl/gen))
+$(eval $(call panel_sim,$(TB_PANEL_1170),$(PDP1170)))
 
-cosim-panel: $(TB_PANEL)
-	cd emu && KS10_PANEL_MODEL=$(abspath $(TB_PANEL)) $(NICE) $(CARGO) test -q --locked --release -p ks10-panel --test pl
+cosim-panel: $(TB_PANEL) $(TB_PANEL_1170)
+	cd emu && PANEL_MODEL=$(abspath $(TB_PANEL)) $(NICE) $(CARGO) test -q --locked --release -p ks10-panel --test pl
+	cd emu && PANEL_MODEL=$(abspath $(TB_PANEL_1170)) $(NICE) $(CARGO) test -q --locked --release -p front-panel --test pl
 
 # SymbiYosys tasks: proof and reachability, each with a limit of 600 s
 # (the timeout option of the .sby file). A timeout is not a pass. All modules
@@ -221,8 +232,8 @@ synth:
 # the tests under qemu-arm (32-bit ABI, code only for ARM).
 CROSS_TARGET = armv7-unknown-linux-musleabihf
 QEMU_ARM ?= qemu-arm
-# The board has no window system, so it does not get neoks10-panel.
-CROSS_PACKAGES = --workspace --exclude neoks10-panel
+# The board has no window system, so it does not get the programs with a window.
+CROSS_PACKAGES = --workspace --exclude neoks10-panel --exclude front-panel-window
 cross:
 	cd emu && $(NICE) $(CARGO) clippy --locked $(CROSS_PACKAGES) --all-targets --target $(CROSS_TARGET) -- -D warnings
 	cd emu && CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_RUNNER=$(QEMU_ARM) \

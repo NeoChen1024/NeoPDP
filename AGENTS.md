@@ -100,15 +100,15 @@ Each statement about the machine in `docs/` or in a code comment has a mark.
 | Path | Contents |
 |---|---|
 | `spec/` | Instruction table, register map (`regmap.toml`), the implementation differences (`impldef.toml`), the processor state of a checkpoint (`state.toml`), the check bits of the memory (`ecc.toml`), the front panel (`panel.toml`, `panel_font.txt`), and their generators. `micro.py` is the microcode assembler |
-| `emu/` | The Rust workspace: emulator, software processor, image tools. `pdp10` has the word type, the instruction tables and the implementation differences from `spec/`. `ks10-machine` is the machine around the processor: the memory size, the Unibus adapters, the devices, the 8080 console and boot commands. `ks10-core-soft` is the software processor. `ks10-core-uop` is the microcode-level model. `ks10-core-pl` is the driver of the pipelined core in the PL, on the board or on its Verilator model. `ks10-perf` is the performance model of the pipelined core. `ks10-cosim` compares that core with `ks10-core-soft`. `ks10-csl` is the CSL board with the DEC 8080 console program, for tests only. `plio` is the access to the PL, with the trait `Regs` for a register window and `plio::sim` for the Verilator model of a design. `neoks10` is the program `neoks10`: configuration, operator console, control socket, scripts. `ks10-panel` has the lamps and the picture of the front panel, `neoks10-panel` is the program that shows it |
-| `rtl/` | SystemVerilog: core, memory bridge, panel. `rtl/core/` is the pipelined core. `rtl/panel/` is the front panel on HDMI. `rtl/gen/` has generated files |
+| `emu/` | The Rust workspace: emulator, software processor, image tools. `pdp10` has the word type, the instruction tables and the implementation differences from `spec/`. `ks10-machine` is the machine around the processor: the memory size, the Unibus adapters, the devices, the 8080 console and boot commands. `ks10-core-soft` is the software processor. `ks10-core-uop` is the microcode-level model. `ks10-core-pl` is the driver of the pipelined core in the PL, on the board or on its Verilator model, with the register map. `ks10-perf` is the performance model of the pipelined core. `ks10-cosim` compares that core with `ks10-core-soft`. `ks10-csl` is the CSL board with the DEC 8080 console program, for tests only. `plio` is the access to the PL, with the trait `Regs` for a register window and `plio::sim` for the Verilator model of a design. `neoks10` is the program `neoks10`: configuration, operator console, control socket, scripts. `front-panel` has the lamps and the picture of a front panel, `front-panel-window` the program that shows it, and `ks10-panel` and `neoks10-panel` are the same for the KS10. `plio`, `front-panel` and `front-panel-window` know no machine: do not put a fact of the KS10 into them |
+| `rtl/` | SystemVerilog: core, memory bridge, panel. `rtl/core/` is the pipelined core. `rtl/panel/` is the front panel on HDMI, for any machine. `rtl/gen/` has generated files |
 | `tb/` | Verilator co-simulation, mutation scripts (`mutate.py`), SymbiYosys proofs. `tb/cachesim/` is the cache model of Part A of the memory path experiment. `tb/core/` is the testbench of `rtl/core/` for `ks10-cosim`, `tb/panel/` that of `rtl/panel/`. `tb/gen/` has generated files |
 | `fpga/` | Vivado scripts and constraints for the PYNQ-Z2. `fpga/core/` builds `rtl/core/` with `rtl/panel/` |
 | `archive/` | Work that ended. `archive/ucode-core/` is the core with the KS10 data path, its tests, its driver and its documents. `archive/memprobe/` is the test of the memory path, `archive/core-path/` the timing experiment of the pipelined core. Do not maintain them, and do not build on their files in place: copy what a live part needs |
 | `oracle/` | Pinned commits and patch files for the reference emulators |
 | `3rdparty/` | Git submodules: `its` is the PDP-10/its fork with the build changes, `PYNQ-Z2` is the board data, `KS10FPGA` is the FPGA KS10 that is a reference for the data path (shallow) |
 | `its/` | The files that PDP-10/its needs under `build/<emulator>/` |
-| `tests/` | Guest programs, saved random seeds, expected traces |
+| `tests/` | Guest programs, saved random seeds, expected traces. `tests/panel/pdp1170/` is a second layout for the parts of the front panel that know no machine |
 | `docs/` | The design documents, the proposals, the references, the records and the lists. `architecture.md`, "Documents", is the index. Among them: `verification.md` (the tests and their results), `machine.md` (`ks10-machine`), `csl-model.md` (`ks10-csl`), `data-path.md` (the KS10 data path), `unknowns.md`, `discrepancies.md`, and the generated `regmap.md` |
 | `references/` | Third-party manuals from `third-party.lock`, made by `make references`. Git ignores it |
 | `third-party.lock` | Source URL and SHA-256 of each external file |
@@ -117,7 +117,7 @@ Build output and downloaded files stay outside the repository tree, or in a
 directory that `.gitignore` excludes.
 
 `make gen` writes files from `spec/`: `rtl/gen/`, `tb/gen/`,
-`emu/plio/src/regmap.rs`, `emu/pdp10/src/instructions.rs`,
+`emu/ks10-core-pl/src/regmap.rs`, `emu/pdp10/src/instructions.rs`,
 `emu/pdp10/src/impldef/table.rs`,
 `emu/ks10-machine/src/devregs.rs`, `docs/regmap.md`, `docs/instructions.md` and
 `docs/devices.md`. It also writes `emu/ks10-core-uop/src/fields.rs` from the
@@ -128,7 +128,8 @@ from the microcode that `spec/micro.py` assembles. It writes
 and `emu/ks10-machine/src/ecc.rs` and `rtl/gen/ks10_ecc_pkg.sv` from
 `spec/ecc.toml`, and `emu/ks10-panel/src/table.rs`,
 `rtl/gen/panel_pkg.sv`, `rtl/gen/panel_map.hex` and `rtl/gen/panel_tiles.hex` from
-`spec/panel.toml`.
+`spec/panel.toml`, and the same files in `tests/panel/pdp1170/` from its
+`panel.toml`.
 It also writes `docs/console.md` from the command table
 of `emu/neoks10`. These files are in git, so that a build does not need
 the generators. Do not edit them. If they are not current, `make check`
@@ -190,10 +191,10 @@ fails.
   the performance model of the pipelined core (`docs/perf-model.md`) and
   prints the clocks for each instruction of each candidate. It fails if
   the decoder of the model does not agree with the processor.
-- `make cross` builds the programs of `emu/`, without `neoks10-panel`, for the board (armv7, musl,
+- `make cross` builds the programs of `emu/`, without those with a window, for the board (armv7, musl,
   static), and runs their lint and unit tests for that target (qemu-arm).
 - `make cosim` runs `make cosim-core`, `make cosim-pl` and `make cosim-panel`.
-  `make cosim-panel` compares the picture of `rtl/panel/` with that of `emu/ks10-panel`.
+  `make cosim-panel` compares the picture of `rtl/panel/` with that of `emu/front-panel`, for two layouts.
   `make cosim-pl` runs short programs with the driver of the PS on the Verilator
   model of the core with its registers. `make
   cosim-core` compares the pipelined core with `ks10-core-soft` on random

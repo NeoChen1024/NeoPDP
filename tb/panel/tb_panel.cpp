@@ -7,7 +7,7 @@
 // LAMPS is a text file with one line for each lamp: PERIOD ON. The lamp is on
 // for the first ON clocks of each PERIOD clocks. The program writes the
 // brightness that the picture shows to BRIGHTNESS (one number for each lamp),
-// and the last picture to PICTURE, as a PPM file. The test of emu/ks10-panel
+// and the last picture to PICTURE, as a PPM file. The test of emu/front-panel
 // compares both.
 #include <array>
 #include <cstdint>
@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "Vpanel_sim.h"
@@ -88,6 +89,18 @@ private:
     bool started_ = false;
 };
 
+// Bit `bit` of a signal. Verilator has one integer for at most 64 bits, and more
+// words of 32 bits for a wide signal.
+template <class T>
+void set_bit(T& v, int bit, bool on) {
+    if constexpr (std::is_integral_v<T>) {
+        v = (v & ~(T(1) << bit)) | T(on) << bit;
+    } else {
+        auto& w = v[bit / 32];
+        w = (w & ~(1u << bit % 32)) | uint32_t(on) << bit % 32;
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -115,7 +128,7 @@ int main(int argc, char** argv) {
     int lines = 0;
 
     // The first picture has the brightness before the end of the filter: the
-    // time constant is 256 x 181 clocks = 0.46 ms, and a picture has 16.7 ms.
+    // time constant is 256 sweeps (of 181 clocks for the KS10: 0.46 ms), and a picture has 16.7 ms.
     while (pictures < 2) {
         now = std::min(next_clk, next_pix);
         if (now == next_clk) {
@@ -125,9 +138,7 @@ int main(int argc, char** argv) {
                 for (int k = 0; k < count; k++) {
                     const bool on = int(clk % lamps[k].first) < lamps[k].second;
                     // Lamp 0 is the left bit.
-                    const int bit = count - 1 - k;
-                    auto& w = top.lamps[bit / 32];
-                    w = (w & ~(1u << bit % 32)) | uint32_t(on) << bit % 32;
+                    set_bit(top.lamps, count - 1 - k, on);
                 }
                 clk++;
             }

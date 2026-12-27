@@ -1,7 +1,8 @@
 //! Access to the PL of the board.
 //!
-//! - [`regmap`]: the register map, from `spec/regmap.toml` through `make gen`.
-//!   This file has the types that the generated code uses.
+//! This crate has no knowledge of a design. Its driver has the register map, from
+//! `spec/regmap.toml` through `make gen`, with the types [`Reg`], [`Field`] and [`Mem`].
+//!
 //! - [`mmio`]: the memory mappings. It is the only module with `unsafe` code.
 //! - [`board`]: the board interface on Linux (UIO device, reserved region,
 //!   checks before the first register read).
@@ -9,9 +10,6 @@
 //! - [`Regs`]: the access to a register window, on the board
 //!   ([`board::RegWindow`]) or on the Verilator model of a design
 //!   ([`sim::PipeRegs`]).
-
-#[rustfmt::skip]
-pub mod regmap;
 
 pub mod afi;
 pub mod board;
@@ -41,10 +39,9 @@ pub trait Regs {
     }
     /// On the model of a design: clock the design until it stops, or at
     /// most `clocks` clocks, and give the last value of its status
-    /// register. The model defines the stop and the register (for block
-    /// `ks10`, STATUS.RUNNING 0 or the interrupt; archive/ucode-core/docs/pl-core.md,
-    /// decision 56). `None`: the window has no such command, and the
-    /// driver reads the status register itself (the board).
+    /// register. The model defines the stop and the register. `None`: the
+    /// window has no such command, and the driver reads the status register
+    /// itself (the board).
     fn clock_until_stop(&mut self, clocks: u64) -> Option<u32> {
         let _ = clocks;
         None
@@ -126,7 +123,6 @@ impl Mem {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use regmap::core as map;
 
     #[test]
     fn field_get_put() {
@@ -163,17 +159,5 @@ mod tests {
         assert_eq!(m.word_offset(0), Some(0x1000));
         assert_eq!(m.word_offset(3), Some(0x100C));
         assert_eq!(m.word_offset(4), None);
-    }
-
-    // The expected values are from spec/regmap.toml, read by hand.
-    #[test]
-    fn generated_map() {
-        assert_eq!(map::ID.reset, map::ID_VALUE);
-        assert_eq!(map::ID_VALUE, 0x5044_5058);
-        assert_eq!(map::STATUS.offset, 0x014);
-        assert_eq!(map::clear::LINES.mask(), 0x0FFE_0000);
-        assert_eq!(map::status::STATE.max(), 3);
-        assert_eq!(map::TRACE.word_offset(511), Some(0x17FC));
-        assert_eq!(map::HP_BASE % map::HP_SIZE, 0);
     }
 }

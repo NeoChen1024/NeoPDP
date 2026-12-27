@@ -10,8 +10,7 @@ use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use ks10_panel::table::{HEIGHT, PALETTE, WIDTH};
-use ks10_panel::{Brightness, Picture};
+use front_panel::{Brightness, HEIGHT, Picture, WIDTH};
 use softbuffer::{Context, Surface};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
@@ -21,11 +20,12 @@ use winit::keyboard::{Key, NamedKey};
 use winit::platform::wayland::ActiveEventLoopExtWayland;
 use winit::window::{Fullscreen, Window, WindowId};
 
-use crate::Last;
+use crate::{Last, Machine};
 
 const FRAME: Duration = Duration::from_nanos(1_000_000_000 / 60);
 
 struct App {
+    machine: Machine,
     context: Context<OwnedDisplayHandle>,
     surface: Option<Surface<OwnedDisplayHandle, Rc<Window>>>,
     last: Last,
@@ -40,15 +40,16 @@ struct App {
     end: Result<(), String>,
 }
 
-/// Show the panel until the window closes or `neoks10` ends.
-pub fn run(last: Last, tau: Duration, scale: Option<u32>) -> Result<(), String> {
+/// Show the panel until the window closes or the emulator ends.
+pub fn run(m: Machine, last: Last, tau: Duration, scale: Option<u32>) -> Result<(), String> {
     let e = EventLoop::new().map_err(|e| e.to_string())?;
     let mut app = App {
+        machine: m,
         context: Context::new(e.owned_display_handle()).map_err(|e| e.to_string())?,
         surface: None,
         last,
         lamps: Brightness::new(tau),
-        picture: Picture::new(),
+        picture: Picture::new(m.layout),
         then: Instant::now(),
         scale,
         drawn: None,
@@ -85,7 +86,7 @@ fn most(w: &Window) -> u32 {
 impl App {
     fn open(&mut self, e: &ActiveEventLoop) -> Result<(), String> {
         let a = Window::default_attributes()
-            .with_title("NeoKS10")
+            .with_title(self.machine.title)
             .with_inner_size(size(self.scale.unwrap_or(1)))
             .with_min_inner_size(size(1));
         let w = Rc::new(e.create_window(a).map_err(|e| e.to_string())?);
@@ -127,7 +128,8 @@ impl App {
         let Some(s) = &mut self.surface else {
             return Ok(false);
         };
-        let f = self.last.get().ok_or("neoks10 ended")?;
+        let ended = || format!("{} ended", self.machine.name());
+        let f = self.last.get().ok_or_else(ended)?;
         let now = Instant::now();
         self.lamps.step(&f, now - self.then);
         self.then = now;
@@ -234,21 +236,21 @@ impl ApplicationHandler for App {
 
 /// Draw the picture `from` in the middle of `to`, `n` × `n` pixels for each
 /// of its pixels, with the largest `n` that fits. The rest has the colour of
-/// the frame of the panel. A window that is too small shows a part.
+/// the last pixel, which is the frame of the panel. A window that is too small shows a part.
 fn scale(from: &[u32], to: &mut [u32], w: usize, h: usize) {
     let n = fit(w, h);
     let (left, top) = (
         w.saturating_sub(n * WIDTH) / 2,
         h.saturating_sub(n * HEIGHT) / 2,
     );
-    let metal = PALETTE[2];
+    let frame = from[from.len() - 1];
     let mut lines = to.chunks_exact_mut(w);
     for l in lines.by_ref().take(top) {
-        l.fill(metal);
+        l.fill(frame);
     }
     for row in from.as_chunks::<WIDTH>().0 {
         let Some(first) = lines.next() else { return };
-        first.fill(metal);
+        first.fill(frame);
         for (d, p) in first[left..].chunks_mut(n).zip(row) {
             d.fill(*p);
         }
@@ -256,7 +258,7 @@ fn scale(from: &[u32], to: &mut [u32], w: usize, h: usize) {
             l.copy_from_slice(first);
         }
     }
-    lines.for_each(|l| l.fill(metal));
+    lines.for_each(|l| l.fill(frame));
 }
 
 #[cfg(test)]
@@ -265,9 +267,10 @@ mod tests {
 
     #[test]
     fn a_whole_number_of_pixels_in_the_middle() {
+        const FRAME: u32 = 9;
         let mut from = vec![1; WIDTH * HEIGHT];
         from[0] = 7;
-        from[WIDTH * HEIGHT - 1] = 9;
+        from[WIDTH * HEIGHT - 1] = FRAME;
         for (w, h, n) in [
             (WIDTH, HEIGHT, 1),
             (1920, 1080, 1),
@@ -278,12 +281,9 @@ mod tests {
             let mut to = vec![0; w * h];
             scale(&from, &mut to, w, h);
             let count = |v| to.iter().filter(|&&p| p == v).count();
-            assert_eq!(
-                (count(7), count(9), count(0)),
-                (n * n, n * n, 0),
-                "{w} x {h}"
-            );
-            assert_eq!(count(PALETTE[2]), w * h - n * n * WIDTH * HEIGHT);
+            assert_eq!((count(7), count(0)), (n * n, 0), "{w} x {h}");
+            // The last pixel of the picture has the colour of the frame, too.
+            assert_eq!(count(FRAME), w * h - n * n * (WIDTH * HEIGHT - 1));
             let (x, y) = ((w - n * WIDTH) / 2, (h - n * HEIGHT) / 2);
             assert_eq!(to.iter().position(|&p| p == 7), Some(y * w + x));
         }

@@ -33,7 +33,7 @@ fi
     "$root/rtl/core/pdp10_core.sv" "$root/rtl/gen/ks10_ecc_pkg.sv" \
     "$root/rtl/core/pdp10_ram.sv" "$root/rtl/core/pdp10_mem.sv" \
     "$root/rtl/core/pdp10_cpu.sv" "$root/rtl/gen/regmap_pkg.sv" \
-    "$root/rtl/gen/panel_pkg.sv" "$root/rtl/panel/panel_signals.sv" "$root/rtl/panel/panel_lamps.sv" \
+    "$root/rtl/gen/panel_pkg.sv" "$root/rtl/core/pdp10_panel.sv" "$root/rtl/panel/panel_lamps.sv" \
     "$root/rtl/panel/panel_video.sv" "$root/rtl/panel/panel_tmds.sv" "$root/rtl/panel/panel_dvi.sv" \
     "$root/rtl/panel/panel_hdmi.sv" \
     "$root/rtl/core/pdp10_regs.sv" "$root/rtl/core/pdp10_pl.sv" "$root/rtl/core/pdp10_top.sv" \

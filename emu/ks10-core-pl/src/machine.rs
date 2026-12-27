@@ -19,9 +19,9 @@ use ks10_machine::debug::IoCycle;
 use pdp10::W36;
 use plio::Regs;
 use plio::mmio::barrier;
-use plio::regmap::core as map;
 
 use crate::place::{self, Place};
+use crate::regmap::core as map;
 use crate::state::{self, State};
 
 /// Why the machine does not go on.

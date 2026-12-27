@@ -143,7 +143,7 @@ PS to the region").
 | Comparison of the core | `emu/ks10-cosim`, `tb/core/` | Random programs on the core in Verilator, with `ks10-core-soft` as the reference |
 | Emulator program | `emu/neoks10` | Configuration, operator console, control socket, scripts, the host side of the devices and the creation of new images ([`emulator.md`](emulator.md)) |
 | Memory bridge | `rtl/core/pdp10_mem.sv` | The cache, the write queue and the AXI master to the PS memory ([`core.md`](core.md), "Step P5") |
-| Panel | `spec/panel.toml`, `rtl/panel/`, `emu/ks10-panel`, `emu/neoks10-panel` | The lamps, the panel on HDMI, and the panel on the screen of a host ([`front-panel.md`](front-panel.md)) |
+| Panel | `spec/panel.toml`, `rtl/panel/`, `emu/front-panel`, `emu/front-panel-window`, `emu/ks10-panel`, `emu/neoks10-panel` | The lamps, the panel on HDMI, and the panel on the screen of a host ([`front-panel.md`](front-panel.md)) |
 | Microcode core | `archive/ucode-core/` | The archived core with the KS10 data path, without maintenance ([`README.md`](../archive/ucode-core/README.md)) |
 | Ended experiments | `archive/memprobe/`, `archive/core-path/` | The test of the memory path and the timing experiment of the pipelined core, without maintenance ([`mem-path-experiment.md`](mem-path-experiment.md); [`core.md`](core.md), "The timing experiment") |
 | Differential tests | `emu/ks10-core-soft/tests/oracle.rs`, `oracle/` | Rust tests that run random single instructions on `ks10-core-soft` and on SIMH `pdp10-ks` and KLH10, and compare the results. `oracle/` has the pinned commits and the trace patches ([`verification.md`](verification.md), "Differential runs") |

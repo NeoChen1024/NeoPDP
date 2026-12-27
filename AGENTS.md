@@ -123,9 +123,9 @@ A directory of this division exists only if it has a file.
 | `emu/` | The Rust workspace of all machines |
 | `emu/common/` | `plio` is the access to the PL, with the trait `Regs` for a register window and `plio::sim` for the Verilator model of a design. `engine` is the program around a machine: the loop, the operator console, the control socket, the scripts, record and replay, and the NAT of a network interface (`docs/common/engine.md`). `unibus-devices` has the devices of the Unibus that know no machine: the DZ11, the RH11 and RH70 with RP06 and RP07 disks, the DEUNA, and the image of a tape. `front-panel` has the lamps, the times of the samples and the picture of a front panel, `front-panel-window` the program that shows it |
 | `emu/pdp10/` | `pdp10` has the word type, the instruction tables and the implementation differences from `spec/`. `ks10-machine` is the machine around the processor: the memory size, the Unibus adapters, the devices, the 8080 console and boot commands. `ks10-core-soft` is the software processor. `ks10-core-uop` is the microcode-level model. `ks10-core-pl` is the driver of the pipelined core in the PL, on the board or on its Verilator model, with the register map. `ks10-perf` is the performance model of the pipelined core. `ks10-cosim` compares that core with `ks10-core-soft`. `ks10-csl` is the CSL board with the DEC 8080 console program, for tests only. `neoks10` is the program `neoks10`: `engine` with the KS10, its configuration, commands and network. `ks10-panel` and `neoks10-panel` are its front panel |
-| `emu/pdp11/` | `kb11-core-soft` is the software processor, `kb11-machine` the machine around it, `neokb11` the program (`engine` with the PDP-11/70), `kb11-perf` the performance model of the core in the PL, `kb11-panel` and `neokb11-panel` its front panel |
-| `rtl/` | SystemVerilog. `rtl/pdp10/core/` is the pipelined core with its memory bridge. `rtl/pdp11/core-path/` is the timing experiment of the PDP-11 core (`docs/pdp11/core.md`). `rtl/common/panel/` is the front panel on HDMI. `rtl/pdp10/gen/` and `rtl/pdp11/gen/` have generated files |
-| `tb/` | Verilator co-simulation, mutation scripts (`tb/mutate.py`), SymbiYosys proofs. `tb/pdp10/cachesim/` is the cache model of Part A of the memory path experiment. `tb/pdp10/core/` is the testbench of `rtl/pdp10/core/` for `ks10-cosim`, `tb/common/panel/` that of `rtl/common/panel/`. `tb/pdp10/gen/` has generated files |
+| `emu/pdp11/` | `kb11-core-soft` is the software processor, `kb11-machine` the machine around it, `neokb11` the program (`engine` with the PDP-11/70), `kb11-perf` the performance model of the core in the PL, `kb11-cosim` the comparison of that core with `kb11-core-soft`, `kb11-panel` and `neokb11-panel` its front panel |
+| `rtl/` | SystemVerilog. `rtl/pdp10/core/` is the pipelined core with its memory bridge. `rtl/pdp11/core/` is the core of the PDP-11 (`docs/pdp11/core.md`), `rtl/pdp11/core-path/` its timing experiment. `rtl/common/panel/` is the front panel on HDMI. `rtl/pdp10/gen/` and `rtl/pdp11/gen/` have generated files |
+| `tb/` | Verilator co-simulation, mutation scripts (`tb/mutate.py`), SymbiYosys proofs. `tb/pdp10/cachesim/` is the cache model of Part A of the memory path experiment. `tb/pdp10/core/` is the testbench of `rtl/pdp10/core/` for `ks10-cosim`, `tb/pdp11/core/` that of `rtl/pdp11/core/` for `kb11-cosim`, `tb/common/panel/` that of `rtl/common/panel/`. `tb/pdp10/gen/` has generated files |
 | `fpga/` | Vivado scripts and constraints for the PYNQ-Z2. `fpga/pdp10/core/` builds `rtl/pdp10/core/` with `rtl/common/panel/`, `fpga/pdp11/core-path/` the timing experiment |
 | `archive/` | Work that ended. `archive/ucode-core/` is the core with the KS10 data path, its tests, its driver and its documents. `archive/memprobe/` is the test of the memory path, `archive/core-path/` the timing experiment of the pipelined core. Do not maintain them, and do not build on their files in place: copy what a live part needs |
 | `oracle/` | Pinned commits and patch files for the reference emulators |
@@ -230,14 +230,16 @@ and `make bsd-install` makes the disks from it. The other targets do this if it 
   performance model of the PDP-11 core (`docs/pdp11/perf-model.md`).
 - `make cross` builds the programs of `emu/`, without those with a window, for the board
   (armv7, musl, static), and runs their lint and unit tests for that target (qemu-arm).
-- `make cosim` has three parts. `cosim-core` compares the pipelined core with
+- `make cosim` has four parts. `cosim-core` compares the pipelined core with
   `ks10-core-soft` on random programs (`CORE_RECORDS` instructions for each seed of
   `COSIM_SEEDS`). `cosim-pl` runs short programs with the driver of the PS on the
   Verilator model of the core with its registers. `cosim-panel` compares the picture
-  of `rtl/common/panel/` with that of `emu/common/front-panel`, for two layouts.
+  of `rtl/common/panel/` with that of `emu/common/front-panel`, for two layouts. `cosim-pdp11`
+  compares the core of the PDP-11 with `kb11-core-soft` on random programs.
 - `make formal MODULE=<name>` runs `tb/pdp10/core/<name>.sby`: `pdp10_mem` and
   `pdp10_regs` have a proof. `make mutate MODULE=<file>` mutates
-  `rtl/pdp10/core/<file>.sv` or `rtl/common/panel/<file>.sv`, for example `pdp10_core`.
+  `rtl/pdp10/core/<file>.sv`, `rtl/pdp11/core/<file>.sv` or `rtl/common/panel/<file>.sv`, for
+  example `pdp10_core`.
 - `make synth` builds the core with the front panel for each period in `PERIODS`
   (default: 10 ns), and for 10 ns the bitstream `core.bit`. Read `groups.rpt` and `timing.rpt`.
 - Run heavy jobs (synthesis, formal proofs, the ITS build) with `nice -n 19`.

@@ -1,0 +1,49 @@
+//! The instructions that the core leaves to the PS (docs/pdp11/core.md, "What is built"). A
+//! stop at any other instruction is an error, although the result is right.
+
+use kb11_core_soft::instructions::{Op, decode};
+
+/// An operand that uses the PC in a way that no compiler makes.
+fn strange(spec: u16, written: bool) -> bool {
+    let mode = spec >> 3 & 7;
+    spec & 7 == 7 && (matches!(mode, 1 | 4 | 5) || written && matches!(mode, 0 | 2))
+}
+
+/// A number in the instruction, or the PC.
+fn constant(spec: u16) -> bool {
+    matches!(spec & 0o77, 0o07 | 0o27)
+}
+
+pub fn is_for_the_ps(word: u16) -> bool {
+    let (s, d) = (word >> 6 & 0o77, word & 0o77);
+    let (register, mode) = (word >> 6 & 7, d >> 3);
+    match decode(word) {
+        Op::Mov | Op::Movb | Op::Bic | Op::Bicb | Op::Bis | Op::Bisb | Op::Add | Op::Sub => {
+            strange(s, false) || strange(d, true)
+        }
+        Op::Cmp | Op::Cmpb | Op::Bit | Op::Bitb => {
+            strange(s, false) || strange(d, false) || constant(s) && constant(d)
+        }
+        Op::Tst | Op::Tstb => strange(d, false),
+        Op::Clr | Op::Clrb | Op::Com | Op::Comb | Op::Inc | Op::Incb | Op::Dec | Op::Decb => {
+            strange(d, true)
+        }
+        Op::Neg | Op::Negb | Op::Adc | Op::Adcb | Op::Sbc | Op::Sbcb | Op::Swab | Op::Sxt => {
+            strange(d, true)
+        }
+        Op::Ror | Op::Rorb | Op::Rol | Op::Rolb | Op::Asr | Op::Asrb | Op::Asl | Op::Aslb => {
+            strange(d, true)
+        }
+        Op::Xor => strange(d, true) || register == 7,
+        Op::Br | Op::Bne | Op::Beq | Op::Bge | Op::Blt | Op::Bgt | Op::Ble | Op::Bpl => false,
+        Op::Bmi | Op::Bhi | Op::Blos | Op::Bvc | Op::Bvs | Op::Bcc | Op::Bcs | Op::Ccc => false,
+        Op::Sob => register == 7,
+        Op::Rts => word & 7 == 6,
+        Op::Jmp | Op::Jsr => {
+            let direct = matches!(d, 0o37 | 0o67);
+            let link = word >= 0o004000 && register != 7;
+            matches!(mode, 0 | 2 | 4) || strange(d, false) || link && (register == 6 || !direct)
+        }
+        _ => true,
+    }
+}

@@ -713,6 +713,13 @@ name = "kb11-core-soft"
 version = "0.1.0"
 
 [[package]]
+name = "kb11-cosim"
+version = "0.1.0"
+dependencies = [
+ "kb11-core-soft",
+]
+
+[[package]]
 name = "kb11-machine"
 version = "0.1.0"
 dependencies = [

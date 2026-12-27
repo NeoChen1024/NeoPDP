@@ -27,6 +27,9 @@ pub trait Bus {
     /// Bit 5 of MMR3 changed: the Unibus map relocates the addresses of the
     /// Unibus, or not.
     fn unibus_map(&mut self, _on: bool) {}
+    /// The instruction did something that its accesses do not show: it used a register of the
+    /// processor or of the memory management, or it ended with a trap.
+    fn special(&mut self) {}
 }
 
 /// What the processor does after a step.
@@ -162,6 +165,31 @@ impl Cpu {
     /// R0 to R5 of the current set, the stack pointer and the PC.
     pub fn registers(&self) -> [u16; 8] {
         self.r
+    }
+
+    /// All registers without the PC: R0 to R5 of the two sets, and the stack pointer of each
+    /// mode.
+    pub fn all_registers(&self) -> [u16; 16] {
+        let mut all = [0; 16];
+        all[..6].copy_from_slice(&self.sets[0]);
+        all[6..12].copy_from_slice(&self.sets[1]);
+        all[12..].copy_from_slice(&self.stacks);
+        let set = usize::from(self.ps & PS_SET != 0);
+        all[6 * set..][..6].copy_from_slice(&self.r[..6]);
+        all[12 + self.mode()] = self.r[SP];
+        all
+    }
+
+    /// If a trap waits that the last instruction caused, or if the instructions are not to
+    /// go on: then the next step is more than one instruction.
+    pub fn waits(&self) -> bool {
+        self.hold
+            || self.mmu.trap
+            || self.yellow
+            || self.fpp.trap
+            || self.trace
+            || self.pirq != 0
+            || self.state != State::Run
     }
 
     pub fn set_register(&mut self, n: usize, value: u16) {
@@ -347,6 +375,7 @@ impl Cpu {
         if pa >= IO_PAGE
             && let Some(word) = self.read_internal(pa)
         {
+            bus.special();
             return Ok(word);
         }
         bus.read(pa).ok_or_else(|| self.no_answer(pa))
@@ -372,6 +401,7 @@ impl Cpu {
         self.even(address)?;
         let pa = self.physical(address, space, true)?;
         if pa >= IO_PAGE && self.write_internal(bus, pa, word, 0o177777) {
+            bus.special();
             return Ok(());
         }
         bus.write(pa, word).ok_or_else(|| self.no_answer(pa))
@@ -392,6 +422,7 @@ impl Cpu {
                 (byte & 0o377, 0o377)
             };
             if self.write_internal(bus, pa & !1, word, mask) {
+                bus.special();
                 return Ok(());
             }
         }
@@ -565,6 +596,7 @@ impl Cpu {
 
     /// Ends the instruction that caused `abort`.
     pub(crate) fn abort(&mut self, bus: &mut impl Bus, abort: Abort) {
+        bus.special();
         match abort {
             Abort::Trap(vector) => self.trap(bus, vector, false),
             Abort::Bus => self.trap(bus, VECTOR_ERROR, true),

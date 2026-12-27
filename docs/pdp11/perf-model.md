@@ -90,6 +90,11 @@ call loses its return addresses. So an indirect jump first tries the last link o
 
 The report lists the 12 registers with the most accesses, so the small ones are not here.
 
+### Stores into the code
+
+A store to a line of the instruction cache takes this line out of the cache. **[measured]**
+2026-12-28: for each 1000 instructions, Unix V5 has 0.19 of these stores and 2.11BSD has 0.00.
+
 ## The candidates
 
 *The core* starts two complete instructions in each clock, out of order. It has a window of 32,
@@ -106,15 +111,15 @@ one to a device 10 clocks. A miss takes 30 clocks **[estimate]**. The basis is t
 
 | Candidate | Unix V5 | 2.11BSD |
 |---|---|---|
-| In order, 1 instruction | 0.695 | 0.620 |
-| In order, 2 instructions | 0.898 | 0.778 |
-| Out of order, 1 instruction, window 16 | 0.735 | 0.683 |
-| Out of order, 2 parts | 0.804 | 0.780 |
-| **The core** | **0.968** | **0.954** |
-| The core with 3 instructions, 2 loads and 3 ALUs | 1.038 | 1.042 |
-| In order, 2 instructions, 16 Ki counters | 0.908 | 0.788 |
-| The core, a load of 3 clocks that passes stores | 1.087 | 1.019 |
-| The same with 16 Ki counters | 1.111 | 1.044 |
+| In order, 1 instruction | 0.694 | 0.620 |
+| In order, 2 instructions | 0.896 | 0.778 |
+| Out of order, 1 instruction, window 16 | 0.733 | 0.682 |
+| Out of order, 2 parts | 0.802 | 0.777 |
+| **The core** | **0.965** | **0.951** |
+| The core with 3 instructions, 2 loads and 3 ALUs | 1.034 | 1.039 |
+| In order, 2 instructions, 16 Ki counters | 0.906 | 0.788 |
+| The core, a load of 3 clocks that passes stores | 1.082 | 1.016 |
+| The same with 16 Ki counters | 1.107 | 1.042 |
 
 The candidate in order has the address two clocks before the operation. So an operation on the
 data of a load does not wait. This is good for the PDP-11, where many instructions have a load
@@ -156,4 +161,17 @@ What one change does to the core:
    ([`../pdp10/core.md`](../pdp10/core.md), "Step P6"), a session of 2.11BSD has half of the
    speed.
 
-[`core.md`](core.md), "The speed", has the candidates with the stages of the timing experiment.
+## The simplifications of the core
+
+**[measured]** 2026-12-28, `make perf-pdp11`, instructions for each clock. The first row has the
+stages of the timing experiment and the guess of the hit ([`core.md`](core.md), "The speed"):
+
+| Form | Unix V5 | 2.11BSD |
+|---|---|---|
+| The design | 1.014 | 0.966 |
+| After a wrong branch, the instructions wait for the end of the branch | 1.006 | 0.961 |
+| A part stays in its queue for 2 clocks more | 0.972 | 0.926 |
+| A store into the code starts the front end again | 1.012 | 0.966 |
+| All three | 0.963 | 0.922 |
+| All three, with queues of 8 and 6 places | 1.011 | 0.974 |
+| All three, 1 instruction in each clock | 0.740 | 0.707 |

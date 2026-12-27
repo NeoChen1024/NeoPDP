@@ -13,6 +13,9 @@ CORE_PL_RTL = rtl/pdp10/gen/regmap_pkg.sv rtl/pdp10/gen/panel_pkg.sv rtl/pdp10/c
 # The picture of a front panel, without the cells of the FPGA. It also needs the
 # panel_pkg.sv of a machine.
 PANEL_RTL = $(addprefix rtl/common/panel/, panel_video.sv panel_tmds.sv panel_dvi.sv)
+# The core of the PDP-11 (docs/pdp11/core.md).
+KB11_RTL = $(addprefix rtl/pdp11/core/, kb11_pkg.sv kb11_decode.sv kb11_alu.sv kb11_queue.sv kb11_fetch.sv \
+             kb11_core.sv)
 
 .PHONY: check-rtl
 check-rtl:
@@ -22,6 +25,7 @@ check-rtl:
 	    tb/pdp10/core/lint_stubs.sv $(CORE_RTL) $(CORE_PL_RTL) \
 	    $(PANEL_RTL) rtl/common/panel/panel_hdmi.sv rtl/pdp10/core/pdp10_top.sv
 	$(VERILATOR) --lint-only -Wall -Wno-UNUSEDSIGNAL --top-module core_path rtl/pdp11/core-path/core_path.sv
+	$(VERILATOR) --lint-only -Wall -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM --top-module kb11_core $(KB11_RTL)
 
 # A Verilator model. $(1) is the program, $(2) its sources, $(3) other files that it
 # depends on, $(4) the options.
@@ -58,8 +62,8 @@ tb_panel = $(call verilate,$(1),$(2)/panel_pkg.sv $(TB_PANEL_SOURCES),$(2)/panel
 $(eval $(call tb_panel,$(TB_PANEL_PDP10),rtl/pdp10/gen))
 $(eval $(call tb_panel,$(TB_PANEL_PDP11),rtl/pdp11/gen))
 
-.PHONY: cosim cosim-core cosim-pl cosim-panel
-cosim: cosim-core cosim-pl cosim-panel ## The logic in simulation, against the emulator
+.PHONY: cosim cosim-core cosim-pl cosim-panel cosim-pdp11
+cosim: cosim-core cosim-pl cosim-panel cosim-pdp11 ## The logic in simulation, against the emulator
 
 COSIM_SEEDS  ?= 1 2 3 4
 CORE_RECORDS ?= 300000
@@ -74,6 +78,21 @@ cosim-core: $(TB_PDP10) $(TB_PDP10_SMALL) $(TB_PDP10_FORM1) ks10-cosim ## Random
 
 cosim-pl: $(TB_PDP10_PL) ## Short programs through the registers, with the driver of the PS
 	cd emu && KS10_PL_MODEL=$(abspath $(TB_PDP10_PL)) $(TEST) -q -p ks10-core-pl --test small
+
+# The registers and the memories of the model start with random values. TB_KB11_SMALL has
+# caches of 256 bytes, so that lines go and come often.
+TB_KB11         = $(BUILD_DIR)/tb/kb11/tb_core
+TB_KB11_SMALL   = $(BUILD_DIR)/tb/kb11/tb_small
+TB_KB11_SOURCES = $(KB11_RTL) tb/pdp11/core/tb_core.cpp
+TB_KB11_OPTIONS = -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM --assert --x-initial unique --x-assign unique --top-module kb11_core
+$(eval $(call verilate,$(TB_KB11),$(TB_KB11_SOURCES),,$(TB_KB11_OPTIONS)))
+$(eval $(call verilate,$(TB_KB11_SMALL),$(TB_KB11_SOURCES),,$(TB_KB11_OPTIONS) -GSET_BITS=2))
+cosim-pdp11: $(TB_KB11) $(TB_KB11_SMALL) kb11-cosim ## Random programs on the core of the PDP-11 (COSIM_SEEDS)
+	@pids=; for s in $(COSIM_SEEDS); do \
+	    $(NICE) $(BIN)/kb11-cosim $(TB_KB11) $$s & pids="$$pids $$!"; \
+	    $(NICE) $(BIN)/kb11-cosim $(TB_KB11_SMALL) 1$$s & pids="$$pids $$!"; \
+	done; \
+	fail=0; for p in $$pids; do wait $$p || fail=1; done; exit $$fail
 
 cosim-panel: $(TB_PANEL_PDP10) $(TB_PANEL_PDP11) ## The picture of the front panels
 	cd emu && PANEL_MODEL=$(abspath $(TB_PANEL_PDP10)) $(TEST) -q -p ks10-panel --test pl
@@ -96,7 +115,7 @@ formal: ## The proofs of tb/pdp10/core/<MODULE>.sby, or all
 # MATCH=<regex> mutates only the lines that match it (the code of a new behaviour).
 MUTANTS ?= 20
 .PHONY: mutate
-mutate: ks10-cosim ## Mutants of a module of rtl/: MODULE=pdp10_mem [MATCH=<regex>] [MUTANTS=20]
+mutate: ks10-cosim kb11-cosim ## Mutants of a module of rtl/: MODULE=pdp10_mem [MATCH=<regex>] [MUTANTS=20]
 	$(PYTHON) tb/mutate.py --module $(MODULE) --count $(MUTANTS) $(if $(MATCH),--match '$(MATCH)')
 
 # Only the period of 10 ns gives a bitstream. Another period is a measurement. Set

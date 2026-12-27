@@ -59,6 +59,21 @@ impl Cache {
         Self(vec![[u32::MAX; 2]; kib * 1024 / LINE as usize / 2])
     }
 
+    /// Returns true if the cache had the line. After this, it does not have it.
+    fn remove(&mut self, address: u32) -> bool {
+        let line = address / LINE;
+        let sets = self.0.len();
+        let set = &mut self.0[line as usize & (sets - 1)];
+        let found = set.contains(&line);
+        if set[0] == line {
+            set[0] = set[1];
+            set[1] = u32::MAX;
+        } else if set[1] == line {
+            set[1] = u32::MAX;
+        }
+        found
+    }
+
     /// Returns true for a miss, which loads the line.
     fn read(&mut self, address: u32) -> bool {
         let line = address / LINE;
@@ -81,6 +96,8 @@ pub struct Found {
     pub wrong: u8,
     /// The decoder finds the target, and not the table of targets.
     pub late: bool,
+    /// A store goes to a line that the instruction cache has. The cache loses the line.
+    pub code: u8,
 }
 
 pub struct Front {
@@ -124,6 +141,15 @@ impl Front {
         for part in insn.parts.iter_mut().filter(|p| p.unit == Unit::Load) {
             for (k, cache) in self.data.iter_mut().enumerate() {
                 part.misses |= u8::from(cache.read(part.address)) << k;
+            }
+        }
+        for part in insn
+            .parts
+            .iter()
+            .filter(|p| matches!(p.unit, Unit::Store | Unit::StoreBack))
+        {
+            for (k, cache) in self.instructions.iter_mut().enumerate() {
+                found.code |= u8::from(cache.remove(part.address)) << k;
             }
         }
         if insn.alone.is_none() {

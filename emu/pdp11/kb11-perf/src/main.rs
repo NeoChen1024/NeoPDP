@@ -48,6 +48,9 @@ const CORE: Config = Config {
     load: 4,
     pass: false,
     penalty: 6,
+    repair_at_end: false,
+    hold: 0,
+    code: false,
     bubble: 0,
     fetch: 8,
     buffer: 4,
@@ -413,6 +416,67 @@ const GROUPS: &[(&str, &[Config])] = &[
         ],
     ),
     (
+        "The design of step 3, after the timing experiment",
+        &[
+            Config {
+                name: "a wrong branch waits for its end",
+                split: true,
+                penalty: 7,
+                load: 2,
+                repair_at_end: true,
+                ..CORE
+            },
+            Config {
+                name: "parts stay in their queue for 2 clocks",
+                split: true,
+                penalty: 7,
+                load: 2,
+                hold: 2,
+                ..CORE
+            },
+            Config {
+                name: "a store to cached instructions",
+                split: true,
+                penalty: 7,
+                load: 2,
+                code: true,
+                ..CORE
+            },
+            Config {
+                name: "all three",
+                split: true,
+                penalty: 7,
+                load: 2,
+                repair_at_end: true,
+                hold: 2,
+                code: true,
+                ..CORE
+            },
+            Config {
+                name: "all three, queues of 8 and 6",
+                split: true,
+                penalty: 7,
+                load: 2,
+                repair_at_end: true,
+                hold: 2,
+                code: true,
+                queues: [12, 16],
+                ..CORE
+            },
+            Config {
+                name: "all three, 1 instruction",
+                split: true,
+                penalty: 7,
+                load: 2,
+                repair_at_end: true,
+                hold: 2,
+                code: true,
+                width: 1,
+                ..CORE
+            },
+        ],
+    ),
+    (
         "The PS, the memory management and the devices",
         &[
             Config {
@@ -548,6 +612,8 @@ struct Counts {
     wrong_conditions: [u64; PREDICTORS.len()],
     /// Wrong targets of the indirect jumps and of the returns.
     wrong_targets: [u64; 2],
+    /// Stores to a line of the instruction cache of 32 KiB.
+    code: u64,
     /// The reads and the writes of each register in the I/O page.
     registers: BTreeMap<u32, [u64; 2]>,
 }
@@ -569,6 +635,7 @@ impl Counts {
         self.stores += insn.stores() as u64;
         self.updates += insn.updates() as u64;
         self.taken += u64::from(insn.taken());
+        self.code += u64::from(found.code >> 2 & 1);
         for part in &insn.parts {
             for (k, n) in self.load_misses.iter_mut().enumerate() {
                 *n += u64::from(part.misses >> k & 1);
@@ -638,6 +705,11 @@ impl Counts {
         for (name, &n) in names.zip(self.flows.iter().chain(&self.alone)) {
             println!("  {name:<32}{:7.2}", 1000.0 * each(n));
         }
+        println!(
+            "  {:<32}{:7.2}",
+            "stores to cached instructions",
+            1000.0 * each(self.code)
+        );
         println!("Misses, in % of the instructions and of the loads:");
         for (k, size) in CACHES.iter().enumerate() {
             let fetches = percent(self.fetch_misses[k], self.instructions);

@@ -21,6 +21,7 @@ members = [
     "pdp11/kb11-machine",
     "pdp11/kb11-panel",
     "pdp11/kb11-perf",
+    "pdp11/kb11-cosim",
     "pdp11/neokb11",
     "pdp11/neokb11-panel",
 ]

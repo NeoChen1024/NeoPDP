@@ -52,6 +52,12 @@ pub struct Config {
     pub pass: bool,
     /// The clocks from the result of a wrong branch to the next instruction.
     pub penalty: u64,
+    /// The instructions after a wrong branch wait for the end of the branch.
+    pub repair_at_end: bool,
+    /// The clocks that a part stays in its queue after its start.
+    pub hold: u64,
+    /// A store to a line of the instruction cache starts the front end again.
+    pub code: bool,
     /// The clocks that a taken branch adds.
     pub bubble: u64,
     /// The bytes that the front end reads in each clock, and how many of these reads can
@@ -192,6 +198,12 @@ impl Pipe {
         if found.wrong >> c.predictor & 1 != 0 {
             self.buffer.clear();
             self.restart(branch + c.penalty);
+            if c.repair_at_end {
+                self.wait(self.end + 2);
+            }
+        } else if c.code && c.cache.is_some_and(|k| found.code >> k & 1 != 0) {
+            self.buffer.clear();
+            self.restart(self.end + c.penalty);
         } else if insn.taken() {
             // If only the decoder finds the target, the front end loses two clocks.
             let lost = if found.late { 2 } else { c.bubble };
@@ -376,7 +388,9 @@ impl Pipe {
                 }
             };
             if part.unit != Unit::StoreBack {
-                self.queues[queue(part.unit)].0.push(Reverse(start));
+                self.queues[queue(part.unit)]
+                    .0
+                    .push(Reverse(start + c.hold));
             }
             if part.update != NONE {
                 let start = match c.places {
@@ -504,6 +518,9 @@ mod tests {
         load: 4,
         pass: false,
         penalty: 6,
+        repair_at_end: false,
+        hold: 0,
+        code: false,
         bubble: 0,
         fetch: 8,
         buffer: 4,

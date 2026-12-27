@@ -1,0 +1,305 @@
+//! Random programs. They have loops, calls and stores near the loads, so that the
+//! instructions depend on each other. A program that goes wrong comes back through a trap.
+
+/// xorshift64.
+pub struct Random(u64);
+
+impl Random {
+    pub fn new(seed: u64) -> Self {
+        // splitmix64: near seeds give different numbers.
+        let mut z = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        z = (z ^ z >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ z >> 27).wrapping_mul(0x94d0_49bb_1331_11eb);
+        Self((z ^ z >> 31) | 1)
+    }
+
+    pub fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    pub fn below(&mut self, n: u64) -> u64 {
+        (self.next() >> 8) % n
+    }
+
+    pub fn one_in(&mut self, n: u64) -> bool {
+        self.below(n) == 0
+    }
+
+    fn pick<T: Copy>(&mut self, all: &[T]) -> T {
+        all[self.below(all.len() as u64) as usize]
+    }
+}
+
+/// The first address of the code. In the second place, it is in two pages.
+const CODE: [u16; 2] = [0o2000, 0o17400];
+const CODE_BYTES: u16 = 0o4000;
+/// The program is below this address.
+pub const PROGRAM: u16 = 0o40000;
+/// The handlers of the vectors.
+const HANDLERS: u16 = 0o1000;
+pub const STACK: u16 = 0o7600;
+const DATA: u16 = 0o10000;
+const DATA_BYTES: u64 = 0o1000;
+
+/// What a program has in large numbers.
+#[derive(Clone, Copy)]
+pub struct Mix {
+    /// Instructions that the core does not have.
+    pub other: bool,
+    /// Writes into the code.
+    pub code: bool,
+    /// Traps go to all modes.
+    pub modes: bool,
+}
+
+struct Writer<'a> {
+    rng: &'a mut Random,
+    first: u16,
+    words: Vec<u16>,
+    /// The addresses of the instructions.
+    starts: Vec<u16>,
+    /// The places of the branches and the jumps, whose targets come last.
+    branches: Vec<usize>,
+    jumps: Vec<usize>,
+    mix: Mix,
+}
+
+impl Writer<'_> {
+    fn pc(&self) -> u16 {
+        self.first + 2 * self.words.len() as u16
+    }
+
+    fn data(&mut self) -> u16 {
+        // Half of the addresses are in 32 bytes, so that the stores and loads meet.
+        let bytes = if self.rng.one_in(2) { 32 } else { DATA_BYTES };
+        DATA + (self.rng.below(bytes) as u16 & !1)
+    }
+
+    fn number(&mut self) -> u16 {
+        match self.rng.below(6) {
+            0 => self
+                .rng
+                .pick(&[0, 1, 2, 0o177777, 0o100000, 0o77777, 0o200, 0o177]),
+            1 | 2 => self.data(),
+            3 => self.rng.below(16) as u16,
+            _ => self.rng.next() as u16,
+        }
+    }
+
+    /// An operand of 6 bits, and its word in `extra`.
+    fn operand(&mut self, extra: &mut Vec<u16>, first: u16, write: bool) -> u16 {
+        let r = self.rng.below(6) as u16;
+        match self.rng.below(16) {
+            0..=4 => r,
+            5 | 6 => 0o10 | r,
+            7 | 8 => 0o20 | r,
+            9 => 0o40 | r,
+            10 | 11 => {
+                extra.push(self.rng.below(40) as u16 & !1);
+                0o60 | r
+            }
+            12 => {
+                extra.push(self.data());
+                0o37
+            }
+            13 => {
+                // Relative: the address of the word is after the words before it.
+                let after = first + 2 * extra.len() as u16 + 2;
+                extra.push(self.data().wrapping_sub(after));
+                if self.rng.one_in(8) { 0o77 } else { 0o67 }
+            }
+            14 => {
+                let mode = self
+                    .rng
+                    .pick(&[0o30, 0o50, 0o70, 0o06, 0o16, 0o26, 0o46, 0o66]);
+                if mode == 0o70 || mode == 0o66 {
+                    extra.push(self.rng.below(16) as u16 & !1);
+                }
+                if mode & 7 == 6 { mode } else { mode | r }
+            }
+            _ if write => 0o10 | r,
+            _ => {
+                extra.push(self.number());
+                0o27
+            }
+        }
+    }
+
+    fn put(&mut self, word: u16, extra: &[u16]) {
+        self.starts.push(self.pc());
+        self.words.push(word);
+        self.words.extend(extra);
+    }
+
+    fn instruction(&mut self) {
+        let mut extra = Vec::new();
+        let first = self.pc() + 2;
+        let r = self.rng.below(6) as u16;
+        match self.rng.below(40) {
+            0..=13 => {
+                let op = self
+                    .rng
+                    .pick(&[1, 1, 1, 2, 2, 3, 4, 5, 6, 6, 9, 9, 10, 11, 12, 13, 14, 14]);
+                let writes = !matches!(op & 7, 2 | 3);
+                let s = self.operand(&mut extra, first, false);
+                let d = self.operand(&mut extra, first, writes);
+                self.put(op << 12 | s << 6 | d, &extra);
+            }
+            14..=20 => {
+                let op = self.rng.pick(&[
+                    0o0050, 0o0051, 0o0052, 0o0053, 0o0054, 0o0055, 0o0056, 0o0057, 0o0060, 0o0061,
+                    0o0062, 0o0063, 0o1050, 0o1051, 0o1052, 0o1053, 0o1054, 0o1055, 0o1056, 0o1057,
+                    0o1060, 0o1061, 0o1062, 0o1063, 0o0003, 0o0067, 0o0740, 0o0052, 0o0053, 0o0057,
+                ]);
+                let op = if op == 0o0740 { op | r } else { op };
+                let d = self.operand(&mut extra, first, !matches!(op, 0o0057 | 0o1057));
+                self.put(op << 6 | d, &extra);
+            }
+            // A pointer into the data.
+            21..=25 => {
+                let word = 0o012700 | r;
+                let data = self.data();
+                self.put(word, &[data]);
+            }
+            26..=32 => {
+                let code = self.rng.pick(&[
+                    0o000400, 0o001000, 0o001400, 0o002000, 0o002400, 0o003000, 0o003400, 0o100000,
+                    0o100400, 0o101000, 0o101400, 0o102000, 0o102400, 0o103000, 0o103400,
+                ]);
+                self.branches.push(self.words.len());
+                self.put(code, &[]);
+            }
+            // A loop with few passes.
+            33 => {
+                let count = 1 + self.rng.below(12) as u16;
+                self.put(0o012700 | r, &[count]);
+                let top = self.pc();
+                for _ in 0..1 + self.rng.below(5) {
+                    self.instruction();
+                }
+                let back = (self.pc() + 2 - top) / 2;
+                if back < 64 {
+                    self.put(0o077000 | r << 6 | back, &[]);
+                }
+            }
+            34 | 35 => {
+                let word = self
+                    .rng
+                    .pick(&[0o000137, 0o004737, 0o004537, 0o004767, 0o000167]);
+                self.jumps.push(self.words.len());
+                self.put(word, &[0]);
+            }
+            36 => {
+                let word = self
+                    .rng
+                    .pick(&[0o000207, 0o000207, 0o000205, 0o000110, 0o004710]);
+                let word = if word & 0o70 == 0o10 { word | r } else { word };
+                self.put(word, &[]);
+            }
+            37 => {
+                let word = 0o000240 + self.rng.below(32) as u16;
+                self.put(word, &[]);
+            }
+            38 if self.mix.code => {
+                // A NOP or an INC into the code.
+                let word = self.rng.pick(&[0o000240, 0o005200, 0o005301]);
+                let at = (self.first + self.rng.below(CODE_BYTES.into()) as u16) & !1;
+                self.put(0o012737, &[word, at]);
+            }
+            39 if self.mix.other => {
+                let word = self.rng.pick(&[
+                    0o070001, 0o071002, 0o072003, 0o073001, 0o104400, 0o104000, 0o000004, 0o000002,
+                    0o000230, 0o106500, 0o106600, 0o006500, 0o000300, 0o007000,
+                ]);
+                self.put(word, &[]);
+            }
+            _ => {
+                // The PC as an operand, or a register that is not even.
+                let word = self
+                    .rng
+                    .pick(&[0o010700, 0o005200, 0o060700, 0o020700, 0o112000]);
+                self.put(word | r, &[]);
+            }
+        }
+    }
+}
+
+/// The address of the first instruction, and the first words of the memory.
+pub fn memory(rng: &mut Random, mix: Mix, words: usize) -> (u16, Vec<u16>) {
+    let mut memory = vec![0; words];
+    let mut put = |at: u16, word: u16| memory[usize::from(at / 2)] = word;
+    let code = rng.pick(&CODE);
+    let mut w = Writer {
+        rng,
+        first: code,
+        words: Vec::new(),
+        starts: Vec::new(),
+        branches: Vec::new(),
+        jumps: Vec::new(),
+        mix,
+    };
+    // Some programs are short loops, and others leave the lines of the cache.
+    let end = code + w.rng.pick(&[40, 200, 1000, CODE_BYTES - 80]);
+    while w.pc() < end {
+        w.instruction();
+    }
+    w.jumps.push(w.words.len());
+    w.put(0o000137, &[0]);
+    let Writer {
+        mut words,
+        starts,
+        branches,
+        jumps,
+        rng,
+        ..
+    } = w;
+    for at in branches {
+        let pc = code + 2 * at as u16 + 2;
+        let near: Vec<u16> = starts
+            .iter()
+            .copied()
+            .filter(|&s| (-128..=127).contains(&((i32::from(s) - i32::from(pc)) / 2)))
+            .collect();
+        let target = rng.pick(&near);
+        words[at] |= (target.wrapping_sub(pc) / 2) & 0o377;
+    }
+    for at in jumps {
+        let target = rng.pick(&starts);
+        let relative = words[at] & 0o77 == 0o67;
+        let pc = code + 2 * at as u16 + 4;
+        words[at + 1] = if relative {
+            target.wrapping_sub(pc)
+        } else {
+            target
+        };
+    }
+    for (k, &word) in words.iter().enumerate() {
+        put(code + 2 * k as u16, word);
+    }
+    // Each vector has a handler that makes a new stack and goes on in the program.
+    for vector in 0..64 {
+        let handler = HANDLERS + 8 * vector;
+        put(4 * vector, handler);
+        let mut ps = if rng.one_in(4) { 0o4000 } else { 0 };
+        if mix.modes {
+            ps |= rng.pick(&[0, 0, 0o40000, 0o140000, 0o170000, 0o144000]);
+        }
+        put(4 * vector + 2, ps);
+        let code = [0o012706, STACK, 0o000137, rng.pick(&starts)];
+        for (k, word) in code.into_iter().enumerate() {
+            put(handler + 2 * k as u16, word);
+        }
+    }
+    for k in 0..DATA_BYTES as u16 / 2 {
+        let word = match rng.below(4) {
+            0 => (DATA + rng.below(DATA_BYTES) as u16) & !1,
+            1 => rng.pick(&starts),
+            _ => rng.next() as u16,
+        };
+        put(DATA + 2 * k, word);
+    }
+    (code, memory)
+}

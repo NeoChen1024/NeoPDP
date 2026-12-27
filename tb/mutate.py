@@ -7,12 +7,13 @@ the formal tasks of the module if they exist. A mutant is killed if a test
 fails. A mutant that does not compile is not counted.
 
 Usage: mutate.py --module NAME [--count N] [--seed S] [--jobs J] [--match REGEX]
-  NAME is a file rtl/pdp10/core/NAME.sv or rtl/common/panel/NAME.sv. With --match,
+  NAME is a file NAME.sv in rtl/pdp10/core, rtl/pdp11/core or rtl/common/panel. With --match,
   only the lines whose code matches REGEX get mutants (for the code of a new
   behaviour).
   For rtl/pdp10/core, the test is ks10-cosim with tb/pdp10/core (seeds 1 to 3); `make
   mutate` builds it. For pdp10_regs and pdp10_panel, the tests are the proof of
-  the registers and emu/pdp10/ks10-core-pl/tests/small.rs. For the other modules of
+  the registers and emu/pdp10/ks10-core-pl/tests/small.rs. For rtl/pdp11/core, the test
+  is kb11-cosim with tb/pdp11/core (seeds 1 to 3). For the other modules of
   rtl/common/panel, the test is emu/pdp10/ks10-panel/tests/pl.rs.
 
 The module without a change must pass the same tests first.
@@ -69,6 +70,8 @@ PANEL_RTL = ["rtl/pdp10/gen/panel_pkg.sv", "rtl/common/panel/panel_video.sv", "r
              "rtl/common/panel/panel_lamps.sv", "tb/common/panel/panel_sim.sv"]
 COSIM = ROOT / "emu/target/release/ks10-cosim"
 COSIM_SEEDS = (1, 2, 3)
+KB11_RTL = [f"rtl/pdp11/core/kb11_{name}.sv" for name in ("pkg", "decode", "alu", "queue", "fetch", "core")]
+KB11_COSIM = ROOT / "emu/target/release/kb11-cosim"
 
 
 def code_part(line):
@@ -191,8 +194,27 @@ def test_core_mutant(module, text, workdir):
     return "survived"
 
 
+def test_kb11_mutant(module, text, workdir):
+    """As test_panel_mutant, for a module of rtl/pdp11/core. Lines come and go often in the small caches."""
+    tree = Path(workdir)
+    for rel in KB11_RTL + ["tb/pdp11/core/tb_core.cpp"]:
+        (tree / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / rel, tree / rel)
+    (tree / f"rtl/pdp11/core/{module}.sv").write_text(text)
+    rc, out = run(["nice", "-n", "19", "verilator", "--cc", "--exe", "--build", "-j", "2", "-Wno-fatal", "--assert", "--x-initial", "unique",
+                   "--x-assign", "unique", "-GSET_BITS=2", "--top-module", "kb11_core", "-Mdir", "obj", "-o", "../tb_core", "-CFLAGS", "-O1", "-CFLAGS",
+                   "-std=c++17"] + KB11_RTL + ["tb/pdp11/core/tb_core.cpp"], tree, 600)
+    if rc != 0:
+        return "invalid: does not compile"
+    for s in COSIM_SEEDS:
+        rc, out = run([str(KB11_COSIM), "./tb_core", str(s)], tree, 120)
+        if rc != 0:
+            return f"killed: cosim seed {s}: {out.strip()[:120]!r}" if rc is not None else "killed: cosim timeout"
+    return "survived"
+
+
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Mutation test of a module of rtl/pdp10/core or rtl/common/panel.")
+    ap = argparse.ArgumentParser(description="Mutation test of a module of rtl/.")
     ap.add_argument("--module", required=True)
     ap.add_argument("--count", type=int, default=20)
     ap.add_argument("--seed", type=int, default=1)
@@ -200,8 +222,9 @@ def main(argv=None):
     ap.add_argument("--match", help="mutate only the lines whose code matches this regular expression")
     args = ap.parse_args(argv)
 
-    part = "core" if (ROOT / f"rtl/pdp10/core/{args.module}.sv").exists() else "panel"
-    src = ROOT / {"core": "rtl/pdp10/core", "panel": "rtl/common/panel"}[part] / f"{args.module}.sv"
+    parts = {"core": "rtl/pdp10/core", "kb11": "rtl/pdp11/core", "panel": "rtl/common/panel"}
+    part = next((p for p, d in parts.items() if (ROOT / d / f"{args.module}.sv").exists()), "panel")
+    src = ROOT / parts[part] / f"{args.module}.sv"
     if not src.exists():
         print(f"no file {src}", file=sys.stderr)
         return 2
@@ -223,6 +246,8 @@ def main(argv=None):
         with tempfile.TemporaryDirectory(prefix="mutant-") as d:
             if args.module == "pdp10_panel":
                 return test_regs_mutant(mtext, d, "rtl/pdp10/core/pdp10_panel")
+            if part == "kb11":
+                return test_kb11_mutant(args.module, mtext, d)
             if part == "panel":
                 return test_panel_mutant(args.module, mtext, d)
             return test_core_mutant(args.module, mtext, d)

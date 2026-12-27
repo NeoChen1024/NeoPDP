@@ -1,8 +1,8 @@
 # The PDP-11 core in the PL
 
-State (2026-12-28): a proposal. "Points decided" is decided, and "The timing experiment" is
-done. No part of the core is built. All other sections are proposed, and "Open points" lists
-the choices that come before the first logic.
+State (2026-12-28): the first part of step 3a is built ("What is built"). "Points decided" is
+decided, and "The timing experiment" is done. The other sections are proposed, and the step that
+builds a part can change it. "Open points" lists what is not decided.
 
 The core is a PDP-11/70 of its own design. It starts two instructions in each clock, out of
 order, and ends them in order. Its reference is `kb11-core-soft`. The numbers of its speed are
@@ -47,6 +47,7 @@ Design decisions of 2026-12-28:
 | F1 | The address of the next 8 bytes, from the table of targets and the counters | The next address decides the next read |
 | F2 | The way of the instruction cache. Each word gets the length of an instruction that starts there | |
 | D | Two instructions leave the buffer of 16 words | The lengths give the new head of the buffer |
+| K | An instruction becomes one or more places | |
 | R | The registers become tags | The table is ready for the next two instructions |
 | Q | The parts go to the queues | |
 | I | Each queue selects one part | A selected part wakes the queues for the next clock |
@@ -55,8 +56,52 @@ Design decisions of 2026-12-28:
 | M | The way of the data cache, and the stores that wait | |
 | C | The end of two instructions, in order | |
 
-If an instruction needs the result of an ALU, it can start one clock after that ALU. After a wrong branch, the first right instruction gets to an ALU 9 clocks after
-the branch.
+If an instruction needs the result of an ALU, it can start one clock after that ALU. After a wrong
+branch, the first right instruction gets to an ALU 9 clocks after the branch.
+
+## What is built
+
+`rtl/pdp11/core/` has the core with one place of the window in each clock. All other parts have
+their final size: two ALUs, the five queues, the caches and the window.
+
+| File | Contents |
+|---|---|
+| `kb11_fetch.sv` | F1, F2 and D: the table of targets, the instruction cache, the buffer |
+| `kb11_decode.sv` | K: an instruction becomes places |
+| `kb11_core.sv` | R, Q, G, X, M and C, the data cache, the stores |
+| `kb11_queue.sv` | I: a queue |
+| `kb11_alu.sv` | The operations |
+
+**The instructions.** The logic does the instructions with one and two operands, XOR, the
+branches, SOB, JMP, JSR, RTS and the changes of the flags. It does them in all three modes, with
+the memory management of 18 and 22 bits. The core stops before each other instruction, and the
+PS does it:
+
+- MUL, DIV, ASH, ASHC, MARK, SPL, MFPI, MTPI and the floating point;
+- HALT, WAIT, RESET, RTI, RTT and the traps;
+- an instruction with an error, or with an access that is not to the memory;
+- the uses of the PC that no compiler makes, for example `ADD R0,PC` and `MOV R0,(PC)+`;
+- JSR with an indirect address and a link register other than the PC.
+
+At a stop, the registers are those before the instruction, and all stores are in the memory.
+
+**After a wrong branch**, the front end starts at once. The window goes away when the branch
+ends, and until then no new instruction gets a tag. So the core needs no copies of the table of
+the names. This costs 1 % ([`perf-model.md`](perf-model.md), "The simplifications of the core").
+
+**A store into the code.** Before its end, each store looks for its line in the instruction
+cache. If the line is there, the core takes it out, and all instructions after the store start
+again. A new line comes into this cache only while the core is empty. So the cache has the line
+of each instruction in the core.
+
+**The test.** `make cosim-pdp11` runs random programs. `kb11-cosim` does each instruction that
+ended on `kb11-core-soft`, and compares the registers, the flags, the PC, the stores in their
+order, and the pages with a write. For each stop, it checks that the core needs the PS. Half of
+the runs have caches of 256 bytes. `make mutate MODULE=kb11_core` tests the test.
+
+**The clock.** **[measured]** 2026-12-28, Vivado 2025.2.1, the core alone, one build: the setup
+slack at 10 ns is −0.03 ns. The core uses 14200 LUTs, 9400 registers, 17 RAMB36 and 13 RAMB18.
+Of the longest path, 73 % is the delay of the wires.
 
 ## The parts of the design
 
@@ -68,9 +113,11 @@ has two places. With two parts in each clock, the core is not faster than one in
 N, Z and V as one name, and the flag C. MOV, BIT, BIC, BIS, INC and DEC do not change C, so an
 ADC or a BCS does not wait for them.
 
-**The register banks.** Each unit writes its own bank of 32 places: the two ALUs, the loads, and
+**The register banks.** Each unit writes its own bank of 64 places: the two ALUs, the loads, and
 the address registers of the load unit and of the store unit. Then no bank has two write ports.
-A tag is the number of the bank and the place in it.
+A tag is the number of the bank and the place in it. This place has the number of the place in
+the window. The window has only 32, so a result stays in its bank until no instruction needs it.
+At the end of an instruction, its results go to the registers of the machine.
 
 **The queues.** The queue of each ALU has 6 places, and those of the loads and the stores have 4
 each. The first instruction of a clock goes to the first ALU, and the second one to the second
@@ -162,10 +209,10 @@ stages of the experiment. The model gives an upper limit:
 
 | Form | Unix V5 | 2.11BSD |
 |---|---|---|
-| Two instructions in order, for comparison | 0.898 | 0.778 |
-| The hit wakes the queues | 0.919 | 0.908 |
-| The load wakes the queues before the hit | 1.018 | 0.968 |
-| The same, a load passes the stores with an unknown address, 16 Ki counters | 1.079 | 1.009 |
+| Two instructions in order, for comparison | 0.896 | 0.778 |
+| The hit wakes the queues | 0.916 | 0.906 |
+| The load wakes the queues before the hit | 1.014 | 0.966 |
+| The same, a load passes the stores with an unknown address, 16 Ki counters | 1.075 | 1.008 |
 
 Without the guess of the hit, the core has only 2 % more than a core in order on Unix V5.
 
@@ -175,7 +222,7 @@ Without the guess of the hit, the core has only 2 % more than a core in order on
 |---|---|---|
 | 1. Done | The performance model | [`perf-model.md`](perf-model.md) |
 | 2. Done | The timing experiment | "The timing experiment" |
-| 3a | The core with one instruction in each clock, without floating point, in the simulation | Random programs and the DEC diagnostics, each instruction against `kb11-core-soft` |
+| 3a, in work | The core with one instruction in each clock, without floating point, in the simulation | Random programs and the DEC diagnostics, each instruction against `kb11-core-soft` |
 | 3b | Two instructions in each clock | The same |
 | 4a | The registers of the PS, the caches with the DDR memory, `neokb11` with the core | RT-11, Unix V5 and 2.11BSD on the Verilator model, then on the board |
 | 4b | The floating point in the logic | `EFPA` and `EFPB`, random programs |
@@ -202,5 +249,3 @@ Without the guess of the hit, the core has only 2 % more than a core in order on
    The PDP-11 core gets it first. The KS10 core can use it later: 54 % of its I/O instructions
    are reads of the disk controller and of the DZ11, which are common parts already. That would
    change point 19 of [`../pdp10/core.md`](../pdp10/core.md), "Points decided".
-2. How the instruction cache sees the stores: a search of its tags for each store, or a common
-   list of the lines.

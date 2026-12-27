@@ -7,7 +7,7 @@
 //! The test runs the programs of the run file of the diagnostic monitor,
 //! SMCPU.CMD, in its order, each for the iterations of its line (SMMON.TXT,
 //! section 5.0: name, passes, right half of the switches, iterations in
-//! octal). `make diag` extracts the files from the tape and runs it.
+//! octal). `make diag-pdp10` extracts the files from the tape and runs it.
 //!
 //! - DSKAA to DSKAH run alone. Such a program passes if it does not halt
 //!   and its pass count (location 30047, PASCNT; DSKAA.TXT, section 5.0)

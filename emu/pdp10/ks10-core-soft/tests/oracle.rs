@@ -1,7 +1,7 @@
 //! The random differential run against the reference emulator
 //! (docs/pdp10/verification.md, "Differential runs").
 //!
-//! The reference emulators have the trace hooks of oracle/ (`make oracle`
+//! The reference emulators have the trace hooks of oracle/ (`make oracle-pdp10`
 //! builds them). KS10_ORACLE names the `pdp10-ks` program of SIMH, and
 //! KS10_ORACLE_KLH10 the `kn10-ks-its` program of KLH10. The test runs
 //! the cases against each one that is named. Without either, it prints

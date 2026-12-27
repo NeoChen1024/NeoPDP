@@ -1,7 +1,7 @@
 //! The DEC KS10 diagnostics (docs/pdp10/verification.md, "Diagnostics"): the
 //! programs of the run file SMCPU.CMD and how each processor runs them.
 //!
-//! The programs are third-party files and are not in git. `make diag`
+//! The programs are third-party files and are not in git. `make diag-pdp10`
 //! extracts them from the tape into a directory that `KS10_DIAG_DIR`
 //! names: .SAV files of 5-byte words, as `t10backup` writes them, with the
 //! names "diagnostics..dskaa.sav" and so on.

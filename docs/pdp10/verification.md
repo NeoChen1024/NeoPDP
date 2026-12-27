@@ -42,7 +42,7 @@ This project reads it as a reference only
 
 - Each instruction: random differential runs against the reference
   emulator; see [Differential runs](#differential-runs).
-- The DEC KS10 diagnostics (`make diag`); see [Diagnostics](#diagnostics).
+- The DEC KS10 diagnostics (`make diag-pdp10`); see [Diagnostics](#diagnostics).
 - The pipelined core: random programs in Verilator against
   `ks10-core-soft` (`make cosim-core`; [`core.md`](core.md), "The
   comparison").
@@ -127,7 +127,7 @@ commits of the pin files in `oracle/`:
 | SIMH `pdp10-ks` | `sims.pin` | `sims-trace.patch` | `build/oracle/sims/BIN/pdp10-ks` | `KS10_ORACLE` |
 | KLH10 `kn10-ks-its` | `klh10.pin` | `klh10-trace.patch` | `build/oracle/klh10/tmp/bld-ks-its/kn10-ks-its` | `KS10_ORACLE_KLH10` |
 
-`make oracle` copies each one into `build/oracle/`, applies its patch and
+`make oracle-pdp10` copies each one into `build/oracle/`, applies its patch and
 builds it; KLH10 gets the configuration of the ITS tree. A patch adds one
 record for each instruction fetch outside an interrupt or a UUO cycle: the
 PC word and the 16 ACs. `KS10_TRACE` names the file. `KS10_TRACE_FROM`
@@ -137,7 +137,7 @@ when `KS10_TRACE` is set.
 
 `emu/pdp10/ks10-core-soft/tests/oracle.rs` runs the cases against each emulator that a
 variable names. `make check` runs 2000 cases against each emulator that
-`make oracle` built, and says SKIPPED for a missing one.
+`make oracle-pdp10` built, and says SKIPPED for a missing one.
 
 1. A seed gives one case: one instruction at 1000, two HALTs, the 16 ACs,
    and the words at E and E + 1. E is a direct address outside the code.
@@ -247,7 +247,7 @@ programs can also run alone **[manual]** (`DSKAA.TXT`, sections 3.1 and
 - `SMCPU.CMD` lists the processor diagnostics in the order in which the
   monitor runs them.
 
-**`make diag`.** It needs the tape from `make references` and the
+**`make diag-pdp10`.** It needs the tape from `make references` and the
 submodule `tools/tapeutils` of `3rdparty/its` (`git -C 3rdparty/its
 submodule update --init tools/tapeutils`). The files stay in
 `build/diag/`.
@@ -286,7 +286,7 @@ submodule update --init tools/tapeutils`). The files stay in
 - The title of `DSKCA` gave `CPU#=4097`, `MCV=416` and `MCO=570`. These
   values of `APRID` differ from the ITS microcode (`docs/pdp10/discrepancies.md`).
 
-`make diag` has three parts. `make diag-soft` runs the programs on
+`make diag-pdp10` has three parts. `make diag-soft` runs the programs on
 `ks10-core-soft`, with the results below. `make diag-uop` runs them on
 `ks10-core-uop` with the ITS microcode and with the DEC microcodes V117,
 V123 and V130 ("DEC diagnostics on the DEC microcode" below). It also
@@ -297,8 +297,8 @@ on the pipelined core in simulation, and compares each instruction
 ([`core.md`](core.md), "The comparison"). It ends `DSKBA` after 3 million
 instructions, before the end of its first pass.
 
-**`make diag` [measured]** (2026-11-27, x86-64 host, 3.7 s for all; on
-that date, `make diag` ran the programs on the software processor only):
+**`make diag-pdp10` [measured]** (2026-11-27, x86-64 host, 3.7 s for all; on
+that date, `make diag-pdp10` ran the programs on the software processor only):
 
 - `DSKAA` to `DSKAG` reached 64 passes (`SMCPU.CMD`: iterations 100
   octal) in 40000 to 130000 instructions, `DSKAH` 8 passes in 230000.
@@ -337,7 +337,7 @@ that date, `make diag` ran the programs on the software processor only):
   (inout.50, WRUBR), so the UPT is at 400000. The `DSKCG` test
   writes the ITS form, 100000,,0, into the literal at 7103.
 
-`make diag` leaves out the programs and tests that do not apply. On the
+`make diag-pdp10` leaves out the programs and tests that do not apply. On the
 microcode-level model with a DEC microcode, all of them apply but DSKEB
 ([`microcode-model.md`](microcode-model.md), "DEC microcode"). For the
 other programs, a difference that comes from the ITS microcode goes into
@@ -349,7 +349,7 @@ other programs, a difference that comes from the ITS microcode goes into
 model, with the switches and pass criteria of `emu/pdp10/ks10-core-soft`
 ([Diagnostics](#diagnostics)). The diagnostics are
 recorded data of the machine (rank 2), so they check the microcode paths
-and the data path without `emu/pdp10/ks10-core-soft`. `make diag` runs them.
+and the data path without `emu/pdp10/ks10-core-soft`. `make diag-pdp10` runs them.
 A program that reaches a function that the model does not have is
 PENDING: it is neither a pass nor a failure.
 

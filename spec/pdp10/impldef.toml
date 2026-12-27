@@ -541,7 +541,7 @@ program = """
 	FMP 1,[165400,,0]	; exact: 613265,,215455; microcode: 613265,,215454
 	HALT .
 """
-level_b = "Design decision 2026-12-25. ks10-core-uop and ks10-core-soft differ in the case, and both pass the DEC diagnostics (make diag), so no diagnostic tests it."
+level_b = "Design decision 2026-12-25. ks10-core-uop and ks10-core-soft differ in the case, and both pass the DEC diagnostics (make diag-pdp10), so no diagnostic tests it."
 note = "The results differ by 1 in bit 35, in 8 of the 258624 operations that make perf records (docs/pdp10/discrepancies.md). No program can depend on it in a useful way, so the project does not copy it. The random cases of the generator can reach the case, but too rarely to be seen: 18 of 24000 FAD and FSB."
 
 [[case]]
@@ -565,7 +565,7 @@ program = """
 	FMP 1,[144000,,3]	; exact: 126505,,233650; microcode: 126505,,233640
 	HALT .
 """
-level_b = "Design decision 2026-12-25. ks10-core-uop and ks10-core-soft differ in the case, and both pass the DEC diagnostics (make diag), so no diagnostic tests the difference. DSKCB P7700 tests FDV with an unnormalized divisor, in which the two agree."
+level_b = "Design decision 2026-12-25. ks10-core-uop and ks10-core-soft differ in the case, and both pass the DEC diagnostics (make diag-pdp10), so no diagnostic tests the difference. DSKCB P7700 tests FDV with an unnormalized divisor, in which the two agree."
 note = "FDV, FDVR, FSC, FIX and FIXR agree with the microcode. FAD, FADR and DFAD agree in each case that MacLisp and the numeric programs of make perf use (docs/pdp10/unknowns.md)."
 
 [[case]]

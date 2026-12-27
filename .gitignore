@@ -1,4 +1,5 @@
 /emu/target/
 /build/
 /references/
+/local.mk
 __pycache__/

@@ -115,6 +115,7 @@ A directory of this division exists only if it has a file.
 
 | Path | Contents |
 |---|---|
+| `mk/` | The parts of the `Makefile`: the logic, each machine, and the reference emulators |
 | `spec/common/` | The generator of a front panel (`gen_panel.py`, `panel_font.txt`) |
 | `spec/pdp10/` | Instruction table, register map (`regmap.toml`), the implementation differences (`impldef.toml`), the processor state of a checkpoint (`state.toml`), the check bits of the memory (`ecc.toml`), the front panel (`panel.toml`), and their generators. `micro.py` is the microcode assembler |
 | `spec/pdp11/` | Instructions, device registers, front panel, and their generator |
@@ -160,75 +161,73 @@ fails.
 
 ## Build and verification
 
+`make` lists the targets. `Makefile` has those for all machines, and `mk/` the
+others: `rtl.mk`, `pdp10.mk`, `pdp11.mk` and `oracle.mk`. If a test needs more than
+some lines of shell, make it a script in `tests/`.
+
 | Change | Run before the commit |
 |---|---|
 | A file in `spec/` | `make gen`, then all rows below |
-| The software processor or a device | `make check` |
+| The software processor of the KS10 or a device | `make check` |
+| The microcode-level model or the microcode | `make check`, `make microcode` |
 | The model of the CSL board (`emu/pdp10/ks10-csl`) | `make check`, `make csl` |
-| The PDP-11/70 (`emu/pdp11`) | `make check`, `make diag-pdp11 KB11_XXDP=<rl01.dsk>`, `make rt11-boot KB11_RT11=<rk05.dsk>`, `make unix-boot KB11_UNIX=<rk05.dsk>` |
+| The PDP-11/70 (`emu/pdp11`) | `make -j verify-pdp11` |
 | A file in a `common/` directory | The rows of both machines |
 | A file in `rtl/` | `make check`, `make cosim`, and `make formal` for the changed module |
 | A new behaviour in `rtl/` | Also `make mutate` for the changed module |
-| Before a merge | `make diag` and `make its-boot` |
+| Before a merge | `make -j verify` |
 | A milestone, or a possible fault in a full system | `make its-build` |
 | A file in `fpga/`, or a timing claim | `make synth` (100 MHz; other clocks optional), and read the timing report |
 
+The local disk images are not in the repository. These variables name them, on the
+command line or in `local.mk`, which git ignores:
+
+| Variable | Contents |
+|---|---|
+| `KS10_ITS_DISK` | `rp0.dsk` of the ITS build. The tapes of the build are next to it |
+| `KB11_XXDP` | An RL01 image of XXDP+ |
+| `KB11_RT11` | An RK05 image of RT-11 |
+| `KB11_UNIX` | An RK05 image of Unix V5 |
+
+- `make -j verify` runs `make check` and the rows of both machines as parallel jobs,
+  after one build of the test programs. It continues after a failure and prints the
+  output of each job together. `make verify-pdp10` is `check`, `microcode`,
+  `diag-pdp10` and `its-boot`; `make verify-pdp11` is `check`, `diag-pdp11`,
+  `rt11-boot` and `unix-boot`. A commit message can name them in place of their rows.
 - `make check` is: format, lint, unit tests, a check that the generated
-  files are current, and a short random differential run.
-- `make oracle` builds the reference emulators (SIMH `pdp10-ks` and KLH10
-  `kn10-ks-its`, pinned in `oracle/*.pin`) with the trace patches of
-  `oracle/` into `build/`. The short differential run of `make check`
-  uses them, through the variables `KS10_ORACLE` and `KS10_ORACLE_KLH10`
-  of `emu/pdp10/ks10-core-soft/tests/oracle.rs`. Without one, `make check` prints
+  files are current, and short random runs against the reference emulators.
+- `make oracle-pdp10` builds the reference emulators of the KS10 (SIMH `pdp10-ks` and
+  KLH10 `kn10-ks-its`, pinned in `oracle/*.pin`) with the trace patches of `oracle/`
+  into `build/`. `make oracle-pdp11` gets the PDP-11 of SIMH from the network and
+  builds it in the same way. `make check` uses them. Without one, it prints
   SKIPPED for it: a skip is not a pass.
-- `make oracle-pdp11` gets the PDP-11 of SIMH from the network and builds it with
-  its trace patch. `make check` then runs random programs on it and on the
-  software processor of the PDP-11/70. `make diag-pdp11` runs the DEC diagnostics from
-  a local XXDP+ disk image. `make rt11-boot` starts RT-11 and `make unix-boot` Unix V5,
-  each one from a copy of a local disk image. The images are not in the repository.
-- `make microcode KS10_ITS_DISK=<rp0.dsk>` extracts the listing of the
-  microcode from the dump tape of the ITS build (`output.tape`, next to
-  `rp0.dsk`) and compares it with the assembly of `spec/pdp10/micro.py`. It also
-  runs the tests of `emu/pdp10/ks10-core-uop` that need the disk: the RAM file on
+- `make microcode` extracts the listing of the microcode from the dump tape of the ITS
+  build (`output.tape`) and compares it with the assembly of `spec/pdp10/micro.py`. It
+  also runs the tests of `emu/pdp10/ks10-core-uop` that need the disk: the RAM file on
   the disk and the boot of ITS. The other tests of the model use the
-  generated microcode (`ucode.rs`) and are part of `make check`. Run it
-  when `emu/pdp10/ks10-core-uop` or the microcode changes. It extracts the
-  listing again only if `output.tape` is newer.
-- `make -j verify KS10_ITS_DISK=<rp0.dsk>` runs `make check`, `make
-  microcode`, `make diag` and `make its-boot` as parallel jobs, after one
-  build of the test programs. It continues after a failure and prints the
-  output of each job together. A commit message can name it in place of
-  these four rows. `make diag` and `make its-boot` are also `diag-soft`,
-  `diag-uop`, `diag-core`, `its-boot-soft`, `its-boot-neoks10`, `its-checkpoint`, `its-chaosnet`,
-  `its-tcp`,
-  `its-boot-core` and `its-boot-pl`.
-- `make mips KS10_ITS_DISK=<rp0.dsk>` runs the fixed workload of
-  `tests/pdp10/mips/` three times and prints the rate of the soft core in
-  MIPS. `MIPS_CPU=uop` measures the microcode-level model. Give its
-  output before and after a change that is for speed.
+  generated microcode (`ucode.rs`) and are part of `make check`.
+- `make diag-pdp10` and `make its-boot` have parts for one processor each: `diag-soft`,
+  `diag-uop` and `diag-core`, and the `its-*` targets that `make` lists.
+- `make mips` runs the fixed workload of `tests/pdp10/mips/` three times and prints the
+  rate of the software processor in MIPS. `MIPS_CPU=uop` measures the microcode-level
+  model. Give its output before and after a change that is for speed.
 - `make csl` extracts the DEC 8080 console program (the ROM images of
   version 5.2 and the tape with its listing) from `references/` and runs
-  the tests of `emu/pdp10/ks10-csl`. Without the files, the tests print SKIPPED.
-  With `KS10_ITS_DISK=<rp0.dsk>`, a test also boots from a copy of that
-  disk image.
-- `make mem-trace KS10_ITS_DISK=<rp0.dsk>` records the main memory
-  cycles of the ITS boot on the microcode-level model and runs the cache
-  model of `tb/pdp10/cachesim/` on them (Part A of
-  `docs/pdp10/mem-path-experiment.md`). `make check` runs the tests of the
-  cache model.
-- `make perf KS10_ITS_DISK=<rp0.dsk>` runs the workload of `make mips`, a
-  MacLisp loop and the FORTRAN programs of `tests/pdp10/perf/` on
-  the performance model of the pipelined core (`docs/pdp10/perf-model.md`) and
-  prints the clocks for each instruction of each candidate. It fails if
-  the decoder of the model does not agree with the processor.
-- `make cross` builds the programs of `emu/`, without those with a window, for the board (armv7, musl,
-  static), and runs their lint and unit tests for that target (qemu-arm).
-- `make cosim` runs `make cosim-core`, `make cosim-pl` and `make cosim-panel`.
-  `make cosim-panel` compares the picture of `rtl/common/panel/` with that of `emu/common/front-panel`, for two layouts.
-  `make cosim-pl` runs short programs with the driver of the PS on the Verilator
-  model of the core with its registers. `make
-  cosim-core` compares the pipelined core with `ks10-core-soft` on random
-  programs (`CORE_RECORDS` instructions for each seed of `COSIM_SEEDS`).
+  the tests of `emu/pdp10/ks10-csl`. With `KS10_ITS_DISK`, a test also boots ITS.
+- `make mem-trace` records the main memory cycles of the ITS boot on the
+  microcode-level model and runs the cache model of `tb/pdp10/cachesim/` on them
+  (Part A of `docs/pdp10/mem-path-experiment.md`).
+- `make perf` runs the workload of `make mips`, a MacLisp loop and the FORTRAN programs
+  of `tests/pdp10/perf/` on the performance model of the pipelined core
+  (`docs/pdp10/perf-model.md`). It fails if the decoder of the model does not agree with
+  the processor.
+- `make cross` builds the programs of `emu/`, without those with a window, for the board
+  (armv7, musl, static), and runs their lint and unit tests for that target (qemu-arm).
+- `make cosim` has three parts. `cosim-core` compares the pipelined core with
+  `ks10-core-soft` on random programs (`CORE_RECORDS` instructions for each seed of
+  `COSIM_SEEDS`). `cosim-pl` runs short programs with the driver of the PS on the
+  Verilator model of the core with its registers. `cosim-panel` compares the picture
+  of `rtl/common/panel/` with that of `emu/common/front-panel`, for two layouts.
 - `make formal MODULE=<name>` runs `tb/pdp10/core/<name>.sby`: `pdp10_mem` and
   `pdp10_regs` have a proof. `make mutate MODULE=<file>` mutates
   `rtl/pdp10/core/<file>.sv` or `rtl/common/panel/<file>.sv`, for example `pdp10_core`.

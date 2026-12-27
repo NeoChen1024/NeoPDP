@@ -480,7 +480,8 @@ fn simh(program: &Path, directory: &Path, run: &Run) -> Vec<Vec<String>> {
         .stderr(Stdio::null())
         .spawn()
         .expect("SIMH does not start");
-    let end = Instant::now() + Duration::from_secs(30);
+    // 5000 programs take 10 s on a computer without other work.
+    let end = Instant::now() + Duration::from_secs(120);
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
             break status;

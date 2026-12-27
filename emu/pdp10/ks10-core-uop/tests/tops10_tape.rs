@@ -1,5 +1,5 @@
 //! `MT` with a DEC tape: the TOPS-10 7.04 KS bootable tape BB-X138C-BB
-//! (`third-party.lock`; `make diag` unpacks the SIMH image), which
+//! (`third-party.lock`; `make diag-pdp10` unpacks the SIMH image), which
 //! `KS10_TOPS10_TAPE` names. Without it, the test prints SKIPPED.
 //!
 //! - The first file is the microcode. If `KS10_UCODE_V130` names the

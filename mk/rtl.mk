@@ -1,0 +1,108 @@
+# The logic: lint, simulation, proofs, mutation and synthesis.
+
+##@ Logic
+
+# The pipelined core (docs/pdp10/core.md).
+CORE_RTL = $(addprefix rtl/pdp10/, core/pdp10_pkg.sv gen/pdp10_ops_pkg.sv core/pdp10_decode.sv \
+             core/pdp10_alu.sv core/pdp10_divide.sv core/pdp10_long.sv core/pdp10_float.sv core/pdp10_sys.sv \
+             core/pdp10_page.sv core/pdp10_core.sv gen/ks10_ecc_pkg.sv core/pdp10_ram.sv core/pdp10_mem.sv \
+             core/pdp10_cpu.sv)
+# Its registers and the lamps, for the PS.
+CORE_PL_RTL = rtl/pdp10/gen/regmap_pkg.sv rtl/pdp10/gen/panel_pkg.sv rtl/pdp10/core/pdp10_panel.sv \
+              rtl/common/panel/panel_lamps.sv rtl/pdp10/core/pdp10_regs.sv rtl/pdp10/core/pdp10_pl.sv
+# The picture of a front panel, without the cells of the FPGA. It also needs the
+# panel_pkg.sv of a machine.
+PANEL_RTL = $(addprefix rtl/common/panel/, panel_video.sv panel_tmds.sv panel_dvi.sv)
+
+.PHONY: check-rtl
+check-rtl:
+	$(VERILATOR) --lint-only -Wall rtl/pdp10/gen/regmap_pkg.sv
+	$(VERILATOR) --lint-only -Wall rtl/pdp10/gen/ks10_ecc_pkg.sv
+	$(VERILATOR) --lint-only -Wall -Wno-UNUSEDSIGNAL -Wno-PINMISSING --top-module pdp10_top \
+	    tb/pdp10/core/lint_stubs.sv $(CORE_RTL) $(CORE_PL_RTL) \
+	    $(PANEL_RTL) rtl/common/panel/panel_hdmi.sv rtl/pdp10/core/pdp10_top.sv
+
+# A Verilator model. $(1) is the program, $(2) its sources, $(3) other files that it
+# depends on, $(4) the options.
+define verilate
+$(1): $(2) $(3)
+	mkdir -p $(1).obj
+	$(NICE) $(VERILATOR) --cc --exe --build -j 0 -Wall $(4) -Mdir $(1).obj -o ../$(notdir $(1)) \
+	    -CFLAGS -O2 -CFLAGS -std=c++17 $(2)
+endef
+
+# The core alone, for ks10-cosim. TB_PDP10_SMALL has a cache of 64 words, so that lines
+# go and come often. TB_PDP10_FORM1 also has form 1 of the waits (docs/pdp10/core.md,
+# "Waits and bypasses").
+TB_PDP10       = $(BUILD_DIR)/tb/core/tb_core
+TB_PDP10_SMALL = $(BUILD_DIR)/tb/core/tb_small
+TB_PDP10_FORM1 = $(BUILD_DIR)/tb/core/tb_form1
+TB_CORE_SOURCES = $(CORE_RTL) tb/pdp10/core/tb_core.cpp
+TB_CORE_HEADERS = tb/pdp10/core/axi_memory.h
+TB_CORE_OPTIONS = -Wno-UNUSEDSIGNAL --assert -CFLAGS -I$(CURDIR)/tb/pdp10/core
+$(eval $(call verilate,$(TB_PDP10),$(TB_CORE_SOURCES),$(TB_CORE_HEADERS),$(TB_CORE_OPTIONS) --top-module pdp10_cpu))
+$(eval $(call verilate,$(TB_PDP10_SMALL),$(TB_CORE_SOURCES),$(TB_CORE_HEADERS),$(TB_CORE_OPTIONS) --top-module pdp10_cpu -GSET_BITS=2))
+$(eval $(call verilate,$(TB_PDP10_FORM1),$(TB_CORE_SOURCES),$(TB_CORE_HEADERS),$(TB_CORE_OPTIONS) --top-module pdp10_cpu -GSET_BITS=2 -GBYPASS=0 -GAHEAD=0))
+
+# The core with its registers, for the program of the PS.
+TB_PDP10_PL = $(BUILD_DIR)/tb/core/tb_pl
+$(eval $(call verilate,$(TB_PDP10_PL),$(CORE_RTL) $(CORE_PL_RTL) tb/pdp10/core/tb_pl.cpp,$(TB_CORE_HEADERS) tb/pdp10/gen/regmap.h,$(TB_CORE_OPTIONS) --top-module pdp10_pl -O3 -CFLAGS -I$(CURDIR)/tb/pdp10/gen))
+
+# The picture of a front panel. $(1) is the program, $(2) the generated files of the
+# machine. The second layout tests the parts that know no machine.
+TB_PANEL_PDP10 = $(BUILD_DIR)/tb/panel/tb_pdp10
+TB_PANEL_PDP11 = $(BUILD_DIR)/tb/panel/tb_pdp11
+TB_PANEL_SOURCES = $(PANEL_RTL) rtl/common/panel/panel_lamps.sv tb/common/panel/panel_sim.sv tb/common/panel/tb_panel.cpp
+tb_panel = $(call verilate,$(1),$(2)/panel_pkg.sv $(TB_PANEL_SOURCES),$(2)/panel_map.hex $(2)/panel_tiles.hex,-O3 --top-module panel_sim -GMAP_FILE='"$(CURDIR)/$(2)/panel_map.hex"' -GTILES_FILE='"$(CURDIR)/$(2)/panel_tiles.hex"')
+$(eval $(call tb_panel,$(TB_PANEL_PDP10),rtl/pdp10/gen))
+$(eval $(call tb_panel,$(TB_PANEL_PDP11),rtl/pdp11/gen))
+
+.PHONY: cosim cosim-core cosim-pl cosim-panel
+cosim: cosim-core cosim-pl cosim-panel ## The logic in simulation, against the emulator
+
+COSIM_SEEDS  ?= 1 2 3 4
+CORE_RECORDS ?= 300000
+COSIM = $(NICE) $(BIN)/ks10-cosim
+cosim-core: $(TB_PDP10) $(TB_PDP10_SMALL) $(TB_PDP10_FORM1) ks10-cosim ## Random programs on the core (COSIM_SEEDS, CORE_RECORDS)
+	@pids=; for s in $(COSIM_SEEDS); do \
+	    $(COSIM) $(TB_PDP10) --seed $$s --records $(CORE_RECORDS) & pids="$$pids $$!"; \
+	    $(COSIM) $(TB_PDP10_SMALL) --no-clocks --seed 1$$s --records $(CORE_RECORDS) & pids="$$pids $$!"; \
+	done; \
+	$(COSIM) $(TB_PDP10_FORM1) --no-clocks --records $(CORE_RECORDS) & pids="$$pids $$!"; \
+	fail=0; for p in $$pids; do wait $$p || fail=1; done; exit $$fail
+
+cosim-pl: $(TB_PDP10_PL) ## Short programs through the registers, with the driver of the PS
+	cd emu && KS10_PL_MODEL=$(abspath $(TB_PDP10_PL)) $(TEST) -q -p ks10-core-pl --test small
+
+cosim-panel: $(TB_PANEL_PDP10) $(TB_PANEL_PDP11) ## The picture of the front panels
+	cd emu && PANEL_MODEL=$(abspath $(TB_PANEL_PDP10)) $(TEST) -q -p ks10-panel --test pl
+	cd emu && PANEL_MODEL=$(abspath $(TB_PANEL_PDP11)) $(TEST) -q -p front-panel --test pl
+
+# SymbiYosys tasks, each with a limit of 600 s (the timeout option of the .sby file).
+# A timeout is not a pass. All modules run; the exit status is 1 if a task of any
+# module did not pass.
+FORMAL_MODULES = pdp10_mem pdp10_regs
+.PHONY: formal
+formal: ## The proofs of tb/pdp10/core/<MODULE>.sby, or all
+	@mkdir -p $(OUT)/formal
+	@fail=0; for m in $(or $(MODULE),$(FORMAL_MODULES)); do \
+	    log=$(OUT)/formal/$$m.log; \
+	    (cd tb/pdp10/core && $(NICE) sby -f --prefix $(OUT)/formal/$$m $$m.sby) > $$log 2>&1; rc=$$?; \
+	    grep -E "DONE \(" $$log | sed "s/^/$$m: /"; \
+	    if [ $$rc -ne 0 ]; then echo "$$m: sby exit status $$rc, see $$log"; fail=1; fi; \
+	done; exit $$fail
+
+# MATCH=<regex> mutates only the lines that match it (the code of a new behaviour).
+MUTANTS ?= 20
+.PHONY: mutate
+mutate: ks10-cosim ## Mutants of a module of rtl/: MODULE=pdp10_mem [MATCH=<regex>] [MUTANTS=20]
+	$(PYTHON) tb/mutate.py --module $(MODULE) --count $(MUTANTS) $(if $(MATCH),--match '$(MATCH)')
+
+# Only the period of 10 ns gives a bitstream. Another period is a measurement. Set
+# VIVADO if vivado is not in PATH.
+PERIODS ?= 10
+.PHONY: synth
+synth: ## Vivado: the core for each of PERIODS in ns, in build/fpga/core-<period>/
+	@for p in $(PERIODS); do \
+	    PERIOD=$$p OUT=$(OUT)/fpga/core-$$p sh fpga/pdp10/core/build.sh || exit 1; \
+	done

@@ -229,7 +229,7 @@ table with the KI and KL paging of the DEC microcode.
 | Version | File | Source |
 |---|---|---|
 | V117, 12 January 1979 | `KS10.RAM` and `KS10.MCR` (same tape as the diagnostics) | `ks_diag_gs.tap.bz2` (`third-party.lock`), files `diagnostics..ks10.*` |
-| V123 | `KS10.RAM` and `KS10.ULD` | `bb-m917a-bk_t1020_ks_mcrd_v123.tap.bz2` (`third-party.lock`); `make diag` extracts it |
+| V123 | `KS10.RAM` and `KS10.ULD` | `bb-m917a-bk_t1020_ks_mcrd_v123.tap.bz2` (`third-party.lock`); `make diag-pdp10` extracts it |
 | V130, 7 January 1986 | `ks10.mcr` and `ks10.uld` | KS10FPGA, `microcode/V130/`, commit 5090e7a1 |
 
 The KS10 microcode listings of DEC are on bitsavers too
@@ -1207,5 +1207,5 @@ generated from `spec/pdp10/impldef.toml`).
     `make mips MIPS_CPU=uop`, three runs: 0.97 MIPS before (24.42 s to
     24.54 s), 1.33 to 1.34 MIPS after (17.72 s to 17.84 s), 23 715 098
     instructions in each run. The ITS boot of `its_boot` keeps its counts
-    of instructions and microcycles, and the diagnostics of `make diag`
+    of instructions and microcycles, and the diagnostics of `make diag-pdp10`
     keep their counts of instructions.

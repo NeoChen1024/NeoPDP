@@ -163,8 +163,8 @@ All of NeoKS10:
 * [docs/pdp10/conformance.md](docs/pdp10/conformance.md) says what a core must do to count as a KS10, and what it may ignore.
 * Parked ideas: [two instructions in each clock](docs/pdp10/dual-issue.md), where a first prototype gained only about 1 %,
   and running TOPS-10 or TOPS-20 on the FPGA core.
-* `make check` runs the lint, the unit tests and short random runs. [AGENTS.md](AGENTS.md) has the other targets and the
-  rules of the repository.
+* `make` on its own lists everything you can run; `make check` is the lint, the unit tests and short random runs.
+  [AGENTS.md](AGENTS.md) has the rules of the repository.
 
 The ITS microcode defines the behaviour, and the DEC manuals and schematics on
 [bitsavers](https://bitsavers.org/pdf/dec/pdp10/KS10) fill the gaps. Manuals, diagnostics and system images are not in

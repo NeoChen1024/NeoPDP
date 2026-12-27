@@ -542,7 +542,7 @@ FAD, FSB and FMP without rounding: the last bit of a negative result.
 
 - Instructions: FAD, FADM, FADB, FSB, FSBM, FSBB, FMP, FMPM, FMPB; operands: `negative_result`.
 - Differs: ac, mem.
-- Level B: Design decision 2026-12-25. ks10-core-uop and ks10-core-soft differ in the case, and both pass the DEC diagnostics (make diag), so no diagnostic tests it.
+- Level B: Design decision 2026-12-25. ks10-core-uop and ks10-core-soft differ in the case, and both pass the DEC diagnostics (make diag-pdp10), so no diagnostic tests it.
 - Origin: [`discrepancies.md`](discrepancies.md), "FAD, FSB, FMP: a negative result without rounding".
 
 Sources:
@@ -566,7 +566,7 @@ Floating point instructions with unnormalized operands.
 
 - Instructions: FAD, FADR, FSB, FSBR, FMP, FMPR, DFAD, DFSB, DFMP, DFDV; operands: `unnormalized_operand`.
 - Differs: ac, mem.
-- Level B: Design decision 2026-12-25. ks10-core-uop and ks10-core-soft differ in the case, and both pass the DEC diagnostics (make diag), so no diagnostic tests the difference. DSKCB P7700 tests FDV with an unnormalized divisor, in which the two agree.
+- Level B: Design decision 2026-12-25. ks10-core-uop and ks10-core-soft differ in the case, and both pass the DEC diagnostics (make diag-pdp10), so no diagnostic tests the difference. DSKCB P7700 tests FDV with an unnormalized divisor, in which the two agree.
 - Origin: [`unknowns.md`](unknowns.md), "Floating point instructions with unnormalized operands".
 
 Sources:

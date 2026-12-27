@@ -14,7 +14,7 @@
 //! that the model does not have is PENDING: the test prints it and does
 //! not count it as a pass or a failure. A halt, an error message or a
 //! wrong pass count fails the test. The test needs `KS10_DIAG_DIR` (the
-//! .SAV files, `make diag`).
+//! .SAV files, `make diag-pdp10`).
 //!
 //! The same programs also run on DEC microcode in the control RAM
 //! (docs/pdp10/microcode-model.md, "DEC microcode"): V117 from the RAM file of
@@ -367,7 +367,7 @@ fn smcpu_dec_v117() {
 }
 
 /// The DEC microcode V123: KS10.RAM of the microcode tape BB-M917A-BK,
-/// which `KS10_UCODE_V123` names (`make diag` extracts it), checked with
+/// which `KS10_UCODE_V123` names (`make diag-pdp10` extracts it), checked with
 /// KS10.ULD next to it.
 #[test]
 fn smcpu_dec_v123() {

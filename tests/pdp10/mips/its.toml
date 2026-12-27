@@ -1,4 +1,4 @@
-# The machine of `make mips`. The Makefile copies this file and the disk
+# The machine of `make mips`. mips.sh copies this file and the disk
 # image of the ITS build (KS10_ITS_DISK) into one directory of the build
 # output; `image` is relative to that directory.
 

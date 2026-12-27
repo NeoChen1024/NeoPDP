@@ -728,6 +728,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "kb11-perf"
+version = "0.1.0"
+dependencies = [
+ "engine",
+ "kb11-core-soft",
+ "kb11-machine",
+]
+
+[[package]]
 name = "ks10-core-pl"
 version = "0.1.0"
 dependencies = [

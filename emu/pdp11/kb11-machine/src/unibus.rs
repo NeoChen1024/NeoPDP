@@ -136,7 +136,7 @@ impl Unibus {
     }
 
     #[inline]
-    pub(crate) fn advance(&mut self, time: Time) {
+    pub fn advance(&mut self, time: Time) {
         self.now += time;
         if self.now >= self.next {
             self.events();

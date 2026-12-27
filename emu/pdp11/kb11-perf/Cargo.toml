@@ -1,0 +1,16 @@
+[package]
+name = "kb11-perf"
+version = "0.1.0"
+description = "A performance model of the core of the PDP-11/70 in the PL (docs/pdp11/core.md)"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+engine = { path = "../../common/engine" }
+kb11-core-soft = { path = "../kb11-core-soft" }
+kb11-machine = { path = "../kb11-machine" }

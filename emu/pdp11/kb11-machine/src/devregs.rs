@@ -372,3 +372,19 @@ pub mod dz11 {
     /// The vector of the transmitter.
     pub const VECTOR_TRANSMIT: u16 = 0o304;
 }
+
+/// DEUNA Ethernet interface (DEUNA, 4.3).
+pub mod deuna {
+    /// Port control and status 0: interrupts and commands.
+    pub const PCSR0: u32 = 0o17774510;
+    /// Port control and status 1: the state (R).
+    pub const PCSR1: u32 = 0o17774512;
+    /// The address of the port control block, low bits.
+    pub const PCSR2: u32 = 0o17774514;
+    /// The address of the port control block, high bits.
+    pub const PCSR3: u32 = 0o17774516;
+    /// The level of the interrupt requests.
+    pub const LEVEL: u16 = 0o5;
+    /// The vector.
+    pub const VECTOR: u16 = 0o120;
+}

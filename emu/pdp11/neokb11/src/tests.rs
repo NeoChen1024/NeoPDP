@@ -12,7 +12,7 @@ use engine::script::Script;
 use engine::{Options, Pace, Reply, Request, sha256_file};
 
 use crate::cmd::TABLE;
-use crate::kb11::{Engine, Input, Kb11, Own};
+use crate::kb11::{Datagram, Engine, Input, Kb11, Own};
 
 fn engine(record: Option<PathBuf>, replay: Option<PathBuf>) -> Engine {
     let options = Options {
@@ -319,6 +319,10 @@ fn the_record() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+fn slip_request(datagram: Vec<u8>) -> Request<Kb11> {
+    Request::Machine(Datagram::Slip(datagram))
+}
+
 /// The Internet checksum (RFC 1071) of `data`, at the byte `at` of it.
 fn checksum(mut data: Vec<u8>, at: usize) -> Vec<u8> {
     let words = data
@@ -352,7 +356,7 @@ fn the_network() {
     let text = e.m.slip_open(&interface, tx).unwrap();
     assert!(text.starts_with("slip: the guest is 10.0.2.15, 127.0.0.1:"));
     // Without the second DL11, a datagram has no place to go.
-    e.request(Request::Machine(vec![1, 2, 3]));
+    e.request(slip_request(vec![1, 2, 3]));
     e.own_input(Own::SerialLine).unwrap();
     let line = |e: &mut Engine| e.m.machine.bus.serial.take().unwrap();
     let mut dl11 = line(&mut e);
@@ -366,7 +370,7 @@ fn the_network() {
         line.waiting()
     };
     let answer = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-    let Request::Machine(datagram) = &answer else {
+    let Request::Machine(Datagram::Slip(datagram)) = &answer else {
         panic!()
     };
     assert_eq!(datagram[12..], echo(0, 2, 15)[12..]);
@@ -377,9 +381,99 @@ fn the_network() {
     assert!(show.contains("1 from the guest, 0 refused, 1 to the guest"));
     // The line does not keep all that comes.
     for _ in 0..100 {
-        e.request(Request::Machine(vec![0; 1000]));
+        e.request(slip_request(vec![0; 1000]));
     }
     assert_eq!(waiting(&e), 34 + 33 * 1002);
+}
+
+// The frames of the DEUNA go to the gateway. Its answer to ARP is an input, and so is a
+// datagram from the NAT.
+#[test]
+fn the_ethernet() {
+    let dir = test_dir("deuna");
+    let record = dir.join("run.rec");
+    let mut e = engine(Some(record.clone()), None);
+    assert_eq!(cmd(&mut e, "deuna show").text, "deuna: not connected\n");
+    let (tx, rx) = channel();
+    let interface = engine::config::Interface {
+        address: None,
+        forward: Default::default(),
+    };
+    let network = Kb11::ethernet_network(&interface).unwrap();
+    let station = network.guest_station();
+    e.own_input(Own::Deuna(station)).unwrap();
+    // A ring of two buffers at 2000, and the block with it at 3000. The program is a
+    // loop at 0.
+    for line in [
+        "mem deposit 0 777",
+        "mem deposit 2000 144 2100 100000 0 144 2300 100000 0",
+        "mem deposit 3000 11 3010 0 0",
+        "mem deposit 3010 2000 2000 2 2000 2000 2",
+        "cpu start 0",
+    ] {
+        assert!(cmd(&mut e, line).ok, "{line}");
+    }
+    let step = |e: &mut Engine| {
+        for _ in 0..300 {
+            engine::Machine::step(&mut e.m).unwrap();
+        }
+    };
+    step(&mut e);
+    // PCSR2 and PCSR3, then GET PCBB, GET CMD and START.
+    assert!(cmd(&mut e, "mem deposit 17774514 3000 0").ok);
+    for command in [1, 2, 4] {
+        assert!(cmd(&mut e, &format!("mem deposit 17774510 {command}")).ok);
+        step(&mut e);
+    }
+    assert!(
+        e.m.ethernet_open(&interface, tx)
+            .unwrap()
+            .contains("10.0.2.15")
+    );
+    let gateway = [2, 0, 10, 0, 2, 2];
+    let mut arp = vec![0, 1, 8, 0, 6, 4, 0, 1];
+    arp.extend([&station[..], &[10, 0, 2, 15], &[0; 6], &[10, 0, 2, 2]].concat());
+    let output = |e: &mut Engine, to: &[u8], kind: [u8; 2], data: &[u8]| {
+        let frame = [to, &station, &kind, data].concat();
+        e.m.machine
+            .bus
+            .ethernet
+            .as_mut()
+            .unwrap()
+            .output
+            .push(frame);
+        e.distribute();
+        step(e);
+    };
+    let bytes = |e: &Engine, address: usize, count: usize| -> Vec<u8> {
+        let words = e.m.machine.bus.memory.words()[address / 2..].iter();
+        words.flat_map(|w| w.to_le_bytes()).take(count).collect()
+    };
+    output(&mut e, &[0xff; 6], [8, 6], &arp);
+    let answer = bytes(&e, 0o2100, 42);
+    assert_eq!(answer[..14], [&station[..], &gateway, &[8, 6]].concat());
+    assert_eq!(
+        answer[20..32],
+        [&[0, 2], &gateway[..], &[10, 0, 2, 2]].concat()
+    );
+    output(&mut e, &gateway, [8, 0], &echo(8, 15, 2));
+    let answer = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    e.request(answer);
+    step(&mut e);
+    let frame = bytes(&e, 0o2300, 44);
+    assert_eq!(frame[..14], [&station[..], &gateway, &[8, 0]].concat());
+    assert_eq!(frame[14 + 12..], echo(0, 2, 15)[12..]);
+    let show = cmd(&mut e, "deuna show").text;
+    assert!(show.contains("1 from the guest, 0 refused, 1 to the guest"));
+    // The same from the record.
+    assert!(cmd(&mut e, "quit").ok);
+    let state = report(&mut e);
+    let mut b = engine(None, Some(record));
+    serve(&mut b);
+    assert_eq!(report(&mut b), state);
+    b.request(Request::Machine(Datagram::Ethernet(vec![0; 60])));
+    assert_eq!(report(&mut b), state);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // A datagram for the guest is an input: a replay has it, and opens no socket.
@@ -396,7 +490,7 @@ fn a_datagram_replays() {
     ] {
         assert!(cmd(&mut e, line).ok);
     }
-    e.request(Request::Machine(vec![0x45, 0o300, 2]));
+    e.request(slip_request(vec![0x45, 0o300, 2]));
     for _ in 0..10_000 {
         engine::Machine::step(&mut e.m).unwrap();
     }
@@ -411,7 +505,7 @@ fn a_datagram_replays() {
     assert!(text.contains(r#""input":{"slip":[69,192,2]}"#), "{text}");
     let mut b = engine(None, Some(record));
     b.m.machine.bus.add_serial();
-    b.request(Request::Machine(vec![1, 2, 3]));
+    b.request(slip_request(vec![1, 2, 3]));
     assert_eq!(b.m.machine.bus.serial.as_ref().unwrap().waiting(), 0);
     serve(&mut b);
     assert_eq!(report(&mut b), state);

@@ -4,13 +4,15 @@
 //! - [`Machine`] is what a machine gives to the engine. [`Engine`] owns it.
 //! - [`command`]: the table of the commands, and the parser. [`script`]: script files.
 //! - [`terminal`]: the terminal of the operator. [`control`]: the control socket and its
-//!   clients. [`telnet`]: the listeners of the terminal lines. [`nat`]: the network.
+//!   clients. [`telnet`]: the listeners of the terminal lines. [`nat`] and
+//!   [`ethernet`]: the network.
 //! - [`config`]: the common parts of a configuration file. [`program`]: the threads of a
 //!   run.
 
 pub mod command;
 pub mod config;
 pub mod control;
+pub mod ethernet;
 mod input;
 mod lines;
 mod machine;

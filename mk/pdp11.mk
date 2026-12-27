@@ -2,7 +2,7 @@
 
 ##@ NeoKB11 (KB11_XXDP=, KB11_RT11=, KB11_UNIX=, KB11_BSD= or local.mk)
 
-.PHONY: diag-pdp11 rt11-boot unix-boot bsd-boot bsd-net
+.PHONY: diag-pdp11 rt11-boot unix-boot bsd-boot bsd-net bsd-net-slip bsd-net-deuna
 diag-pdp11: need-KB11_XXDP ## The DEC diagnostics, from XXDP+
 	cd emu && KB11_XXDP=$(abspath $(KB11_XXDP)) $(TEST) -p kb11-machine --test diag -- --nocapture
 
@@ -30,5 +30,18 @@ bsd-boot: need-KB11_BSD neokb11 ## 2.11BSD from an RP06: a compiler, a new RP07,
 	$(call sessions,$(KB11_BSD),$(OUT)/211bsd,$(addprefix tests/pdp11/211bsd/,session.script tape.script))
 	$(call tape,$(OUT)/211bsd,211bsd)
 
-bsd-net: need-KB11_BSD neokb11 ## TCP/IP between 2.11BSD and programs of this computer
-	$(NICE) $(PYTHON) tests/pdp11/211bsd/slip.py $(BIN)/neokb11 $(abspath $(KB11_BSD)) $(OUT)/211bsd-net
+bsd-net: bsd-net-slip bsd-net-deuna ## TCP/IP between 2.11BSD and programs of this computer: SLIP and DEUNA
+
+# $(call bsd-net,INTERFACE,IMAGE)
+bsd-net = $(NICE) $(PYTHON) tests/pdp11/211bsd/net.py $(BIN)/neokb11 $(abspath $(2)) $(OUT)/211bsd-net-$(1) $(1)
+bsd-net-slip: need-KB11_BSD neokb11
+	$(call bsd-net,slip,$(KB11_BSD))
+bsd-net-deuna: need-KB11_BSD neokb11 $(OUT)/211bsd-kernel/system.dsk
+	$(call bsd-net,deuna,$(OUT)/211bsd-kernel/system.dsk)
+
+# The image with a kernel that has the driver of the DEUNA: some minutes, one time.
+$(OUT)/211bsd-kernel/system.dsk: tests/pdp11/211bsd/deuna.script $(KB11_BSD) | neokb11
+	rm -rf $(@D) && mkdir -p $(@D)
+	cp $(KB11_BSD) $(@D)/new.dsk && chmod u+w $(@D)/new.dsk
+	cd $(@D) && $(NICE) $(BIN)/neokb11 --no-control --script $(CURDIR)/$< </dev/null >out 2>&1
+	rm $(@D)/empty.dsk && mv $(@D)/new.dsk $@

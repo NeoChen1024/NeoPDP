@@ -35,6 +35,8 @@ pub struct Config {
     pub dz11: Option<Dz11>,
     /// A second DL11, with TCP/IP on its serial line (`slip.rs`).
     pub slip: Option<Interface>,
+    /// A DEUNA, with TCP/IP on its Ethernet.
+    pub deuna: Option<Interface>,
     /// The directory of the file, for the relative paths.
     #[serde(skip)]
     pub dir: PathBuf,

@@ -1,7 +1,7 @@
 # NeoKB11: a PDP-11/70
 
 This document is the plan of the second machine, a PDP-11/70, and the state of
-its parts. The steps 1 to 10 are done: `neokb11` starts RT-11 and Unix V5 from an RK05, and
+its parts. The steps 1 to 11 are done: `neokb11` starts RT-11 and Unix V5 from an RK05, and
 2.11BSD from an RP06. All three use its magnetic tapes.
 "Decisions" is decided. The steps that are not done are a proposal, and "Open
 points" lists what must be decided before the step that needs it.
@@ -63,7 +63,7 @@ lists the options. The guest writes to the images; `--ro` protects them.
 | Crate | Contents |
 |---|---|
 | `kb11-core-soft` | The processor with the memory management and the floating point processor. The memory and the devices are behind a trait |
-| `kb11-machine` | The memory with the Unibus map, the DL11 and a second one, the KW11-L, the RK11 and the TM11. The common crate `unibus-devices` has the DZ11, the RH70 with its disks, and the image of a tape |
+| `kb11-machine` | The memory with the Unibus map, the DL11 and a second one, the KW11-L, the RK11 and the TM11. The common crate `unibus-devices` has the DZ11, the RH70 with its disks, the DEUNA, and the image of a tape |
 | `kb11-panel` | The table of the lamps |
 | `neokb11`, `neokb11-panel` | The program and the window |
 
@@ -94,14 +94,29 @@ it finds two **[measured]** (2026-12-27).
 A character stays on the line until the program reads RBUF. So a program cannot lose one if
 it clears DONE without a read. The interrupt routine of 2.11BSD does this after each read.
 
+The DEUNA has the address 17774510 and the vector 120 **[manual]** (DEUNA User's Guide,
+EK-DEUNA-UG-001, 2.4.2.1 and 2.4.3.1). Its level is 5, as in the `/etc/dtab` of 2.11BSD. It
+is in the machine only with `[deuna]` in the configuration. Three things are not as in the
+hardware:
+
+- A frame that finds no receive buffer waits. The next frame is lost only if 32 frames wait.
+- There is no T11 processor. The functions for its memory give a function error.
+- It sends no message of the maintenance protocol, and it does not answer one.
+
 ## The network
 
-`[slip]` in the configuration connects the second DL11 to the NAT of the engine
-([`engine.md`](../common/engine.md), "The network"). The line has IP datagrams of at most
-1006 bytes, with the characters of SLIP (RFC 1055). The default address of the guest is
-10.0.2.15, and the host is 10.0.2.2.
+2.11BSD has TCP/IP on two interfaces: a serial line, or the DEUNA. For both, the default
+address of the guest is 10.0.2.15, and the host is 10.0.2.2.
 
-2.11BSD has a driver for SLIP. These commands connect it:
+| | `[slip]` | `[deuna]` |
+|---|---|---|
+| The kernel | That of the image | A new one, with the driver of the DEUNA |
+| The echo server, in each direction, with `--pace normal` **[measured]** (2026-12-27) | 31 KB/s | 244 KB/s |
+
+**SLIP.** `[slip]` in the configuration connects the second DL11 to the NAT of the engine
+([`engine.md`](../common/engine.md), "The network"). The line has IP datagrams of at most
+1006 bytes, with the characters of SLIP (RFC 1055). The time of a character limits the speed:
+the line has 9600 bits per second of the time of the guest. These commands connect it:
 
 ```
 slattach /dev/ttyl1 9600
@@ -110,9 +125,20 @@ route delete default 127.0.0.1
 route add default 10.0.2.2 1
 ```
 
-The same lines can go into `/etc/netstart`. The echo server of 2.11BSD got and sent 100 KB in
-3.2 s with `--pace normal` **[measured]** (2026-12-27). The time of a character limits this: the
-line has 9600 bits per second of the time of the guest.
+**The DEUNA.** `[deuna]` connects it to an Ethernet with one more station, the gateway to the
+NAT. The Ethernet address of the guest is 02:00 and its IP address, so that it is not that of
+a real device. `tests/pdp11/211bsd/deuna.script` makes a kernel with the driver. It changes
+`NDE` in the configuration of the kernel of the image, and it takes the overlays of its
+`Makefile`: with the overlays that `config` gives, the kernel is too big. These commands
+connect the interface:
+
+```
+ifconfig de0 10.0.2.15 netmask 255.255.255.0 broadcast 10.0.2.255
+route delete default 127.0.0.1
+route add default 10.0.2.2 1
+```
+
+For both interfaces, the lines can go into `/etc/netstart`.
 
 ## Time
 
@@ -204,7 +230,7 @@ higher source.
      point).
    - *PDP-11 Architecture Handbook*, 1983, appendix B: a table of the
      differences between the processors, with a column for the 11/70.
-   - *DZ11 User's Guide* (`EK-DZ110-UG-002`).
+   - *DZ11 User's Guide* (`EK-DZ110-UG-002`), *DEUNA User's Guide* (`EK-DEUNA-UG-001`).
    - *PDP-11 Peripherals Handbook*, 1976: DL11 (page 4-131), KW11-L (page 4-332),
      RK11-D (page 4-433), RJP04 (page 4-384), TM11 (page 4-501).
    - The *RH70 Option Description* (`CSS-MO-F-5.2-27`), the *RP05/RP06 Maintenance Manual*
@@ -236,7 +262,7 @@ a system by a script.
 | `make rt11-boot` | RT-11SJ V04.00C on `neokb11`: Dungeon by a script, work with files, and a tape |
 | `make unix-boot` | Unix V5 on `neokb11`, by scripts: the assembler, a sort, the editor and the clock; BASIC with floating point; a build of the Unix kernel, which then starts; a kernel with the TM11, and a `tp` tape |
 | `make bsd-boot` | 2.11BSD on `neokb11`, by a script: the system on an RP06, the C compiler, a new RP07 with a file system, and two tapes. The machine then starts from the first one |
-| `make bsd-net` | TCP/IP of 2.11BSD on the SLIP line, with `--pace normal`: FINGER, the echo server, TELNET and FTP from the host, and TELNET to the host |
+| `make bsd-net` | TCP/IP of 2.11BSD on the SLIP line and on the DEUNA, with `--pace normal`: FINGER, the echo server, TELNET and FTP from the host, and TELNET to the host |
 | `make oracle-pdp11` | Gets SIMH from the network at the commit of `oracle/simh-pdp11.pin` and builds it with a trace hook |
 | `make check-oracle-pdp11` | Random programs on `kb11-core-soft` and on that SIMH (part of `make check`). Three quarters of them start with random pages, and one half has floating point instructions. It compares the PC, the PS, the registers, the CPU error register, the registers of the memory management and of the floating point processor, and all writes before each instruction |
 
@@ -279,6 +305,9 @@ maker.
   network.
 - Its `/etc/dtab` has the TS11 and two more serial lines. `/etc/dtab.save` of 1991 has the
   TM11, and no more serial line.
+- That kernel counts 50 ticks of the clock in a second, and the machine has 60. So its clock
+  is too fast: `sleep 20` takes 16.7 s of the host **[measured]** (2026-12-27). The kernel of
+  `deuna.script` counts 60.
 - Its boot program needs a unit 0 too: without one, it stops, on SIMH also.
 
 **The tapes.** The hash of a tape comes from the tape that the same commands write on SIMH
@@ -362,7 +391,9 @@ program). The titles come from the XXDP+ diagnostic index
 
 | 10. Done | TCP/IP on a serial line (SLIP). The NAT of the KS10 is now a part of the engine | 2.11BSD and the host connect to each other in both directions **[measured]** (2026-12-27) |
 
-Later work: a DEUNA, the Ethernet interface, is next. Without an order: a core in the PL.
+| 11. Done | The DEUNA, in `emu/common/unibus-devices`, with a gateway to the NAT | 2.11BSD builds a kernel with the driver of the DEUNA, and has the same connections as on the line **[measured]** (2026-12-27). There is no diagnostic of the DEUNA on the local XXDP+ images |
+
+Later work, without an order: a core in the PL.
 
 Steps 6 and 7 come late on purpose: an interface with one user is a guess. The
 second layout of the front panel showed this: it found a width that was fixed
@@ -373,7 +404,7 @@ for the KS10.
 | Part | State |
 |---|---|
 | `front-panel`, `front-panel-window`, `rtl/common/panel/`, `plio` | Know no machine |
-| `unibus-devices` | The DZ11, the RH11 or RH70 with its disks, and the image of a tape. A device gets offsets, masks and times, and it knows no address, vector or machine |
+| `unibus-devices` | The DZ11, the RH11 or RH70 with its disks, the DEUNA, and the image of a tape. A device gets offsets, masks and times, and it knows no address, vector or machine |
 | `ch11.rs` | Uses no 36-bit word. It uses the event type and the register table of `ks10-machine` |
 | `tm03.rs` | Uses 36-bit words in the transfer and in the data formats |
 | `unibus.rs`, `imp.rs` | Parts of the KS10. They stay with it |

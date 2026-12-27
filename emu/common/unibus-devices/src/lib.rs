@@ -17,6 +17,7 @@
 
 #[rustfmt::skip]
 pub mod devregs;
+pub mod deuna;
 pub mod dz11;
 pub mod rh11;
 pub mod tape;

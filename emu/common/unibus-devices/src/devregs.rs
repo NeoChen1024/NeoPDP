@@ -355,3 +355,67 @@ pub mod rp07 {
     /// The drive type register.
     pub const TYPE: u16 = 0o20042;
 }
+
+/// DEUNA Ethernet interface (DEUNA, 4.3).
+pub mod deuna {
+    /// Port control and status 0: interrupts and commands.
+    pub const PCSR0: u32 = 0o0;
+    /// Port control and status 1: the state (R).
+    pub const PCSR1: u32 = 0o2;
+    /// The address of the port control block, low bits.
+    pub const PCSR2: u32 = 0o4;
+    /// The address of the port control block, high bits.
+    pub const PCSR3: u32 = 0o6;
+    /// Fields of PCSR0.
+    pub mod pcsr0 {
+        /// Port command.
+        pub const COMMAND: u16 = 0o17;
+        pub const COMMAND_LSB: u32 = 0;
+        /// Reset (W).
+        pub const RSET: u16 = 0o40;
+        /// Interrupt enable.
+        pub const INTE: u16 = 0o100;
+        /// Interrupt summary (R).
+        pub const INTR: u16 = 0o200;
+        /// Unsolicited state change.
+        pub const USCI: u16 = 0o400;
+        /// Receive buffer unavailable.
+        pub const RCBI: u16 = 0o2000;
+        /// Done: the end of a port command.
+        pub const DNI: u16 = 0o4000;
+        /// Transmit ring.
+        pub const TXI: u16 = 0o10000;
+        /// Receive ring.
+        pub const RXI: u16 = 0o20000;
+        /// Port command error.
+        pub const PCEI: u16 = 0o40000;
+        /// Status error.
+        pub const SERI: u16 = 0o100000;
+    }
+    /// Fields of PCSR1.
+    pub mod pcsr1 {
+        /// State.
+        pub const STATE: u16 = 0o17;
+        pub const STATE_LSB: u32 = 0;
+        /// Port command timeout.
+        pub const PCTO: u16 = 0o200;
+    }
+    /// Values of PCSR0.COMMAND.
+    pub mod pcsr0_command {
+        pub const NOOP: u16 = 0o0;
+        pub const GET_PCBB: u16 = 0o1;
+        pub const GET_CMD: u16 = 0o2;
+        pub const SELF_TEST: u16 = 0o3;
+        pub const START: u16 = 0o4;
+        pub const BOOT: u16 = 0o5;
+        pub const PDMD: u16 = 0o10;
+        pub const STOP: u16 = 0o17;
+    }
+    /// Values of PCSR1.STATE.
+    pub mod pcsr1_state {
+        pub const RESET: u16 = 0o0;
+        pub const PRIMARY_LOAD: u16 = 0o1;
+        pub const READY: u16 = 0o2;
+        pub const RUNNING: u16 = 0o3;
+    }
+}

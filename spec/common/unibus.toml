@@ -10,8 +10,8 @@
 # the number of the low bit, `width` the number of bits (default 1).
 # "UG" is the DZ11 User's Guide, EK-DZ110-UG-002. "PH" is the PDP-11 Peripherals Handbook
 # of 1976, "RH70" the RH70 Option Description of February 1977 (CSS-MO-F-5.2-27),
-# "RP05/06" the RP05/RP06 Maintenance Manual, EK-RP056-MM-01, and "RP07" the RP07 Service
-# Manual, ER-ORP07-SV.
+# "RP05/06" the RP05/RP06 Maintenance Manual, EK-RP056-MM-01, "RP07" the RP07 Service
+# Manual, ER-ORP07-SV, and "DEUNA" the DEUNA User's Guide, EK-DEUNA-UG-001.
 
 [[device]]
 name = "dz11"
@@ -265,4 +265,62 @@ constants = [
   { name = "SECTORS_16", value = 50, title = "Sectors for each track, with words of 16 bits" },
   { name = "SECTORS_18", value = 43, title = "Sectors for each track, with words of 18 bits" },
   { name = "TYPE", value = 0o20042, title = "The drive type register" },
+]
+
+[[device]]
+name = "deuna"
+title = "DEUNA Ethernet interface"
+source = "DEUNA, 4.3"
+registers = [
+  { name = "PCSR0", offset = 0o0, title = "Port control and status 0: interrupts and commands" },
+  { name = "PCSR1", offset = 0o2, title = "Port control and status 1: the state (R)" },
+  { name = "PCSR2", offset = 0o4, title = "The address of the port control block, low bits" },
+  { name = "PCSR3", offset = 0o6, title = "The address of the port control block, high bits" },
+]
+
+[[device.fields]]
+register = "PCSR0"
+fields = [
+  { name = "COMMAND", lsb = 0, width = 4, title = "Port command" },
+  { name = "RSET", lsb = 5, title = "Reset (W)" },
+  { name = "INTE", lsb = 6, title = "Interrupt enable" },
+  { name = "INTR", lsb = 7, title = "Interrupt summary (R)" },
+  { name = "USCI", lsb = 8, title = "Unsolicited state change" },
+  { name = "RCBI", lsb = 10, title = "Receive buffer unavailable" },
+  { name = "DNI", lsb = 11, title = "Done: the end of a port command" },
+  { name = "TXI", lsb = 12, title = "Transmit ring" },
+  { name = "RXI", lsb = 13, title = "Receive ring" },
+  { name = "PCEI", lsb = 14, title = "Port command error" },
+  { name = "SERI", lsb = 15, title = "Status error" },
+]
+
+[[device.values]]
+register = "PCSR0"
+field = "COMMAND"
+values = [
+  { name = "NOOP", value = 0 },
+  { name = "GET_PCBB", value = 1 },
+  { name = "GET_CMD", value = 2 },
+  { name = "SELF_TEST", value = 3 },
+  { name = "START", value = 4 },
+  { name = "BOOT", value = 5 },
+  { name = "PDMD", value = 8 },
+  { name = "STOP", value = 15 },
+]
+
+[[device.fields]]
+register = "PCSR1"
+fields = [
+  { name = "STATE", lsb = 0, width = 4, title = "State" },
+  { name = "PCTO", lsb = 7, title = "Port command timeout" },
+]
+
+[[device.values]]
+register = "PCSR1"
+field = "STATE"
+values = [
+  { name = "RESET", value = 0 },
+  { name = "PRIMARY_LOAD", value = 1 },
+  { name = "READY", value = 2 },
+  { name = "RUNNING", value = 3 },
 ]

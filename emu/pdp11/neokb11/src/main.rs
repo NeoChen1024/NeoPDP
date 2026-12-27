@@ -94,7 +94,7 @@ fn run(a: RunArgs) -> Result<i32, String> {
         Some(p) => Config::load(p)?,
         None => Config::default(),
     };
-    let connections = cfg.dz11.is_some() || cfg.slip.is_some();
+    let connections = cfg.dz11.is_some() || cfg.slip.is_some() || cfg.deuna.is_some();
     let options = Options {
         pace: a.run.pace(connections)?,
         idle: !a.run.no_idle,
@@ -109,6 +109,10 @@ fn run(a: RunArgs) -> Result<i32, String> {
         }
         if cfg.slip.is_some() {
             e.own_input(Own::SerialLine)?;
+        }
+        if let Some(c) = &cfg.deuna {
+            let address = Kb11::ethernet_network(c)?.guest_station();
+            e.own_input(Own::Deuna(address))?;
         }
         let dir = &cfg.dir;
         let units = [(Kind::Disk, &cfg.disk), (Kind::Tape, &cfg.tape)];
@@ -150,6 +154,10 @@ fn run(a: RunArgs) -> Result<i32, String> {
         }
         if let Some(c) = &cfg.slip {
             eprintln!("neokb11: {}", e.m.slip_open(c, requests.0.clone())?);
+        }
+        if let Some(c) = &cfg.deuna {
+            let text = e.m.ethernet_open(c, requests.0.clone())?;
+            eprintln!("neokb11: {text}");
         }
     }
     let control = (!a.run.no_control).then(|| {

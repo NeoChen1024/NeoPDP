@@ -1,10 +1,11 @@
 """`make bsd-net` (docs/pdp11/architecture.md, "Tests").
 
-Usage: slip.py NEOKB11 DISK DIR
+Usage: net.py NEOKB11 DISK DIR INTERFACE
 
-2.11BSD connects its second DL11 as a SLIP line, and programs of this computer and
-2.11BSD connect to each other. All connections stay on the loopback interface. The TCP of
-2.11BSD and that of the host are the two ends, so each checks the NAT between them.
+2.11BSD has a network on INTERFACE: `slip`, the line of the second DL11, or `deuna`.
+Programs of this computer and 2.11BSD connect to each other. All connections stay on the
+loopback interface. The TCP of 2.11BSD and that of the host are the two ends, so each checks
+the NAT between them.
 """
 
 import ftplib
@@ -22,17 +23,22 @@ from live import TIMEOUT, Live, fail, free_port, read_until  # noqa: E402
 
 # The ports of the services of 2.11BSD that the NAT forwards.
 SERVICES = {"echo": 7, "ftp": 21, "telnet": 23, "finger": 79}
+# The name of each interface in 2.11BSD, and the command that starts it.
+INTERFACES = {
+    "slip": ("sl0", "slattach /dev/ttyl1 9600; ifconfig sl0 10.0.2.15 10.0.2.2"),
+    "deuna": ("de0", "ifconfig de0 10.0.2.15 netmask 255.255.255.0 broadcast 10.0.2.255"),
+}
 PROMPT = "\nok:"
 PASSWORD = "Massbus-70"
 IAC, DONT, DO, WONT, WILL = 255, 254, 253, 252, 251
 
 
-def boot(bsd):
+def boot(bsd, start):
     bsd.expect("to abort:")
     bsd.type("\\r", "\nlogin: ")
     bsd.type("root\\r", "\n# ")
     bsd.type("PS1=ok:\\r", PROMPT)
-    bsd.type("slattach /dev/ttyl1 9600; ifconfig sl0 10.0.2.15 10.0.2.2\\r", PROMPT)
+    bsd.type(start + "\\r", PROMPT)
     bsd.type("route delete default 127.0.0.1; route add default 10.0.2.2 1\\r", "add net default: gateway 10.0.2.2\nok:")
     bsd.type("ping -c 3 10.0.2.2\\r", "3 packets received, 0% packet loss")
     bsd.expect(PROMPT)
@@ -53,7 +59,7 @@ def echo(port):
         fail(f"echo: {len(data)} bytes, {len(back)} other bytes back")
 
 
-def telnet(port):
+def telnet(port, name):
     """A login, without the options of Telnet."""
     with socket.create_connection(("127.0.0.1", port), TIMEOUT) as s:
         text = b""
@@ -66,7 +72,7 @@ def telnet(port):
                 text = text[:k] + text[k + 3 :]
         s.sendall(b"root\r")
         read_until(s, b"# ")
-        s.sendall(b"stty -echo; netstat -in | grep sl0; tty\r")
+        s.sendall(f"stty -echo; netstat -in | grep {name}; tty\r".encode())
         read_until(s, b"10.0.2.15")
         read_until(s, b"/dev/ttyp")
 
@@ -119,7 +125,8 @@ def from_bsd(bsd):
 
 
 def main():
-    neokb11, disk, where = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+    neokb11, disk, where, interface = sys.argv[1], sys.argv[2], Path(sys.argv[3]), sys.argv[4]
+    name, start = INTERFACES[interface]
     shutil.rmtree(where, ignore_errors=True)
     where.mkdir(parents=True)
     ports = {name: free_port() for name in SERVICES}
@@ -127,22 +134,22 @@ def main():
     # The boot program of the image needs a drive 0.
     (where / "bsd.toml").write_text(
         '[disk.0]\nimage = "empty.dsk"\ntype = "rp06"\n[disk.1]\nimage = "system.dsk"\n'
-        f'[boot]\ndevice = "disk"\nunit = 1\n[slip]\n[slip.forward]\n{forward}'
+        f'[boot]\ndevice = "disk"\nunit = 1\n[{interface}]\n[{interface}.forward]\n{forward}'
     )
     (where / "empty.dsk").touch()
     shutil.copyfile(disk, where / "system.dsk")
     bsd = Live(neokb11, where, "bsd.toml")
     try:
         bsd.wait()
-        boot(bsd)
+        boot(bsd, start)
         with socket.create_connection(("127.0.0.1", ports["finger"])) as s:
             s.sendall(b"root\r\n")
             read_until(s, b"Shell: /bin/sh")
         echo(ports["echo"])
-        telnet(ports["telnet"])
+        telnet(ports["telnet"], name)
         files(bsd, ports["ftp"])
         from_bsd(bsd)
-        show = json.loads(bsd.control("--json", "slip", "show"))["result"]
+        show = json.loads(bsd.control("--json", interface, "show"))["result"]
         bsd.control("quit")
         bsd.process.wait(TIMEOUT)
     finally:
@@ -150,7 +157,7 @@ def main():
     for name in ("empty.dsk", "system.dsk"):
         (where / name).unlink()
     print(
-        "bsd-net: FINGER, echo, TELNET and FTP to 2.11BSD, TELNET from 2.11BSD;",
+        f"bsd-net, {interface}: FINGER, echo, TELNET and FTP to 2.11BSD, TELNET from 2.11BSD;",
         f"{show['from_guest']} datagrams from 2.11BSD, {show['to_guest']} to 2.11BSD",
     )
 

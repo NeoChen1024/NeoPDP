@@ -1,10 +1,12 @@
 //! The memory, and the registers in the I/O page.
 
 use kb11_core_soft::{Bus, IO_PAGE};
+use unibus_devices::deuna::{Address, Deuna};
 use unibus_devices::dz11::Dz11;
 use unibus_devices::rh11::{Model, Rh11, Words};
 
-use crate::devregs::{dl11, dl11_line, dz11, kw11l, memory, rh11, rk11, tm11};
+use crate::devregs::{deuna, dl11, dl11_line, dz11, kw11l, memory, rh11, rk11, tm11};
+use crate::memory::UnibusMemory;
 use crate::{Dl11, INSTRUCTION, Kw11l, Memory, Rk11, Time, Tm11};
 
 /// From this physical address on, the Unibus answers.
@@ -34,6 +36,8 @@ pub struct Unibus {
     /// The RH70 with the Massbus disks.
     pub massbus: Rh11,
     pub tape: Tm11,
+    /// The interface to an Ethernet, if the machine has one.
+    pub ethernet: Option<Deuna>,
     /// The multiplexer for terminals.
     pub multiplexer: Dz11,
     cache_control: u16,
@@ -54,6 +58,7 @@ impl Unibus {
             disk: Rk11::default(),
             massbus: Rh11::new(Model::Rh70, Words::Bits16, ONE_SECOND),
             tape: Tm11::default(),
+            ethernet: None,
             multiplexer: Dz11::new(ONE_SECOND),
             cache_control: 0,
             cache_maintenance: 0,
@@ -76,6 +81,20 @@ impl Unibus {
     /// Puts the second DL11 into the machine.
     pub fn add_serial(&mut self) {
         self.serial = Some(Dl11::default());
+    }
+
+    /// Puts a DEUNA with the address `address` into the machine.
+    pub fn add_ethernet(&mut self, address: Address) {
+        self.ethernet = Some(Deuna::new(address, ONE_SECOND));
+        self.plan();
+    }
+
+    /// Sends a frame of the Ethernet to the DEUNA.
+    pub fn ethernet_input(&mut self, frame: Vec<u8>) {
+        if let Some(d) = &mut self.ethernet {
+            d.arrive(frame, self.now);
+            self.plan();
+        }
     }
 
     /// Sends characters to the second line.
@@ -129,6 +148,9 @@ impl Unibus {
         self.disk.event(self.now, &mut self.memory);
         self.massbus.event(self.now, &mut self.memory);
         self.tape.event(self.now, &mut self.memory);
+        if let Some(d) = &mut self.ethernet {
+            d.event(self.now, &mut UnibusMemory(&mut self.memory));
+        }
         self.multiplexer.event(self.now);
         self.plan();
     }
@@ -142,6 +164,7 @@ impl Unibus {
             .min(self.disk.next())
             .min(self.massbus.next())
             .min(self.tape.next())
+            .min(self.ethernet.as_ref().map_or(Time::MAX, Deuna::next))
             .min(self.multiplexer.next());
     }
 
@@ -163,6 +186,7 @@ impl Unibus {
             rk11::RKDS..=rk11::RKDB => self.disk.read(address, self.now)?,
             rh11::CS1..=rh11::CS3 => self.massbus.read(address - rh11::CS1, self.now),
             tm11::MTS..=tm11::MTRD => self.tape.read(address, self.now),
+            deuna::PCSR0..=deuna::PCSR3 => self.ethernet.as_ref()?.read(address - deuna::PCSR0),
             dz11::CSR..=dz11::MSR => self.multiplexer.read(address - dz11::CSR, self.now),
             memory::MAP..memory::MAP_END => self.memory.read_map(address),
             // There is no model of the cache: it always misses, and there is no
@@ -202,6 +226,10 @@ impl Unibus {
                     .write(address - rh11::CS1, word, mask, self.now);
             }
             tm11::MTS..=tm11::MTRD => self.tape.write(address, word, mask, self.now),
+            deuna::PCSR0..=deuna::PCSR3 => {
+                let ethernet = self.ethernet.as_mut()?;
+                ethernet.write(address - deuna::PCSR0, word, mask, self.now);
+            }
             dz11::CSR..=dz11::MSR => {
                 let offset = address - dz11::CSR;
                 self.multiplexer.write(offset, word, mask, self.now);
@@ -263,6 +291,10 @@ impl Bus for Unibus {
             .max(level(self.massbus.irq, rh11::LEVEL))
             .max(level(self.tape.request(), tm11::LEVEL))
             .max(level(
+                self.ethernet.as_ref().is_some_and(|d| d.irq),
+                deuna::LEVEL,
+            ))
+            .max(level(
                 self.multiplexer.rx_irq || self.multiplexer.tx_irq,
                 dz11::LEVEL,
             ))
@@ -282,6 +314,12 @@ impl Bus for Unibus {
                 rh11::VECTOR
             }
             tm11::LEVEL if self.tape.request() => self.tape.acknowledge(),
+            deuna::LEVEL if self.ethernet.as_ref().is_some_and(|d| d.irq) => {
+                if let Some(d) = &mut self.ethernet {
+                    d.acknowledge();
+                }
+                deuna::VECTOR
+            }
             dz11::LEVEL if std::mem::take(&mut self.multiplexer.rx_irq) => dz11::VECTOR_RECEIVE,
             dz11::LEVEL => {
                 self.multiplexer.tx_irq = false;
@@ -306,6 +344,9 @@ impl Bus for Unibus {
         self.disk.reset();
         self.massbus.reset();
         self.tape.reset();
+        if let Some(d) = &mut self.ethernet {
+            d.reset(self.now);
+        }
         self.multiplexer.reset();
         self.plan();
     }

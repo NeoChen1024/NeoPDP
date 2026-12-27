@@ -7,7 +7,8 @@ use std::time::Instant;
 
 use engine::command::Table;
 use engine::config::Interface;
-use engine::nat::{self, Nat};
+use engine::ethernet::Action;
+use engine::nat::{self, Nat, Network};
 use engine::terminal::ESCAPE;
 use engine::{Dz11, Kind, Reply};
 use front_panel::Layout;
@@ -23,6 +24,15 @@ use crate::slip::{self, Decoder, Slip};
 pub type Engine = engine::Engine<Kb11>;
 pub type Input = engine::Input<Own>;
 pub type Request = engine::Request<Kb11>;
+
+/// The longest datagram on an Ethernet (RFC 894).
+const ETHERNET_MTU: usize = 1500;
+
+/// A datagram for the guest, from the NAT of an interface.
+pub enum Datagram {
+    Slip(Vec<u8>),
+    Ethernet(Vec<u8>),
+}
 
 /// The characters that can wait at the second DL11. More datagrams are lost.
 const LINE_QUEUE: usize = 32 * 1024;
@@ -53,6 +63,10 @@ pub enum Own {
     SerialLine,
     /// An IP datagram on the line to it.
     Slip(Vec<u8>),
+    /// The machine has a DEUNA with this address, before the other inputs.
+    Deuna([u8; 6]),
+    /// A frame on the Ethernet.
+    Frame(Vec<u8>),
 }
 
 /// The machine with the rotary switches of its front panel.
@@ -63,6 +77,8 @@ pub struct Kb11 {
     clock: Option<LineClock>,
     /// The network on the second DL11.
     slip: Option<Slip>,
+    /// The network of the DEUNA.
+    ethernet: Option<(Network, Nat)>,
 }
 
 /// The ticks of the line since the processor started.
@@ -92,6 +108,7 @@ impl Kb11 {
             console: Console::default(),
             clock: None,
             slip: None,
+            ethernet: None,
         }
     }
 
@@ -103,7 +120,7 @@ impl Kb11 {
         requests: Sender<Request>,
     ) -> Result<String, String> {
         let network = interface.network("slip", slip::ADDRESS, slip::MTU)?;
-        let give = move |d| requests.send(Request::Machine(d)).is_ok();
+        let give = move |d| requests.send(Request::Machine(Datagram::Slip(d))).is_ok();
         let nat = Nat::open(network, &interface.forwards(), give)?;
         let t = nat.describe(&network);
         self.slip = Some(Slip {
@@ -112,6 +129,49 @@ impl Kb11 {
             decoder: Decoder::default(),
         });
         Ok(t)
+    }
+
+    /// The network of `[deuna]`.
+    pub fn ethernet_network(interface: &Interface) -> Result<Network, String> {
+        interface.network("deuna", slip::ADDRESS, ETHERNET_MTU)
+    }
+
+    /// The same as `slip_open` for the DEUNA.
+    pub fn ethernet_open(
+        &mut self,
+        interface: &Interface,
+        requests: Sender<Request>,
+    ) -> Result<String, String> {
+        let network = Self::ethernet_network(interface)?;
+        let give = move |d| {
+            requests
+                .send(Request::Machine(Datagram::Ethernet(d)))
+                .is_ok()
+        };
+        let nat = Nat::open(network, &interface.forwards(), give)?;
+        let t = nat.describe(&network);
+        self.ethernet = Some((network, nat));
+        Ok(t)
+    }
+
+    /// The frames of the DEUNA go to the gateway. The result is its answers.
+    fn ethernet_output(&mut self) -> Vec<Vec<u8>> {
+        let Some(deuna) = &mut self.machine.bus.ethernet else {
+            return Vec::new();
+        };
+        let frames = std::mem::take(&mut deuna.output);
+        let Some((network, nat)) = &self.ethernet else {
+            return Vec::new();
+        };
+        let mut answers = Vec::new();
+        for frame in frames {
+            match network.arrives(&frame) {
+                Action::Send(datagram) => nat.send(datagram),
+                Action::Answer(frame) => answers.push(frame),
+                Action::Nothing => {}
+            }
+        }
+        answers
     }
 
     /// As after a stop of the host for the time `d`.
@@ -159,8 +219,7 @@ fn disk_type(name: &str) -> Result<DiskType, String> {
 impl engine::Machine for Kb11 {
     type Command = Cmd;
     type Input = Own;
-    /// An IP datagram for the guest.
-    type Request = Vec<u8>;
+    type Request = Datagram;
 
     const NAME: &'static str = "neokb11";
     const TABLE: &'static Table<Cmd> = &TABLE;
@@ -337,6 +396,10 @@ impl engine::Machine for Kb11 {
                 Some(s) => s.network.show(Some(&s.nat)),
                 None => nat::not_connected("slip"),
             },
+            Cmd::DeunaShow => match &e.m.ethernet {
+                Some((network, nat)) => network.show(Some(nat)),
+                None => nat::not_connected("deuna"),
+            },
             Cmd::AddressSelect(p) => {
                 e.m.console.address_select = p;
                 ok()
@@ -399,6 +462,14 @@ impl engine::Machine for Kb11 {
                 e.m.machine.bus.add_serial();
                 Ok("a second DL11".into())
             }
+            Own::Deuna(address) => {
+                e.m.machine.bus.add_ethernet(address);
+                Ok("a DEUNA".into())
+            }
+            Own::Frame(frame) => {
+                e.m.machine.bus.ethernet_input(frame);
+                Ok(String::new())
+            }
             Own::Slip(datagram) => {
                 let bus = &mut e.m.machine.bus;
                 if bus
@@ -431,10 +502,21 @@ impl engine::Machine for Kb11 {
         }
     }
 
-    fn request(e: &mut Engine, datagram: Vec<u8>) {
-        if !e.replaying() {
-            let _ = e.own_input(Own::Slip(datagram));
+    fn request(e: &mut Engine, datagram: Datagram) {
+        if e.replaying() {
+            return;
         }
+        let input = match datagram {
+            Datagram::Slip(d) => Own::Slip(d),
+            Datagram::Ethernet(d) => {
+                let (Some((network, _)), Some(deuna)) = (&e.m.ethernet, &e.m.machine.bus.ethernet)
+                else {
+                    return;
+                };
+                Own::Frame(network.frame(deuna.address(), &d))
+            }
+        };
+        let _ = e.own_input(input);
     }
 
     fn distribute(e: &mut Engine) {
@@ -443,6 +525,9 @@ impl engine::Machine for Kb11 {
             for d in output.into_iter().filter_map(|c| s.decoder.take(c)) {
                 s.nat.send(d);
             }
+        }
+        for frame in e.m.ethernet_output() {
+            let _ = e.own_input(Own::Frame(frame));
         }
     }
 

@@ -27,6 +27,7 @@ pub enum Cmd {
     DataSelect(usize),
     Switches(u16),
     SlipShow,
+    DeunaShow,
 }
 
 fn own(c: Cmd) -> Result<Command, String> {
@@ -152,6 +153,13 @@ pub static TABLE: Table<Cmd> = Table {
             input: false,
             make: |_| own(Cmd::SlipShow),
         },
+        Spec {
+            toks: &[Lit("deuna"), Lit("show")],
+            help: "Show the network of the DEUNA: the address of the guest, forwards, datagrams",
+            halted: false,
+            input: false,
+            make: |_| own(Cmd::DeunaShow),
+        },
         Spec::DZ_SHOW,
         Spec::DZ_LISTEN,
         Spec::DZ_CLOSE,
@@ -161,6 +169,7 @@ pub static TABLE: Table<Cmd> = Table {
         ("boot", "Start the system on a disk or a tape"),
         ("cpu", "The processor: show, halt, continue, step, start"),
         ("cty", "The console terminal"),
+        ("deuna", "The Ethernet interface"),
         ("disk", "The disk units: RK05, RP06 and RP07"),
         ("dz", "The DZ11 lines: Telnet listeners and connections"),
         ("expect", "Wait for text in the CTY output"),

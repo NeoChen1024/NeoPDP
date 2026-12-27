@@ -1,9 +1,9 @@
-//! The layout of tests/panel/pdp1170/ in the PL.
+//! The layout of the PDP-11/70 in the PL.
 
 mod common;
 #[allow(dead_code)]
 #[rustfmt::skip]
-#[path = "../../../tests/panel/pdp1170/table.rs"]
+#[path = "../../pdp11/kb11-panel/src/table.rs"]
 mod table;
 
 #[test]

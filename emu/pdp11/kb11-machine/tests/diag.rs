@@ -1,0 +1,279 @@
+//! The DEC diagnostics of the 11/70 and of its devices, from an XXDP+ disk
+//! (docs/pdp11.md).
+//!
+//! KB11_XXDP names the image of an XXDP+ RL01 or RK05. Without it, the test prints
+//! SKIPPED, and passes: that is not a pass of the diagnostic.
+//!
+//! KB11_DIAG=NAME runs one program, for example EKBBF0, and prints its messages.
+//! KB11_SWITCHES has its switches, in octal, and KB11_ANSWERS the lines that it gets.
+
+use kb11_machine::{MEMORY_MAX, Machine, State};
+
+/// The start address of the diagnostics.
+const START: u16 = 0o200;
+
+fn block(disk: &[u8], number: u16) -> Vec<u16> {
+    let start = usize::from(number) * 512;
+    disk[start..start + 512]
+        .as_chunks()
+        .0
+        .iter()
+        .map(|b| u16::from_le_bytes(*b))
+        .collect()
+}
+
+/// Three characters in RADIX-50.
+fn radix50(text: &str) -> u16 {
+    const SET: &str = " ABCDEFGHIJKLMNOPQRSTUVWXYZ$.%0123456789";
+    text.chars().fold(0, |value, c| {
+        value * 40 + SET.find(c).expect("not a RADIX-50 character") as u16
+    })
+}
+
+/// The bytes of a file (XXDP+ File Structure Document, AC-S866A). On an RK05, the
+/// directory starts at block 3. On an RL01, block 1 has the number of its first
+/// block in word 1. Each block starts with the number of the next one.
+fn file(disk: &[u8], name: &str) -> Vec<u8> {
+    let name = [radix50(&name[..3]), radix50(&name[3..])];
+    let types = [radix50("BIC"), radix50("BIN")];
+    let mut next = match block(disk, 1)[..2] {
+        [0, directory] => directory,
+        _ => 3,
+    };
+    let first = loop {
+        assert_ne!(next, 0, "the file is not on the disk");
+        let words = block(disk, next);
+        if let Some(entry) = words[1..]
+            .as_chunks::<9>()
+            .0
+            .iter()
+            .find(|e| e[..2] == name && types.contains(&e[2]))
+        {
+            break entry[5];
+        }
+        next = words[0];
+    };
+    let mut bytes = Vec::new();
+    let mut next = first;
+    while next != 0 {
+        let words = block(disk, next);
+        bytes.extend(words[1..].iter().flat_map(|w| w.to_le_bytes()));
+        next = words[0];
+    }
+    bytes
+}
+
+/// Loads a program in the format of the absolute loader.
+fn load(words: &mut [u16], file: &[u8]) {
+    let mut rest = file;
+    loop {
+        while rest[0] == 0 {
+            rest = &rest[1..];
+        }
+        assert_eq!(rest[..2], [1, 0], "not the start of a block");
+        let count = usize::from(u16::from_le_bytes([rest[2], rest[3]]));
+        let address = usize::from(u16::from_le_bytes([rest[4], rest[5]]));
+        let sum = rest[..=count].iter().fold(0u8, |a, b| a.wrapping_add(*b));
+        assert_eq!(sum, 0, "checksum");
+        if count == 6 {
+            return;
+        }
+        for (n, byte) in rest[6..count].iter().enumerate() {
+            let (word, high) = ((address + n) / 2, (address + n) % 2 != 0);
+            let old = words[word];
+            words[word] = if high {
+                old & 0o377 | u16::from(*byte) << 8
+            } else {
+                old & !0o377 | u16::from(*byte)
+            };
+        }
+        rest = &rest[count + 1..];
+    }
+}
+
+/// No program that passes prints as much.
+const OUTPUT: usize = 20_000;
+/// The time without output after which a program waits for an answer.
+const QUIET: u64 = 300_000;
+
+/// The terminal has 7 bits for a character.
+fn text_of(output: &[u8]) -> String {
+    output.iter().map(|c| char::from(c & 0o177)).collect()
+}
+
+/// Runs a diagnostic until it printed `text` `count` times, or it stopped, or
+/// for the time `time`. It gets the switches, and an answer when it waits.
+/// Returns its messages and the reason.
+fn run_with(
+    disk: &[u8],
+    name: &str,
+    (switches, answers): (u16, &[&str]),
+    (text, count): (&str, usize),
+    time: u64,
+) -> (String, String) {
+    let mut m = Machine::new(MEMORY_MAX);
+    load(m.bus.memory_mut(), &file(disk, name));
+    m.cpu.switches = switches;
+    m.cpu.start(START, 0o340);
+    let mut answers = answers.iter();
+    let (mut seen, mut count) = (0, count);
+    while m.time() < time {
+        let state = m.step(time);
+        let output = &m.bus.console.output;
+        if state == State::Halt {
+            let pc = m.cpu.registers()[7];
+            return (
+                text_of(output),
+                format!("HALT before {pc:06o} at {}", m.time()),
+            );
+        }
+        if output.len() > seen {
+            seen = output.len();
+            let end = &output[seen.saturating_sub(text.len())..];
+            count -= usize::from(text_of(end) == text);
+            if count == 0 {
+                return (text_of(output), String::new());
+            }
+            if seen > OUTPUT {
+                return (text_of(output), "too many messages".into());
+            }
+        } else if m.time() > m.bus.console.output_at + QUIET && m.bus.console.input_done() {
+            let output = text_of(output);
+            let output = output.trim_end_matches(|c: char| c.is_ascii_control());
+            m.bus.console.output_at = m.time();
+            if output.ends_with("CHANGE SWITCH 7 TO CONTINUE") {
+                m.cpu.switches ^= 0o200;
+            } else if output.ends_with("TYPE A CHARACTER TO CONTINUE") {
+                m.bus.type_text(b" ");
+            } else if let Some(line) = answers.next() {
+                m.bus.type_text(line.as_bytes());
+                m.bus.type_text(b"\r");
+            }
+        }
+    }
+    let pc = m.cpu.registers()[7];
+    (
+        text_of(&m.bus.console.output),
+        format!("no end at {time}, PC {pc:06o}"),
+    )
+}
+
+/// The programs that ring the bell at the end of each pass, and stop at a HALT
+/// if they find an error: SXT, SOB, XOR, MARK, and RTI with RTT.
+const BELL: [&str; 5] = ["CKBAB0", "CKBBB0", "CKBCC0", "CKBDC0", "CKBEC0"];
+
+/// The errors of EKBB that this processor has on purpose, both in test 14: the
+/// condition codes of 100000 000000 / 1, and the registers after an overflow
+/// with a negative dividend (`Cpu::div`).
+const EKBB_ERRORS: [&str; 2] = [
+    "012110  000016  000002  000014",
+    "012202  000001  177776  000001  177777  000014",
+];
+
+/// The disk, or a message that the test is skipped.
+fn disk() -> Option<Vec<u8>> {
+    let path = std::env::var_os("KB11_XXDP");
+    if path.is_none() {
+        println!("SKIPPED: KB11_XXDP does not name an XXDP+ disk");
+    }
+    // One program only.
+    if std::env::var_os("KB11_DIAG").is_some() {
+        return None;
+    }
+    path.map(|p| std::fs::read(p).expect("the XXDP+ disk"))
+}
+
+/// Runs a program and removes the characters that only fill time. The rest of
+/// the messages, without `known`, must be empty.
+fn passes(disk: &[u8], name: &str, end: (&str, usize), known: &[&str]) {
+    let (output, reason) = run_with(disk, name, (0, &[]), end, 400_000_000);
+    let output = output.replace(['\r', '\0', '\x7f'], "");
+    assert_eq!(reason, "", "{name}:\n{output}");
+    let mut rest = output.clone();
+    for text in known {
+        assert!(rest.contains(text), "{name}: no {text:?} in\n{output}");
+        rest = rest.replace(text, "");
+    }
+    rest.retain(|c| !c.is_ascii_control() && c != ' ');
+    assert_eq!(rest, "", "{name}:\n{output}");
+    println!("{}: {} passes", &name[..4], end.1);
+}
+
+#[test]
+fn one_program() {
+    let var = |name| std::env::var(name).unwrap_or_default();
+    let (Some(path), name) = (std::env::var_os("KB11_XXDP"), var("KB11_DIAG")) else {
+        return;
+    };
+    if name.is_empty() {
+        return;
+    }
+    let disk = std::fs::read(path).expect("the XXDP+ disk");
+    let switches = u16::from_str_radix(&var("KB11_SWITCHES"), 8).unwrap_or(0);
+    let answers = var("KB11_ANSWERS");
+    let answers: Vec<&str> = answers.split_terminator('/').collect();
+    let end = ("END PASS", 2);
+    let (output, reason) = run_with(&disk, &name, (switches, &answers), end, 200_000_000);
+    println!("{}\n{reason}", output.replace('\r', ""));
+}
+
+#[test]
+fn ekba() {
+    let Some(disk) = disk() else { return };
+    let title = ["AA", "CEKBAD0 11/70 CPU #1", "END PASS"];
+    passes(&disk, "EKBAD0", ("END PASS", 2), &title);
+}
+
+/// EKBB passes apart from the errors that this processor has on purpose.
+#[test]
+fn ekbb() {
+    let Some(disk) = disk() else { return };
+    // The summary of a pass has the number of the errors.
+    let end = "TOTAL ERRORS SINCE LAST REPORT      2";
+    let (output, reason) = run_with(&disk, "EKBBF0", (0, &[]), (end, 1), 200_000_000);
+    assert_eq!(reason, "", "EKBB:\n{output}");
+    for error in EKBB_ERRORS {
+        assert!(output.contains(error), "EKBB:\n{output}");
+    }
+    // It finds the clock, and devices at the levels 5 and 6.
+    assert!(!output.contains("NO "), "EKBB:\n{output}");
+    println!("EKBB: 1 pass, with the 2 known errors");
+}
+
+#[test]
+fn the_instructions_of_the_11_45() {
+    let Some(disk) = disk() else { return };
+    let disk = &disk;
+    // ASH also prints its title and a star in each pass.
+    let title = ["DCKBI-B ASH INSTRUCTION TEST", "*"];
+    std::thread::scope(|s| {
+        for name in BELL {
+            s.spawn(move || passes(disk, name, ("\x07", 3), &[]));
+        }
+        s.spawn(move || passes(disk, "CKBIB0", ("\x07", 3), &title));
+    });
+}
+
+#[test]
+fn the_line_clock() {
+    let Some(disk) = disk() else { return };
+    let title = [
+        "CZKWA-G LINE FREQUENCY CLOCK TEST",
+        "END PASS #     1",
+        "END PASS",
+        "@",
+    ];
+    passes(&disk, "ZKWAG0", ("END PASS", 2), &title);
+}
+
+/// The test of the DL11-W, which has the registers of a DL11 and of a KW11-L.
+#[test]
+fn the_serial_line() {
+    let Some(disk) = disk() else { return };
+    let title = [
+        "CZDLDH0 DL11-W 11/44 MFM SLU",
+        "01 DEVICES UNDER TEST",
+        "END PASS",
+    ];
+    passes(&disk, "ZDLDH0", ("END PASS", 2), &title);
+}

@@ -5,7 +5,11 @@
 //! cells of the picture are a [`Layout`], which `spec/gen_panel.py` makes. The
 //! picture has only cells, as the one that the PL makes.
 
+mod feed;
+
 use std::time::Duration;
+
+pub use feed::Feed;
 
 /// The picture in pixels, for each layout: the video mode of the PL.
 pub const WIDTH: usize = 1280;

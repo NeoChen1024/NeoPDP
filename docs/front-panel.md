@@ -53,18 +53,18 @@ Rules that exist:
 
 ## The parts
 
-| Part | Knows no machine | For the KS10 |
-|---|---|---|
-| Definition | `spec/gen_panel.py`, `spec/panel_font.txt` | `spec/panel.toml` |
-| Lamps, brightness, picture | `emu/front-panel` | `emu/ks10-panel`: the generated table |
-| Window | `emu/front-panel-window` | `emu/neoks10-panel`: the name and the table |
-| PL | `rtl/panel/` | `rtl/core/pdp10_panel.sv`: the signals of the lamps |
-| Samples of the machine | | `emu/neoks10/src/panel.rs` |
+| Part | Knows no machine | For the KS10 | For the PDP-11/70 |
+|---|---|---|---|
+| Definition | `spec/gen_panel.py`, `spec/panel_font.txt` | `spec/panel.toml` | `spec/pdp11/panel.toml` |
+| Lamps, brightness, picture | `emu/front-panel` | `emu/ks10-panel`: the generated table | `kb11-panel` |
+| Window | `emu/front-panel-window` | `emu/neoks10-panel`: the name and the table | `neokb11-panel` |
+| PL | `rtl/panel/` | `rtl/core/pdp10_panel.sv`: the signals of the lamps | |
+| Samples of the machine | `front_panel::Feed`: their times, and the frames | `emu/neoks10/src/panel.rs` | `neokb11/src/panel.rs` |
 
-`tests/panel/pdp1170/` has a second layout, the console panel of the
-PDP-11/70. No emulator has this panel. The tests of the parts in the middle
-column use it, so an assumption about the KS10 in them shows. This panel also
-has two rotary switches, with one lamp for each position.
+The console panel of the PDP-11/70 is the second layout. The tests of the parts in
+the second column use both, so an assumption about one machine in them shows. This
+panel also has two rotary switches, with one lamp for each position.
+[`pdp11.md`](pdp11.md), "Front panel", describes its lamps. No PL has it.
 
 ## The layout
 

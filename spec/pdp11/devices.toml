@@ -1,0 +1,170 @@
+# The device registers of the PDP-11/70 (docs/pdp11.md).
+#
+# This is the only definition of these registers in the repository (AGENTS.md,
+# "Sources of truth"). spec/gen_pdp11.py writes the Rust constants
+# (emu/pdp11/kb11-machine/src/devregs.rs) from it. The registers of the processor
+# itself are in emu/pdp11/kb11-core-soft/src/cpu.rs.
+#
+# `base` is the physical address of the first register, and `offset` the
+# distance from it in bytes. Fields: `lsb` is the number of the low bit, `width`
+# the number of bits (default 1). Addresses, offsets and constants are octal.
+# "PH" is the PDP-11 Peripherals Handbook of 1976, "Handbook" the PDP-11/70
+# Processor Handbook of 1977-78.
+
+[[device]]
+name = "dl11"
+title = "DL11: the console terminal"
+source = "PH, pages 4-136 to 4-141"
+base = 0o17777560
+registers = [
+  { name = "RCSR", offset = 0o0, title = "Receiver status" },
+  { name = "RBUF", offset = 0o2, title = "Receiver data" },
+  { name = "XCSR", offset = 0o4, title = "Transmitter status" },
+  { name = "XBUF", offset = 0o6, title = "Transmitter data" },
+]
+constants = [
+  { name = "LEVEL", value = 0o4, title = "The level of the interrupt requests" },
+  { name = "VECTOR_RECEIVE", value = 0o60, title = "The vector of the receiver" },
+  { name = "VECTOR_TRANSMIT", value = 0o64, title = "The vector of the transmitter" },
+]
+
+[[device.fields]]
+register = "RCSR"
+fields = [
+  { name = "ACTIVE", lsb = 11, title = "The receiver receives a character (R)" },
+  { name = "DONE", lsb = 7, title = "A character is in RBUF (R)" },
+  { name = "IE", lsb = 6, title = "Interrupt enable (R/W)" },
+  { name = "ENABLE", lsb = 0, title = "Reader enable: clears DONE (W)" },
+]
+
+[[device.fields]]
+register = "XCSR"
+fields = [
+  { name = "READY", lsb = 7, title = "XBUF accepts a character (R)" },
+  { name = "IE", lsb = 6, title = "Interrupt enable (R/W)" },
+  { name = "MAINT", lsb = 2, title = "The transmitter sends to the receiver (R/W)" },
+]
+
+[[device]]
+name = "kw11l"
+title = "KW11-L: the line clock"
+source = "PH, page 4-332"
+base = 0o17777546
+registers = [
+  { name = "LKS", offset = 0o0, title = "Clock status" },
+]
+constants = [
+  { name = "LEVEL", value = 0o6, title = "The level of the interrupt request" },
+  { name = "VECTOR", value = 0o100, title = "The vector" },
+]
+
+[[device.fields]]
+register = "LKS"
+fields = [
+  { name = "MONITOR", lsb = 7, title = "A tick of the clock (R, a program clears it)" },
+  { name = "IE", lsb = 6, title = "Interrupt enable (R/W)" },
+]
+
+[[device]]
+name = "rk11"
+title = "RK11: the controller of the RK05 disks"
+source = "PH, pages 4-435 to 4-443"
+base = 0o17777400
+registers = [
+  { name = "RKDS", offset = 0o0, title = "Drive status (R)" },
+  { name = "RKER", offset = 0o2, title = "Error (R)" },
+  { name = "RKCS", offset = 0o4, title = "Control status" },
+  { name = "RKWC", offset = 0o6, title = "Word count, as the two's complement" },
+  { name = "RKBA", offset = 0o10, title = "Bus address" },
+  { name = "RKDA", offset = 0o12, title = "Disk address" },
+  { name = "RKDB", offset = 0o16, title = "Data buffer (R)" },
+]
+constants = [
+  { name = "LEVEL", value = 0o5, title = "The level of the interrupt request" },
+  { name = "VECTOR", value = 0o220, title = "The vector" },
+]
+
+[[device.fields]]
+register = "RKDS"
+fields = [
+  { name = "ID", lsb = 13, width = 3, title = "The drive that completed a seek" },
+  { name = "RK05", lsb = 11, title = "The drive is an RK05" },
+  { name = "SOK", lsb = 8, title = "The sector counter does not change now" },
+  { name = "DRY", lsb = 7, title = "Drive ready" },
+  { name = "RWS", lsb = 6, title = "The heads do not move" },
+  { name = "WPS", lsb = 5, title = "The drive is write protected" },
+  { name = "SCSA", lsb = 4, title = "The sector counter is equal to the sector of RKDA" },
+  { name = "SC", lsb = 0, width = 4, title = "Sector counter" },
+]
+
+[[device.fields]]
+register = "RKER"
+fields = [
+  { name = "DRE", lsb = 15, title = "Drive error" },
+  { name = "OVR", lsb = 14, title = "Overrun: a transfer after the last sector" },
+  { name = "WLO", lsb = 13, title = "A write to a protected drive" },
+  { name = "SKE", lsb = 12, title = "Seek error" },
+  { name = "PGE", lsb = 11, title = "FMT with a function that is not READ or WRITE" },
+  { name = "NXM", lsb = 10, title = "No memory at the bus address" },
+  { name = "NXD", lsb = 7, title = "No drive with this number" },
+  { name = "NXC", lsb = 6, title = "No cylinder with this number" },
+  { name = "NXS", lsb = 5, title = "No sector with this number" },
+  { name = "CSE", lsb = 1, title = "Checksum error" },
+  { name = "WCE", lsb = 0, title = "Write check error" },
+  { name = "HARD", lsb = 5, width = 11, title = "The hard errors" },
+]
+
+[[device.fields]]
+register = "RKCS"
+fields = [
+  { name = "ERR", lsb = 15, title = "An error bit of RKER is on (R)" },
+  { name = "HE", lsb = 14, title = "A hard error bit of RKER is on (R)" },
+  { name = "SCP", lsb = 13, title = "Search complete: a seek caused the interrupt (R)" },
+  { name = "INHBA", lsb = 11, title = "RKBA does not count (R/W)" },
+  { name = "FMT", lsb = 10, title = "Format (R/W)" },
+  { name = "SSE", lsb = 8, title = "Stop on a soft error (R/W)" },
+  { name = "RDY", lsb = 7, title = "Control ready (R)" },
+  { name = "IDE", lsb = 6, title = "Interrupt on done enable (R/W)" },
+  { name = "MEX", lsb = 4, width = 2, title = "Bits 17 and 16 of the bus address (R/W)" },
+  { name = "FUNCTION", lsb = 1, width = 3, title = "Function (R/W)" },
+  { name = "GO", lsb = 0, title = "Start the function (W)" },
+]
+
+[[device.values]]
+register = "RKCS"
+field = "FUNCTION"
+values = [
+  { name = "CONTROL_RESET", value = 0 },
+  { name = "WRITE", value = 1 },
+  { name = "READ", value = 2 },
+  { name = "WRITE_CHECK", value = 3 },
+  { name = "SEEK", value = 4 },
+  { name = "READ_CHECK", value = 5 },
+  { name = "DRIVE_RESET", value = 6 },
+  { name = "WRITE_LOCK", value = 7 },
+]
+
+[[device.fields]]
+register = "RKDA"
+fields = [
+  { name = "DRIVE", lsb = 13, width = 3, title = "Drive" },
+  { name = "CYLINDER", lsb = 5, width = 8, title = "Cylinder" },
+  { name = "SURFACE", lsb = 4, title = "Surface" },
+  { name = "SECTOR", lsb = 0, width = 4, title = "Sector" },
+]
+
+[[device]]
+name = "memory"
+title = "The registers of the memory system and of the Unibus map"
+source = "Handbook, pages 7-7 to 7-11 and chapter 6"
+base = 0o17760000
+registers = [
+  { name = "MAP", offset = 0o10200, title = "Unibus map: two words for each of the 31 entries" },
+  { name = "MAP_END", offset = 0o10400, title = "The address after the Unibus map" },
+  { name = "ERROR_LOW", offset = 0o17740, title = "Low error address" },
+  { name = "ERROR_HIGH", offset = 0o17742, title = "High error address" },
+  { name = "ERROR", offset = 0o17744, title = "Memory system error" },
+  { name = "CONTROL", offset = 0o17746, title = "Cache control" },
+  { name = "MAINTENANCE", offset = 0o17750, title = "Maintenance" },
+  { name = "HIT_MISS", offset = 0o17752, title = "Hit/Miss of the last six references" },
+]

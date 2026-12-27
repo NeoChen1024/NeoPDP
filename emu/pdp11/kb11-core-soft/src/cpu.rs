@@ -169,6 +169,25 @@ impl Cpu {
         self.trace = false;
     }
 
+    /// The CONT switch: the processor goes on after a HALT.
+    pub fn resume(&mut self) {
+        if self.state == State::Halt {
+            self.state = State::Run;
+        }
+    }
+
+    /// An access of the operator to a physical address, a word at an even address.
+    /// Returns the word that the address has, or the word of a write.
+    pub fn access(&mut self, bus: &mut impl Bus, address: u32, write: Option<u16>) -> Option<u16> {
+        let internal = address >= IO_PAGE;
+        match write {
+            Some(word) if internal && self.write_internal(address, word, 0o177777) => Some(word),
+            Some(word) => bus.write(address, word).map(|()| word),
+            None if internal && let Some(word) = self.read_internal(address) => Some(word),
+            None => bus.read(address),
+        }
+    }
+
     // ---- The processor status word -------------------------------------------------
 
     fn mode(&self) -> usize {

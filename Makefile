@@ -6,7 +6,7 @@ CARGO     ?= cargo
 VERILATOR ?= verilator
 NICE      ?= nice -n 19
 
-.PHONY: FORCE gen check check-gen check-py check-rust check-rtl check-cachesim check-oracle check-oracle-pdp11 mem-trace perf cosim cosim-core cosim-pl cosim-panel ks10-cosim formal mutate synth cross references its-boot its-boot-soft its-boot-neoks10 its-checkpoint its-chaosnet its-tcp its-boot-core mips its-build microcode microcode-test diag diag-soft diag-uop diag-core csl verify verify-build verify-jobs oracle oracle-sims oracle-klh10 oracle-pdp11 diag-pdp11
+.PHONY: FORCE gen check check-gen check-py check-rust check-rtl check-cachesim check-oracle check-oracle-pdp11 mem-trace perf cosim cosim-core cosim-pl cosim-panel ks10-cosim formal mutate synth cross references its-boot its-boot-soft its-boot-neoks10 its-checkpoint its-chaosnet its-tcp its-boot-core mips its-build microcode microcode-test diag diag-soft diag-uop diag-core csl verify verify-build verify-jobs oracle oracle-sims oracle-klh10 oracle-pdp11 diag-pdp11 rt11-boot
 
 # The targets that need these give them to cargo themselves. Without this,
 # a variable on the command line reaches every recipe, and `cargo test` of
@@ -25,7 +25,8 @@ CORE_PL_RTL = rtl/gen/regmap_pkg.sv rtl/gen/panel_pkg.sv rtl/core/pdp10_panel.sv
 # The picture of the front panel, without and with the cells of the FPGA.
 PANEL_RTL = rtl/gen/panel_pkg.sv rtl/panel/panel_video.sv rtl/panel/panel_tmds.sv rtl/panel/panel_dvi.sv
 # A second layout, for the tests of the parts that know no machine.
-PDP1170 = tests/panel/pdp1170
+PDP1170_RS = emu/pdp11/kb11-panel/src/table.rs
+PDP1170 = rtl/gen/pdp11
 COSIM_SEEDS ?= 1 2 3 4
 
 # Write the files that come from spec/.
@@ -39,7 +40,7 @@ gen:
 	$(PYTHON) spec/gen_state.py
 	$(PYTHON) spec/gen_ecc.py --its $(ITS_TREE)
 	$(PYTHON) spec/gen_panel.py spec/panel.toml emu/ks10-panel/src/table.rs rtl/gen
-	$(PYTHON) spec/gen_panel.py $(PDP1170)/panel.toml $(PDP1170)/table.rs $(PDP1170)
+	$(PYTHON) spec/gen_panel.py spec/pdp11/panel.toml $(PDP1170_RS) $(PDP1170)
 	cd emu && $(CARGO) run -q --locked -p neoks10 -- help --markdown > ../docs/console.md
 
 # Format, lint, unit tests, a check that the generated files are current,
@@ -59,7 +60,7 @@ check-gen:
 	$(PYTHON) spec/gen_state.py --check
 	$(PYTHON) spec/gen_ecc.py --check --its $(ITS_TREE)
 	$(PYTHON) spec/gen_panel.py --check spec/panel.toml emu/ks10-panel/src/table.rs rtl/gen
-	$(PYTHON) spec/gen_panel.py --check $(PDP1170)/panel.toml $(PDP1170)/table.rs $(PDP1170)
+	$(PYTHON) spec/gen_panel.py --check spec/pdp11/panel.toml $(PDP1170_RS) $(PDP1170)
 	cd emu && $(CARGO) run -q --locked -p neoks10 -- help --markdown | diff -u ../docs/console.md -
 
 check-py:
@@ -247,7 +248,7 @@ synth:
 CROSS_TARGET = armv7-unknown-linux-musleabihf
 QEMU_ARM ?= qemu-arm
 # The board has no window system, so it does not get the programs with a window.
-CROSS_PACKAGES = --workspace --exclude neoks10-panel --exclude front-panel-window
+CROSS_PACKAGES = --workspace --exclude neoks10-panel --exclude neokb11-panel --exclude front-panel-window
 cross:
 	cd emu && $(NICE) $(CARGO) clippy --locked $(CROSS_PACKAGES) --all-targets --target $(CROSS_TARGET) -- -D warnings
 	cd emu && CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_RUNNER=$(QEMU_ARM) \
@@ -486,12 +487,31 @@ $(TOPS10_TAPE): $(wildcard $(TOPS10_TAPE_BZ2)) $(DIAG_STAMP)
 	bunzip2 -c $(TOPS10_TAPE_BZ2) > $@
 
 UCODE_V130 ?= $(abspath 3rdparty/KS10FPGA/microcode/V130/ks10.mcr)
-# The DEC diagnostics of the PDP-11/70 processor. KB11_XXDP names the image of an
-# XXDP+ RK05; it is not in the repository.
+# The DEC diagnostics of the PDP-11/70: the processor, the clock and the serial
+# line. KB11_XXDP names the image of an XXDP+ RL01; it is not in the repository.
 diag-pdp11:
-	@test -f "$(KB11_XXDP)" || { echo "diag-pdp11: KB11_XXDP must name an XXDP+ RK05 image" >&2; exit 2; }
-	cd emu && KB11_XXDP=$(abspath $(KB11_XXDP)) $(NICE) $(CARGO) test --locked --release -p kb11-core-soft \
+	@test -f "$(KB11_XXDP)" || { echo "diag-pdp11: KB11_XXDP must name an XXDP+ RL01 image" >&2; exit 2; }
+	cd emu && KB11_XXDP=$(abspath $(KB11_XXDP)) $(NICE) $(CARGO) test --locked --release -p kb11-machine \
 	    --test diag -- --nocapture
+
+# RT-11 on neokb11, from a copy of the RK05 image that KB11_RT11 names (RT-11SJ
+# V04.00C; it is not in the repository). Dungeon runs, and the disk after some work
+# with files has the hash of the same work on SIMH, without the blocks 38 to 62.
+# These are SWAP.SYS: it keeps the address at which the end of a disk transfer
+# interrupted a wait loop, and that depends on the time of the disk.
+RT11_DIR = $(abspath $(BUILD_DIR))/rt11
+rt11-boot:
+	@test -f "$(KB11_RT11)" || { echo "rt11-boot: KB11_RT11 must name an RK05 image of RT-11" >&2; exit 2; }
+	cd emu && $(NICE) $(CARGO) build --locked --release -p neokb11
+	rm -rf $(RT11_DIR) && mkdir -p $(RT11_DIR)
+	@for s in dungeon files; do \
+	    cp "$(KB11_RT11)" $(RT11_DIR)/$$s.dsk && chmod u+w $(RT11_DIR)/$$s.dsk && \
+	    $(NICE) emu/target/release/neokb11 --no-control --pace fast --script tests/rt11/$$s.script \
+	        $(RT11_DIR)/$$s.dsk < /dev/null > $(RT11_DIR)/$$s.out || exit 1; \
+	    echo "rt11-boot: $$s.script is done"; \
+	done
+	cd $(RT11_DIR) && { head -c 19456 files.dsk; tail -c +32257 files.dsk; } > files.part && \
+	    sha256sum -c $(CURDIR)/tests/rt11/files.sha256
 
 diag-uop: $(DIAG_STAMP) $(UCODE_V123_STAMP) $(TOPS10_TAPE)
 	cd emu && KS10_DIAG_DIR=$(DIAG_DIR)/files KS10_UCODE_V130=$(UCODE_V130) \

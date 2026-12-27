@@ -698,6 +698,20 @@ name = "kb11-core-soft"
 version = "0.1.0"
 
 [[package]]
+name = "kb11-machine"
+version = "0.1.0"
+dependencies = [
+ "kb11-core-soft",
+]
+
+[[package]]
+name = "kb11-panel"
+version = "0.1.0"
+dependencies = [
+ "front-panel",
+]
+
+[[package]]
 name = "ks10-core-pl"
 version = "0.1.0"
 dependencies = [
@@ -895,6 +909,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873"
 dependencies = [
  "jni-sys 0.3.1",
+]
+
+[[package]]
+name = "neokb11"
+version = "0.1.0"
+dependencies = [
+ "crossterm",
+ "front-panel",
+ "kb11-machine",
+ "kb11-panel",
+]
+
+[[package]]
+name = "neokb11-panel"
+version = "0.1.0"
+dependencies = [
+ "front-panel-window",
+ "kb11-panel",
 ]
 
 [[package]]

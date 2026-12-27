@@ -1,0 +1,26 @@
+# RT-11SJ V04.00C copies, assembles, links and squeezes files (make rt11-boot).
+# files.sha256 has the hash of the disk after the same commands on SIMH 87eb7d5e,
+# without SWAP.SYS (docs/pdp11.md).
+boot disk
+expect ".D 56=0" --steps 50000000
+expect "." --steps 50000000
+send "COPY DUNGEO.SAV X.SAV\r"
+expect "\n." --steps 50000000
+send "DIFFERENCES/BINARY DUNGEO.SAV X.SAV\r"
+expect "?BINCOM-I-No differences encountered" --steps 50000000
+expect "\n." --steps 50000000
+send "MACRO FORTH\r"
+expect "ERRORS DETECTED:  0" --steps 100000000
+expect "\n." --steps 50000000
+send "LINK/MAP:FORTH FORTH\r"
+expect "\n." --steps 50000000
+send "DELETE/NOQUERY X.SAV\r"
+expect "\n." --steps 50000000
+# SQUEEZE starts the system again.
+send "SQUEEZE/NOQUERY RK0:\r"
+expect ".D 56=0" --steps 100000000
+expect "." --steps 50000000
+send "DIR FORTH.*\r"
+expect " 4 Files, 222 Blocks\r\n 1374 Free blocks" --steps 50000000
+expect "\n." --steps 50000000
+quit

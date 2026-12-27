@@ -9,7 +9,7 @@ import gen_panel as gp
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = tomllib.loads((ROOT / "spec/panel.toml").read_text())
-PDP1170 = tomllib.loads((ROOT / "tests/panel/pdp1170/panel.toml").read_text())
+PDP1170 = tomllib.loads((ROOT / "spec/pdp11/panel.toml").read_text())
 FONTS = gp.load_fonts(gp.FONT.read_text())
 
 

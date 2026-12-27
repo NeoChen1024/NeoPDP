@@ -1,17 +1,16 @@
 # NeoKB11: a PDP-11/70
 
 This document is the plan of the second machine, a PDP-11/70, and the state of
-its parts. Step 1 is done: the processor in software,
-`emu/pdp11/kb11-core-soft`. "Decisions" is decided. The steps that are not done
-are a proposal, and "Open points" lists what must be decided before the step
-that needs it.
+its parts. The steps 1 and 2 are done: `neokb11` starts RT-11 from an RK05.
+"Decisions" is decided. The steps that are not done are a proposal, and "Open
+points" lists what must be decided before the step that needs it.
 
 ## Decisions
 
 All are of 2026-12-27.
 
 1. The second machine is a PDP-11/70. The layout of its front panel exists
-   (`tests/panel/pdp1170/`).
+   (`spec/pdp11/panel.toml`).
 2. RT-11 is the first system. It needs the smallest machine (see
    [What the first systems need](#what-the-first-systems-need)).
 3. All machines stay in one repository. A shared interface changes often while
@@ -33,6 +32,55 @@ All are of 2026-12-27.
    comment in the code and a test name each such case.
 9. The front panel is a display only ([`front-panel.md`](front-panel.md)). The
    console changes the switches and the two rotary switches.
+
+## The program
+
+`neokb11 [options] [DISK ...]` runs the machine. The images of RK05 disks go to
+the units 0, 1 and so on, and the system starts from unit 0. `neokb11 --help`
+lists the options. The guest writes to the images; `--ro` protects them.
+
+- The terminal is the console terminal of the guest. Ctrl-] opens the operator
+  console, and an empty line closes it. `help` lists its commands. A command
+  that `neoks10` also has, has the same name.
+- `--script FILE` runs a file of commands, with `send` and `expect`. `expect`
+  waits for a text on the terminal. If the text does not come, the program ends
+  with the status 1.
+- `neokb11-panel` shows the front panel of the running machine in a window.
+
+| Crate | Contents |
+|---|---|
+| `kb11-core-soft` | The processor. The memory and the devices are behind a trait |
+| `kb11-machine` | The memory, the DL11, the KW11-L and the RK11 |
+| `kb11-panel` | The table of the lamps |
+| `neokb11`, `neokb11-panel` | The program and the window |
+
+`spec/pdp11/devices.toml` is the only definition of the device registers.
+
+## Time
+
+- An instruction takes 1 µs. This is a choice, and not a measurement of a KB11.
+  A WAIT ends at the next event of a device.
+- The time of the devices is a count of these units. The same script on the same
+  disk thus always does the same. With `--pace realtime`, the default, the program
+  waits for the clock of the host. With `--pace fast`, it does not wait, and the
+  clock of the guest is too fast.
+- The console terminal has 9600 bits per second. A function of the RK11 takes
+  0.5 ms, which is much less than on an RK05.
+
+## Front panel
+
+`panel address` and `panel data` turn the two rotary switches. The lamps are
+those of the handbook (chapter 11) **[manual]**:
+
+- ADDRESS has the address of the last bus cycle, and DATA its data. If a virtual
+  address is selected, ADDRESS has 16 bits.
+- After a HALT and in a WAIT, ADDRESS has the address of the next instruction, and
+  DATA has R0. The handbook gives this for the HALT (page 4-79). EKBB asks the
+  operator to compare the same for the WAIT.
+- After `mem examine` and `mem deposit`, the lamps show that access.
+- There is no microprogram, so µADRS FPP/CPU shows 0. PAUSE and the two parity
+  lamps are always off.
+- MASTER is on if the last cycle went to the I/O page.
 
 ## What the first systems need
 
@@ -91,7 +139,8 @@ a system by a script.
 
 | Command | Test |
 |---|---|
-| `make diag-pdp11 KB11_XXDP=<rk05.dsk>` | The diagnostics of the processor on `kb11-core-soft`, from a local XXDP+ RK05 image |
+| `make diag-pdp11 KB11_XXDP=<rl01.dsk>` | The diagnostics of the processor, the clock and the serial line on `kb11-machine`, from a local XXDP+ RL01 image |
+| `make rt11-boot KB11_RT11=<rk05.dsk>` | RT-11SJ V04.00C on `neokb11`: Dungeon by a script, and work with files |
 | `make oracle-pdp11` | Gets SIMH from the network at the commit of `oracle/simh-pdp11.pin` and builds it with a trace hook |
 | `make check-oracle-pdp11` | Random programs on `kb11-core-soft` and on that SIMH (part of `make check`). It compares the PC, the PS, the registers, the CPU error register and all writes before each instruction |
 
@@ -101,13 +150,24 @@ that program. Such a rule can also hide an error of `kb11-core-soft`. This
 occurred one time: EKBB found it. Thus `tests/differences.rs` tests this side
 of each difference.
 
+`make rt11-boot` compares the disk. RT-11 copies, assembles, links, deletes and
+squeezes files. The same commands on SIMH change the same blocks to the same
+contents. The hash in `tests/rt11/files.sha256` comes from the disk of SIMH
+**[measured]** (2026-12-27).
+
+- The hash does not include `SWAP.SYS`. RT-11 waits for the disk in a loop of two
+  instructions, and `SWAP.SYS` keeps the address at which the interrupt came. This
+  address depends on the time of the disk.
+- The XXDP+ images that are here have no diagnostic of the RK11. The tests in
+  `kb11-machine/tests/rk11.rs` get their values from the Peripherals Handbook.
+
 **SIMH does not pass all the 11/70 diagnostics.** Thus a difference from SIMH is a
 case to examine, and not always an error. The table is the baseline
 **[measured]** (2026-12-27, SIMH 87eb7d5e, 11/70 with 1 MiB, 30 s to 85 s for each
 program). The titles come from the XXDP+ diagnostic index
 (`AH-FG66P-MC`, June 1992) **[manual]**.
 
-| Program | Title | SIMH | `kb11-core-soft` |
+| Program | Title | SIMH | NeoKB11 |
 |---|---|---|---|
 | `EKBAD0` | 11/70 CPU #1 | 39 passes, no error | Passes |
 | `EKBBF0` | 11/70 CPU #2 | Errors in the tests 14, 32, 35, 36 and 40 | Passes, with two known errors in test 14 |
@@ -122,8 +182,9 @@ program). The titles come from the XXDP+ diagnostic index
 | `CKBAB0` to `CKBDC0` | SXT, SOB, XOR, MARK | No message in 30 s | Passes |
 | `CKBEC0` | RTI, RTT | Stops at a HALT | Passes |
 | `CKBIB0` | ASH | Repeats without an error | Passes |
-| `ZKWAG0` | KW11-L | Error in test 4: the monitor bit of `LKS` | Not run |
-| `ZDLAH0`, `ZKLAE0` | DL11 | Stop at a HALT | Not run |
+| `ZKWAG0` | KW11-L | Error in test 4: the monitor bit of `LKS` | Passes |
+| `ZDLDH0` | DL11-W, with the clock | Not run | Passes |
+| `ZDLAH0`, `ZKLAE0` | DL11 | Stop at a HALT | Stop at a HALT. `ZDLA` finds no DL11-E |
 
 - A diagnostic without a message is not a pass. Its listing or its switch
   settings must show how it reports the end of a pass.
@@ -143,7 +204,7 @@ program). The titles come from the XXDP+ diagnostic index
 | Step | Contents | Test |
 |---|---|---|
 | 1. Done | The processor in software, as a crate that uses nothing of the KS10: the instructions, the traps, the two register sets, the three modes | `EKBA`, `EKBB` and the 11/45 tests above; 80000 random programs with 1.8 million instructions agree with SIMH, apart from the listed differences **[measured]** (2026-12-27) |
-| 2 | DL11, KW11-L, RK11 and a small program with a console and scripts | RT-11 starts from the RK05, and a script plays Dungeon. The panel window shows the lamps |
+| 2. Done | DL11, KW11-L, RK11 and a small program with a console and scripts | RT-11 starts from the RK05, and a script plays Dungeon. The disk after work with files is that of SIMH. `neokb11-panel` writes a picture of the lamps **[measured]** (2026-12-27) |
 | 3 | The move to the new directories and the new name | All tests of the KS10 pass. The generated files do not change |
 | 4 | Memory management and the Unibus map | The parts of `EKBE` and `EKBF` that apply; Unix V5 |
 | 5 | The FP11-C | `EFPA`, `EFPB`; a differential run |
@@ -188,10 +249,9 @@ transfer to the memory. It does not test which machine it is in.
 
 ## Open points
 
-1. The name of the program.
+1. The name of the program. `neokb11` is the name until the decision.
 2. Which tests of `EKBE` and `EKBF` the processor must pass.
-3. The time model: a time for each instruction, or a fixed rate as the KS10 has
-   in software.
+3. The time model: a fixed rate, as now, or a time for each instruction.
 4. What the KB11 does in the cases that no document gives, and in which this
    processor does the same as SIMH: a JSR with the SP as the link register, the
    SP after a pop that has an address error, and the T bit in the PS of a trap

@@ -1,19 +1,17 @@
 //! The samples of the front panel (docs/front-panel.md, "On the host").
 //!
 //! The machine thread takes a sample between two instructions, about one
-//! each millisecond, and only reads the machine for it. It sends the share
-//! of time of each lamp to the connections about 60 times a second. A
-//! connection that is too slow loses frames; the machine does not wait.
-//! Without a connection there are no samples.
+//! each millisecond, and only reads the machine for it. `front_panel::Feed`
+//! has the times of the samples and sends the frames.
 //!
 //! The core in the PL computes the brightness of its lamps for the panel on
 //! HDMI. It gets the lamps that only the PS knows, and the connections get its
 //! brightness.
 
-use std::sync::mpsc::{SyncSender, TrySendError};
+use std::sync::mpsc::SyncSender;
 use std::time::{Duration, Instant};
 
-use front_panel::{MAX_LAMPS, Meter, Sample, Shares, Signal};
+use front_panel::{Feed, MAX_LAMPS, Sample, Shares, Signal};
 use ks10_core_soft::flags::Flags;
 use ks10_core_soft::pager;
 use ks10_machine::memory::Memory;
@@ -25,29 +23,14 @@ use pdp10::{Half, W36};
 use crate::cpu;
 use crate::engine::{Engine, Pace};
 
-/// The time between two samples: a random one from the first to the second.
-const SAMPLE_US: (u64, u64) = (700, 1300);
-/// The time between two frames.
-const FRAME: Duration = Duration::from_nanos(1_000_000_000 / 60);
 /// A lamp of a device is on for this time after its last work, so that one
 /// short command shows.
 const DEVICE_ON: Duration = Duration::from_millis(40);
-/// The batches between two looks at the time, with `--pace fast`.
-const BATCHES: u32 = 8;
 /// The longest chain of indirect words that a sample follows.
 const INDIRECT_WORDS: usize = 8;
 
 pub struct Panel {
-    clients: Vec<SyncSender<Shares>>,
-    meter: Meter,
-    /// The last sample. The lamps have this state from `since` on.
-    last: Sample,
-    since: Instant,
-    next_sample: Instant,
-    next_frame: Instant,
-    batches: u32,
-    /// The state of the generator of the random times.
-    random: u64,
+    feed: Feed,
     /// The last work of the device of each lamp.
     work: [Option<Instant>; LAMPS],
     /// The numbers of the last commands: 8 drives, the tape formatter.
@@ -56,16 +39,8 @@ pub struct Panel {
 
 impl Default for Panel {
     fn default() -> Self {
-        let now = Instant::now();
         Panel {
-            clients: Vec::new(),
-            meter: Meter::default(),
-            last: Sample::default(),
-            since: now,
-            next_sample: now,
-            next_frame: now,
-            batches: 0,
-            random: 0x9e37_79b9_7f4a_7c15,
+            feed: Feed::default(),
             work: [None; LAMPS],
             serials: None,
         }
@@ -75,11 +50,7 @@ impl Default for Panel {
 impl Panel {
     /// Send the frames to `s` from now on.
     pub fn connect(&mut self, s: SyncSender<Shares>) {
-        if self.clients.is_empty() {
-            self.meter = Meter::default();
-            (self.last, self.since) = (Sample::default(), Instant::now());
-        }
-        self.clients.push(s);
+        self.feed.connect(s);
     }
 
     /// Lamp `k` of a device signal: the device did something.
@@ -118,30 +89,6 @@ impl Panel {
             s.set(d, on);
         }
     }
-
-    /// The time of the next sample.
-    fn plan(&mut self, now: Instant) {
-        // xorshift64
-        self.random ^= self.random << 13;
-        self.random ^= self.random >> 7;
-        self.random ^= self.random << 17;
-        let (a, b) = SAMPLE_US;
-        self.next_sample = now + Duration::from_micros(a + self.random % (b - a + 1));
-    }
-
-    /// It is the time for a frame.
-    fn frame_due(&mut self, now: Instant) -> bool {
-        let due = !self.clients.is_empty() && now >= self.next_frame;
-        if due {
-            self.next_frame = (self.next_frame + FRAME).max(now);
-        }
-        due
-    }
-
-    fn send(&mut self, f: Shares) {
-        self.clients
-            .retain(|c| !matches!(c.try_send(f), Err(TrySendError::Disconnected(_))));
-    }
 }
 
 /// The register PANEL of the core in the PL.
@@ -164,28 +111,20 @@ impl Engine {
     /// Take a sample if it is due, or in any case with `force`.
     pub(crate) fn panel_tick(&mut self, force: bool) {
         let pl = self.m.pl().is_some();
-        if self.panel.clients.is_empty() && !pl {
+        if !self.panel.feed.watched() && !pl {
             return;
         }
-        // Without a wait for the wall clock, there are many batches in a
-        // millisecond, and the time is not free.
-        self.panel.batches = self.panel.batches.wrapping_add(1);
         let fast = self.running && self.opts.pace == Pace::Fast;
-        if !force && fast && !self.panel.batches.is_multiple_of(BATCHES) {
+        let Some(now) = self.panel.feed.due(fast, force) else {
             return;
-        }
-        let now = Instant::now();
-        if !force && now < self.panel.next_sample {
-            return;
-        }
-        self.panel.plan(now);
+        };
         let mut s = Sample::default();
         if !pl {
             // The model has no complete state between two microinstructions of
             // an instruction, for example at a stop there: the lamps stay.
             match self.m.machine_state() {
                 Ok((p, mem, _, io)) => processor(&mut s, &p, mem, io.requests()),
-                Err(_) => s = self.panel.last,
+                Err(_) => s = self.panel.feed.last(),
             }
         }
         self.panel.devices(&mut s, self.m.io_ref(), now);
@@ -202,31 +141,23 @@ impl Engine {
         s.set(table::POWER, 1);
         if let Some(m) = self.m.pl() {
             m.set_panel(register(&s));
-            if self.panel.frame_due(now) {
+            if self.panel.feed.frame_due(now) {
                 let mut f = [0; MAX_LAMPS];
                 m.brightness(&mut f[..LAMPS]);
-                self.panel.send(f);
+                self.panel.feed.send(f);
             }
             return;
         }
-        // The lamps had the old state until now.
-        let p = &mut self.panel;
-        p.meter.add(&p.last, now - p.since);
-        (p.last, p.since) = (s, now);
-        if p.frame_due(now) {
-            let f = p.meter.take();
-            p.send(f);
-        }
+        self.panel.feed.sample(s, now);
     }
 
     /// The most time to the next sample, for the length of a batch.
     pub(crate) fn panel_wait(&mut self) -> Duration {
         // The PL needs no sample at a random time.
-        if self.panel.clients.is_empty() || self.m.pl().is_some() {
+        if self.m.pl().is_some() {
             return Duration::MAX;
         }
-        let next = self.panel.next_sample;
-        next.saturating_duration_since(Instant::now())
+        self.panel.feed.wait()
     }
 }
 
@@ -357,7 +288,7 @@ mod tests {
             let _rx = connect(&mut e);
             e.m.step().unwrap();
             e.panel_tick(true);
-            let s = e.panel.last;
+            let s = e.panel.feed.last();
             let got = [
                 PC,
                 INSTRUCTION,
@@ -392,7 +323,10 @@ mod tests {
         // Returns at the halt: no sender is left.
         e.serve(&requests);
         e.panel_tick(true);
-        assert_eq!((e.panel.last.get(STOP), e.panel.last.get(RUN)), (0b10, 0));
+        assert_eq!(
+            (e.panel.feed.last().get(STOP), e.panel.feed.last().get(RUN)),
+            (0b10, 0)
+        );
     }
 
     // The panel only reads: the state of the machine is the same with it.
@@ -412,18 +346,18 @@ mod tests {
                     if k == 100 {
                         e.input(Input::Cty(b"x".to_vec())).unwrap();
                     }
-                    e.panel.next_frame = Instant::now();
+                    e.panel.feed.next_frame = Instant::now();
                     e.panel_tick(true);
                     if panel && k == 100 {
-                        assert_ne!(e.panel.last.get(LINES) & 0o400, 0, "the CTY lamp");
+                        assert_ne!(e.panel.feed.last().get(LINES) & 0o400, 0, "the CTY lamp");
                     }
                 }
                 if let Some(rx) = rx {
                     assert_eq!(rx.try_iter().count(), 4, "the frames that fit");
                     drop(rx);
-                    e.panel.next_frame = Instant::now();
+                    e.panel.feed.next_frame = Instant::now();
                     e.panel_tick(true);
-                    assert!(e.panel.clients.is_empty(), "the connection ended");
+                    assert!(!e.panel.feed.watched(), "the connection ended");
                 }
                 e.report()
             };

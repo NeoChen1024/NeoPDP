@@ -1,4 +1,4 @@
-//! The tests of the crate, with the layout of tests/panel/pdp1170/.
+//! The tests of the crate, with the layout of the PDP-11/70.
 
 use std::time::Duration;
 
@@ -9,7 +9,7 @@ use table::{ADDRESS, ADDRESS_SELECT, D_SPACE, DATA, DATA_SELECT, LAMPS, LAYOUT};
 
 #[allow(dead_code)]
 #[rustfmt::skip]
-#[path = "../../../tests/panel/pdp1170/table.rs"]
+#[path = "../../pdp11/kb11-panel/src/table.rs"]
 mod table;
 
 #[test]

@@ -27,6 +27,8 @@ No board? The same Rust program is also a complete emulator that runs on a Linux
   work.
 * The front panel ([docs](docs/front-panel.md)): blinkenlights in the style of the KI10, in a window on your desktop
   or straight from the FPGA over HDMI. The real KS10 has three lamps, which is no way to live.
+* `neokb11` ([docs](docs/pdp11.md)): the beginning of a second machine, a PDP-11/70. It boots RT-11 from an RK05 and
+  plays Dungeon, with its own front panel. No Unix yet: the memory management is next.
 * Tools for when things go wrong: record and replay of a complete run, checkpoints, breakpoints, scripts, and a control
   socket ([docs](docs/emulator.md#operator-console)).
 * [`archive/`](archive): things that ended. The big one is my [first core](archive/ucode-core/README.md), which ran the

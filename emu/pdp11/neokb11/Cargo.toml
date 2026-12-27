@@ -1,0 +1,17 @@
+[package]
+name = "neokb11"
+version = "0.1.0"
+description = "The PDP-11/70 emulator: console terminal, operator console, scripts and front panel"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+front-panel = { path = "../../front-panel" }
+kb11-machine = { path = "../kb11-machine" }
+kb11-panel = { path = "../kb11-panel" }
+crossterm = { version = "0.29.0", default-features = false }

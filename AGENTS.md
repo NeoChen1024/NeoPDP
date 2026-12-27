@@ -190,7 +190,9 @@ command line or in `local.mk`, which git ignores:
 | `KB11_XXDP` | An RL01 image of XXDP+ |
 | `KB11_RT11` | An RK05 image of RT-11 |
 | `KB11_UNIX` | An RK05 image of Unix V5 |
-| `KB11_BSD` | An RP06 image of 2.11BSD |
+
+The tests of 2.11BSD need no such variable. `make references` gets the installation tape,
+and `make bsd-install` makes the disks from it. The other targets do this if it is necessary.
 
 - `make -j verify` runs `make check` and the rows of both machines as parallel jobs,
   after one build of the test programs. It continues after a failure and prints the

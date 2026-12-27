@@ -1,8 +1,8 @@
 # NeoKB11. The disk images are not in the repository; each target works on a copy.
 
-##@ NeoKB11 (KB11_XXDP=, KB11_RT11=, KB11_UNIX=, KB11_BSD= or local.mk)
+##@ NeoKB11 (KB11_XXDP=, KB11_RT11=, KB11_UNIX= or local.mk)
 
-.PHONY: diag-pdp11 rt11-boot unix-boot bsd-boot bsd-net bsd-net-slip bsd-net-deuna
+.PHONY: diag-pdp11 rt11-boot unix-boot bsd-install bsd-boot bsd-net bsd-net-slip bsd-net-deuna
 diag-pdp11: need-KB11_XXDP ## The DEC diagnostics, from XXDP+
 	cd emu && KB11_XXDP=$(abspath $(KB11_XXDP)) $(TEST) -p kb11-machine --test diag -- --nocapture
 
@@ -26,22 +26,30 @@ unix-boot: need-KB11_UNIX neokb11 ## Unix V5: a session, BASIC, a new kernel, an
 	$(call sessions,$(KB11_UNIX),$(OUT)/unix-v5,$(addprefix tests/pdp11/unix-v5/,session.script basic.script kernel.script tape.script))
 	$(call tape,$(OUT)/unix-v5,unix-v5)
 
-bsd-boot: need-KB11_BSD neokb11 ## 2.11BSD from an RP06: a compiler, a new RP07, and tapes
-	$(call sessions,$(KB11_BSD),$(OUT)/211bsd,$(addprefix tests/pdp11/211bsd/,session.script tape.script))
+# 2.11BSD comes from its installation tape. install.script makes system.dsk, and
+# kernel.script makes net.dsk from it, with a kernel and the addresses for the network. That
+# takes some minutes, one time.
+BSD = $(OUT)/211bsd-install
+bsd-install: $(BSD)/net.dsk ## 2.11BSD from its installation tape, with a network: build/211bsd-install/net.dsk
+
+# $(call bsd-script,SCRIPT,OUTPUT) runs SCRIPT, which makes or changes new.dsk.
+bsd-script = cd $(@D) && $(NICE) $(BIN)/neokb11 --no-control --script $(CURDIR)/$(1) </dev/null >$(2) 2>&1 || \
+    { tail -n 5 $(2); echo "$(1) failed, see $(@D)/$(2)" >&2; exit 1; }
+$(BSD)/system.dsk: tests/pdp11/211bsd/install.script $(BSD_TAPE) | neokb11
+	mkdir -p $(@D) && rm -f $(@D)/new.dsk
+	bzip2 -dc $(BSD_TAPE) >$(@D)/PL500.tap
+	$(call bsd-script,$<,install.out)
+	mv $(@D)/new.dsk $@
+$(BSD)/net.dsk: tests/pdp11/211bsd/kernel.script $(BSD)/system.dsk | neokb11
+	cp $(BSD)/system.dsk $(@D)/new.dsk
+	$(call bsd-script,$<,kernel.out)
+	mv $(@D)/new.dsk $@
+
+bsd-boot: $(BSD)/system.dsk neokb11 ## 2.11BSD from an RP06: a compiler, a new RP07, and tapes
+	$(call sessions,$(BSD)/system.dsk,$(OUT)/211bsd,$(addprefix tests/pdp11/211bsd/,session.script tape.script))
 	$(call tape,$(OUT)/211bsd,211bsd)
 
 bsd-net: bsd-net-slip bsd-net-deuna ## TCP/IP between 2.11BSD and programs of this computer: SLIP and DEUNA
 
-# $(call bsd-net,INTERFACE,IMAGE)
-bsd-net = $(NICE) $(PYTHON) tests/pdp11/211bsd/net.py $(BIN)/neokb11 $(abspath $(2)) $(OUT)/211bsd-net-$(1) $(1)
-bsd-net-slip: need-KB11_BSD neokb11
-	$(call bsd-net,slip,$(KB11_BSD))
-bsd-net-deuna: need-KB11_BSD neokb11 $(OUT)/211bsd-kernel/system.dsk
-	$(call bsd-net,deuna,$(OUT)/211bsd-kernel/system.dsk)
-
-# The image with a kernel that has the driver of the DEUNA: some minutes, one time.
-$(OUT)/211bsd-kernel/system.dsk: tests/pdp11/211bsd/deuna.script $(KB11_BSD) | neokb11
-	rm -rf $(@D) && mkdir -p $(@D)
-	cp $(KB11_BSD) $(@D)/new.dsk && chmod u+w $(@D)/new.dsk
-	cd $(@D) && $(NICE) $(BIN)/neokb11 --no-control --script $(CURDIR)/$< </dev/null >out 2>&1
-	rm $(@D)/empty.dsk && mv $(@D)/new.dsk $@
+bsd-net-slip bsd-net-deuna: bsd-net-%: $(BSD)/net.dsk neokb11
+	$(NICE) $(PYTHON) tests/pdp11/211bsd/net.py $(BIN)/neokb11 $< $(OUT)/211bsd-net-$* $*

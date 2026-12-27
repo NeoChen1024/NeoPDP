@@ -23,23 +23,27 @@ from live import TIMEOUT, Live, fail, free_port, read_until  # noqa: E402
 
 # The ports of the services of 2.11BSD that the NAT forwards.
 SERVICES = {"echo": 7, "ftp": 21, "telnet": 23, "finger": 79}
-# The name of each interface in 2.11BSD, and the command that starts it.
+# The name of each interface in 2.11BSD, and the command that starts it. /etc/netstart
+# starts the DEUNA.
 INTERFACES = {
-    "slip": ("sl0", "slattach /dev/ttyl1 9600; ifconfig sl0 10.0.2.15 10.0.2.2"),
-    "deuna": ("de0", "ifconfig de0 10.0.2.15 netmask 255.255.255.0 broadcast 10.0.2.255"),
+    "slip": ("sl0", "slattach /dev/ttyl1 9600; ifconfig sl0 10.0.2.15 10.0.2.2; route add default 10.0.2.2 1"),
+    "deuna": ("de0", ""),
 }
 PROMPT = "\nok:"
 PASSWORD = "Massbus-70"
 IAC, DONT, DO, WONT, WILL = 255, 254, 253, 252, 251
+ECHO, SUPPRESS_GO_AHEAD = 1, 3
 
 
 def boot(bsd, start):
-    bsd.expect("to abort:")
-    bsd.type("\\r", "\nlogin: ")
+    bsd.expect("Boot from xp(0,0,0) at 0176700")
+    bsd.expect(": ")
+    bsd.type("\\r", "\n# ")
+    bsd.type("\\x04", "\nlogin: ")
     bsd.type("root\\r", "\n# ")
     bsd.type("PS1=ok:\\r", PROMPT)
-    bsd.type(start + "\\r", PROMPT)
-    bsd.type("route delete default 127.0.0.1; route add default 10.0.2.2 1\\r", "add net default: gateway 10.0.2.2\nok:")
+    if start:
+        bsd.type(start + "\\r", "add net default: gateway 10.0.2.2\nok:")
     bsd.type("ping -c 3 10.0.2.2\\r", "3 packets received, 0% packet loss")
     bsd.expect(PROMPT)
 
@@ -60,15 +64,18 @@ def echo(port):
 
 
 def telnet(port, name):
-    """A login, without the options of Telnet."""
+    """A login. The client takes the two usual options of the server. If it refuses ECHO, the
+    server sets the mode of the terminal, and that removes the text on its way."""
     with socket.create_connection(("127.0.0.1", port), TIMEOUT) as s:
         text = b""
         while b"login: " not in text:
             text += s.recv(4096)
             while (k := text.find(IAC)) >= 0 and len(text) >= k + 3:
                 verb, option = text[k + 1], text[k + 2]
-                if verb in (DO, WILL):
-                    s.sendall(bytes([IAC, WONT if verb == DO else DONT, option]))
+                if verb == DO:
+                    s.sendall(bytes([IAC, WONT, option]))
+                elif verb == WILL:
+                    s.sendall(bytes([IAC, DO if option in (ECHO, SUPPRESS_GO_AHEAD) else DONT, option]))
                 text = text[:k] + text[k + 3 :]
         s.sendall(b"root\r")
         read_until(s, b"# ")
@@ -131,12 +138,10 @@ def main():
     where.mkdir(parents=True)
     ports = {name: free_port() for name in SERVICES}
     forward = "".join(f"{ports[k]} = {p}\n" for k, p in SERVICES.items())
-    # The boot program of the image needs a drive 0.
     (where / "bsd.toml").write_text(
-        '[disk.0]\nimage = "empty.dsk"\ntype = "rp06"\n[disk.1]\nimage = "system.dsk"\n'
-        f'[boot]\ndevice = "disk"\nunit = 1\n[{interface}]\n[{interface}.forward]\n{forward}'
+        '[disk.0]\nimage = "system.dsk"\n[boot]\ndevice = "disk"\nunit = 0\n'
+        f"[{interface}]\n[{interface}.forward]\n{forward}"
     )
-    (where / "empty.dsk").touch()
     shutil.copyfile(disk, where / "system.dsk")
     bsd = Live(neokb11, where, "bsd.toml")
     try:
@@ -154,8 +159,7 @@ def main():
         bsd.process.wait(TIMEOUT)
     finally:
         bsd.process.kill()
-    for name in ("empty.dsk", "system.dsk"):
-        (where / name).unlink()
+    (where / "system.dsk").unlink()
     print(
         f"bsd-net, {interface}: FINGER, echo, TELNET and FTP to 2.11BSD, TELNET from 2.11BSD;",
         f"{show['from_guest']} datagrams from 2.11BSD, {show['to_guest']} to 2.11BSD",

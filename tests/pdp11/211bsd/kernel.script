@@ -1,0 +1,56 @@
+# Gives the new 2.11BSD of install.script a network (make bsd-install): a kernel with the
+# DEUNA and SLIP, and the addresses of the NAT. The kernel is EXAMPLE of the distribution with
+# the devices of the machine. In the Makefile that `config` writes, the base and the
+# overlay 3 are too big for these devices, so some files go to the overlays 8 and 9. The
+# sizes of the new kernel are those of the same steps on SIMH.
+disk 0 attach new.dsk
+boot disk 0
+expect "Boot from xp(0,0,0) at 0176700" --steps 100000000
+expect ": " --steps 100000000
+cty send "\r" --when-quiet
+expect "\r\n# " --steps 3000000000
+cty send "PS1=ok:; mount /usr; cp /unix /genunix; cd /usr/src/sys/conf\r"
+expect "\r\nok:" --steps 1000000000
+cty send "echo '/^PDP11/s/73/70/' > /tmp/s; echo '/^IDENT/s/EXAMPLE/NEOKB11/' >> /tmp/s\r"
+expect "\r\nok:" --steps 100000000
+cty send "for i in NTMSCP NTMS NQE NRL; do echo \"/^$i[^A-Z]/s/[0-9]/0/\"; done >> /tmp/s\r"
+expect "\r\nok:" --steps 100000000
+cty send "for i in NTM NRK NDE NSL; do echo \"/^$i[^A-Z]/s/0/1/\"; done >> /tmp/s\r"
+expect "\r\nok:" --steps 100000000
+cty send "sed -f /tmp/s EXAMPLE > NEOKB11; ./config NEOKB11; cd ../NEOKB11\r"
+expect "\r\nok:" --steps 1000000000
+cty send "echo 's/ sys_process.o//' > /tmp/s; echo '/^OV8=/s/=/= sys_process.o/' >> /tmp/s\r"
+expect "\r\nok:" --steps 100000000
+cty send "echo 's/rk.o rl.o rx.o si.o //' >> /tmp/s; echo 's/tm.o ts.o //' >> /tmp/s\r"
+expect "\r\nok:" --steps 100000000
+cty send "echo '/^OV9=/s/=/= rk.o rl.o rx.o si.o tm.o ts.o /' >> /tmp/s\r"
+expect "\r\nok:" --steps 100000000
+cty send "mv Makefile M; sed -f /tmp/s M > Makefile; make > /tmp/out 2>&1; echo status $?\r"
+expect "\r\nstatus 0\r\nok:" --steps 20000000000
+cty send "size unix netnix; make install\r"
+expect "\r\n52800   6418    37394   96612   17964   unix" --steps 1000000000
+expect "overlays: 8128,7552,7488,7296,8192,7808,5440,6656,3200\r\n" --steps 100000000
+expect "63424   2788    37988   104200  19708   netnix\r\n" --steps 1000000000
+expect "\r\nok:" --steps 1000000000
+# The vectors of the second DL11 follow those of the DZ11.
+cty send "sed 's/^#.*176500 300/cn 1 176500 310/' /etc/dtab > /tmp/s; cp /tmp/s /etc/dtab; grep ^cn /etc/dtab\r"
+expect "\r\nok:" --steps 100000000
+cty send "cd /etc; cp rc.conf /tmp/r; echo 's/^rc_configured=NO/rc_configured=YES/' > /tmp/s\r"
+expect "\r\nok:" --steps 100000000
+cty send "echo 's/^# hostname=.*/hostname=neokb11.example.com/' >> /tmp/s\r"
+expect "\r\nok:" --steps 100000000
+cty send "echo 's/^# address=.*/address=10.0.2.15/' >> /tmp/s; echo 's/^# netmask=/netmask=/' >> /tmp/s\r"
+expect "\r\nok:" --steps 100000000
+cty send "echo 's/^# gateway=.*/gateway=10.0.2.2/' >> /tmp/s; echo 's/^# interface=/interface=/' >> /tmp/s\r"
+expect "\r\nok:" --steps 100000000
+cty send "sed -f /tmp/s /tmp/r > rc.conf; grep = rc.conf\r"
+expect "\r\nok:" --steps 100000000
+cty send "sed '/211bsd/s/.*/10.0.2.15 neokb11.example.com neokb11/' hosts > /tmp/s; cp /tmp/s hosts\r"
+expect "\r\nok:" --steps 100000000
+# The host is 10.0.2.2. No service takes a connection from an unknown host. Without
+# resolv.conf, the system asks no name server: that of the distribution names public ones.
+cty send "echo 10.0.2.2 gateway.example.com gateway >> hosts; echo ALL: 10.0.2.2 >> hosts.allow\r"
+expect "\r\nok:" --steps 100000000
+cty send "mv resolv.conf resolv.conf.dist; rm /tmp/?; rm /tmp/out; cd /; sync; umount /usr; sync; halt\r"
+expect "halting" --steps 1000000000
+quit

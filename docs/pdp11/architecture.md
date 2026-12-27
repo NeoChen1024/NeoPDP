@@ -18,10 +18,11 @@ All are of 2026-12-27.
    the second machine grows. In one repository, one commit changes the
    interface and all its users.
 4. The repository has the name NeoPDP. NeoKS10 is the name of the KS10.
-5. Disk images of RT-11, Unix, 2.11BSD and XXDP+ stay local. They are not in the
+5. Disk images of RT-11, Unix and XXDP+ stay local. They are not in the
    repository. A test takes the path of an image from a variable, as with
    `KS10_ITS_DISK`. Without the image, the test prints SKIPPED: a skip is not a
-   pass.
+   pass. 2.11BSD has a public installation tape, which `third-party.lock` names. The
+   tests install the system from this tape.
 6. The name of the machine is NeoKB11: KS10 and KB11 are both names of a
    processor. The crates have the names `kb11-*` and are in `emu/pdp11/`.
 7. There is no model of the cache. It always misses, and there is no parity
@@ -86,10 +87,10 @@ lets a Telnet client connect to a line. A line without a client has no carrier.
 
 With `[slip]` in the configuration, the machine has a second DL11. Its address is 17776500,
 that of the unit 1 **[manual]** (Peripherals Handbook, page 4-137). Its vectors are 310 and
-314, as in the `/etc/dtab` of the 2.11BSD image. The handbook gives the first floating vectors
-to a DL11 (page 4-137), but here the DZ11 has them. Without `[slip]`, there is no second DL11:
-the kernel `/genunix` of 2.11BSD has a table for one line only, and it stops at its start if
-it finds two **[measured]** (2026-12-27).
+314. The handbook gives the first floating vectors to a DL11 (page 4-137), but here the DZ11
+has them. Without `[slip]`, there is no second DL11. The reason is the `GENERIC` kernel of
+2.11BSD, which has a table for one line only. If `/etc/dtab` names a second line and the
+machine has it, this kernel stops at its start **[measured]** (2026-12-27).
 
 A character stays on the line until the program reads RBUF. So a program cannot lose one if
 it clears DONE without a read. The interrupt routine of 2.11BSD does this after each read.
@@ -106,12 +107,13 @@ hardware:
 ## The network
 
 2.11BSD has TCP/IP on two interfaces: a serial line, or the DEUNA. For both, the default
-address of the guest is 10.0.2.15, and the host is 10.0.2.2.
+address of the guest is 10.0.2.15, and the host is 10.0.2.2. The kernel of the installation
+tape has no network. `make bsd-install` makes one that has the drivers of both interfaces
+(see [2.11BSD](#211bsd)).
 
 | | `[slip]` | `[deuna]` |
 |---|---|---|
-| The kernel | That of the image | A new one, with the driver of the DEUNA |
-| The echo server, in each direction, with `--pace normal` **[measured]** (2026-12-27) | 31 KB/s | 244 KB/s |
+| The echo server, in each direction, with `--pace normal` **[measured]** (2026-12-27) | 24 KB/s to 30 KB/s | 217 KB/s to 244 KB/s |
 
 **SLIP.** `[slip]` in the configuration connects the second DL11 to the NAT of the engine
 ([`engine.md`](../common/engine.md), "The network"). The line has IP datagrams of at most
@@ -121,24 +123,44 @@ the line has 9600 bits per second of the time of the guest. These commands conne
 ```
 slattach /dev/ttyl1 9600
 ifconfig sl0 10.0.2.15 10.0.2.2
-route delete default 127.0.0.1
 route add default 10.0.2.2 1
 ```
 
 **The DEUNA.** `[deuna]` connects it to an Ethernet with one more station, the gateway to the
 NAT. The Ethernet address of the guest is 02:00 and its IP address, so that it is not that of
-a real device. `tests/pdp11/211bsd/deuna.script` makes a kernel with the driver. It changes
-`NDE` in the configuration of the kernel of the image, and it takes the overlays of its
-`Makefile`: with the overlays that `config` gives, the kernel is too big. These commands
-connect the interface:
+a real device. The system starts this interface itself: `/etc/rc.conf` has its addresses.
 
-```
-ifconfig de0 10.0.2.15 netmask 255.255.255.0 broadcast 10.0.2.255
-route delete default 127.0.0.1
-route add default 10.0.2.2 1
-```
+## 2.11BSD
 
-For both interfaces, the lines can go into `/etc/netstart`.
+The tests use 2.11BSD at patch level 500. `make references` gets its installation tape, and
+`make bsd-install` makes two images of an RP06 in `build/211bsd-install/`. It does this one
+time, and it takes some minutes.
+
+| Image | Contents |
+|---|---|
+| `system.dsk` | The system of the tape, with its `GENERIC` kernel: the TM11, the RK11 and the RH70, and no network |
+| `net.dsk` | The same, with a kernel that has the DEUNA and SLIP, and with the addresses of the NAT |
+
+`tests/pdp11/211bsd/install.script` does the steps of the manual *Installing and Operating
+2.11BSD on the PDP-11* (November 2026, chapter 2), from `boot tape` to `fsck`. The partitions
+are those that the manual gives for an RP06. SIMH does the same script from the same tape.
+The two disks then have the same files with the same contents **[measured]** (2026-12-27).
+Two things are different: the times of the files, and the unused bytes after a name in a
+directory.
+
+`kernel.script` takes the configuration `EXAMPLE` of the distribution and changes the devices.
+With the overlays that `config` gives, the kernel is too big, so the script moves some files to
+other overlays. It also writes these files:
+
+- `/etc/dtab` has the second DL11, at the vector 310.
+- `/etc/rc.conf` and `/etc/hosts` have the addresses.
+- `/etc/hosts.allow` has the host. The distribution takes no connection from an unknown host.
+- `/etc/resolv.conf` becomes `/etc/resolv.conf.dist`. It names public name servers, and
+  a server of 2.11BSD can ask them for the name of a client. The tests do not use an outside
+  network. To use names of the Internet, rename it back.
+
+The boot program needs a unit 0, also if the system is on unit 1: without one, it does not
+start the kernel **[measured]** (2026-12-27).
 
 ## Time
 
@@ -235,8 +257,8 @@ higher source.
      RK11-D (page 4-433), RJP04 (page 4-384), TM11 (page 4-501).
    - The *RH70 Option Description* (`CSS-MO-F-5.2-27`), the *RP05/RP06 Maintenance Manual*
      (`EK-RP056-MM-01`) and the *RP07 Service Manual* (`ER-ORP07-SV`).
-4. The systems: RT-11, Unix and 2.11BSD show what a system expects. The disks of Unix V5
-   and of 2.11BSD have the source of their kernels.
+4. The systems: RT-11, Unix and 2.11BSD show what a system expects. The disk of Unix V5
+   and the tape of 2.11BSD have the source of their kernels.
 5. Other emulators, first SIMH. They find cases to examine. Their agreement
    does not decide a case.
 
@@ -261,7 +283,8 @@ a system by a script.
 | `make diag-pdp11` | The diagnostics of the processor, the memory management, the Unibus map, the floating point, the clock, the serial line, the DZ11 and the RH70 on `kb11-machine`, from a local XXDP+ RL01 image |
 | `make rt11-boot` | RT-11SJ V04.00C on `neokb11`: Dungeon by a script, work with files, and a tape |
 | `make unix-boot` | Unix V5 on `neokb11`, by scripts: the assembler, a sort, the editor and the clock; BASIC with floating point; a build of the Unix kernel, which then starts; a kernel with the TM11, and a `tp` tape |
-| `make bsd-boot` | 2.11BSD on `neokb11`, by a script: the system on an RP06, the C compiler, a new RP07 with a file system, and two tapes. The machine then starts from the first one |
+| `make bsd-install` | 2.11BSD from its installation tape on a new RP06, by a script, and then a kernel with a network |
+| `make bsd-boot` | 2.11BSD on `neokb11`, by a script: the C compiler, a new RP07 with a file system, and two tapes. The machine then starts from the first one |
 | `make bsd-net` | TCP/IP of 2.11BSD on the SLIP line and on the DEUNA, with `--pace normal`: FINGER, the echo server, TELNET and FTP from the host, and TELNET to the host |
 | `make oracle-pdp11` | Gets SIMH from the network at the commit of `oracle/simh-pdp11.pin` and builds it with a trace hook |
 | `make check-oracle-pdp11` | Random programs on `kb11-core-soft` and on that SIMH (part of `make check`). Three quarters of them start with random pages, and one half has floating point instructions. It compares the PC, the PS, the registers, the CPU error register, the registers of the memory management and of the floating point processor, and all writes before each instruction |
@@ -295,23 +318,6 @@ floating point processor. Without it, the compiler stops with "Fatal error in
 (2026-12-27): the checksum and the sizes of a program that the C compiler makes, the
 checksum of the sources of `/usr/src/bin` and of their copy on the RP07, and the files and
 blocks that `fsck` finds there.
-
-The image is not a new installation of 2.11BSD: it has patch level 499 and changes of its
-maker.
-
-- Its `/etc/fstab` names the unit 1, so the image is an RP06 on that unit.
-- Its kernel `/unix` has a configuration of its maker, with SLIP and without the TM11.
-  `/genunix` is the kernel of the distribution (`GENERIC`), with the TM11 and without a
-  network.
-- Its `/etc/dtab` has the TS11 and two more serial lines. `/etc/dtab.save` of 1991 has the
-  TM11, and no more serial line.
-- That kernel counts 50 ticks of the clock in a second, and the machine has 60. So its clock
-  is too fast: `sleep 20` takes 16.7 s of the host **[measured]** (2026-12-27). The kernel of
-  `deuna.script` counts 60.
-
-The boot program of 2.11BSD needs a unit 0, also if the system is on unit 1: without one, it
-does not start the kernel. That is so for this image, on SIMH too, and for the distribution
-tape of patch level 500 **[measured]** (2026-12-27).
 
 **The tapes.** The hash of a tape comes from the tape that the same commands write on SIMH
 **[measured]** (2026-12-27): the `tp` tape of Unix V5, and the first tape of 2.11BSD with a

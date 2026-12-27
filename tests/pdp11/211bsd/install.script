@@ -1,0 +1,150 @@
+# Installs 2.11BSD, patch level 500, from its installation tape on a new RP06 (make
+# bsd-install). The steps are those of chapter 2 of "Installing and Operating 2.11BSD on the
+# PDP-11", with the partitions that its appendix gives for an RP06. The results of fsck are
+# those of the same steps on SIMH.
+disk 0 attach new.dsk --create --type rp06
+tape 0 mount PL500.tap --ro
+boot tape
+expect "Boot from tm(0,0,0) at 0172522" --steps 100000000
+expect ": " --steps 100000000
+# The disk label: a = 40 cylinders for /, b = 24 for the swap area, g = 750 for /usr. The
+# program loses a character that comes before its question, so each one waits.
+cty send "tm(0,1)\r" --when-quiet
+expect "Disk? " --steps 1000000000
+cty send "xp(0,0)\r" --when-quiet
+expect "Proceed? [y/n]" --steps 100000000
+cty send "y" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "D" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "m" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "p" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "n" --when-quiet
+expect "]? " --steps 100000000
+cty send "7\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "s" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "a" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "o" --when-quiet
+expect "]: " --steps 100000000
+cty send "0\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "s" --when-quiet
+expect "]: " --steps 100000000
+cty send "40c\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "q" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "s" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "b" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "t" --when-quiet
+expect "]: " --steps 100000000
+cty send "swap\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "o" --when-quiet
+expect "]: " --steps 100000000
+cty send "40c\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "s" --when-quiet
+expect "]: " --steps 100000000
+cty send "24c\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "q" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "s" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "g" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "t" --when-quiet
+expect "]: " --steps 100000000
+cty send "2.11BSD\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "o" --when-quiet
+expect "]: " --steps 100000000
+cty send "64c\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "s" --when-quiet
+expect "]: " --steps 100000000
+cty send "750c\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "q" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "q" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "m" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "n" --when-quiet
+expect "]: " --steps 100000000
+cty send "rp06\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "l" --when-quiet
+expect "]: " --steps 100000000
+cty send "PL500\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "q" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "q" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "d" --when-quiet
+expect "a: 16720 0  2.11BSD " --steps 1000000000
+expect "b: 10032 16720  swap " --steps 100000000
+expect "g: 313500 26752  2.11BSD " --steps 100000000
+expect "q(uit)? " --steps 100000000
+cty send "w" --when-quiet
+expect "q(uit)? " --steps 1000000000
+cty send "q" --when-quiet
+# The file system of /, with the default sizes, and its contents.
+expect "Boot from tm(0,0,1) at 0172522" --steps 1000000000
+expect ": " --steps 100000000
+cty send "tm(0,2)\r" --when-quiet
+expect "file system: " --steps 1000000000
+cty send "xp(0,0)\r" --when-quiet
+expect "file sys size [8360]: " --steps 100000000
+cty send "\r" --when-quiet
+expect "bytes per inode [4096]: " --steps 100000000
+cty send "\r" --when-quiet
+expect "(m; 2 default): " --steps 100000000
+cty send "\r" --when-quiet
+expect "(n; 209 default): " --steps 100000000
+cty send "\r" --when-quiet
+expect "Boot from tm(0,0,2) at 0172522" --steps 1000000000
+expect ": " --steps 100000000
+cty send "tm(0,3)\r" --when-quiet
+expect "Tape? " --steps 1000000000
+cty send "tm(0,5)\r" --when-quiet
+expect "Disk? " --steps 100000000
+cty send "xp(0,0)\r" --when-quiet
+expect "Last chance before scribbling on disk. " --steps 100000000
+cty send "\r" --when-quiet
+expect "End of tape" --steps 1000000000
+# The rest needs the new system.
+expect "Boot from tm(0,0,3) at 0172522" --steps 1000000000
+expect ": " --steps 100000000
+cty send "xp(0,0)unix\r" --when-quiet
+expect "\r\n# " --steps 1000000000
+cty send "PS1=ok:; date 2612270000; disklabel -r -B xp0 rp06\r"
+expect "\r\nok:" --steps 1000000000
+cty send "cd /dev; rm *mt*; ./MAKEDEV tm0; sync\r"
+expect "\r\nok:" --steps 1000000000
+cty send "newfs xp0g; mount /dev/xp0g /usr; umask 22; cd /usr\r"
+expect "isize = 39184\r\n" --steps 1000000000
+expect "ok:" --steps 1000000000
+cty send "mt rew; mt -f /dev/rmt12 fsf 6; tar xpbf 20 /dev/rmt12; echo status $?\r"
+expect "\r\nstatus 0\r\nok:" --steps 5000000000
+cty send "mkdir src; cd src; mt -f /dev/rmt12 fsf; tar xpbf 20 /dev/rmt12; echo status $?\r"
+expect "\r\nstatus 0\r\nok:" --steps 5000000000
+cty send "mt rew; mt -f /dev/rmt12 fsf 8; tar xpbf 20 /dev/rmt12; echo status $?\r"
+expect "\r\nstatus 0\r\nok:" --steps 5000000000
+cty send "cd /; chmod 755 / /usr /usr/src /usr/src/sys; sync; umount /dev/xp0g; fsck -t /tmp/f /dev/rxp0g\r"
+expect "\r\n10931 files, 68263 used, 86036 free\r\n" --steps 5000000000
+expect "ok:" --steps 1000000000
+# The tape has the partition h for /usr.
+cty send "sed s/xp0h/xp0g/ /etc/fstab > /tmp/f; cp /tmp/f /etc/fstab; rm /tmp/f; sync; halt\r"
+expect "halting" --steps 1000000000
+quit

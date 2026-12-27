@@ -69,9 +69,19 @@ oracle-pdp11: ## Get SIMH from the network and build its PDP-11 with the trace h
 	cd $(ORACLE_DIR)/simh-pdp11 && patch -p1 --binary < $(CURDIR)/oracle/simh-pdp11-trace.patch
 	$(NICE) $(MAKE) -C $(ORACLE_DIR)/simh-pdp11 pdp11 TESTS=0 NONETWORK=1 NOVIDEO=1
 
-# bitsavers.org has an rsync server; pdp-10.trailing-edge.com is read with curl. The files
-# keep their path of the site.
+# bitsavers.org has an rsync server; the other sites are read with curl. The files keep
+# their path of the site.
 TRAILING_EDGE = https://pdp-10.trailing-edge.com/
+TUHS          = https://www.tuhs.org/
+# $(call curl-site,DIRECTORY,URL)
+define curl-site
+	@for p in $$(grep -v '^#' third-party.lock | sed -n 's|^[0-9a-f]*  $(2)||p'); do \
+	    f=references/$(1)/$$p; \
+	    test -f $$f && continue; \
+	    mkdir -p $$(dirname $$f) && echo "curl $$p" \
+	        && curl -s -f -A "Mozilla/5.0" -o $$f $(2)$$p || exit 1; \
+	done
+endef
 .PHONY: references
 references: ## Get the files of third-party.lock from the network, and check them
 	@mkdir -p references
@@ -79,14 +89,11 @@ references: ## Get the files of third-party.lock from the network, and check the
 	    > references/.bitsavers-files
 	rsync -a --files-from=references/.bitsavers-files rsync://bitsavers.org/bitsavers/ \
 	    references/bitsavers/
-	@for p in $$(grep -v '^#' third-party.lock | sed -n 's|^[0-9a-f]*  $(TRAILING_EDGE)||p'); do \
-	    f=references/trailing-edge/$$p; \
-	    test -f $$f && continue; \
-	    mkdir -p $$(dirname $$f) && echo "curl $$p" \
-	        && curl -s -f -A "Mozilla/5.0" -o $$f $(TRAILING_EDGE)$$p || exit 1; \
-	done
+	$(call curl-site,trailing-edge,$(TRAILING_EDGE))
+	$(call curl-site,tuhs,$(TUHS))
 	@grep -v '^#' third-party.lock \
 	    | sed -e 's|https://bitsavers.org/|references/bitsavers/|' \
 	          -e 's|$(TRAILING_EDGE)|references/trailing-edge/|' \
+	          -e 's|$(TUHS)|references/tuhs/|' \
 	    | sha256sum --quiet -c -
 	@echo "references: all files match third-party.lock"

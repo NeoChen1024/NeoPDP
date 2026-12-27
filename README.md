@@ -38,7 +38,8 @@ NeoKB11 is software only for now, but it already has the right face:
 * The front panel ([docs](docs/common/front-panel.md)): blinkenlights in the style of the KI10, in a window on your desktop
   or straight from the FPGA over HDMI. The real KS10 has three lamps, which is no way to live.
 * `neokb11` ([docs](docs/pdp11/architecture.md)): the PDP-11/70. It boots RT-11 and plays Dungeon, and it boots Unix V5,
-  which can compile its own kernel and boot that too. 2.11BSD runs from an RP06, writes a boot tape and starts from it.
+  which can compile its own kernel and boot that too. 2.11BSD installs itself from its original
+  distribution tape onto an RP06, the way you would have done it back then.
   It also has TCP/IP, over an emulated Ethernet card, or over a serial line like it's 1988.
   It has its own front panel.
 * Tools for when things go wrong: record and replay of a complete run, checkpoints, breakpoints, scripts, and a control
@@ -111,7 +112,7 @@ The front panel comes up on HDMI by itself (1280×720).
 
 ### The PDP-11 on a PC
 
-Bring your own disk image of RT-11, Unix V5 (RK05) or 2.11BSD (RP06), because I can't give you one:
+Bring your own disk image of RT-11 or Unix V5 (RK05), because I can't give you one:
 
 ```shell
 (cd emu && cargo build --release -p neokb11 -p neokb11-panel)
@@ -120,8 +121,22 @@ emu/target/release/neokb11-panel        # the lamps, in another terminal
 ```
 
 `Ctrl-]` opens the operator console here too, and `help` lists its commands. Unix V5 greets you with a bare `@`: type
-`unix`, then log in as `root`. 2.11BSD is happy with the default 1 MiB, and
-`--memory 3840` gives it all that an 11/70 can have.
+`unix`, then log in as `root`.
+
+2.11BSD needs nothing from you, because its installation tape is public. This gets the tape, boots it, installs the
+system and compiles a kernel with a network, which takes a few minutes:
+
+```shell
+make references                         # also gets the manuals
+make bsd-install
+cp build/211bsd-install/net.dsk bsd.dsk
+printf '[disk.0]\nimage = "bsd.dsk"\n[boot]\ndevice = "disk"\nunit = 0\n[deuna.forward]\n10023 = 23\n' > bsd.toml
+emu/target/release/neokb11 run bsd.toml
+```
+
+Press Enter at the `:`, then Ctrl-D at the `#`, and log in as `root`. From another terminal, `telnet 127.0.0.1 10023`
+gets you in through the emulated Ethernet. The default 1 MiB is enough, and `--memory 3840` gives it all that an
+11/70 can have.
 
 ## Does it actually work?
 

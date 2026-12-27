@@ -4,7 +4,10 @@ use kb11_core_soft::{Bus, IO_PAGE};
 
 use crate::Time;
 use crate::devregs::{dl11, kw11l, memory, rk11};
-use crate::{Dl11, Kw11l, Rk11};
+use crate::{Dl11, Kw11l, Memory, Rk11};
+
+/// From this physical address on, the Unibus answers.
+const UNIBUS: u32 = 0o17_000_000;
 
 /// One access of the processor to the bus.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -16,16 +19,13 @@ pub struct Cycle {
 }
 
 pub struct Unibus {
-    words: Vec<u16>,
+    pub memory: Memory,
     pub(crate) now: Time,
     /// The time of the next event of a device.
     next: Time,
     pub console: Dl11,
     pub clock: Kw11l,
     pub disk: Rk11,
-    /// The registers of the Unibus map. They are only storage: without
-    /// memory management, the map is off.
-    map: [u16; ((memory::MAP_END - memory::MAP) / 2) as usize],
     cache_control: u16,
     cache_maintenance: u16,
     /// The last access of the processor, for the front panel.
@@ -35,27 +35,18 @@ pub struct Unibus {
 impl Unibus {
     pub(crate) fn new(memory: usize) -> Self {
         let mut bus = Self {
-            words: vec![0; memory / 2],
+            memory: Memory::new(memory),
             now: 0,
             next: 0,
             console: Dl11::default(),
             clock: Kw11l::default(),
             disk: Rk11::default(),
-            map: [0; _],
             cache_control: 0,
             cache_maintenance: 0,
             last: Cycle::default(),
         };
         bus.plan();
         bus
-    }
-
-    pub fn memory(&self) -> &[u16] {
-        &self.words
-    }
-
-    pub fn memory_mut(&mut self) -> &mut [u16] {
-        &mut self.words
     }
 
     pub fn last_cycle(&self) -> Cycle {
@@ -85,7 +76,7 @@ impl Unibus {
     fn events(&mut self) {
         self.console.event(self.now);
         self.clock.event(self.now);
-        self.disk.event(self.now, &mut self.words);
+        self.disk.event(self.now, &mut self.memory);
         self.plan();
     }
 
@@ -107,7 +98,7 @@ impl Unibus {
             }
             kw11l::LKS => self.clock.read(),
             rk11::RKDS..=rk11::RKDB => self.disk.read(address, self.now)?,
-            memory::MAP..memory::MAP_END => self.map[((address - memory::MAP) / 2) as usize],
+            memory::MAP..memory::MAP_END => self.memory.read_map(address),
             // There is no model of the cache: it always misses, and there is no
             // parity error (Handbook, pages 7-7 to 7-11).
             memory::ERROR_LOW | memory::ERROR_HIGH | memory::ERROR | memory::HIT_MISS => 0,
@@ -117,6 +108,17 @@ impl Unibus {
         })
     }
 
+    /// A word of the memory. The top addresses go to the Unibus, and its map gives
+    /// them back to the memory (Handbook, page 6-1).
+    #[inline]
+    fn word(&mut self, address: u32) -> Option<&mut u16> {
+        if address >= UNIBUS {
+            self.memory.at_unibus(address)
+        } else {
+            self.memory.at(address)
+        }
+    }
+
     /// Writes the bits of `mask`: a byte or the word.
     fn write_register(&mut self, address: u32, word: u16, mask: u16) -> Option<()> {
         let merge = |old: u16| old & !mask | word & mask;
@@ -124,10 +126,7 @@ impl Unibus {
             dl11::RCSR..=dl11::XBUF => self.console.write(address, word, mask, self.now),
             kw11l::LKS => self.clock.write(word, mask),
             rk11::RKDS..=rk11::RKDB => self.disk.write(address, word, mask, self.now)?,
-            memory::MAP..memory::MAP_END => {
-                let entry = &mut self.map[((address - memory::MAP) / 2) as usize];
-                *entry = merge(*entry);
-            }
+            memory::MAP..memory::MAP_END => self.memory.write_map(address, word, mask),
             memory::ERROR_LOW | memory::ERROR_HIGH | memory::ERROR | memory::HIT_MISS => {}
             memory::CONTROL => self.cache_control = merge(self.cache_control) & 0o77,
             memory::MAINTENANCE => self.cache_maintenance = merge(self.cache_maintenance) & !1,
@@ -141,9 +140,8 @@ impl Unibus {
         let answer = if address >= IO_PAGE {
             self.write_register(address, word, mask)
         } else {
-            self.words.get_mut(address as usize / 2).map(|old| {
-                *old = *old & !mask | word & mask;
-            })
+            self.word(address)
+                .map(|old| *old = *old & !mask | word & mask)
         };
         self.last = Cycle {
             address,
@@ -159,7 +157,7 @@ impl Bus for Unibus {
         let answer = if address >= IO_PAGE {
             self.read_register(address)
         } else {
-            self.words.get(address as usize / 2).copied()
+            self.word(address).copied()
         };
         self.last = Cycle {
             address,
@@ -198,5 +196,9 @@ impl Bus for Unibus {
         self.clock.reset();
         self.disk.reset();
         self.plan();
+    }
+
+    fn unibus_map(&mut self, on: bool) {
+        self.memory.set_map(on);
     }
 }

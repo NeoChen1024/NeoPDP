@@ -8,7 +8,11 @@
 //! registers and the PS first, then random instructions follow. Each case
 //! starts with the same memory and the same registers. Before each
 //! instruction, the test compares the PC, the PS, the registers, the CPU error
-//! register, and a hash of all writes to the memory.
+//! register, a hash of all writes to the memory, the registers of the memory
+//! management, and a hash of its page registers.
+//!
+//! The cases use one of eight first states of the memory. Two of them have the
+//! memory management off, and each of the others has its own random pages.
 //!
 //! KB11_SEED and KB11_CASES change the seed and the number of the cases.
 
@@ -19,15 +23,20 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use kb11_core_soft::instructions::{Format, Info, OPS, Op, decode};
-use kb11_core_soft::{Bus, Cpu, IO_PAGE, State};
+use kb11_core_soft::{Bus, Cpu, State};
 
-/// 128 KiB: without memory management, a program reaches 56 KiB of it.
-const MEMORY: usize = 0o400000;
+/// 56 KiB, which the loader tape of a case fills.
+const MEMORY: usize = 0o160000;
 const CODE: u16 = 0o1000;
 /// The data that the random addresses point to.
 const DATA: u16 = 0o2000;
 const DATA_WORDS: u16 = 0o400;
 const HANDLER: u16 = 0o600;
+/// The first state of the memory management: address and descriptor of each of
+/// the 64 pages (the mode, the space and the number are the index), then MMR0
+/// and MMR3. The trace hook of SIMH reads it here.
+const PAGES: u16 = 0o4000;
+const STATES: usize = 8;
 const STEPS: usize = 40;
 const SIMH_SYSTEM_ID: u16 = 0o11064;
 /// The word at 0 that turns the trace of SIMH on.
@@ -69,13 +78,17 @@ impl Rng {
     /// An address: mostly in the data, sometimes a register of the processor,
     /// a missing device or an odd address.
     fn address(&mut self) -> u16 {
-        match self.below(24) {
+        match self.below(28) {
             0 => 0o177776,
             1 => [0o177772, 0o177774, 0o177766, 0o177775, 0o177777, 0o177773]
                 [usize::from(self.below(6))],
             2 => 0o164000 + 2 * self.below(0o100),
             3 => (DATA + self.below(2 * DATA_WORDS)) | 1,
             4 => 0o340 + (self.below(0o100) & !1),
+            5 => [0o177572, 0o177573, 0o177574, 0o177576, 0o172516][usize::from(self.below(5))],
+            // Another page, which can be the same memory.
+            7 | 8 => DATA + 2 * self.below(DATA_WORDS) + 0o20000 * self.below(7),
+            6 => [0o172200, 0o172300, 0o177600][usize::from(self.below(3))] + 2 * self.below(0o40),
             _ => DATA + 2 * self.below(DATA_WORDS),
         }
     }
@@ -93,14 +106,19 @@ impl Rng {
 struct Memory {
     words: Vec<u16>,
     hash: u64,
-    /// The program used an address of the I/O page that SIMH can have. From
-    /// 164000 to 164177, nothing answers in both.
+    /// The program used an address of the Unibus that SIMH can have. From
+    /// 17764000 to 17764177, nothing answers in both.
     other_device: bool,
+    /// The first read of the instruction: its address, or None without an answer.
+    first: Option<Option<u32>>,
+    /// The vectors that the instruction and the traps after it read.
+    vectors: u32,
 }
 
 impl Memory {
     fn find(&mut self, address: u32) -> Option<&mut u16> {
-        self.other_device |= address >= IO_PAGE && !(0o17_764_000..0o17_764_200).contains(&address);
+        self.other_device |=
+            address >= 0o17_000_000 && !(0o17_764_000..0o17_764_200).contains(&address);
         self.words.get_mut(address as usize / 2)
     }
 
@@ -112,7 +130,10 @@ impl Memory {
 
 impl Bus for Memory {
     fn read(&mut self, address: u32) -> Option<u16> {
-        self.find(address).copied()
+        let word = self.find(address).copied();
+        self.first.get_or_insert(word.map(|_| address));
+        self.vectors += u32::from(address < 0o400 && address % 4 == 0);
+        word
     }
     fn write(&mut self, address: u32, word: u16) -> Option<()> {
         *self.find(address)? = word;
@@ -228,9 +249,43 @@ fn case(rng: &mut Rng) -> Vec<u16> {
     code
 }
 
-/// The first contents of the memory: the vectors, their handler and the data.
-fn first_memory(rng: &mut Rng) -> Vec<(u16, u16)> {
+/// The pages of a state, and MMR0 and MMR3. Most pages have the addresses that they
+/// have without relocation, so that a program can run.
+fn pages(rng: &mut Rng) -> Vec<u16> {
     let mut words = Vec::new();
+    let mmr3 = rng.below(8) | (rng.below(2) << 4);
+    for page in 0..64 {
+        let number = page & 7;
+        let io_page = if mmr3 & 0o20 != 0 { 0o177600 } else { 0o7600 };
+        let base = match (number, rng.below(6)) {
+            (0, _) if page < 0o20 => 0,
+            (7, 0..5) => io_page,
+            (_, 0) => rng.below(0o1600),
+            _ => number << 7,
+        };
+        // Page 0 has the program, the vectors and the handlers.
+        let limited = if number == 0 { 24 } else { 3 };
+        let access = if rng.one_in(limited) { rng.below(8) } else { 6 };
+        let length = if rng.one_in(limited) {
+            (rng.below(0o200) << 8) | (rng.below(2) << 3)
+        } else {
+            0o77400
+        };
+        words.extend([base, length | access]);
+    }
+    words.extend([1 | (rng.below(2) << 9), mmr3]);
+    words
+}
+
+/// The first contents of the memory: the vectors, their handler, the data and the
+/// state of the memory management.
+fn first_memory(rng: &mut Rng, relocated: bool) -> Vec<(u16, u16)> {
+    let mut words = Vec::new();
+    if relocated {
+        for (n, word) in pages(rng).into_iter().enumerate() {
+            words.push((PAGES + 2 * n as u16, word));
+        }
+    }
     for vector in (0o4..0o400).step_by(4) {
         // Most handlers run in kernel mode, some with the other registers. The
         // priority is 7: with a lower one, a program interrupt has no end.
@@ -266,7 +321,8 @@ const STACKS: [(u16, &str, u16); 3] = [
 ];
 
 struct Run {
-    first: Vec<(u16, u16)>,
+    /// The first states of the memory. Case n has the state n modulo STATES.
+    first: Vec<Vec<u16>>,
     cases: Vec<Vec<u16>>,
 }
 
@@ -305,15 +361,18 @@ fn simh(program: &Path, directory: &Path, run: &Run) -> Vec<Vec<String>> {
     let script = directory.join("run.ini");
     let trace = directory.join("trace");
     let _ = std::fs::remove_file(&trace);
-    let mut text = String::from("set cpu 11/70\nset cpu nofpp\nset cpu 128K\n");
+    let mut text = String::from("set cpu 11/70\nset cpu nofpp\nset cpu 56K\n");
     text += "dep STOP_SPA 0\ndep STOP_VECA 0\ndep STOP_TRAPS 0\n";
-    std::fs::write(
-        directory.join("first.lda"),
-        absolute_loader(&image(&run.first)),
-    )
-    .unwrap();
-    for code in &run.cases {
-        text += "reset all\nload first.lda\ndep CPUERR 0\ndep SYSTEM MBRK 0\n";
+    for (n, first) in run.first.iter().enumerate() {
+        std::fs::write(
+            directory.join(format!("first{n}.lda")),
+            absolute_loader(first),
+        )
+        .unwrap();
+    }
+    for (n, code) in run.cases.iter().enumerate() {
+        writeln!(text, "reset all\nload first{}.lda", n % STATES).unwrap();
+        text += "dep CPUERR 0\ndep SYSTEM MBRK 0\n";
         for n in 0..6 {
             writeln!(text, "dep R0{n} 0\ndep R1{n} {:o}", SECOND_SET + 2 * n).unwrap();
         }
@@ -355,13 +414,81 @@ fn simh(program: &Path, directory: &Path, run: &Run) -> Vec<Vec<String>> {
         .collect()
 }
 
-fn line(cpu: &Cpu, bus: &Memory) -> String {
+/// The addresses of the page registers, in the order of the index: the address, then
+/// the descriptor.
+fn page_registers() -> impl Iterator<Item = (u32, u32)> {
+    [0o17_772_300, 0o17_772_200, 0, 0o17_777_600]
+        .into_iter()
+        .flat_map(|mode| (0..16).map(move |n| (mode, n)))
+        .filter(|(mode, _)| *mode != 0)
+        .map(|(mode, n)| (mode + 0o40 + 2 * n, mode + 2 * n))
+}
+
+const MMR0: u32 = 0o17_777_572;
+const MMR1: u32 = 0o17_777_574;
+const MMR2: u32 = 0o17_777_576;
+const MMR3: u32 = 0o17_772_516;
+
+/// MMR0 without the bits that SIMH does not have: bit 7, and the page of the last
+/// reference if no abort kept it.
+fn mmr0(value: u16) -> u16 {
+    value
+        & if value & 0o160000 != 0 {
+            !0o200
+        } else {
+            !0o376
+        }
+}
+
+/// MMR1 without the changes of the PC. The KB11 has them (Handbook, page 6-13), and
+/// SIMH only sometimes. tests/differences.rs has a test of it.
+///
+/// A program can see MMR1 only if an abort keeps it: the next fetch clears it.
+fn mmr1(value: u16, mmr0: u16) -> u16 {
+    let [low, high] = value.to_le_bytes();
+    // The two pushes of a trap are only in the KB11 (EKBE, at 56710).
+    if mmr0 & 0o160000 == 0 || value == 0o173366 {
+        return 0;
+    }
+    match (low & 7, high & 7) {
+        (7, 7) => 0,
+        (7, _) => high.into(),
+        (_, 7) => low.into(),
+        _ => value,
+    }
+}
+
+/// The state of SIMH with the same rule for MMR1.
+fn reference_line(text: &str) -> String {
+    let mut fields: Vec<String> = text.split(' ').map(String::from).collect();
+    let octal = |text: &str| u16::from_str_radix(text, 8).unwrap();
+    fields[12] = format!("{:06o}", mmr1(octal(&fields[12]), octal(&fields[11])));
+    fields.join(" ")
+}
+
+fn line(cpu: &mut Cpu, bus: &mut Memory) -> String {
+    let other_device = bus.other_device;
+    let mut read = |address| cpu.access(bus, address, None).unwrap();
+    let hash = page_registers().fold(0u64, |hash, (base, descriptor)| {
+        let (base, descriptor) = (read(base), read(descriptor));
+        // An access to a register of the memory management does not change A and W
+        // (KB11-C manual, page IV-6-2). In SIMH it does.
+        let used = if base & 0o7400 == 0o7400 { 0o300 } else { 0 };
+        let item = u64::from(base) << 16 | u64::from(descriptor & !used);
+        (hash ^ item).wrapping_mul(0x100_0000_01b3)
+    });
+    let status = [mmr0(read(MMR0)), mmr1(read(MMR1), read(MMR0)), read(MMR2)];
+    bus.other_device = other_device;
     let r = cpu.registers();
     let mut text = format!("{:06o} {:06o}", r[7], cpu.ps());
     for value in &r[..7] {
         write!(text, " {value:06o}").unwrap();
     }
     write!(text, " {:06o} {:016x}", cpu.error(), bus.hash).unwrap();
+    for value in status {
+        write!(text, " {value:06o}").unwrap();
+    }
+    write!(text, " {hash:016x}").unwrap();
     text
 }
 
@@ -370,7 +497,7 @@ fn known_difference(cpu: &Cpu) -> Option<&'static str> {
     let (sp, pc) = (cpu.registers()[6], cpu.registers()[7]);
     if pc & 1 != 0 || pc >= 0o160000 {
         // Table B of the Architecture Handbook, item 28.
-        Some("a fetch from an odd address or the I/O page: SIMH does not change the PC")
+        Some("a fetch with an error: SIMH does not change the PC")
     } else if cpu.ps() >> 14 != 0 && (sp <= 4 || sp >= 0o177700) {
         Some("a stack at the PS: SIMH changes the SP and the PS in another order")
     } else {
@@ -389,13 +516,45 @@ fn stack_operand(word: u16) -> bool {
     }
 }
 
+/// Two states differ only in the last field, the page registers.
+fn only_pages(a: &str, b: &str) -> bool {
+    let rest = |text: &str| text.rsplit_once(' ').map(|(rest, _)| rest.to_string());
+    rest(a) == rest(b)
+}
+
+/// The instruction can use MMR0 or MMR1: one of its addresses is there.
+fn reads_status(words: [u16; 3], before: [u16; 8]) -> bool {
+    let status = |address: u16| (0o177570..=0o177577).contains(&address);
+    let near = |address: u16| status(address) || status(address.wrapping_sub(2));
+    before.iter().any(|r| near(*r))
+        || words[1..].iter().any(|w| {
+            status(*w)
+                || before.iter().any(|r| {
+                    [0, 2, 4, 6]
+                        .iter()
+                        .any(|k| status(r.wrapping_add(*w).wrapping_add(*k)))
+                })
+        })
+}
+
 /// The reason, if a state that is not equal comes from a known difference:
 /// SIMH differs from the documents of the KB11, or has a register that this
-/// processor does not have. `word` is the last instruction.
+/// processor does not have. `words` is the last instruction, and `before` has the
+/// registers before it. `status` is
+/// MMR0 now, and `now` the state.
 ///
 /// Such a reason also hides an error of this processor. Thus
 /// tests/differences.rs has a test of this side for each one.
-fn explain(cpu: &Cpu, bus: &Memory, word: u16, reference: &str) -> Option<&'static str> {
+fn explain(
+    cpu: &Cpu,
+    bus: &Memory,
+    words: [u16; 3],
+    before: [u16; 8],
+    status: u16,
+    now: &str,
+    reference: &str,
+) -> Option<&'static str> {
+    let word = words[0];
     const ODD_OR_MISSING: u16 = 0o160;
     const YELLOW: u16 = 0o10;
     const RED: u16 = 0o4;
@@ -412,7 +571,24 @@ fn explain(cpu: &Cpu, bus: &Memory, word: u16, reference: &str) -> Option<&'stat
     };
     let (ps, reference_sp, error) = (field(1)?, field(8)?, field(9)?);
     let mode_2 = |ps: u16| ps >> 14 == 2 || ps >> 12 & 3 == 2;
-    if bus.other_device {
+    if matches!(bus.first, Some(None | Some(0o250))) {
+        // Table B, item 28. After an error of the memory management, the first read
+        // is that of the vector.
+        Some("a fetch with an error: SIMH does not change the PC")
+    } else if (field(11)? ^ status) & 0o10000 != 0
+        || status & 0o160000 != 0 && bus.vectors != 0 && only_pages(now, reference)
+    {
+        // KB11-C manual, page IV-6-2.
+        Some("a trap condition with an abort, or at a register of the memory management")
+    } else if status & 0o401 == 0o400 {
+        Some("the maintenance mode, which SIMH does not have")
+    } else if bus.vectors > 1 {
+        // KB11-C manual, page IV-9-5, and EKBE: MMR1 has both changes of the SP.
+        Some("a trap whose push has an error: SIMH does not change the SP")
+    } else if reads_status(words, before) {
+        // Handbook, pages 6-12 and 6-13; EKBE, test 11.
+        Some("MMR0 or MMR1 as an operand: SIMH has other bits in it")
+    } else if bus.other_device {
         Some("a register that SIMH has and this processor does not have")
     } else if mode_2(cpu.ps()) || mode_2(ps) {
         // The test cannot set the first value of its stack pointer in SIMH.
@@ -426,7 +602,7 @@ fn explain(cpu: &Cpu, bus: &Memory, word: u16, reference: &str) -> Option<&'stat
         // Handbook, chapter 4 ("Reserved and illegal instruction traps"), and
         // Table B, item 5.
         Some("JMP or JSR to a register: SIMH traps to 10, not to 4")
-    } else if sp == 0 && cpu.error() & (RED | ODD_OR_MISSING) != 0 {
+    } else if (cpu.error() | error) & RED != 0 {
         // Handbook, page 5-4: a push into the red zone does not write. KB11-C
         // manual, page II-6-7: an odd stack does not set the red zone bit.
         Some("a fatal stack error: SIMH writes first, and sets the red zone bit")
@@ -439,10 +615,14 @@ fn explain(cpu: &Cpu, bus: &Memory, word: u16, reference: &str) -> Option<&'stat
         // Handbook, page 5-5: the service routine clears the request.
         Some("SIMH clears a program interrupt request when it takes it")
     } else if matches!(op, Op::Clr | Op::Clrb | Op::Sxt)
-        && (cpu.error() & ODD_OR_MISSING != 0 || word & 0o10 != 0)
+        && (cpu.error() & ODD_OR_MISSING != 0 || word & 0o10 != 0 || bus.vectors != 0)
     {
         // Table B, item 36.
         Some("CLR or SXT: SIMH changes the condition codes before the address, and does not read")
+    } else if op == Op::Spl && ps & TRACE != 0 {
+        // KB11-C manual, page II-3-8: no trap comes between SPL and the next
+        // instruction.
+        Some("SPL with the T bit on: SIMH does the trap before the next instruction")
     } else if op == Op::Rtt || op == Op::Rti && cpu.ps() & TRACE == 0 {
         // KB11-C manual, table 6-2: the T bit of the new PS decides, and RTT has
         // no trap.
@@ -454,9 +634,10 @@ fn explain(cpu: &Cpu, bus: &Memory, word: u16, reference: &str) -> Option<&'stat
 
 fn compare(program: &Path, directory: &Path, seed: u64, count: usize) {
     let mut rng = Rng(seed);
-    let first = first_memory(&mut rng);
     let run = Run {
-        first,
+        first: (0..STATES)
+            .map(|n| image(&first_memory(&mut rng, n >= 2)))
+            .collect(),
         cases: (0..count).map(|_| case(&mut rng)).collect(),
     };
     let reference = simh(program, directory, &run);
@@ -466,7 +647,6 @@ fn compare(program: &Path, directory: &Path, seed: u64, count: usize) {
         "SIMH has another number of cases (seed {seed})"
     );
 
-    let first = image(&run.first);
     let mut instructions = 0;
     let mut known: BTreeMap<&str, usize> = BTreeMap::new();
     for (n, (code, lines)) in run.cases.iter().zip(&reference).enumerate() {
@@ -474,8 +654,11 @@ fn compare(program: &Path, directory: &Path, seed: u64, count: usize) {
             words: vec![0; MEMORY / 2],
             hash: 0,
             other_device: false,
+            first: None,
+            vectors: 0,
         };
-        bus.words[..first.len()].copy_from_slice(&first);
+        let first = &run.first[n % STATES];
+        bus.words[..first.len()].copy_from_slice(first);
         bus.words[usize::from(CODE) / 2..][..code.len()].copy_from_slice(code);
         let mut cpu = Cpu::new(MEMORY as u32);
         cpu.start(0, 0o4000);
@@ -488,40 +671,63 @@ fn compare(program: &Path, directory: &Path, seed: u64, count: usize) {
         }
         cpu.start(CODE, 0);
         cpu.system_id = SIMH_SYSTEM_ID;
-        let mut last = 0;
+        let state = &first[usize::from(PAGES) / 2..];
+        for ((base, descriptor), words) in page_registers().zip(
+            // Mode 2 has no registers.
+            (state.as_chunks::<2>().0[..64].iter().enumerate())
+                .filter(|(n, _)| n >> 4 != 2)
+                .map(|(_, w)| w),
+        ) {
+            cpu.access(&mut bus, base, Some(words[0]));
+            cpu.access(&mut bus, descriptor, Some(words[1]));
+        }
+        cpu.access(&mut bus, MMR3, Some(state[129]));
+        cpu.access(&mut bus, MMR0, Some(state[128]));
+        let mut last = [0; 3];
+        let mut before = cpu.registers();
         let mut history: Vec<String> = Vec::new();
-        for (k, expected) in lines.iter().enumerate() {
+        for (k, expected) in lines.iter().map(|l| reference_line(l)).enumerate() {
             if !cpu.service(&mut bus) {
                 // The traps have no end.
                 break;
             }
-            let got = line(&cpu, &bus);
+            let got = line(&mut cpu, &mut bus);
+            let status = cpu.access(&mut bus, MMR0, None).unwrap();
             let pc = usize::from(cpu.registers()[7]);
-            let words: Vec<_> = (0..3)
-                .filter_map(|i| bus.words.get(pc / 2 + i))
-                .map(|w| format!("{w:06o}"))
-                .collect();
-            let word = bus.words.get(pc / 2).copied().unwrap_or(0);
-            history.push(format!("{got}  {:?} {}", decode(word), words.join(" ")));
-            if got != *expected
-                && let Some(reason) = explain(&cpu, &bus, last, expected)
+            let words = [0, 1, 2].map(|i| bus.words.get(pc / 2 + i).copied().unwrap_or(0));
+            let [first, second, third] = words;
+            history.push(format!(
+                "{got}  {:?} {first:06o} {second:06o} {third:06o}",
+                decode(first)
+            ));
+            if got != expected
+                && let Some(reason) = explain(&cpu, &bus, last, before, status, &got, &expected)
             {
                 *known.entry(reason).or_default() += 1;
                 break;
             }
-            if got != *expected {
+            if got != expected {
                 let from = history.len().saturating_sub(4);
                 panic!(
                     "seed {seed}, case {n}, step {k}: the state before the instruction differs\n  \
-                     PC     PS     R0     R1     R2     R3     R4     R5     SP     error  hash\n  {}\nSIMH:\n  {expected}",
+                     PC     PS     R0     R1     R2     R3     R4     R5     SP     error  hash             MMR0   MMR1   MMR2   pages\n  {}\nSIMH:\n  {expected}",
                     history[from..].join("\n  ")
                 );
+            }
+            if bus.vectors > 1 {
+                // The SP of another mode is different.
+                *known
+                    .entry("a trap whose push has an error: SIMH does not change the SP")
+                    .or_default() += 1;
+                break;
             }
             if let Some(reason) = known_difference(&cpu) {
                 *known.entry(reason).or_default() += 1;
                 break;
             }
-            last = word;
+            last = words;
+            before = cpu.registers();
+            (bus.first, bus.vectors) = (None, 0);
             cpu.execute(&mut bus);
             instructions += 1;
             if cpu.state() != State::Run {

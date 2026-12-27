@@ -14,7 +14,7 @@ const XBUF: u32 = 0o17_777_566;
 /// A machine in a loop at priority 7: the time goes on, and no interrupt comes.
 fn machine() -> Machine {
     let mut m = Machine::new(0o100000);
-    m.bus.memory_mut()[0] = 0o000777;
+    m.bus.memory.words_mut()[0] = 0o000777;
     m.start(0);
     m.cpu.start(0, 0o340);
     m

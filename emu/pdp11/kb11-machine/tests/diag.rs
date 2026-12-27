@@ -7,7 +7,7 @@
 //! KB11_DIAG=NAME runs one program, for example EKBBF0, and prints its messages.
 //! KB11_SWITCHES has its switches, in octal, and KB11_ANSWERS the lines that it gets.
 
-use kb11_machine::{MEMORY_MAX, Machine, State};
+use kb11_machine::{MEMORY, Machine, State};
 
 /// The start address of the diagnostics.
 const START: u16 = 0o200;
@@ -111,8 +111,8 @@ fn run_with(
     (text, count): (&str, usize),
     time: u64,
 ) -> (String, String) {
-    let mut m = Machine::new(MEMORY_MAX);
-    load(m.bus.memory_mut(), &file(disk, name));
+    let mut m = Machine::new(MEMORY);
+    load(m.bus.memory.words_mut(), &file(disk, name));
     m.cpu.switches = switches;
     m.cpu.start(START, 0o340);
     let mut answers = answers.iter();
@@ -213,7 +213,7 @@ fn one_program() {
     let answers = var("KB11_ANSWERS");
     let answers: Vec<&str> = answers.split_terminator('/').collect();
     let end = ("END PASS", 2);
-    let (output, reason) = run_with(&disk, &name, (switches, &answers), end, 200_000_000);
+    let (output, reason) = run_with(&disk, &name, (switches, &answers), end, 400_000_000);
     println!("{}\n{reason}", output.replace('\r', ""));
 }
 
@@ -238,6 +238,47 @@ fn ekbb() {
     // It finds the clock, and devices at the levels 5 and 6.
     assert!(!output.contains("NO "), "EKBB:\n{output}");
     println!("EKBB: 1 pass, with the 2 known errors");
+}
+
+#[test]
+fn ekbe() {
+    let Some(disk) = disk() else { return };
+    let title = [
+        "CEKBEE0 11/70 MEM MGMT",
+        "CPU UNDER TEST FOUND TO BE A KB11-B/C",
+        "END PASS #     1  TOTAL ERRORS SINCE LAST REPORT      0",
+        "END PASS",
+    ];
+    passes(&disk, "EKBEE1", ("END PASS", 2), &title);
+}
+
+/// The tests of EKBF that need the parity of the cache: 16 reads the error address
+/// registers, and the others make a parity error with the maintenance register.
+/// There is no model of the cache.
+const EKBF_CACHE: [&str; 10] = [
+    "000016  013024",
+    "000016  013062",
+    "000032  017264",
+    "000033  017536",
+    "000034  020024",
+    "000035  020312",
+    "000041  022222",
+    "000042  022474",
+    "000043  022762",
+    "000044  023250",
+];
+
+/// EKBF passes apart from the tests of the cache.
+#[test]
+fn ekbf() {
+    let Some(disk) = disk() else { return };
+    let end = "TOTAL ERRORS SINCE LAST REPORT     10";
+    let (output, reason) = run_with(&disk, "EKBFD1", (0, &[]), (end, 1), 400_000_000);
+    assert_eq!(reason, "", "EKBF:\n{output}");
+    for error in EKBF_CACHE {
+        assert!(output.contains(error), "EKBF:\n{output}");
+    }
+    println!("EKBF: 1 pass, without the 10 errors of the cache tests");
 }
 
 #[test]

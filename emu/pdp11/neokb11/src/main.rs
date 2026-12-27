@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc::channel;
 
-use kb11_machine::{MEMORY_MAX, Machine};
+use kb11_machine::{MEMORY, MEMORY_MAX, Machine};
 
 use command::Command;
 use engine::{Engine, Pace};
@@ -22,7 +22,7 @@ Run a PDP-11/70. The images of RK05 disks go to the units 0, 1 and so on, and
 the system starts from unit 0. The guest writes to the images.
 
   --ro              do not write to the images
-  --memory KIB      the memory, at most 248 (the default)
+  --memory KIB      the memory, at most 3840 (default 1024)
   --pace PACE       realtime (default): a million instructions a second;
                     fast: as fast as possible
   --script FILE     run the commands of a file; then nothing starts without
@@ -46,7 +46,7 @@ fn options(args: impl Iterator<Item = String>) -> Result<Options, String> {
     let mut o = Options {
         disks: Vec::new(),
         read_only: false,
-        memory: MEMORY_MAX,
+        memory: MEMORY,
         pace: Pace::Realtime,
         script: None,
         control: Some(control.into()),
@@ -60,7 +60,7 @@ fn options(args: impl Iterator<Item = String>) -> Result<Options, String> {
                 let v = value()?;
                 o.memory = match v.parse::<usize>() {
                     Ok(kib @ 8..) if kib * 1024 <= MEMORY_MAX => kib * 1024,
-                    _ => return Err(format!("--memory {v}: not a number from 8 to 248")),
+                    _ => return Err(format!("--memory {v}: not a number from 8 to 3840")),
                 };
             }
             "--pace" => {

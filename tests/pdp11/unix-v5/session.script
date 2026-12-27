@@ -1,0 +1,34 @@
+# Unix V5 on an RK05 (make unix-boot): the assembler, a sort of the kernel sources,
+# the editor, and the clock. The numbers are those of the same session on SIMH. The C
+# compiler needs the floating point processor.
+boot disk
+expect "@" --steps 20000000
+send "unix\r"
+expect "login: " --steps 100000000
+send "root\r"
+expect "# " --steps 50000000
+send "chdir /usr/sys/conf\r"
+expect "# " --steps 50000000
+send "as mch.s; sum a.out; size a.out; nm a.out | wc\r"
+expect "37124 8" --steps 500000000
+expect "    109     218" --steps 100000000
+expect "# " --steps 50000000
+send "cat ../ken/*.c | tr ' ' '\\012' | sort | uniq | wc\r"
+expect "   2629    2709" --steps 2000000000
+expect "# " --steps 50000000
+send "ed low.s\r"
+expect "\n" --steps 50000000
+expect "\n" --steps 50000000
+send "g/br5/s/br5/br6/p\r"
+expect "br6\r\n" --steps 50000000
+send "w /tmp/low\r"
+expect "\r\n1" --steps 50000000
+send "q\r"
+expect "# " --steps 50000000
+send "diff low.s /tmp/low; sum /tmp/low; rm a.out /tmp/low\r"
+expect "24476 3" --steps 100000000
+expect "# " --steps 100000000
+send "sleep 2; echo awake; sync\r"
+expect "\r\nawake" --steps 100000000
+expect "# " --steps 100000000
+quit

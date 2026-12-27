@@ -4,7 +4,7 @@
 //! "Handbook" is the PDP-11/70 Processor Handbook of 1977-78.
 
 use front_panel::Sample;
-use kb11_machine::{Cycle, Machine, State};
+use kb11_machine::{Cycle, Machine, Mapping, State};
 use kb11_panel::table;
 
 /// The first address of the I/O page.
@@ -48,15 +48,16 @@ pub fn sample(m: &Machine, console: &Console, running: bool) -> Sample {
         }
         _ => (last.address, last.data),
     };
-    let virtual_address = !matches!(console.address_select, 3 | 7);
-    s.set(
-        table::ADDRESS,
-        u64::from(if virtual_address {
-            address & 0o177777
-        } else {
-            address
-        }),
-    );
+    let (virtual_address, d_space) = m.cpu.last_reference();
+    // The six virtual positions, but not CONS PHY and PROG PHY.
+    let address = if matches!(console.address_select, 3 | 7) {
+        address
+    } else if idle || console.access.is_some() {
+        address & 0o177777
+    } else {
+        virtual_address.into()
+    };
+    s.set(table::ADDRESS, address.into());
     s.set(
         table::DATA,
         u64::from(match console.data_select {
@@ -92,8 +93,15 @@ pub fn sample(m: &Machine, console: &Console, running: bool) -> Sample {
             _ => 0b100,
         },
     );
-    // 16-bit mapping: there is no memory management.
-    s.set(table::ADDRESSING, 0b100);
+    s.set(table::D_SPACE, d_space.into());
+    s.set(
+        table::ADDRESSING,
+        match m.cpu.mapping() {
+            Mapping::Bits16 => 0b100,
+            Mapping::Bits18 => 0b010,
+            Mapping::Bits22 => 0b001,
+        },
+    );
     s
 }
 
@@ -108,7 +116,8 @@ mod tests {
     fn a_wait_shows_r0_and_the_next_address() {
         let mut m = Machine::new(0o100000);
         // MOV #166667,R0; WAIT
-        m.bus.memory_mut()[0o32310 / 2..][..3].copy_from_slice(&[0o012700, 0o166667, 0o000001]);
+        m.bus.memory.words_mut()[0o32310 / 2..][..3]
+            .copy_from_slice(&[0o012700, 0o166667, 0o000001]);
         m.start(0o32310);
         m.run(10);
         let s = sample(&m, &Console::default(), true);
@@ -119,6 +128,46 @@ mod tests {
         assert_eq!((s.get(table::CPU), s.get(table::MODE)), (0b100, 0b001));
     }
 
+    /// The kernel D space is on, and its page 2 is at 60000.
+    #[test]
+    fn the_lamps_of_the_memory_management() {
+        let mut m = Machine::new(0o100000);
+        // MOV @#40100,R1; NOP
+        m.bus.memory.words_mut()[0o1000 / 2..][..3].copy_from_slice(&[0o013701, 0o40100, 0o240]);
+        m.bus.memory.words_mut()[0o60100 / 2] = 0o1234;
+        m.start(0o1000);
+        for (address, word) in [
+            (0o17_772_300, 0o77406),
+            (0o17_772_324, 0o77406),
+            (0o17_772_364, 0o600),
+            (0o17_772_516, 0o24),
+            (0o17_777_572, 1),
+        ] {
+            m.access(address, Some(word));
+        }
+        for (address_select, address) in [(7, 0o60100), (2, 0o40100)] {
+            m.cpu.start(0o1000, 0);
+            m.access(0o17_772_516, Some(0o24));
+            m.access(0o17_777_572, Some(1));
+            m.step(m.time() + 1);
+            let console = Console {
+                address_select,
+                ..Console::default()
+            };
+            let s = sample(&m, &console, true);
+            assert_eq!(
+                (s.get(table::ADDRESS), s.get(table::DATA)),
+                (address, 0o1234)
+            );
+            assert_eq!((s.get(table::ADDRESSING), s.get(table::D_SPACE)), (1, 1));
+        }
+        m.step(m.time() + 1);
+        assert_eq!(sample(&m, &Console::default(), true).get(table::D_SPACE), 0);
+        m.start(0o1000);
+        let s = sample(&m, &Console::default(), true);
+        assert_eq!((s.get(table::ADDRESSING), s.get(table::D_SPACE)), (4, 0));
+    }
+
     #[test]
     fn the_display_register_and_the_i_o_page() {
         let mut m = Machine::new(0o100000);
@@ -126,7 +175,7 @@ mod tests {
         let code = [
             0o012737, 0o1234, 0o177570, 0o005737, 0o177560, 0o005737, 0o164000,
         ];
-        m.bus.memory_mut()[0o1000 / 2..][..7].copy_from_slice(&code);
+        m.bus.memory.words_mut()[0o1000 / 2..][..7].copy_from_slice(&code);
         m.start(0o1000);
         m.cpu.set_register(6, 0o1000);
         m.run(2);

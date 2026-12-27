@@ -12,6 +12,7 @@
 pub mod devregs;
 mod dl11;
 mod kw11l;
+mod memory;
 mod rk11;
 mod unibus;
 
@@ -19,8 +20,9 @@ use std::fs::File;
 use std::time::Duration;
 
 pub use dl11::Dl11;
-pub use kb11_core_soft::{Cpu, State};
+pub use kb11_core_soft::{Cpu, Mapping, State};
 pub use kw11l::Kw11l;
+pub use memory::Memory;
 pub use rk11::{DRIVES, Rk11};
 pub use unibus::{Cycle, Unibus};
 
@@ -30,8 +32,10 @@ pub const INSTRUCTION: Duration = Duration::from_micros(1);
 /// The time of the machine: instructions, and the same units in a WAIT.
 pub type Time = u64;
 
-/// The largest memory: below it, the Unibus answers without the Unibus map.
-pub const MEMORY_MAX: usize = 0o760_000;
+/// The largest memory: from this address on, the Unibus answers.
+pub const MEMORY_MAX: usize = 0o17_000_000;
+/// The usual memory: 1 MiB.
+pub const MEMORY: usize = 0o4_000_000;
 
 pub struct Machine {
     pub cpu: Cpu,
@@ -51,7 +55,8 @@ impl Machine {
     /// The START switch: INIT on the bus, then the processor starts at `pc`.
     pub fn start(&mut self, pc: u16) {
         kb11_core_soft::Bus::reset(&mut self.bus);
-        let memory = self.bus.memory().len() * 2;
+        self.bus.memory.set_map(false);
+        let memory = self.bus.memory.words().len() * 2;
         let old = std::mem::replace(&mut self.cpu, Cpu::new(memory as u32));
         self.cpu.switches = old.switches;
         self.cpu.start(pc, 0);
@@ -67,7 +72,7 @@ impl Machine {
             .read_block(drive, 0, &mut block)
             .map_err(|e| format!("disk {drive}: {e}"))?;
         self.start(0);
-        self.bus.memory_mut()[..256].copy_from_slice(&block);
+        self.bus.memory.words_mut()[..256].copy_from_slice(&block);
         self.cpu.set_register(0, drive as u16);
         self.cpu.set_register(1, devregs::rk11::RKCS as u16);
         Ok(())

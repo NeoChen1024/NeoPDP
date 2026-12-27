@@ -15,7 +15,7 @@ architecture of your machine first.
 For NeoKS10, the emulator, the microcode-level model and the pipelined core in the
 PL (`docs/pdp10/core.md`) run ITS. An earlier core in the PL is in
 `archive/ucode-core/`. `docs/pdp10/architecture.md`, "Plan", gives the state of each step.
-For NeoKB11, there is an emulator that runs RT-11.
+For NeoKB11, there is an emulator that runs RT-11 and Unix V5.
 For the parts that do not exist yet, the layout and the commands in this
 file are a plan. When you create a directory or a command, use the name
 that is given here. If a different name is necessary, change this file in
@@ -165,7 +165,7 @@ fails.
 | A file in `spec/` | `make gen`, then all rows below |
 | The software processor or a device | `make check` |
 | The model of the CSL board (`emu/pdp10/ks10-csl`) | `make check`, `make csl` |
-| The PDP-11/70 (`emu/pdp11`) | `make check`, `make diag-pdp11 KB11_XXDP=<rl01.dsk>`, `make rt11-boot KB11_RT11=<rk05.dsk>` |
+| The PDP-11/70 (`emu/pdp11`) | `make check`, `make diag-pdp11 KB11_XXDP=<rl01.dsk>`, `make rt11-boot KB11_RT11=<rk05.dsk>`, `make unix-boot KB11_UNIX=<rk05.dsk>` |
 | A file in a `common/` directory | The rows of both machines |
 | A file in `rtl/` | `make check`, `make cosim`, and `make formal` for the changed module |
 | A new behaviour in `rtl/` | Also `make mutate` for the changed module |
@@ -184,8 +184,8 @@ fails.
 - `make oracle-pdp11` gets the PDP-11 of SIMH from the network and builds it with
   its trace patch. `make check` then runs random programs on it and on the
   software processor of the PDP-11/70. `make diag-pdp11` runs the DEC diagnostics from
-  a local XXDP+ disk image, and `make rt11-boot` starts RT-11 from a copy of a local
-  disk image. The images are not in the repository.
+  a local XXDP+ disk image. `make rt11-boot` starts RT-11 and `make unix-boot` Unix V5,
+  each one from a copy of a local disk image. The images are not in the repository.
 - `make microcode KS10_ITS_DISK=<rp0.dsk>` extracts the listing of the
   microcode from the dump tape of the ITS build (`output.tape`, next to
   `rp0.dsk`) and compares it with the assembly of `spec/pdp10/micro.py`. It also

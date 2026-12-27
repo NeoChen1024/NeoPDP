@@ -2,37 +2,15 @@
 //! and `known_difference`), and the cases that a random program reaches rarely.
 //! Each expected value comes from the document that the test names.
 
-use kb11_core_soft::{Bus, Cpu, State};
+mod common;
+
+use common::{Memory, pc, sp, word};
+use kb11_core_soft::{Cpu, State};
 
 const VECTOR_4: u16 = 0o2000;
 const VECTOR_10: u16 = 0o2010;
 const VECTOR_14: u16 = 0o2020;
 const VECTOR_240: u16 = 0o2030;
-
-struct Memory(Vec<u16>);
-
-impl Bus for Memory {
-    fn read(&mut self, address: u32) -> Option<u16> {
-        self.0.get(address as usize / 2).copied()
-    }
-    fn write(&mut self, address: u32, word: u16) -> Option<()> {
-        *self.0.get_mut(address as usize / 2)? = word;
-        Some(())
-    }
-    fn write_byte(&mut self, address: u32, byte: u8) -> Option<()> {
-        let word = self.0.get_mut(address as usize / 2)?;
-        let shift = 8 * (address & 1);
-        *word = *word & !(0o377 << shift) | u16::from(byte) << shift;
-        Some(())
-    }
-    fn request(&self) -> u8 {
-        0
-    }
-    fn acknowledge(&mut self, _level: u8) -> u16 {
-        unreachable!("no device")
-    }
-    fn reset(&mut self) {}
-}
 
 /// A processor with `code` at 1000, and vectors to handlers with priority 7.
 fn machine(code: &[u16], sp: u16, ps: u16) -> (Cpu, Memory) {
@@ -54,18 +32,6 @@ fn machine(code: &[u16], sp: u16, ps: u16) -> (Cpu, Memory) {
     cpu.start(0o1000, ps);
     cpu.set_register(6, sp);
     (cpu, memory)
-}
-
-fn pc(cpu: &Cpu) -> u16 {
-    cpu.registers()[7]
-}
-
-fn sp(cpu: &Cpu) -> u16 {
-    cpu.registers()[6]
-}
-
-fn word(memory: &Memory, address: u16) -> u16 {
-    memory.0[usize::from(address) / 2]
 }
 
 /// Architecture Handbook, table B, item 28.
@@ -211,6 +177,19 @@ fn the_instruction_after_spl_comes_first() {
     assert_eq!((pc(&cpu), cpu.registers()[0]), (0o1012, 1));
     assert!(cpu.service(&mut memory));
     assert_eq!(pc(&cpu), VECTOR_240);
+}
+
+/// KB11-C manual, page II-3-8: also the trap of the T bit waits.
+#[test]
+fn the_instruction_after_spl_comes_before_a_trace_trap() {
+    // SPL 1; INC R0
+    let (mut cpu, mut memory) = machine(&[0o000231, 0o005200], 0o1000, 0);
+    cpu.start(0o1000, 0o20);
+    cpu.step(&mut memory);
+    cpu.step(&mut memory);
+    assert_eq!((pc(&cpu), cpu.registers()[0]), (0o1004, 1));
+    assert!(cpu.service(&mut memory));
+    assert_eq!(pc(&cpu), VECTOR_14);
 }
 
 /// Table B, items 10 and 11, and KB11-C manual, table 6-2: the T bit of the new

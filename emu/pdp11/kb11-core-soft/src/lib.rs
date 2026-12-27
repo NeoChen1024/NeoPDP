@@ -7,11 +7,13 @@
 //! (EK-KB11C-TM-001), "Handbook" the PDP-11/70 Processor Handbook of 1977-78, and
 //! "Table B" appendix B of the PDP-11 Architecture Handbook of 1983.
 //!
-//! Not in this step: the memory management and the floating point processor.
+//! Not in this step: the floating point processor.
 
 mod cpu;
 mod exec;
 #[rustfmt::skip]
 pub mod instructions;
+mod mmu;
 
 pub use cpu::{Bus, Cpu, IO_PAGE, State};
+pub use mmu::Mapping;

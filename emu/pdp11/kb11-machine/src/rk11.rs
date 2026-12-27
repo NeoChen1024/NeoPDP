@@ -4,10 +4,10 @@ use std::fs::File;
 use std::io;
 use std::os::unix::fs::FileExt;
 
-use crate::Time;
 use crate::devregs::rk11::{
     RKBA, RKCS, RKDA, RKDS, RKER, RKWC, VECTOR, rkcs, rkcs_function as function, rkda, rkds, rker,
 };
+use crate::{Memory, Time};
 
 pub const DRIVES: usize = 8;
 const CYLINDERS: u16 = 203;
@@ -140,7 +140,7 @@ impl Rk11 {
         seeks.chain(self.done_at).min().unwrap_or(Time::MAX)
     }
 
-    pub(crate) fn event(&mut self, now: Time, memory: &mut [u16]) {
+    pub(crate) fn event(&mut self, now: Time, memory: &mut Memory) {
         for (n, d) in self.drives.iter_mut().enumerate() {
             if d.seek_at.is_some_and(|t| now >= t) {
                 d.seek_at = None;
@@ -339,7 +339,7 @@ impl Rk11 {
     }
 
     /// The transfer of READ, WRITE and the two checks, at the end of its time.
-    fn transfer(&mut self, memory: &mut [u16]) {
+    fn transfer(&mut self, memory: &mut Memory) {
         let function = self.function();
         let transfer = matches!(
             function,
@@ -370,7 +370,7 @@ impl Rk11 {
     }
 
     /// One sector. The word count and the bus address count each word.
-    fn sector(&mut self, function: u16, memory: &mut [u16]) -> Result<(), u16> {
+    fn sector(&mut self, function: u16, memory: &mut Memory) -> Result<(), u16> {
         let drive = self.selected();
         let track = u64::from((self.da & (rkda::CYLINDER | rkda::SURFACE)) >> 4);
         let block = track * u64::from(SECTORS) + u64::from(self.da & rkda::SECTOR);
@@ -387,9 +387,7 @@ impl Rk11 {
         let mut result = Ok(());
         for word in &mut words[..count] {
             if function != function::READ_CHECK {
-                let place = memory
-                    .get_mut(self.address() as usize / 2)
-                    .ok_or(rker::NXM)?;
+                let place = memory.at_unibus(self.address()).ok_or(rker::NXM)?;
                 match function {
                     function::READ => *place = *word,
                     function::WRITE => *word = *place,

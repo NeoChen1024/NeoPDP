@@ -4,6 +4,7 @@ use crate::cpu::{
     Abort, Access, Bus, Cpu, PC, PS_C, PS_N, PS_T, PS_V, PS_Z, SP, State, VECTOR_ERROR,
 };
 use crate::instructions::{Op, decode};
+use crate::mmu::Space;
 
 const VECTOR_RESERVED: u16 = 0o10;
 const VECTOR_BPT: u16 = 0o14;
@@ -17,6 +18,7 @@ enum Place {
     Register(usize),
     Memory {
         address: u16,
+        space: Space,
         /// R6 gives the address: a write is a push onto the stack.
         stack: bool,
     },
@@ -51,30 +53,37 @@ fn offset(word: u16) -> u16 {
 impl Cpu {
     // ---- Operands ------------------------------------------------------------------
 
+    fn step_register(&mut self, n: usize, step: i8) {
+        self.r[n] = self.r[n].wrapping_add_signed(step.into());
+        self.mmu.changed(n, step);
+    }
+
     /// The address of an operand in the modes 1 to 7. A register changes also if
     /// the access that follows has an error (Table B, items 29 and 30).
     fn address<const B: bool>(&mut self, bus: &mut impl Bus, spec: u16) -> Access<u16> {
         let n = usize::from(spec & 7);
         let step = if B && n < SP { 1 } else { 2 };
+        // An absolute address is in the I space (Handbook, page 6-6).
+        let words = if n == PC { Space::I } else { Space::D };
         Ok(match spec >> 3 & 7 {
             1 => self.r[n],
             2 => {
                 let address = self.r[n];
-                self.r[n] = address.wrapping_add(step);
+                self.step_register(n, step);
                 address
             }
             3 => {
                 let address = self.r[n];
-                self.r[n] = address.wrapping_add(2);
-                self.read(bus, address)?
+                self.step_register(n, 2);
+                self.read(bus, words, address)?
             }
             4 => {
-                self.r[n] = self.r[n].wrapping_sub(step);
+                self.step_register(n, -step);
                 self.r[n]
             }
             5 => {
-                self.r[n] = self.r[n].wrapping_sub(2);
-                self.read(bus, self.r[n])?
+                self.step_register(n, -2);
+                self.read(bus, words, self.r[n])?
             }
             mode => {
                 let index = self.fetch(bus)?;
@@ -82,20 +91,30 @@ impl Cpu {
                 if mode == 6 {
                     address
                 } else {
-                    self.read(bus, address)?
+                    self.read(bus, Space::D, address)?
                 }
             }
         })
     }
 
-    /// `spec` can have other bits above the 6 bits of the operand.
-    fn place<const B: bool>(&mut self, bus: &mut impl Bus, spec: u16) -> Access<Place> {
+    /// `spec` can have other bits above the 6 bits of the operand. `space` is that
+    /// of the operand, if it is not an immediate one.
+    fn place<const B: bool>(
+        &mut self,
+        bus: &mut impl Bus,
+        spec: u16,
+        space: Space,
+    ) -> Access<Place> {
         if spec & 0o70 == 0 {
             return Ok(Place::Register(usize::from(spec & 7)));
         }
         let address = self.address::<B>(bus, spec)?;
         Ok(Place::Memory {
             address,
+            space: match spec & 0o77 {
+                0o17 | 0o27 | 0o47 if matches!(space, Space::D | Space::Destination) => Space::I,
+                _ => space,
+            },
             stack: matches!(spec & 0o77, 0o16 | 0o26 | 0o46),
         })
     }
@@ -103,8 +122,27 @@ impl Cpu {
     fn load<const B: bool>(&mut self, bus: &mut impl Bus, place: Place) -> Access<u16> {
         match place {
             Place::Register(n) => Ok(self.r[n] & mask::<B>()),
-            Place::Memory { address, .. } if B => self.read_byte(bus, address),
-            Place::Memory { address, .. } => self.read(bus, address),
+            Place::Memory { address, space, .. } if B => self.read_byte(bus, space, address),
+            Place::Memory { address, space, .. } => self.read(bus, space, address),
+        }
+    }
+
+    /// Reads an operand that the instruction changes.
+    fn load_to_change<const B: bool>(&mut self, bus: &mut impl Bus, place: Place) -> Access<u16> {
+        match place {
+            Place::Register(_) => self.load::<B>(bus, place),
+            Place::Memory {
+                address,
+                space,
+                stack,
+            } => {
+                // The stack limit comes before the memory management (EKBE, test
+                // 122).
+                if stack {
+                    self.check_stack(address)?;
+                }
+                self.read_to_change::<B>(bus, space, address)
+            }
         }
     }
 
@@ -115,21 +153,31 @@ impl Cpu {
                 self.r[n] = self.r[n] & !mask::<B>() | value & mask::<B>();
                 Ok(())
             }
-            Place::Memory { address, stack } => {
+            Place::Memory {
+                address,
+                space,
+                stack,
+            } => {
                 if stack {
                     self.check_stack(address)?;
                 }
                 if B {
-                    self.write_byte(bus, address, value)
+                    self.write_byte(bus, space, address, value)
                 } else {
-                    self.write(bus, address, value)
+                    self.write(bus, space, address, value)
                 }
             }
         }
     }
 
     fn source<const B: bool>(&mut self, bus: &mut impl Bus, spec: u16) -> Access<u16> {
-        let place = self.place::<B>(bus, spec)?;
+        let place = self.place::<B>(bus, spec, Space::D)?;
+        self.load::<B>(bus, place)
+    }
+
+    /// An operand that the instruction only reads, from the destination field.
+    fn destination<const B: bool>(&mut self, bus: &mut impl Bus, spec: u16) -> Access<u16> {
+        let place = self.place::<B>(bus, spec, Space::Destination)?;
         self.load::<B>(bus, place)
     }
 
@@ -142,8 +190,8 @@ impl Cpu {
         word: u16,
         f: impl FnOnce(u16, u16) -> (u16, u16),
     ) -> Access<()> {
-        let place = self.place::<B>(bus, word)?;
-        let old = self.load::<B>(bus, place)?;
+        let place = self.place::<B>(bus, word, Space::Destination)?;
+        let old = self.load_to_change::<B>(bus, place)?;
         let (value, cc) = f(old, self.ps & PS_C);
         self.set_cc(cc);
         self.store::<B>(bus, place, value)
@@ -159,8 +207,8 @@ impl Cpu {
         // Table B, item 1: a register as the source has its value before the
         // destination changes it.
         let source = self.source::<B>(bus, word >> 6)?;
-        let place = self.place::<B>(bus, word)?;
-        let old = self.load::<B>(bus, place)?;
+        let place = self.place::<B>(bus, word, Space::Destination)?;
+        let old = self.load_to_change::<B>(bus, place)?;
         let (value, cc) = f(source, old, self.ps & PS_C);
         self.set_cc(cc);
         self.store::<B>(bus, place, value)
@@ -168,7 +216,7 @@ impl Cpu {
 
     fn mov<const B: bool>(&mut self, bus: &mut impl Bus, word: u16) -> Access<()> {
         let value = self.source::<B>(bus, word >> 6)?;
-        let place = self.place::<B>(bus, word)?;
+        let place = self.place::<B>(bus, word, Space::Destination)?;
         self.set_cc(nz::<B>(value) | self.ps & PS_C);
         match place {
             // MOVB extends the sign in a register.
@@ -180,7 +228,7 @@ impl Cpu {
 
     fn cmp<const B: bool>(&mut self, bus: &mut impl Bus, word: u16) -> Access<()> {
         let source = self.source::<B>(bus, word >> 6)?;
-        let destination = self.source::<B>(bus, word)?;
+        let destination = self.destination::<B>(bus, word)?;
         let result = source.wrapping_sub(destination) & mask::<B>();
         let v = (source ^ destination) & (source ^ result) & sign::<B>() != 0;
         self.set_cc(nz::<B>(result) | flag(v, PS_V) | flag(source < destination, PS_C));
@@ -189,7 +237,7 @@ impl Cpu {
 
     fn bit<const B: bool>(&mut self, bus: &mut impl Bus, word: u16) -> Access<()> {
         let source = self.source::<B>(bus, word >> 6)?;
-        let destination = self.source::<B>(bus, word)?;
+        let destination = self.destination::<B>(bus, word)?;
         self.set_cc(nz::<B>(source & destination) | self.ps & PS_C);
         Ok(())
     }
@@ -226,7 +274,7 @@ impl Cpu {
     // ---- The multiply group ----------------------------------------------------------
 
     fn mul(&mut self, bus: &mut impl Bus, word: u16) -> Access<()> {
-        let source = self.source::<false>(bus, word)? as i16;
+        let source = self.destination::<false>(bus, word)? as i16;
         let n = usize::from(word >> 6 & 7);
         let product = i32::from(self.r[n] as i16) * i32::from(source);
         self.r[n] = (product >> 16) as u16;
@@ -237,7 +285,7 @@ impl Cpu {
     }
 
     fn div(&mut self, bus: &mut impl Bus, word: u16) -> Access<()> {
-        let divisor = i64::from(self.source::<false>(bus, word)? as i16);
+        let divisor = i64::from(self.destination::<false>(bus, word)? as i16);
         let n = usize::from(word >> 6 & 7);
         let dividend = i64::from((u32::from(self.r[n]) << 16 | u32::from(self.r[n | 1])) as i32);
         if divisor == 0 {
@@ -281,7 +329,7 @@ impl Cpu {
     }
 
     fn ash(&mut self, bus: &mut impl Bus, word: u16) -> Access<()> {
-        let count = self.source::<false>(bus, word)?;
+        let count = self.destination::<false>(bus, word)?;
         let n = usize::from(word >> 6 & 7);
         let (result, cc) = Self::arithmetic_shift::<16>(i64::from(self.r[n] as i16), count);
         self.r[n] = result as u16;
@@ -290,7 +338,7 @@ impl Cpu {
     }
 
     fn ashc(&mut self, bus: &mut impl Bus, word: u16) -> Access<()> {
-        let count = self.source::<false>(bus, word)?;
+        let count = self.destination::<false>(bus, word)?;
         let n = usize::from(word >> 6 & 7);
         let value = (u32::from(self.r[n]) << 16 | u32::from(self.r[n | 1])) as i32;
         let (result, cc) = Self::arithmetic_shift::<32>(i64::from(value), count);
@@ -303,7 +351,14 @@ impl Cpu {
     // ---- The previous address space ----------------------------------------------------
 
     fn move_from_previous(&mut self, bus: &mut impl Bus, word: u16) -> Access<()> {
-        let value = match self.place::<false>(bus, word)? {
+        // MFPI of a user from the user reads the D space: a program cannot read
+        // a page that it can only execute (TM, page IV-3-5).
+        let space = if word & 0o100000 != 0 || self.ps >> 12 == 0o17 {
+            Space::PreviousD
+        } else {
+            Space::PreviousI
+        };
+        let value = match self.place::<false>(bus, word, space)? {
             Place::Register(SP) => *self.previous_sp(),
             place => self.load::<false>(bus, place)?,
         };
@@ -314,17 +369,25 @@ impl Cpu {
     fn move_to_previous(&mut self, bus: &mut impl Bus, word: u16) -> Access<()> {
         let value = self.pop(bus)?;
         self.set_cc(nz::<false>(value) | self.ps & PS_C);
-        match self.place::<false>(bus, word)? {
+        let space = if word & 0o100000 != 0 {
+            Space::PreviousD
+        } else {
+            Space::PreviousI
+        };
+        match self.place::<false>(bus, word, space)? {
             Place::Register(SP) => *self.previous_sp() = value,
             Place::Register(n) => self.r[n] = value,
-            Place::Memory { address, .. } => self.write(bus, address, value)?,
+            Place::Memory { address, .. } => self.write(bus, space, address, value)?,
         }
         Ok(())
     }
 
+    /// The SP changes after both words are read.
     fn return_from_trap(&mut self, bus: &mut impl Bus) -> Access<()> {
-        let pc = self.pop(bus)?;
-        let ps = self.pop(bus)?;
+        let sp = self.r[SP];
+        let pc = self.read(bus, Space::D, sp)?;
+        let ps = self.read(bus, Space::D, sp.wrapping_add(2))?;
+        self.r[SP] = sp.wrapping_add(4);
         self.r[PC] = pc;
         self.return_ps(ps);
         Ok(())
@@ -385,11 +448,11 @@ impl Cpu {
             Op::Sbc => self.subtract_carry::<false>(bus, word)?,
             Op::Sbcb => self.subtract_carry::<true>(bus, word)?,
             Op::Tst => {
-                let value = self.source::<false>(bus, word)?;
+                let value = self.destination::<false>(bus, word)?;
                 self.set_cc(nz::<false>(value));
             }
             Op::Tstb => {
-                let value = self.source::<true>(bus, word)?;
+                let value = self.destination::<true>(bus, word)?;
                 self.set_cc(nz::<true>(value));
             }
             Op::Ror => self.shift::<false>(bus, word, |d, c| (d >> 1 | c << 15, d & 1 != 0))?,

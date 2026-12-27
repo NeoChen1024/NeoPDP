@@ -64,12 +64,15 @@ diff -ruN a/PDP11/pdp11_cpu.c b/PDP11/pdp11_cpu.c
 diff -ruN a/PDP11/pdp11_trace.h b/PDP11/pdp11_trace.h
 --- a/PDP11/pdp11_trace.h
 +++ b/PDP11/pdp11_trace.h
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,99 @@
 +/* The trace hook of NeoKB11 (oracle/simh-pdp11-trace.patch).
 +
 +   At each instruction fetch, after the traps and the interrupts, one line in
 +   octal: the PC, the PS, R0 to R5 and the SP of the current set and mode, the
-+   CPU error register, and in hexadecimal a hash of all writes to the memory.
++   CPU error register, in hexadecimal a hash of all writes to the memory, MMR0
++   (without bit 7, and without the page if there was no abort), MMR1, MMR2, and
++   in hexadecimal a hash of the page registers (without A and W, if the page can
++   be in the I/O page).
 +   At each start of the processor (a "step" command), a line "start".
 +
 +   A random program can cause traps without an end. While the trace is on, the
@@ -79,6 +82,10 @@ diff -ruN a/PDP11/pdp11_trace.h b/PDP11/pdp11_trace.h
 +   KB11_TRACE names the file; without it, nothing is written. The trace is on
 +   if the word at 0 is 123456 at the start of the processor. So the loop that
 +   SIMH runs to measure its speed is not in the trace.
++
++   At that start, the hook loads the memory management from the words at 4000:
++   the page address and the page descriptor of the 64 entries of APRFILE, then
++   MMR0 and MMR3.
 +
 +   pdp11_cpu.c includes this file after pdp11_defs.h. */
 +
@@ -95,6 +102,8 @@ diff -ruN a/PDP11/pdp11_trace.h b/PDP11/pdp11_trace.h
 +static int kb11_traps;
 +static int kb11_lines;
 +
++extern int32 APRFILE[64], MMR0, MMR1, MMR2, MMR3;
++
 +static void kb11_write(unsigned pa, unsigned byte, unsigned data)
 +{
 +    unsigned long long item = ((unsigned long long)pa << 17) | (byte << 16) | (data & 0177777);
@@ -105,6 +114,8 @@ diff -ruN a/PDP11/pdp11_trace.h b/PDP11/pdp11_trace.h
 +
 +static void kb11_start(void)
 +{
++    int k;
++
 +    if (!kb11_open) {
 +        const char *name = getenv("KB11_TRACE");
 +        kb11_open = 1;
@@ -116,6 +127,11 @@ diff -ruN a/PDP11/pdp11_trace.h b/PDP11/pdp11_trace.h
 +        kb11_hash = 0;
 +        kb11_traps = 0;
 +        kb11_lines = 0;
++        for (k = 0; k < 64; k++)
++            APRFILE[k] = (M[02000 + 2 * k] << 16) | M[02001 + 2 * k];
++        MMR0 = M[02200];
++        MMR3 = M[02201];
++        MMR1 = MMR2 = 0;
 +        fprintf(kb11_file, "start\n");
 +        fflush(kb11_file);
 +    }
@@ -124,6 +140,7 @@ diff -ruN a/PDP11/pdp11_trace.h b/PDP11/pdp11_trace.h
 +static void kb11_trace(int pc, int ps, const int32 *r, int err)
 +{
 +    int k;
++    unsigned long long pages = 0;
 +
 +    if (!kb11_on)
 +        return;
@@ -132,7 +149,12 @@ diff -ruN a/PDP11/pdp11_trace.h b/PDP11/pdp11_trace.h
 +    fprintf(kb11_file, "%06o %06o", pc, ps);
 +    for (k = 0; k < 7; k++)
 +        fprintf(kb11_file, " %06o", r[k] & 0177777);
-+    fprintf(kb11_file, " %06o %016llx\n", err, kb11_hash);
++    for (k = 0; k < 64; k++)
++        if ((k >> 4) != 2)
++            pages = (pages ^ ((unsigned)APRFILE[k] &
++                (((APRFILE[k] >> 16) & 07400) == 07400? ~0300u: ~0u))) * 0x100000001b3ull;
++    fprintf(kb11_file, " %06o %016llx %06o %06o %06o %016llx\n", err, kb11_hash,
++        MMR0 & ((MMR0 & 0160000)? 0177577: 0177401), MMR1 & 0177777, MMR2, pages);
 +}
 +
 +/* Counts a trap. Returns 1 if the processor must stop. */

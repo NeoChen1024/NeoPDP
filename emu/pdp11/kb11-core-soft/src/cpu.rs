@@ -1,5 +1,7 @@
 //! The state of the processor, its access to the memory, and the traps.
 
+use crate::mmu::{Mapping, Mmu, Space};
+
 /// The physical address of the I/O page: the top 8 KiB of the 22 bits.
 pub const IO_PAGE: u32 = 0o17_760_000;
 /// Above this address, the Unibus answers and not the memory.
@@ -21,6 +23,9 @@ pub trait Bus {
     fn acknowledge(&mut self, level: u8) -> u16;
     /// The signal INIT of the RESET instruction.
     fn reset(&mut self);
+    /// Bit 5 of MMR3 changed: the Unibus map relocates the addresses of the
+    /// Unibus, or not.
+    fn unibus_map(&mut self, _on: bool) {}
 }
 
 /// What the processor does after a step.
@@ -38,6 +43,8 @@ pub enum State {
 pub(crate) enum Abort {
     /// The access has an error. The CPU error register has the reason.
     Bus,
+    /// The memory management does not permit the access. MMR0 has the reason.
+    Memory,
     /// A push below the red zone of the kernel stack.
     RedZone,
     /// A trap through a vector that the instruction itself causes.
@@ -76,6 +83,7 @@ pub(crate) const PC: usize = 7;
 pub(crate) const VECTOR_ERROR: u16 = 0o4;
 const VECTOR_TRACE: u16 = 0o14;
 const VECTOR_PIRQ: u16 = 0o240;
+const VECTOR_MEMORY: u16 = 0o250;
 /// The traps of one step, at most.
 const MAX_TRAPS: u32 = 16;
 
@@ -92,6 +100,9 @@ pub struct Cpu {
     stack_limit: u16,
     pirq: u16,
     micro_break: u16,
+    pub(crate) mmu: Mmu,
+    /// The last virtual address, for the front panel.
+    last_address: u16,
     /// The switches of the console, which a program reads at 177570.
     pub switches: u16,
     /// The display register of the console, which a program writes at 177570.
@@ -110,6 +121,15 @@ pub struct Cpu {
     pub(crate) trace: bool,
 }
 
+/// The byte of a word at an address.
+fn byte_of(word: u16, address: u16) -> u16 {
+    if address & 1 != 0 {
+        word >> 8
+    } else {
+        word & 0o377
+    }
+}
+
 impl Cpu {
     /// A processor with `memory` bytes of memory, after a power-on.
     pub fn new(memory: u32) -> Self {
@@ -122,6 +142,8 @@ impl Cpu {
             stack_limit: 0,
             pirq: 0,
             micro_break: 0,
+            mmu: Mmu::new(),
+            last_address: 0,
             switches: 0,
             display: 0,
             system_id: 0,
@@ -155,6 +177,16 @@ impl Cpu {
         self.pirq
     }
 
+    pub fn mapping(&self) -> Mapping {
+        self.mmu.mapping()
+    }
+
+    /// The virtual address of the last reference, and if it was in a D space.
+    pub fn last_reference(&self) -> (u16, bool) {
+        let data = self.mapping() != Mapping::Bits16 && self.mmu.last_was_data();
+        (self.last_address, data)
+    }
+
     pub fn state(&self) -> State {
         self.state
     }
@@ -181,7 +213,9 @@ impl Cpu {
     pub fn access(&mut self, bus: &mut impl Bus, address: u32, write: Option<u16>) -> Option<u16> {
         let internal = address >= IO_PAGE;
         match write {
-            Some(word) if internal && self.write_internal(address, word, 0o177777) => Some(word),
+            Some(word) if internal && self.write_internal(bus, address, word, 0o177777) => {
+                Some(word)
+            }
             Some(word) => bus.write(address, word).map(|()| word),
             None if internal && let Some(word) = self.read_internal(address) => Some(word),
             None => bus.read(address),
@@ -253,14 +287,11 @@ impl Cpu {
 
     // ---- The memory ----------------------------------------------------------------
 
-    /// The physical address without memory management: the top 4 Ki words are
-    /// the I/O page.
-    fn physical(address: u16) -> u32 {
-        if address >= 0o160000 {
-            u32::from(address) + 0o17_600_000
-        } else {
-            u32::from(address)
-        }
+    fn physical(&mut self, address: u16, space: Space, write: bool) -> Access<u32> {
+        self.last_address = address;
+        self.mmu
+            .physical(address, space, write, self.ps)
+            .ok_or(Abort::Memory)
     }
 
     fn no_answer(&mut self, address: u32) -> Abort {
@@ -272,16 +303,43 @@ impl Cpu {
         Abort::Bus
     }
 
-    pub(crate) fn read(&mut self, bus: &mut impl Bus, address: u16) -> Access<u16> {
+    /// An odd address is an error before the relocation.
+    fn even(&mut self, address: u16) -> Access<()> {
         if address & 1 != 0 {
             self.error |= ERR_ODD;
             return Err(Abort::Bus);
         }
-        self.read_any(bus, address)
+        Ok(())
     }
 
-    fn read_any(&mut self, bus: &mut impl Bus, address: u16) -> Access<u16> {
-        let pa = Self::physical(address & !1);
+    pub(crate) fn read(&mut self, bus: &mut impl Bus, space: Space, address: u16) -> Access<u16> {
+        self.even(address)?;
+        self.read_any(bus, space, address, false)
+    }
+
+    /// Reads an operand that the instruction writes after that.
+    pub(crate) fn read_to_change<const B: bool>(
+        &mut self,
+        bus: &mut impl Bus,
+        space: Space,
+        address: u16,
+    ) -> Access<u16> {
+        if B {
+            let word = self.read_any(bus, space, address, true)?;
+            return Ok(byte_of(word, address));
+        }
+        self.even(address)?;
+        self.read_any(bus, space, address, true)
+    }
+
+    fn read_any(
+        &mut self,
+        bus: &mut impl Bus,
+        space: Space,
+        address: u16,
+        write: bool,
+    ) -> Access<u16> {
+        let pa = self.physical(address, space, write)? & !1;
         if pa >= IO_PAGE
             && let Some(word) = self.read_internal(pa)
         {
@@ -290,36 +348,46 @@ impl Cpu {
         bus.read(pa).ok_or_else(|| self.no_answer(pa))
     }
 
-    pub(crate) fn read_byte(&mut self, bus: &mut impl Bus, address: u16) -> Access<u16> {
-        let word = self.read_any(bus, address)?;
-        Ok(if address & 1 != 0 {
-            word >> 8
-        } else {
-            word & 0o377
-        })
+    pub(crate) fn read_byte(
+        &mut self,
+        bus: &mut impl Bus,
+        space: Space,
+        address: u16,
+    ) -> Access<u16> {
+        let word = self.read_any(bus, space, address, false)?;
+        Ok(byte_of(word, address))
     }
 
-    pub(crate) fn write(&mut self, bus: &mut impl Bus, address: u16, word: u16) -> Access<()> {
-        if address & 1 != 0 {
-            self.error |= ERR_ODD;
-            return Err(Abort::Bus);
-        }
-        let pa = Self::physical(address);
-        if pa >= IO_PAGE && self.write_internal(pa, word, 0o177777) {
+    pub(crate) fn write(
+        &mut self,
+        bus: &mut impl Bus,
+        space: Space,
+        address: u16,
+        word: u16,
+    ) -> Access<()> {
+        self.even(address)?;
+        let pa = self.physical(address, space, true)?;
+        if pa >= IO_PAGE && self.write_internal(bus, pa, word, 0o177777) {
             return Ok(());
         }
         bus.write(pa, word).ok_or_else(|| self.no_answer(pa))
     }
 
-    pub(crate) fn write_byte(&mut self, bus: &mut impl Bus, address: u16, byte: u16) -> Access<()> {
-        let pa = Self::physical(address);
+    pub(crate) fn write_byte(
+        &mut self,
+        bus: &mut impl Bus,
+        space: Space,
+        address: u16,
+        byte: u16,
+    ) -> Access<()> {
+        let pa = self.physical(address, space, true)?;
         if pa >= IO_PAGE {
             let (word, mask) = if pa & 1 != 0 {
                 (byte << 8, 0o177400)
             } else {
                 (byte & 0o377, 0o377)
             };
-            if self.write_internal(pa & !1, word, mask) {
+            if self.write_internal(bus, pa & !1, word, mask) {
                 return Ok(());
             }
         }
@@ -341,13 +409,13 @@ impl Cpu {
             0o17772 => self.pirq,
             0o17774 => self.stack_limit,
             0o17776 => self.ps,
-            _ => return None,
+            _ => return self.mmu.read(address),
         })
     }
 
     /// Writes the bits of `mask`. Returns false if the address is not a
     /// register of the processor.
-    fn write_internal(&mut self, address: u32, word: u16, mask: u16) -> bool {
+    fn write_internal(&mut self, bus: &mut impl Bus, address: u32, word: u16, mask: u16) -> bool {
         let merge = |old: u16| old & !mask | word & mask;
         match address & 0o17777 {
             0o17570 => self.display = merge(self.display),
@@ -361,7 +429,14 @@ impl Cpu {
                 // Table B, item 14: a write does not change the T bit.
                 self.set_ps(merge(self.ps) & !PS_T | self.ps & PS_T);
             }
-            _ => return false,
+            _ => {
+                let map = self.mmu.unibus_map();
+                let register = self.mmu.write(address, word, mask);
+                if self.mmu.unibus_map() != map {
+                    bus.unibus_map(!map);
+                }
+                return register;
+            }
         }
         true
     }
@@ -395,15 +470,38 @@ impl Cpu {
     }
 
     pub(crate) fn push(&mut self, bus: &mut impl Bus, word: u16) -> Access<()> {
+        self.mmu.changed(SP, -2);
         self.r[SP] = self.r[SP].wrapping_sub(2);
         self.check_stack(self.r[SP])?;
-        self.write(bus, self.r[SP], word)
+        self.write(bus, Space::D, self.r[SP], word)
+    }
+
+    /// The pushes of a trap. The SP and MMR1 have both changes also if the first
+    /// push has an error (EKBE, at 56710).
+    fn push_ps_and_pc<const CHECK: bool>(
+        &mut self,
+        bus: &mut impl Bus,
+        ps: u16,
+        pc: u16,
+    ) -> Access<()> {
+        let sp = self.r[SP];
+        self.r[SP] = sp.wrapping_sub(4);
+        self.mmu.changed(SP, -2);
+        self.mmu.changed(SP, -2);
+        for (address, word) in [(sp.wrapping_sub(2), ps), (sp.wrapping_sub(4), pc)] {
+            if CHECK {
+                self.check_stack(address)?;
+            }
+            self.write(bus, Space::D, address, word)?;
+        }
+        Ok(())
     }
 
     /// The SP does not change if the read has an error, as in SIMH. No
     /// document gives this case.
     pub(crate) fn pop(&mut self, bus: &mut impl Bus) -> Access<u16> {
-        let word = self.read(bus, self.r[SP])?;
+        let word = self.read(bus, Space::D, self.r[SP])?;
+        self.mmu.changed(SP, 2);
         self.r[SP] = self.r[SP].wrapping_add(2);
         Ok(word)
     }
@@ -428,7 +526,9 @@ impl Cpu {
             let priority = (self.ps >> 5 & 7) as u8;
             let program = (self.pirq >> 5 & 7) as u8;
             let device = bus.request();
-            let vector = if self.yellow {
+            let vector = if std::mem::take(&mut self.mmu.trap) {
+                VECTOR_MEMORY
+            } else if self.yellow {
                 VECTOR_ERROR
             } else if program > priority && program >= device {
                 VECTOR_PIRQ
@@ -441,7 +541,7 @@ impl Cpu {
                 return self.state == State::Run;
             };
             self.state = State::Run;
-            self.trap(bus, vector);
+            self.trap(bus, vector, true);
         }
         false
     }
@@ -449,63 +549,70 @@ impl Cpu {
     /// Ends the instruction that caused `abort`.
     pub(crate) fn abort(&mut self, bus: &mut impl Bus, abort: Abort) {
         match abort {
-            Abort::Trap(vector) => self.trap(bus, vector),
-            Abort::Bus => self.trap(bus, VECTOR_ERROR),
+            Abort::Trap(vector) => self.trap(bus, vector, false),
+            Abort::Bus => self.trap(bus, VECTOR_ERROR, true),
+            Abort::Memory => self.trap(bus, VECTOR_MEMORY, true),
             Abort::RedZone => self.fatal_stack_error(bus, self.ps, self.r[PC]),
         }
     }
 
     /// Loads the PC and the PS from a vector, and saves the old ones on the
-    /// stack of the new mode. The previous mode is then the old mode.
-    fn trap(&mut self, bus: &mut impl Bus, vector: u16) {
+    /// stack of the new mode. The previous mode is then the old mode. `record` is
+    /// off for a trap that the instruction itself causes: MMR2 keeps its address.
+    fn trap(&mut self, bus: &mut impl Bus, vector: u16, record: bool) {
         let (old_ps, old_pc) = (self.ps, self.r[PC]);
         // The pushes of a yellow zone trap cause no second one (Handbook, page 5-4).
-        let block = std::mem::take(&mut self.yellow);
+        // After a trap with a higher priority, it still waits.
+        let block = vector == VECTOR_ERROR && std::mem::take(&mut self.yellow);
         self.trace = false;
-        let mut vector = vector;
-        loop {
+        let (mut vector, mut record) = (vector, record);
+        for _ in 0..MAX_TRAPS {
+            if record {
+                self.mmu.start_service(vector);
+            }
             let saved = self
                 .enter(bus, vector, old_ps)
-                .and_then(|()| self.push(bus, old_ps))
-                .and_then(|()| self.push(bus, old_pc));
+                .and_then(|()| self.push_ps_and_pc::<true>(bus, old_ps, old_pc));
             if block {
                 self.yellow = false;
             }
-            if saved.is_ok() {
-                return;
-            }
-            if self.kernel() || vector == VECTOR_ERROR {
-                return self.fatal_stack_error(bus, old_ps, old_pc);
-            }
-            // An error on another stack is a new trap, with the first PS and PC
-            // (TM, page II-6-5, "PS restore").
-            vector = VECTOR_ERROR;
+            // An error on another stack than that of the kernel is a new trap, with
+            // the first PS and PC (TM, page II-6-5, "PS restore").
+            vector = match saved {
+                Ok(()) => return,
+                Err(Abort::Memory) if !self.kernel() => VECTOR_MEMORY,
+                Err(_) if !self.kernel() => VECTOR_ERROR,
+                Err(_) => return self.fatal_stack_error(bus, old_ps, old_pc),
+            };
+            record = true;
         }
+        // The trap causes itself, without an end: only the operator can stop that
+        // (Handbook, page 6-10).
+        self.state = State::Halt;
     }
 
     fn enter(&mut self, bus: &mut impl Bus, vector: u16, old_ps: u16) -> Access<()> {
-        let pc = self.read(bus, vector)?;
-        let ps = self.read(bus, vector + 2)?;
+        let pc = self.read(bus, Space::Vector, vector)?;
+        let ps = self.read(bus, Space::Vector, vector + 2)?;
         self.set_ps(ps & !PS_PREVIOUS | old_ps >> 2 & PS_PREVIOUS);
         self.r[PC] = pc;
         Ok(())
     }
 
-    /// A red zone, or an odd or missing kernel stack: the stack is at 4, and
-    /// the old PC and PS go to 0 and 2 (Handbook, page 5-4).
+    /// A red zone, or an odd or missing kernel stack: the kernel stack is at 4, and
+    /// the old PC and PS go to 0 and 2 (Handbook, page 5-4). A kernel stack that the
+    /// memory management does not permit is the same, as in SIMH. No document
+    /// gives this case.
     fn fatal_stack_error(&mut self, bus: &mut impl Bus, old_ps: u16, old_pc: u16) {
         self.yellow = false;
         self.trace = false;
-        if self.enter(bus, VECTOR_ERROR, old_ps).is_err() {
-            self.state = State::Halt;
-            return;
-        }
-        self.r[SP] = 0;
-        if self
-            .write(bus, 2, old_ps)
-            .and_then(|()| self.write(bus, 0, old_pc))
-            .is_err()
-        {
+        self.r[SP] = 4;
+        self.mmu.start_service(VECTOR_ERROR);
+        // The vector can also select another stack (EKBE, at 76666).
+        let saved = self
+            .enter(bus, VECTOR_ERROR, old_ps)
+            .and_then(|()| self.push_ps_and_pc::<false>(bus, old_ps, old_pc));
+        if saved.is_err() {
             self.state = State::Halt;
         }
     }
@@ -522,6 +629,7 @@ impl Cpu {
 
     /// Does one instruction. The caller called [`Cpu::service`] before.
     pub fn execute(&mut self, bus: &mut impl Bus) {
+        self.mmu.start(self.r[PC]);
         match self.fetch(bus).and_then(|word| self.instruction(bus, word)) {
             Ok(()) => {}
             Err(abort) => self.abort(bus, abort),
@@ -533,7 +641,7 @@ impl Cpu {
     pub(crate) fn fetch(&mut self, bus: &mut impl Bus) -> Access<u16> {
         let address = self.r[PC];
         self.r[PC] = address.wrapping_add(2);
-        self.read(bus, address)
+        self.read(bus, Space::I, address)
     }
 
     pub(crate) fn halt_error(&mut self) {
@@ -544,6 +652,8 @@ impl Cpu {
     pub(crate) fn init(&mut self, bus: &mut impl Bus) {
         self.stack_limit = 0;
         self.pirq = 0;
+        self.mmu.init();
+        bus.unibus_map(false);
         bus.reset();
     }
 }

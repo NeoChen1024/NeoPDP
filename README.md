@@ -5,7 +5,7 @@ DEC's PDP computers, built again from scratch, as fast as I can make them go. Th
 | | What | Runs | State |
 |---|---|---|---|
 | **NeoKS10** | A KS10-compatible PDP-10 | [ITS](https://github.com/PDP-10/its), the Incompatible Timesharing System | In an FPGA, and as an emulator on a PC |
-| **NeoKB11** | A PDP-11/70 | RT-11, so far | Emulator only, and still young |
+| **NeoKB11** | A PDP-11/70 | RT-11 and Unix V5 | Emulator only, and still young |
 
 NeoKS10 lives on a [PYNQ-Z2](https://github.com/NeoChen1024/PYNQ-Z2) board: a pipelined processor of my own design in the
 programmable logic, and a Rust program on the ARM cores next to it that plays the rest of the machine (disks, tapes,
@@ -37,8 +37,8 @@ NeoKB11 is software only for now, but it already has the right face:
   work.
 * The front panel ([docs](docs/common/front-panel.md)): blinkenlights in the style of the KI10, in a window on your desktop
   or straight from the FPGA over HDMI. The real KS10 has three lamps, which is no way to live.
-* `neokb11` ([docs](docs/pdp11/architecture.md)): the PDP-11/70. It boots RT-11 from an RK05 and plays Dungeon, with its own
-  front panel. No Unix yet: the memory management is next.
+* `neokb11` ([docs](docs/pdp11/architecture.md)): the PDP-11/70. It boots RT-11 and plays Dungeon, and it boots Unix V5 to
+  a shell, with its own front panel. No C compiler yet: it wants floating point, which is next.
 * Tools for when things go wrong: record and replay of a complete run, checkpoints, breakpoints, scripts, and a control
   socket ([docs](docs/pdp10/emulator.md#operator-console)).
 * [`archive/`](archive): things that ended. The big one is my [first core](archive/ucode-core/README.md), which ran the
@@ -109,7 +109,7 @@ The front panel comes up on HDMI by itself (1280×720).
 
 ### The PDP-11 on a PC
 
-Bring your own RK05 image of RT-11, because I can't give you one:
+Bring your own RK05 image of RT-11 or Unix V5, because I can't give you one:
 
 ```shell
 (cd emu && cargo build --release -p neokb11 -p neokb11-panel)
@@ -117,7 +117,8 @@ emu/target/release/neokb11 rt11.dsk     # writes to the image, so give it a copy
 emu/target/release/neokb11-panel        # the lamps, in another terminal
 ```
 
-`Ctrl-]` opens the operator console here too, and `help` lists its commands.
+`Ctrl-]` opens the operator console here too, and `help` lists its commands. Unix V5 greets you with a bare `@`: type
+`unix`, then log in as `root`.
 
 ## Does it actually work?
 
@@ -128,8 +129,8 @@ I don't trust a processor just because it boots, so there is a lot of machinery 
 * The FPGA core runs in Verilator next to the emulator, which checks each instruction: random programs, the DEC
   diagnostics that need no paging, and a boot of ITS with a login and an assembly.
 * A run on the board can be recorded and replayed on a PC. The final state, the output and the disk must be the same.
-* The PDP-11 runs the DEC diagnostics of the 11/70 processor, and random programs against SIMH. After the same work with
-  files, its RT-11 disk is the same as the one from SIMH.
+* The PDP-11 runs the DEC diagnostics of the 11/70 processor and its memory management, and random programs against SIMH.
+  After the same work with files, its RT-11 disk is the same as the one from SIMH.
 * The microcode model boots ITS on the ITS microcode. With DEC's microcode, it gets the TOPS-10 7.04 tape as far as the
   monitor.
 

@@ -5,7 +5,7 @@ use std::fs::File;
 use std::path::PathBuf;
 
 use kb11_core_soft::Bus;
-use kb11_machine::{MEMORY_MAX, Machine};
+use kb11_machine::{MEMORY, Machine};
 
 const RKDS: u32 = 0o17_777_400;
 const RKER: u32 = 0o17_777_402;
@@ -44,13 +44,13 @@ impl Test {
     fn new(name: &str) -> Self {
         let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("rk11-{name}.dsk"));
         std::fs::write(&path, image()).unwrap();
-        let mut m = Machine::new(MEMORY_MAX);
+        let mut m = Machine::new(MEMORY);
         for drive in [0, 2] {
             let file = File::options().read(true).write(true).open(&path).unwrap();
             m.attach_disk(drive, file, false).unwrap();
         }
         // WAIT; BR to it: the time goes on, and no interrupt comes.
-        m.bus.memory_mut()[..2].copy_from_slice(&[0o000001, 0o000776]);
+        m.bus.memory.words_mut()[..2].copy_from_slice(&[0o000001, 0o000776]);
         m.cpu.start(0, 0o340);
         Self { m, path }
     }
@@ -98,7 +98,7 @@ fn a_read_counts_the_words_and_the_sectors() {
     // sector 0 of surface 0 of cylinder 6.
     let da = 5 << 5 | 1 << 4 | 0o13;
     assert_eq!(t.function(READ, da, 0o1000, 300), READY | 4);
-    let memory = t.m.bus.memory();
+    let memory = t.m.bus.memory.words();
     assert_eq!(memory[0o400], expected(5, 1, 11, 0));
     assert_eq!(memory[0o400 + 255], expected(5, 1, 11, 255));
     assert_eq!(memory[0o400 + 256], expected(6, 0, 0, 0));
@@ -117,7 +117,7 @@ fn a_transfer_goes_over_64_kib() {
         t.function(READ | 1 << 4, 0, 0o177776, 2),
         READY | 4 | 2 << 4
     );
-    let memory = t.m.bus.memory();
+    let memory = t.m.bus.memory.words();
     assert_eq!(memory[0o377_776 / 2], expected(0, 0, 0, 0));
     assert_eq!(memory[0o400_000 / 2], expected(0, 0, 0, 1));
     assert_eq!(t.get(RKBA), 2);
@@ -126,7 +126,7 @@ fn a_transfer_goes_over_64_kib() {
 #[test]
 fn a_write_fills_the_sector_with_zeros() {
     let mut t = Test::new("write");
-    t.m.bus.memory_mut()[0o400..0o403].copy_from_slice(&[1, 2, 3]);
+    t.m.bus.memory.words_mut()[0o400..0o403].copy_from_slice(&[1, 2, 3]);
     assert_eq!(t.function(WRITE, 3, 0o1000, 3), READY | 2);
     let words = [0, 1, 2, 3, 255, 256].map(|n| t.word(3 * 256 + n));
     assert_eq!(words, [1, 2, 3, 0, 0, expected(0, 0, 4, 0)]);
@@ -138,7 +138,7 @@ fn a_write_check_compares() {
     let mut t = Test::new("check");
     t.function(READ, 0, 0o1000, 512);
     assert_eq!(t.function(WRITE_CHECK, 0, 0o1000, 512), READY | 6);
-    t.m.bus.memory_mut()[0o400 + 7] ^= 1;
+    t.m.bus.memory.words_mut()[0o400 + 7] ^= 1;
     // A soft error: Error, but not Hard Error. The transfer goes on.
     assert_eq!(
         t.function(WRITE_CHECK, 0, 0o1000, 512),

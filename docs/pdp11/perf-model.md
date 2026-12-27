@@ -1,7 +1,7 @@
 # Performance model of the PDP-11 core
 
 State (2026-12-28): the model is done. It gives the numbers for the design of a core of the
-PDP-11/70 in the PL ([`architecture.md`](architecture.md), "Later work").
+PDP-11/70 in the PL ([`core.md`](core.md)).
 
 `emu/pdp11/kb11-perf` does the work of a script on `kb11-core-soft` and gives each instruction
 to a model of each candidate. The result is the number of instructions for each clock.
@@ -36,8 +36,8 @@ wrong predictions. The tests of `pipe.rs` have short sequences with clocks by ha
 **What the model does not have:**
 
 - the limit of the ports to the memory, if several misses come together;
-- a load that starts again after a wrong guess. The candidates with a load of 3 clocks need
-  such guesses;
+- a part that starts again after a wrong guess, and its longer time in the queue. The
+  candidates with a load of 2 or 3 clocks need such guesses;
 - the clocks to repair the state after a wrong branch, other than the fixed number;
 - the place of an instruction in the ways of a fetch, other than the aligned 8 bytes.
 
@@ -78,6 +78,18 @@ The C compilers start a function with `JSR R5,csv`, and `csv` goes back with `JM
 `JSR PC,(Rn)`. The second one also makes a place on the stack. A predictor that takes it for a
 call loses its return addresses. So an indirect jump first tries the last link of R5.
 
+### The registers of the devices
+
+**[measured]** 2026-12-28, accesses for each 1000 instructions:
+
+| Registers | Unix V5 | 2.11BSD |
+|---|---|---|
+| DL11: the status of the receiver and of the transmitter | 1.58 | 0.51 |
+| The disk controller: RK11, and RH70 | 0.53 | 2.19 |
+| KW11-L | 0.06 | — |
+
+The report lists the 12 registers with the most accesses, so the small ones are not here.
+
 ## The candidates
 
 *The core* starts two complete instructions in each clock, out of order. It has a window of 32,
@@ -85,7 +97,8 @@ queues of 8 parts for the memory and 12 for the ALUs, one load and one store in 
 ALUs, and caches of 32 KiB for the instructions and for the data. The data of a load are there
 after 4 clocks: a part that needs them starts only if the load has a hit. A load waits for the
 addresses of the stores before it. After a wrong branch, the core loses 6 clocks and the time
-to the result of the branch. A miss takes 30 clocks **[estimate]**. The basis is the median of
+to the result of the branch. An access to the PS or the memory management takes 3 clocks, and
+one to a device 10 clocks. A miss takes 30 clocks **[estimate]**. The basis is the median of
 22 clocks for a read of the DDR memory
 ([`mem-path-experiment.md`](../pdp10/mem-path-experiment.md)).
 
@@ -124,6 +137,8 @@ What one change does to the core:
 | All branches right | +29 % | +18 % |
 | Caches of 16 KiB; 64 KiB | −5 %; +2 % | −11 %; +7 % |
 | 10 clocks for an access to the PS or the memory management | −5 % | −8 % |
+| 50; 160; 300 clocks for an access to a device | −3 %; −11 %; −19 % | −12 %; −33 %; −49 % |
+| A queue for each unit, with a half of the places | −3 % | −4 % |
 
 ## Results
 
@@ -137,3 +152,8 @@ What one change does to the core:
 4. The branches have the largest reserve. Then come the size of the caches, and a load that
    passes stores.
 5. A window larger than 32 and a third ALU give nothing.
+6. The registers of the devices must not wait for the PS. With the 3.0 µs of the KS10 core
+   ([`../pdp10/core.md`](../pdp10/core.md), "Step P6"), a session of 2.11BSD has half of the
+   speed.
+
+[`core.md`](core.md), "The speed", has the candidates with the stages of the timing experiment.

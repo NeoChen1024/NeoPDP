@@ -419,8 +419,8 @@ program). The titles come from the XXDP+ diagnostic index
 
 | 11. Done | The DEUNA, in `emu/common/unibus-devices`, with a gateway to the NAT | 2.11BSD builds a kernel with the driver of the DEUNA, and has the same connections as on the line **[measured]** (2026-12-27). There is no diagnostic of the DEUNA on the local XXDP+ images |
 
-Later work: a core in the PL, first a performance model and an experiment with its critical
-paths. [`perf-model.md`](perf-model.md) has the first one.
+Later work: a core in the PL. [`core.md`](core.md) has its design and its steps, and
+[`perf-model.md`](perf-model.md) the estimates of its speed.
 
 Steps 6 and 7 come late on purpose: an interface with one user is a guess. The
 second layout of the front panel showed this: it found a width that was fixed
@@ -475,4 +475,3 @@ machines must pass.
    can read.
 3. Which system a public demonstration can use. The licence of each image must
    be read first.
-4. If a core in the PL is a goal of this machine.

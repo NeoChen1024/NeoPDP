@@ -21,6 +21,7 @@ check-rtl:
 	$(VERILATOR) --lint-only -Wall -Wno-UNUSEDSIGNAL -Wno-PINMISSING --top-module pdp10_top \
 	    tb/pdp10/core/lint_stubs.sv $(CORE_RTL) $(CORE_PL_RTL) \
 	    $(PANEL_RTL) rtl/common/panel/panel_hdmi.sv rtl/pdp10/core/pdp10_top.sv
+	$(VERILATOR) --lint-only -Wall -Wno-UNUSEDSIGNAL --top-module core_path rtl/pdp11/core-path/core_path.sv
 
 # A Verilator model. $(1) is the program, $(2) its sources, $(3) other files that it
 # depends on, $(4) the options.

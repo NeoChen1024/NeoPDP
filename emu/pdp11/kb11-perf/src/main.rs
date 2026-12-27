@@ -11,9 +11,11 @@ mod insn;
 mod pipe;
 mod workload;
 
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use kb11_core_soft::{Bus, State};
+use kb11_core_soft::{Bus, IO_PAGE, State};
 use kb11_machine::{Machine, Unibus};
 
 use front::{CACHES, Front, Kind, PREDICTORS};
@@ -39,6 +41,7 @@ const CORE: Config = Config {
     width: 2,
     window: 32,
     queues: [8, 12],
+    split: false,
     alus: 2,
     loads: 1,
     shared: false,
@@ -152,6 +155,17 @@ const GROUPS: &[(&str, &[Config])] = &[
             Config {
                 name: "16, 16",
                 queues: [16, 16],
+                ..CORE
+            },
+            Config {
+                name: "8, 12, each unit has its own",
+                split: true,
+                ..CORE
+            },
+            Config {
+                name: "12, 16, each unit has its own",
+                queues: [12, 16],
+                split: true,
                 ..CORE
             },
         ],
@@ -365,16 +379,65 @@ const GROUPS: &[(&str, &[Config])] = &[
         ],
     ),
     (
-        "The PS and the memory management",
+        "The timing experiment",
         &[
             Config {
-                name: "10 clocks for an access",
+                name: "as built",
+                split: true,
+                penalty: 7,
+                ..CORE
+            },
+            Config {
+                name: "the same, queues of 6 and 8 places",
+                split: true,
+                penalty: 7,
+                queues: [12, 16],
+                ..CORE
+            },
+            Config {
+                name: "guess of the hit: a load of 2 clocks",
+                split: true,
+                penalty: 7,
+                load: 2,
+                ..CORE
+            },
+            Config {
+                name: "the same, passes stores, 16 Ki counters",
+                split: true,
+                penalty: 7,
+                load: 2,
+                pass: true,
+                predictor: 4,
+                ..CORE
+            },
+        ],
+    ),
+    (
+        "The PS, the memory management and the devices",
+        &[
+            Config {
+                name: "10 clocks for all",
                 alone: [10, 10],
                 ..CORE
             },
             Config {
-                name: "20 clocks for an access",
+                name: "20 clocks for all",
                 alone: [20, 20],
+                ..CORE
+            },
+            Config {
+                name: "50 clocks for a device",
+                alone: [3, 50],
+                ..CORE
+            },
+            Config {
+                name: "160 clocks for a device",
+                alone: [3, 160],
+                ..CORE
+            },
+            Config {
+                name: "300 clocks for a device",
+                alone: [3, 300],
                 ..CORE
             },
         ],
@@ -485,6 +548,8 @@ struct Counts {
     wrong_conditions: [u64; PREDICTORS.len()],
     /// Wrong targets of the indirect jumps and of the returns.
     wrong_targets: [u64; 2],
+    /// The reads and the writes of each register in the I/O page.
+    registers: BTreeMap<u32, [u64; 2]>,
 }
 
 impl Counts {
@@ -528,6 +593,12 @@ impl Counts {
                 self.flows[4] += 1;
                 self.wrong_targets[1] += wrong;
             }
+        }
+    }
+
+    fn access(&mut self, accesses: &[Access]) {
+        for a in accesses.iter().filter(|a| a.address >= IO_PAGE) {
+            self.registers.entry(a.address & !1).or_default()[usize::from(a.write)] += 1;
         }
     }
 
@@ -587,6 +658,16 @@ impl Counts {
             "returns",
             percent(self.wrong_targets[1], self.flows[4])
         );
+        println!("The registers with the most accesses, reads and writes in 1000 instructions:");
+        let mut registers: Vec<_> = self.registers.iter().collect();
+        registers.sort_by_key(|(_, n)| Reverse(n[0] + n[1]));
+        for (address, [reads, writes]) in registers.into_iter().take(12) {
+            println!(
+                "  {address:<32o}{:7.3}{:7.3}",
+                1000.0 * each(*reads),
+                1000.0 * each(*writes)
+            );
+        }
     }
 }
 
@@ -634,6 +715,7 @@ fn run(script: &str, directory: &Path) -> Result<(), String> {
         }
         let found = front.look(&mut insn);
         counts.add(&insn, &found);
+        counts.access(&accesses);
         if counts.instructions < START {
             continue;
         }

@@ -39,6 +39,9 @@ pub struct Config {
     pub window: usize,
     /// The parts that wait for a load or store unit, and for an ALU.
     pub queues: [usize; 2],
+    /// Each unit has its own queue with a half of these places. The place of an instruction
+    /// in its clock selects the ALU.
+    pub split: bool,
     pub alus: u8,
     pub loads: u8,
     /// A load and a store share one address unit.
@@ -124,9 +127,11 @@ pub struct Pipe {
     buffer: VecDeque<u64>,
     ready: [u64; NAMES],
     window: VecDeque<u64>,
-    queues: [Queue; 2],
+    /// For the loads, the stores, the first ALU and the second one. Without `split`, the
+    /// loads have a queue with the stores, and the first ALU has one with the second.
+    queues: [Queue; 4],
     /// Loads, stores and ALUs.
-    ports: [Port; 3],
+    ports: [Port; 4],
     stores: HashMap<u32, Store>,
     /// The addresses of all stores are known from this clock on.
     addresses: u64,
@@ -155,7 +160,7 @@ impl Pipe {
             ready: [0; NAMES],
             window: VecDeque::new(),
             queues: Default::default(),
-            ports: [port(), port(), port()],
+            ports: [port(), port(), port(), port()],
             stores: HashMap::new(),
             addresses: 0,
             end: 0,
@@ -308,12 +313,21 @@ impl Pipe {
         let c = self.config;
         let places = self.places(insn);
         self.start(places);
-        for part in &insn.parts {
-            let queue = usize::from(part.unit == Unit::Alu);
-            if part.unit != Unit::StoreBack {
-                let clock = self.queues[queue].free(c.queues[queue], self.clock);
-                self.move_to(clock, places);
-            }
+        let alu = if c.split {
+            ALUS + usize::from(self.used.is_multiple_of(2))
+        } else {
+            ALUS
+        };
+        let queue = |unit| match unit {
+            Unit::Alu => alu,
+            Unit::Store if c.split => STORES,
+            _ => LOADS,
+        };
+        for part in insn.parts.iter().filter(|p| p.unit != Unit::StoreBack) {
+            let size = c.queues[usize::from(part.unit == Unit::Alu)];
+            let size = if c.split { size / 2 } else { size };
+            let clock = self.queues[queue(part.unit)].free(size, self.clock);
+            self.move_to(clock, places);
         }
         let first = self.clock + 1;
         let (mut done, mut result) = (0, 0);
@@ -353,7 +367,8 @@ impl Pipe {
                     start
                 }
                 Unit::Alu => {
-                    let start = self.ports[ALUS].take(c.alus, first.max(self.sources(part)));
+                    let alus = if c.split { 1 } else { c.alus };
+                    let start = self.ports[alu].take(alus, first.max(self.sources(part)));
                     result = start + part.latency;
                     self.give(&part.results, result);
                     done = done.max(result);
@@ -361,9 +376,7 @@ impl Pipe {
                 }
             };
             if part.unit != Unit::StoreBack {
-                self.queues[usize::from(part.unit == Unit::Alu)]
-                    .0
-                    .push(Reverse(start));
+                self.queues[queue(part.unit)].0.push(Reverse(start));
             }
             if part.update != NONE {
                 let start = match c.places {
@@ -484,6 +497,7 @@ mod tests {
         width: 2,
         window: 32,
         queues: [8, 8],
+        split: false,
         alus: 2,
         loads: 1,
         shared: false,
@@ -543,6 +557,13 @@ mod tests {
         let chain = vec![alu(0, 0); 16];
         assert_eq!(clocks(CORE, &chain), 17);
         assert_eq!(clocks(Config { alus: 1, ..CORE }, &free), 17);
+        // The two places of a clock have an ALU each.
+        let split = Config {
+            split: true,
+            ..CORE
+        };
+        assert_eq!(clocks(split, &free), 9);
+        assert_eq!(clocks(split, &chain), 17);
         assert_eq!(clocks(Config { width: 1, ..CORE }, &free), 17);
     }
 

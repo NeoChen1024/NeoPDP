@@ -1,0 +1,193 @@
+# The PDP-11 core in the PL
+
+State (2026-12-28): a proposal. "Points decided" is decided, and "The timing experiment" is
+done. No part of the core is built. All other sections are proposed, and "Open points" lists
+the choices that come before the first logic.
+
+The core is a PDP-11/70 of its own design. It starts two instructions in each clock, out of
+order, and ends them in order. Its reference is `kb11-core-soft`. The numbers of its speed are
+from [`perf-model.md`](perf-model.md).
+
+## Points decided
+
+Design decisions of 2026-12-28:
+
+1. The core does two complete PDP-11 instructions in each clock, and not two parts of
+   instructions. Its window has 32 instructions.
+2. The target is 100 MHz. If the timing experiment does not reach 80 MHz, the design changes
+   before the logic starts.
+3. The floating point is in the logic, but it comes after 2.11BSD runs. Until then, the PS does
+   it.
+4. The order of the work: the performance model, the timing experiment, this document, then
+   the core. The core first takes one instruction in each clock, then two.
+
+## Words
+
+| Word | Meaning |
+|---|---|
+| Part | The work of one unit for an instruction: a load, an operation of an ALU, or a store |
+| Place | The room for one entry in the window, in a queue or in a register bank. A place of the window holds a load, an operation and a store of one instruction |
+| Tag | The number of the place in a register bank that a result goes to. An instruction waits for tags, and not for registers |
+| Queue | The parts that wait for one unit. A queue selects the oldest part that has all its sources |
+| Wake | A unit tells the queues that a tag is ready |
+| Repair | The core takes back the work after a wrong guess |
+
+## The stages
+
+| Stage | Work | Loop of one clock |
+|---|---|---|
+| F1 | The address of the next 8 bytes, from the table of targets and the counters | The next address decides the next read |
+| F2 | The way of the instruction cache. Each word gets the length of an instruction that starts there | |
+| D | Two instructions leave the buffer of 16 words | The lengths give the new head of the buffer |
+| R | The registers become tags | The table is ready for the next two instructions |
+| Q | The parts go to the queues | |
+| I | Each queue selects one part | A selected part wakes the queues for the next clock |
+| G | The operands: the register banks and the bypass | |
+| X | The ALUs and the branch. The address units add, and relocate the address | A result goes to G in the same clock |
+| M | The way of the data cache, and the stores that wait | |
+| C | The end of two instructions, in order | |
+
+If an instruction needs the result of an ALU, it can start one clock after that ALU. After a wrong branch, the first right instruction gets to an ALU 9 clocks after
+the branch.
+
+## The parts of the design
+
+**One place for one instruction.** An instruction needs 1.01 to 1.03 places of the window.
+MOV with two memory operands and `ADD R0,(R1)+` have one place. An instruction with two loads
+has two places. With two parts in each clock, the core is not faster than one in order.
+
+**The names.** The table has 18 names: R0 to R5 of the two sets, the SP of each mode, the flags
+N, Z and V as one name, and the flag C. MOV, BIT, BIC, BIS, INC and DEC do not change C, so an
+ADC or a BCS does not wait for them.
+
+**The register banks.** Each unit writes its own bank of 32 places: the two ALUs, the loads, and
+the address registers of the load unit and of the store unit. Then no bank has two write ports.
+A tag is the number of the bank and the place in it.
+
+**The queues.** The queue of each ALU has 6 places, and those of the loads and the stores have 4
+each. The first instruction of a clock goes to the first ALU, and the second one to the second
+ALU. Common queues are 3 % to 4 % faster in the model, but the select is the longest path.
+Queues of 8 and 6 places are 3 % faster in the model and 7 % slower in the clock.
+
+**The loads.** The address is base + number, and the relocation is one more addition with the
+page address register of the page. A load waits until the stores before it have an address, and
+takes the data of the youngest one with the same address. The data are there 4 clocks after
+the load starts, if the queues wait for the hit. If they do not wait, it is 2 clocks. This guess
+needs a repair for a miss: a part stays in its queue until the hit is known. The guess makes
+the core 11 % and 7 % faster in the model, and costs no clock rate. The proposal is to have it
+from the start, because the queues need it in their design.
+
+**The caches.** 32 KiB for the instructions and 32 KiB for the data, two ways, lines of 32 bytes.
+The instruction cache must see the stores: a program can write instructions and then go to them.
+A transfer of a device must reach both caches.
+
+**The branches.** 1024 targets, and 16 Ki counters of 2 bits with a history of 12 branches. The
+counters need one RAMB36. A right taken branch has no lost clock: one lost clock at each of
+them makes the core 6 % to 10 % slower. Each link register has its own return addresses,
+because `JSR R5` and `JSR PC` do not return in one common order. An indirect jump first tries
+the last link of R5 ([`perf-model.md`](perf-model.md), "The instructions").
+
+**What waits.** An access to the PS, to a register of the memory management or to a device
+starts when it is the oldest instruction, and the later instructions wait for it. The kernels
+do 9 to 13 accesses to the PS and the memory management for each 1000 instructions. So these
+registers are in the logic, and an access has 3 clocks as its target.
+
+**Traps and interrupts.** An instruction changes the state of the machine only in C. An
+interrupt comes between two instructions in C. TRAP, EMT and the interrupts are in the logic.
+
+**The records.** C gives a record for each instruction, as in the KS10 core. A program compares
+it with `kb11-core-soft`, first in the simulation.
+
+## The timing experiment
+
+`rtl/pdp11/core-path/` has the paths of the stages F1 to M with the widths that the core needs.
+It has no complete function, and nothing checks the function. `fpga/pdp11/core-path/build.sh`
+builds it for the `xc7z020clg400-1`, to the routed design.
+
+**[measured]** 2026-12-28, Vivado 2025.2.1, one build for each value. With 8 ns, no build meets
+the period, so the third column is the shortest period:
+
+| Form | Setup slack at 10 ns | Shortest period |
+|---|---|---|
+| Queues of 6 and 4 places; the hit wakes the queues | +0.39 ns | 8.38 ns |
+| The same; the load wakes them before the hit | +0.26 ns | 8.65 ns |
+| The hit; the page is that of the base register | — | 8.56 ns |
+| Before the hit; the page of the base register | — | 8.63 ns |
+| Queues of 8 and 6 places; before the hit | +0.02 ns | 9.29 ns |
+
+The longest path into each stage, for the first form with 8 ns:
+
+| Path | Length |
+|---|---|
+| I: the wake, the select, the selected part | 8.38 ns |
+| G: the way of the data cache, the bypass, the operand | 8.17 ns |
+| X: the address, the relocation, the address of the data cache | 7.85 ns |
+| M: the way of the data cache or a store, the data | 7.80 ns |
+| F1: the table of targets, the next address | 7.78 ns |
+| I: the wake of the next clock | 7.75 ns |
+| D: the lengths, the head of the buffer | 7.75 ns |
+| R: the table of the tags | 7.43 ns |
+| X: the ALU flags, the branch | 6.29 ns |
+
+- The design uses 6100 LUTs, 4100 registers, 18 RAMB36 and 7 RAMB18.
+- All forms with queues of 6 and 4 places reach 115 MHz or more. So the design is good for
+  100 MHz, and point 2 of "Points decided" needs no change.
+- The wake and the select are the limit in each form. A larger queue makes them longer.
+- With the page of the base register, the address takes one adder and not two. The clock does
+  not get better, because this path is not the longest one. So the core does not need this guess.
+
+Limits of the experiment:
+
+- The core has more logic: C, the misses, the repair, the traps, the memory management and
+  later the floating point. They are not in these paths, but they make the wires longer.
+- One build for each value. The place and route differs from build to build.
+- The KS10 core had the same kind of experiment. Its slack at 10 ns was 0.15 ns, and that of
+  the complete core is 0.10 ns ([`../pdp10/core.md`](../pdp10/core.md), "The timing experiment").
+
+The registers of the experiment need a reset. Without one, the synthesis selects the first
+state itself, and can take one in which the queues are full for ever. Then it removes most of
+the design, and the remaining paths look fast. `build.sh` fails if a part is not there.
+
+## The speed
+
+**[measured]** 2026-12-28, `make perf-pdp11`, instructions for each clock with the queues and the
+stages of the experiment. The model gives an upper limit:
+
+| Form | Unix V5 | 2.11BSD |
+|---|---|---|
+| Two instructions in order, for comparison | 0.898 | 0.778 |
+| The hit wakes the queues | 0.919 | 0.908 |
+| The load wakes the queues before the hit | 1.018 | 0.968 |
+| The same, a load passes the stores with an unknown address, 16 Ki counters | 1.079 | 1.009 |
+
+Without the guess of the hit, the core has only 2 % more than a core in order on Unix V5.
+
+## Steps
+
+| Step | Contents | Test |
+|---|---|---|
+| 1. Done | The performance model | [`perf-model.md`](perf-model.md) |
+| 2. Done | The timing experiment | "The timing experiment" |
+| 3a | The core with one instruction in each clock, without floating point, in the simulation | Random programs and the DEC diagnostics, each instruction against `kb11-core-soft` |
+| 3b | Two instructions in each clock | The same |
+| 4a | The registers of the PS, the caches with the DDR memory, `neokb11` with the core | RT-11, Unix V5 and 2.11BSD on the Verilator model, then on the board |
+| 4b | The floating point in the logic | `EFPA` and `EFPB`, random programs |
+| 4c | The front panel of the 11/70 on HDMI | The picture against that of `front-panel` |
+
+## Open points
+
+1. **Where the registers of the devices are.** The model takes 10 clocks for an access. If each
+   access waits for the PS, the time is that of the KS10 core, 3.0 µs or 300 clocks
+   ([`../pdp10/core.md`](../pdp10/core.md), "Step P6"). Then 2.11BSD gets 0.49 instructions for
+   each clock and not 0.95, and Unix V5 gets 0.78 and not 0.97. Most of the accesses are to the
+   DL11 and to the disk controller ([`perf-model.md`](perf-model.md), "The registers of the
+   devices"). The proposal: the logic has a memory with the registers of all devices. A read takes
+   the word from this memory. A write goes into it and into a queue for the PS, and the
+   processor does not wait. A read waits only while this queue has a write to the same device.
+2. If the guess of the hit is in step 3a or comes later. The proposal is step 3a.
+3. Who does an abort of the memory management. The proposal: the logic stops before the
+   instruction, and the PS does it with `kb11-core-soft`, which has the rules of MMR1 and MMR2.
+4. If a load passes the stores with an unknown address. It gives 7 % and 3 %, and it needs a
+   second kind of repair. The proposal is a later step.
+5. How the instruction cache sees the stores: a search of its tags for each store, or a common
+   list of the lines.

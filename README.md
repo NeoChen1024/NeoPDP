@@ -15,9 +15,13 @@ These are not museum replicas. Nothing here copies the speed or the timing of th
 needs are not reproduced bug for bug. What counts is that the software is happy: ITS boots on the board, talks TELNET and FTP,
 compiles MUDDLE, and rebuilds itself from source.
 
-![The front panel while ITS runs the MUDDLE compiler](docs/pdp10/images/front-panel.png)
+![The front panel of the PDP-10 while ITS runs the MUDDLE compiler](docs/pdp10/images/front-panel.png)
 
 No board? The same Rust program is also a complete PDP-10 emulator that runs on a Linux PC.
+
+NeoKB11 is software only for now, but it already has the right face:
+
+![The front panel of the PDP-11/70 while RT-11 assembles FORTH](docs/pdp11/images/front-panel.png)
 
 ## What's in here
 

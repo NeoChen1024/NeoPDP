@@ -266,12 +266,9 @@ then, the model takes each value as a parameter, or stops.
 
 ## Board
 
-- **Answer not found.** Why the PS stopped two times just after a JTAG load:
-  on 2026-12-25 with the bitstream of c248a5b, and on 2026-12-27 with one of
-  the front panel split. No program used the PL. Each load gave DONE. Over JTAG,
-  the debug port gave "AHB AP transaction error", and no reset through JTAG was
-  possible. After the first time, only a power cycle helped. Then two loads
-  of the same file worked, and all tests of the board passed.
-  A read of the PL registers that gets no answer has the same effect (the board
-  repository, `docs/pl-interface.md`). A load through JTAG does not isolate the
-  ports between the PS and the PL. Neither one is shown to be the cause.
+- **Answer not found.** Why Linux stopped two times just after a JTAG load, on
+  2026-12-25 and 2026-12-27. The probable cause is that the load did not close
+  the ports between the PS and the PL. On 2026-12-27, such loads locked the debug
+  port of the PS at load 6 and at load 7, but Linux did not stop. 100 loads with
+  closed ports had no fault **[measured]**. `load.sh` of the board repository now
+  closes the ports (its `docs/pl-interface.md`, "A JTAG load with open ports").

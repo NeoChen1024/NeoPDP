@@ -68,6 +68,23 @@ lists the options. The guest writes to the images; `--ro` protects them.
 | `kb11-panel` | The table of the lamps |
 | `neokb11`, `neokb11-panel` | The program and the window |
 
+Three parts keep a result, so that an instruction does not calculate it again:
+
+- **The relocation** (`mmu.rs`). The first reference to a page looks at its registers. If the
+  next reference of the same kind has no other effect, the page gets a window: the physical
+  address, and the part of the page that is permitted. A write to a register of the memory
+  management closes the windows that depend on it, and an abort closes all.
+- **The interrupts** (`unibus.rs`). The bus keeps the highest level of the requests. It asks
+  the devices again only after an event, an access to a register, an acknowledge or an INIT.
+  A build with debug assertions compares the two at each instruction.
+- **The traps** (`Cpu::service`). One test finds that nothing waits, which is the usual case.
+
+| Rate in MIPS **[measured]** (2026-12-28) | Before | After |
+|---|---|---|
+| Unix V5, `session.script`, on the board (one Cortex-A9, 650 MHz) | 1.20 | 1.97 |
+| RT-11, `files.script`, on the board | 1.73 | 2.30 |
+| Unix V5, `kernel.script`, on a PC | 25.4 | 40.6 |
+
 `spec/pdp11/devices.toml` is the only definition of the device registers. For the DZ11 and
 the RH70, it has the place on the bus, and `spec/common/unibus.toml` has the registers.
 

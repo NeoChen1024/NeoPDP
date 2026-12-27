@@ -28,6 +28,9 @@ pub struct Unibus {
     pub(crate) now: Time,
     /// The time of the next event of a device.
     next: Time,
+    /// The highest level at which a device requests an interrupt. The devices change it
+    /// only in an event, in an access to a register and in an acknowledge.
+    request: u8,
     pub console: Dl11,
     /// The second DL11, if the machine has one, with a serial line to another computer.
     pub serial: Option<Dl11>,
@@ -52,6 +55,7 @@ impl Unibus {
             memory: Memory::new(memory),
             now: 0,
             next: 0,
+            request: 0,
             console: Dl11::default(),
             serial: None,
             clock: Kw11l::default(),
@@ -125,6 +129,12 @@ impl Unibus {
         self.next = self.now;
     }
 
+    /// A tick of the line clock from outside.
+    pub(crate) fn line_tick(&mut self) {
+        self.clock.tick();
+        self.request = self.requests();
+    }
+
     #[inline]
     pub(crate) fn advance(&mut self, time: Time) {
         self.now += time;
@@ -166,6 +176,7 @@ impl Unibus {
             .min(self.tape.next())
             .min(self.ethernet.as_ref().map_or(Time::MAX, Deuna::next))
             .min(self.multiplexer.next());
+        self.request = self.requests();
     }
 
     fn read_register(&mut self, address: u32) -> Option<u16> {
@@ -258,12 +269,13 @@ impl Unibus {
         };
         answer
     }
-}
 
-impl Bus for Unibus {
-    fn read(&mut self, address: u32) -> Option<u16> {
+    /// A read of a register, or through the Unibus map, or without an answer.
+    fn read_unibus(&mut self, address: u32) -> Option<u16> {
         let answer = if address >= IO_PAGE {
-            self.read_register(address)
+            let word = self.read_register(address);
+            self.request = self.requests();
+            word
         } else {
             self.word(address).copied()
         };
@@ -275,16 +287,8 @@ impl Bus for Unibus {
         answer
     }
 
-    fn write(&mut self, address: u32, word: u16) -> Option<()> {
-        self.write_masked(address, word, 0o177777)
-    }
-
-    fn write_byte(&mut self, address: u32, byte: u8) -> Option<()> {
-        let shift = 8 * (address & 1);
-        self.write_masked(address & !1, u16::from(byte) << shift, 0o377 << shift)
-    }
-
-    fn request(&self) -> u8 {
+    /// The highest level at which a device requests an interrupt.
+    fn requests(&self) -> u8 {
         let level = |request: bool, level: u16| if request { level as u8 } else { 0 };
         level(self.clock.request(), kw11l::LEVEL)
             .max(level(self.disk.request(), rk11::LEVEL))
@@ -303,9 +307,40 @@ impl Bus for Unibus {
                 dl11::LEVEL,
             ))
     }
+}
+
+impl Bus for Unibus {
+    #[inline]
+    fn read(&mut self, address: u32) -> Option<u16> {
+        // The memory ends below the addresses of the Unibus.
+        if let Some(&mut data) = self.memory.at(address) {
+            self.last = Cycle {
+                address,
+                data,
+                no_answer: false,
+            };
+            return Some(data);
+        }
+        self.read_unibus(address)
+    }
+
+    fn write(&mut self, address: u32, word: u16) -> Option<()> {
+        self.write_masked(address, word, 0o177777)
+    }
+
+    fn write_byte(&mut self, address: u32, byte: u8) -> Option<()> {
+        let shift = 8 * (address & 1);
+        self.write_masked(address & !1, u16::from(byte) << shift, 0o377 << shift)
+    }
+
+    #[inline]
+    fn request(&self) -> u8 {
+        debug_assert_eq!(self.request, self.requests());
+        self.request
+    }
 
     fn acknowledge(&mut self, level: u8) -> u16 {
-        match u16::from(level) {
+        let vector = match u16::from(level) {
             kw11l::LEVEL => self.clock.acknowledge(),
             // On level 5, the disks and then the tapes are nearer to the processor.
             rk11::LEVEL if self.disk.request() => self.disk.acknowledge(),
@@ -332,7 +367,9 @@ impl Bus for Unibus {
                 }
                 _ => self.console.acknowledge(),
             },
-        }
+        };
+        self.request = self.requests();
+        vector
     }
 
     fn reset(&mut self) {

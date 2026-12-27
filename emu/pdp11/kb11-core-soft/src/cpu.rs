@@ -519,7 +519,18 @@ impl Cpu {
     /// If a vector does not raise the priority, its trap comes again before the
     /// first instruction of the handler, without an end. Thus the number of the
     /// traps has a limit, and the caller gets the control back.
+    #[inline]
     pub fn service(&mut self, bus: &mut impl Bus) -> bool {
+        let waits = self.hold | self.mmu.trap | self.yellow | self.fpp.trap | self.trace;
+        let priority = (self.ps >> 5 & 7) as u8;
+        if !waits && self.pirq == 0 && self.state == State::Run && bus.request() <= priority {
+            return true;
+        }
+        self.service_now(bus)
+    }
+
+    /// As [`Cpu::service`], if something waits.
+    fn service_now(&mut self, bus: &mut impl Bus) -> bool {
         if std::mem::take(&mut self.hold) {
             return true;
         }

@@ -29,6 +29,8 @@ const PDR_WRITE: u16 = 0o77417;
 
 /// The mode 10, which does not exist.
 const NO_MODE: usize = 2;
+/// The bytes of a page.
+const PAGE: u16 = 0o20000;
 
 /// The address space of a reference.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +56,69 @@ pub enum Mapping {
     Bits22,
 }
 
+/// The part of a page that a reference can use without a look at the registers.
+#[derive(Clone, Copy, Debug, Default)]
+struct Window {
+    /// The physical address of the page.
+    base: u32,
+    /// The first offset in the page, and the number of bytes from there. An empty window
+    /// permits nothing.
+    start: u16,
+    size: u16,
+}
+
+/// The windows of each page, for reads and for writes. [`Mmu::relocate`] opens one if the
+/// next reference of the same kind has no other effect than [`Mmu::last`]. A write to a
+/// register closes it. An abort closes all, because MMR0 is then frozen.
+#[derive(Clone, Debug)]
+struct Windows([[Window; 64]; 2]);
+
+impl Windows {
+    const CLOSED: Self = Self(
+        [[Window {
+            base: 0,
+            start: 0,
+            size: 0,
+        }; 64]; 2],
+    );
+
+    fn close(&mut self, page: usize) {
+        for windows in &mut self.0 {
+            windows[page] = Window::default();
+        }
+    }
+}
+
+/// The windows are no state of the machine: they do not change what a program sees.
+impl PartialEq for Windows {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Windows {}
+
+/// The first page of each [`Space`], for the current and the previous mode in the bits 15
+/// to 12 of the PS. Bits 2, 1 and 0 of MMR3 give a D space to the kernel, the supervisor
+/// and the user.
+fn first_pages(mmr3: u16) -> [[u8; 16]; 6] {
+    let mut first = [[0; 16]; 6];
+    for ps in 0..16 {
+        let page = |mode: usize, data: bool| {
+            let data = data && mmr3 & [4, 2, 0, 1][mode] != 0;
+            (mode << 4 | usize::from(data) << 3) as u8
+        };
+        let (current, previous) = (ps >> 2, ps & 3);
+        first[Space::I as usize][ps] = page(current, false);
+        first[Space::D as usize][ps] = page(current, true);
+        first[Space::Destination as usize][ps] = page(current, true);
+        first[Space::PreviousI as usize][ps] = page(previous, false);
+        first[Space::PreviousD as usize][ps] = page(previous, true);
+        first[Space::Vector as usize][ps] = page(0, true);
+    }
+    first
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Mmu {
     /// Page address and page descriptor: 8 pages for each space of each mode.
@@ -67,6 +132,9 @@ pub(crate) struct Mmu {
     last: usize,
     /// A trap waits for the end of the instruction.
     pub(crate) trap: bool,
+    /// [`first_pages`] of MMR3.
+    first: [[u8; 16]; 6],
+    windows: Windows,
 }
 
 /// The physical address without relocation: the top 4 Ki words are the I/O page.
@@ -88,6 +156,8 @@ impl Mmu {
             mmr3: 0,
             last: 0,
             trap: false,
+            first: first_pages(0),
+            windows: Windows::CLOSED,
         }
     }
 
@@ -96,6 +166,8 @@ impl Mmu {
         (self.mmr0, self.mmr1, self.mmr3) = (0, 0, 0);
         self.last = 0;
         self.trap = false;
+        self.first = first_pages(0);
+        self.windows = Windows::CLOSED;
     }
 
     /// An abort bit is on: MMR0, MMR1 and MMR2 keep their state (TM, page IV-9-2).
@@ -160,7 +232,7 @@ impl Mmu {
 
     /// The physical address, or None for an abort. `write` is also on for the read
     /// of an operand that the instruction changes (TM, page IV-8-3).
-    #[inline]
+    #[inline(always)]
     pub(crate) fn physical(
         &mut self,
         address: u16,
@@ -171,9 +243,25 @@ impl Mmu {
         if self.mmr0 & (ENABLE | MAINTENANCE) == 0 {
             return Some(fixed(address));
         }
+        let page = self.page(address, space, ps);
+        let window = self.windows.0[usize::from(write)][page];
+        let offset = address % PAGE;
+        if offset.wrapping_sub(window.start) < window.size {
+            self.last = page;
+            return Some(window.base + u32::from(offset));
+        }
         self.relocate(address, space, write, ps)
     }
 
+    /// The index in `pages`.
+    #[inline(always)]
+    fn page(&self, address: u16, space: Space, ps: u16) -> usize {
+        let first = self.first[space as usize][usize::from(ps >> 12)];
+        usize::from(first | (address >> 13) as u8) % 64
+    }
+
+    /// As [`Mmu::physical`], with all that a reference does.
+    #[inline(never)]
     fn relocate(&mut self, address: u16, space: Space, write: bool, ps: u16) -> Option<u32> {
         let destination = matches!(
             space,
@@ -182,17 +270,8 @@ impl Mmu {
         if self.mmr0 & ENABLE == 0 && !destination {
             return Some(fixed(address));
         }
-        let (mode, data) = match space {
-            Space::I => (ps >> 14, false),
-            Space::D | Space::Destination => (ps >> 14, true),
-            Space::PreviousI => (ps >> 12 & 3, false),
-            Space::PreviousD => (ps >> 12 & 3, true),
-            Space::Vector => (0, true),
-        };
-        let mode = usize::from(mode);
-        // Bits 2, 1 and 0 of MMR3 are for the kernel, the supervisor and the user.
-        let data = data && self.mmr3 & [4, 2, 0, 1][mode] != 0;
-        let page = mode << 4 | usize::from(data) << 3 | usize::from(address >> 13);
+        let page = self.page(address, space, ps);
+        let mode = page >> 4;
         let (base, descriptor) = self.pages[page];
 
         let access = descriptor & PDR_ACCESS;
@@ -217,6 +296,7 @@ impl Mmu {
             if !self.frozen() {
                 self.last = page;
                 self.mmr0 |= fault;
+                self.windows = Windows::CLOSED;
             }
             self.trap = false;
             return None;
@@ -252,7 +332,33 @@ impl Mmu {
             self.trap |= self.mmr0 & (TRAP | TRAP_ENABLE) == TRAP_ENABLE;
             self.mmr0 |= TRAP;
         }
+        if self.mmr0 & ENABLE != 0 && !self.frozen() {
+            self.open(page, write);
+        }
         Some(physical)
+    }
+
+    /// Opens the window of a page after a reference of this kind. The next one has no other
+    /// effect: A, W and the trap bit of MMR0 are on until a write to a register. The window
+    /// stays closed if a part of the page is in the I/O page.
+    fn open(&mut self, page: usize, write: bool) {
+        let (base, descriptor) = self.pages[page];
+        let (bits, end) = if self.mmr3 & MAP_22_BITS != 0 {
+            (0o17_777_777, IO_PAGE)
+        } else {
+            (0o777_777, 0o760_000)
+        };
+        let base = u32::from(base) << 6 & bits;
+        if base + u32::from(PAGE) > end {
+            return;
+        }
+        let blocks = (descriptor >> 8 & 0o177) * 64;
+        let (start, size) = if descriptor & PDR_DOWN != 0 {
+            (blocks, PAGE - blocks)
+        } else {
+            (0, blocks + 64)
+        };
+        self.windows.0[usize::from(write)][page] = Window { base, start, size };
     }
 
     // ---- The registers ---------------------------------------------------------------
@@ -275,17 +381,24 @@ impl Mmu {
         match Register::at(address) {
             Some(Register::Status0) => {
                 self.mmr0 = merge(self.mmr0) & MMR0_WRITE | self.mmr0 & !MMR0_WRITE;
+                self.windows = Windows::CLOSED;
             }
             Some(Register::Status1 | Register::Status2) => {}
-            Some(Register::Status3) => self.mmr3 = merge(self.mmr3) & MMR3_WRITE,
+            Some(Register::Status3) => {
+                self.mmr3 = merge(self.mmr3) & MMR3_WRITE;
+                self.first = first_pages(self.mmr3);
+                self.windows = Windows::CLOSED;
+            }
             // A write to one of the two clears A and W.
             Some(Register::Address(page)) => {
                 let (base, descriptor) = self.pages[page];
                 self.pages[page] = (merge(base), descriptor & PDR_WRITE);
+                self.windows.close(page);
             }
             Some(Register::Descriptor(page)) => {
                 let descriptor = &mut self.pages[page].1;
                 *descriptor = merge(*descriptor) & PDR_WRITE;
+                self.windows.close(page);
             }
             None => return false,
         }
@@ -327,5 +440,126 @@ impl Register {
         } else {
             Self::Descriptor(page)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The addresses of the registers: MMR0, MMR3, and those of the pages.
+    const MMR0: u32 = 0o17_777_572;
+    const MMR3: u32 = 0o17_772_516;
+    const PAGES: [u32; 3] = [0o17_772_300, 0o17_772_200, 0o17_777_600];
+    /// A page of 4 Ki words, which a program can read and write.
+    const FULL: u16 = 0o77406;
+    const SPACES: [Space; 6] = [
+        Space::I,
+        Space::D,
+        Space::Destination,
+        Space::PreviousI,
+        Space::PreviousD,
+        Space::Vector,
+    ];
+
+    /// xorshift64.
+    struct Random(u64);
+
+    impl Random {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 >> 20) % n
+        }
+
+        fn of<T: Copy>(&mut self, list: &[T]) -> T {
+            list[self.below(list.len() as u64) as usize]
+        }
+
+        fn word(&mut self) -> u16 {
+            self.below(0x1_0000) as u16
+        }
+
+        /// A register and a word for it. The usual values come often, so that most
+        /// references have no fault and MMR0 is not always frozen.
+        fn register(&mut self) -> (u32, u16) {
+            match self.below(40) {
+                0..4 => {
+                    let words = [1, 1, 1, 1, TRAP_ENABLE | 1, MAINTENANCE, 0, self.word()];
+                    (MMR0, self.of(&words))
+                }
+                4..6 => (MMR3, self.word()),
+                n => {
+                    let page = self.of(&PAGES) + 2 * self.below(16) as u32;
+                    if n < 20 {
+                        // Also the pages at the end of the memory and at the I/O page.
+                        let end = self.of(&[0o177400, 0o7400]) + self.of(&[0, 1, 0o200]);
+                        let word = self.word();
+                        (page + 0o40, self.of(&[word, word, word & 0o7777, end]))
+                    } else {
+                        let access = self.of(&[6, 6, 6, 2, 5, 4, 1, 0]);
+                        let size = self.word() & (0o77400 | PDR_DOWN);
+                        (
+                            page,
+                            self.of(&[FULL, FULL, FULL, FULL, FULL, size | access]),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /// A reference through a window has the same address, and leaves the same state, as
+    /// one that looks at all registers.
+    #[test]
+    fn a_window_changes_nothing() {
+        let mut random = Random(0x9e37_79b9_7f4a_7c15);
+        let (mut mmu, mut other) = (Mmu::new(), Mmu::new());
+        let mut hits = 0;
+        for n in 0..2_000_000 {
+            match random.below(200) {
+                0..5 => {
+                    let (address, word) = random.register();
+                    let mask = random.of(&[0o177777, 0o177777, 0o377, 0o177400]);
+                    assert!(mmu.write(address, word, mask) && other.write(address, word, mask));
+                }
+                5 => {
+                    let pc = random.word();
+                    mmu.start(pc);
+                    other.start(pc);
+                }
+                6 if random.below(200) == 0 => {
+                    mmu.init();
+                    other.init();
+                }
+                _ => {
+                    let address = random.word();
+                    let space = random.of(&SPACES);
+                    let write = random.below(3) == 0;
+                    // The mode 10 always aborts, so it comes only sometimes.
+                    let modes = if random.below(50) == 0 {
+                        [0, 1, 2, 3]
+                    } else {
+                        [0, 1, 3, 3]
+                    };
+                    let ps = (random.of(&modes) << 2 | random.of(&modes)) << 12;
+                    let window = mmu.windows.0[usize::from(write)][mmu.page(address, space, ps)];
+                    hits += u32::from(window.size != 0);
+                    other.windows = Windows::CLOSED;
+                    assert_eq!(
+                        mmu.physical(address, space, write, ps),
+                        other.physical(address, space, write, ps),
+                        "reference {n}: {address:o} {space:?} write {write} PS {ps:o}"
+                    );
+                    if mmu.frozen() && random.below(4) == 0 {
+                        assert!(mmu.write(MMR0, 1, 0o177777) && other.write(MMR0, 1, 0o177777));
+                    }
+                }
+            }
+            assert_eq!(mmu, other, "after step {n}");
+            assert_eq!(mmu.first, first_pages(mmu.mmr3), "after step {n}");
+        }
+        assert!(hits > 50_000, "only {hits} references had a window");
     }
 }

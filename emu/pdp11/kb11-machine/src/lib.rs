@@ -249,7 +249,7 @@ impl Machine {
         if self.bus.clock.request() {
             return false;
         }
-        self.bus.clock.tick();
+        self.bus.line_tick();
         self.idle = idle::Idle::default();
         true
     }

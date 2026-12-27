@@ -68,8 +68,6 @@ impl Memory {
     }
 }
 
-/// The RH70 moves its data without the Unibus and its map (RH70, chapter 1): an address
-/// has 22 bits.
 /// The memory for a device that puts addresses of 18 bits on the Unibus.
 pub(crate) struct UnibusMemory<'a>(pub &'a mut Memory);
 
@@ -101,6 +99,8 @@ impl unibus_devices::Memory for UnibusMemory<'_> {
     }
 }
 
+/// The RH70 moves its data without the Unibus and its map (RH70, chapter 1): an address
+/// has 22 bits.
 impl unibus_devices::Memory for Memory {
     fn load(&mut self, address: u32, step: u32, data: &mut [u8], words: usize) -> usize {
         let mut n = 0;

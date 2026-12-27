@@ -159,13 +159,30 @@ fn the_clock_ticks_60_times_a_second() {
     assert_eq!(m.bus.read(LKS), Some(0));
 }
 
+const CSR: u32 = 0o17_760_100;
+const LPR: u32 = CSR + 2;
+const TCR: u32 = CSR + 4;
+const MSR: u32 = CSR + 6;
+
+// A program can read a character of the DZ11 without its interrupt: the read of RBUF takes
+// the request back (UG, Table 3-1, RDONE).
+#[test]
+fn a_read_of_a_character_ends_its_request() {
+    let mut m = machine();
+    // The interrupt of the receiver, the scanner and the maintenance mode.
+    m.bus.write(CSR, 0o150).unwrap();
+    m.bus.write(LPR, 0o17033).unwrap();
+    m.bus.write(TCR, 1 << 3).unwrap();
+    m.bus.write_byte(MSR, b'x').unwrap();
+    wait(&mut m, 1042);
+    assert_eq!(m.bus.request(), 5);
+    assert_eq!(m.bus.read(LPR), Some(0o101570));
+    assert_eq!(m.bus.request(), 0);
+}
+
 // The receiver has the first vector (UG, 3.3.5). A disk on the same level is first.
 #[test]
 fn the_multiplexer() {
-    const CSR: u32 = 0o17_760_100;
-    const LPR: u32 = CSR + 2;
-    const TCR: u32 = CSR + 4;
-    const MSR: u32 = CSR + 6;
     let mut m = machine();
     // The interrupts of both sides, the scanner and the maintenance mode.
     m.bus.write(CSR, 0o40150).unwrap();

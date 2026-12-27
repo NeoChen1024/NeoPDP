@@ -20,6 +20,14 @@ Design decisions of 2026-12-28:
    it.
 4. The order of the work: the performance model, the timing experiment, this document, then
    the core. The core first takes one instruction in each clock, then two.
+5. A load wakes the queues before its hit is known, from step 3a on. Reason: it makes the core
+   11 % and 7 % faster in the model, it costs no clock rate, and the queues need it in their
+   design.
+6. The PS does an abort of the memory management. The logic stops before the instruction, and
+   `kb11-core-soft` does it. Reason: an abort is rare, and `kb11-core-soft` has the rules of MMR1
+   and MMR2.
+7. A load does not pass a store with an unknown address. This can come in a later step. Reason:
+   it gives 7 % and 3 % in the model, and it needs a second kind of repair.
 
 ## Words
 
@@ -74,8 +82,7 @@ page address register of the page. A load waits until the stores before it have 
 takes the data of the youngest one with the same address. The data are there 4 clocks after
 the load starts, if the queues wait for the hit. If they do not wait, it is 2 clocks. This guess
 needs a repair for a miss: a part stays in its queue until the hit is known. The guess makes
-the core 11 % and 7 % faster in the model, and costs no clock rate. The proposal is to have it
-from the start, because the queues need it in their design.
+the core 11 % and 7 % faster in the model, and costs no clock rate.
 
 **The caches.** 32 KiB for the instructions and 32 KiB for the data, two ways, lines of 32 bytes.
 The instruction cache must see the stores: a program can write instructions and then go to them.
@@ -181,13 +188,19 @@ Without the guess of the hit, the core has only 2 % more than a core in order on
    ([`../pdp10/core.md`](../pdp10/core.md), "Step P6"). Then 2.11BSD gets 0.49 instructions for
    each clock and not 0.95, and Unix V5 gets 0.78 and not 0.97. Most of the accesses are to the
    DL11 and to the disk controller ([`perf-model.md`](perf-model.md), "The registers of the
-   devices"). The proposal: the logic has a memory with the registers of all devices. A read takes
-   the word from this memory. A write goes into it and into a queue for the PS, and the
-   processor does not wait. A read waits only while this queue has a write to the same device.
-2. If the guess of the hit is in step 3a or comes later. The proposal is step 3a.
-3. Who does an abort of the memory management. The proposal: the logic stops before the
-   instruction, and the PS does it with `kb11-core-soft`, which has the rules of MMR1 and MMR2.
-4. If a load passes the stores with an unknown address. It gives 7 % and 3 %, and it needs a
-   second kind of repair. The proposal is a later step.
-5. How the instruction cache sees the stores: a search of its tags for each store, or a common
+   devices"). The proposal is a common part for both machines, with a memory in the logic:
+   - `spec/` says for each register if a read or a write of it has an effect. A read of the
+     receive buffer of the DZ11 has one, and so does a write of the GO bit of a disk.
+   - A read without an effect takes the word from the memory.
+   - A write without an effect goes into the memory and into a queue for the PS. The processor
+     does not wait.
+   - An access with an effect waits for the PS. So does a read, if the queue has a write to the
+     same device.
+   - The PS changes the memory only while the core is stopped or waits. So a record and its
+     replay stay exact.
+
+   The PDP-11 core gets it first. The KS10 core can use it later: 54 % of its I/O instructions
+   are reads of the disk controller and of the DZ11, which are common parts already. That would
+   change point 19 of [`../pdp10/core.md`](../pdp10/core.md), "Points decided".
+2. How the instruction cache sees the stores: a search of its tags for each store, or a common
    list of the lines.

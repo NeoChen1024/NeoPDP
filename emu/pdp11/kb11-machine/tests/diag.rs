@@ -7,7 +7,7 @@
 //! KB11_DIAG=NAME runs one program, for example EKBBF0, and prints its messages.
 //! KB11_SWITCHES has its switches, in octal, and KB11_ANSWERS the lines that it gets.
 
-use kb11_machine::{MEMORY, Machine, State};
+use kb11_machine::{Fpp, MEMORY, Machine, State};
 
 /// The start address of the diagnostics.
 const START: u16 = 0o200;
@@ -91,6 +91,29 @@ fn load(words: &mut [u16], file: &[u8]) {
     }
 }
 
+/// The trap of the maintenance mode, which this processor does not have. With FMM on,
+/// the FP11-C stops an instruction when its microprogram gets to the address in the
+/// micro-break register (FP11-C Maintenance Manual, page 3-29). The floating point
+/// diagnostics use it to test data paths. Without the trap, they wait for it in a
+/// loop, or they lose their stack. Here the first instruction after an LDFPS that
+/// turns FMM on gets to the address.
+///
+/// `before` is the state before the instruction at `pc`.
+fn micro_break(m: &mut Machine, armed: &mut bool, before: Fpp, pc: u16) {
+    const FMM: u16 = 0o20;
+    const SETI: u16 = 0o170002;
+    const LDFPS: u16 = 0o170100;
+    let word = m.bus.memory.words()[usize::from(pc) / 2];
+    if word & !0o77 == LDFPS {
+        *armed = m.cpu.fpp.status & FMM != 0;
+    } else if *armed && (word >= 0o170400 || word == SETI) {
+        *armed = false;
+        m.cpu.fpp = before;
+        m.cpu.fpp.status |= 0o100000;
+        (m.cpu.fpp.code, m.cpu.fpp.address, m.cpu.fpp.trap) = (0o16, pc, true);
+    }
+}
+
 /// No program that passes prints as much.
 const OUTPUT: usize = 20_000;
 /// The time without output after which a program waits for an answer.
@@ -116,9 +139,12 @@ fn run_with(
     m.cpu.switches = switches;
     m.cpu.start(START, 0o340);
     let mut answers = answers.iter();
+    let mut armed = false;
     let (mut seen, mut count) = (0, count);
     while m.time() < time {
+        let (fpp, pc) = (m.cpu.fpp.clone(), m.cpu.registers()[7]);
         let state = m.step(time);
+        micro_break(&mut m, &mut armed, fpp, pc);
         let output = &m.bus.console.output;
         if state == State::Halt {
             let pc = m.cpu.registers()[7];
@@ -279,6 +305,58 @@ fn ekbf() {
         assert!(output.contains(error), "EKBF:\n{output}");
     }
     println!("EKBF: 1 pass, without the 10 errors of the cache tests");
+}
+
+/// The errors of EFPA. All but the first are in tests that use the micro-break trap,
+/// or the maintenance instructions that show the data path (170003 to 170007). In the
+/// first one, the KB11 takes an interrupt before a floating point instruction that it
+/// already fetched.
+const EFPA_ERRORS: [&str; 24] = [
+    "005674", "012522", "013512", "014646", "015044", "016270", "016652", "021006", "021232",
+    "023370", "023560", "024604", "025072", "025330", "025422", "025642", "027352", "031122",
+    "031232", "031662", "033752", "034176", "035634", "036174",
+];
+
+/// The errors of EFPB: the same tests, and in the test 44 (21512) an exception that
+/// comes after the next instruction, because the two processors work at the same
+/// time.
+const EFPB_ERRORS: [&str; 14] = [
+    "005164", "005666", "006266", "006332", "006426", "006516", "007304", "010630", "011420",
+    "013052", "014116", "014474", "015064", "021512",
+];
+
+/// The addresses of the errors in the messages of a floating point diagnostic: the
+/// first number after each title.
+fn error_addresses(output: &str) -> Vec<String> {
+    let output = output.replace(['\r', '\0', '\x7f'], "");
+    output
+        .split("ERRPC")
+        .skip(1)
+        .filter_map(|text| {
+            text.lines()
+                .filter_map(|line| line.get(..6))
+                .find(|word| word.parse::<u32>().is_ok())
+        })
+        .map(String::from)
+        .collect()
+}
+
+#[test]
+fn efpa() {
+    let Some(disk) = disk() else { return };
+    let (output, reason) = run_with(&disk, "EFPAA0", (0, &[]), ("END PASS", 1), 60_000_000);
+    assert_eq!(reason, "", "EFPA:\n{output}");
+    assert_eq!(error_addresses(&output), EFPA_ERRORS, "EFPA:\n{output}");
+    println!("EFPA: 1 pass, with the 24 known errors");
+}
+
+#[test]
+fn efpb() {
+    let Some(disk) = disk() else { return };
+    let (output, reason) = run_with(&disk, "EFPBA1", (0, &[]), ("END PASS", 1), 60_000_000);
+    assert_eq!(reason, "", "EFPB:\n{output}");
+    assert_eq!(error_addresses(&output), EFPB_ERRORS, "EFPB:\n{output}");
+    println!("EFPB: 1 pass, with the 14 known errors");
 }
 
 #[test]

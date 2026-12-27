@@ -1,5 +1,6 @@
 //! The state of the processor, its access to the memory, and the traps.
 
+use crate::fpp::Fpp;
 use crate::mmu::{Mapping, Mmu, Space};
 
 /// The physical address of the I/O page: the top 8 KiB of the 22 bits.
@@ -83,6 +84,7 @@ pub(crate) const PC: usize = 7;
 pub(crate) const VECTOR_ERROR: u16 = 0o4;
 const VECTOR_TRACE: u16 = 0o14;
 const VECTOR_PIRQ: u16 = 0o240;
+const VECTOR_FLOATING: u16 = 0o244;
 const VECTOR_MEMORY: u16 = 0o250;
 /// The traps of one step, at most.
 const MAX_TRAPS: u32 = 16;
@@ -101,6 +103,7 @@ pub struct Cpu {
     pirq: u16,
     micro_break: u16,
     pub(crate) mmu: Mmu,
+    pub fpp: Fpp,
     /// The last virtual address, for the front panel.
     last_address: u16,
     /// The switches of the console, which a program reads at 177570.
@@ -143,6 +146,7 @@ impl Cpu {
             pirq: 0,
             micro_break: 0,
             mmu: Mmu::new(),
+            fpp: Fpp::default(),
             last_address: 0,
             switches: 0,
             display: 0,
@@ -530,6 +534,8 @@ impl Cpu {
                 VECTOR_MEMORY
             } else if self.yellow {
                 VECTOR_ERROR
+            } else if std::mem::take(&mut self.fpp.trap) {
+                VECTOR_FLOATING
             } else if program > priority && program >= device {
                 VECTOR_PIRQ
             } else if device > priority {
@@ -653,6 +659,7 @@ impl Cpu {
         self.stack_limit = 0;
         self.pirq = 0;
         self.mmu.init();
+        self.fpp.init();
         bus.unibus_map(false);
         bus.reset();
     }

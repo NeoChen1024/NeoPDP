@@ -14,7 +14,7 @@ const VECTOR_TRAP: u16 = 0o34;
 
 /// The place of an operand.
 #[derive(Clone, Copy)]
-enum Place {
+pub(crate) enum Place {
     Register(usize),
     Memory {
         address: u16,
@@ -60,9 +60,9 @@ impl Cpu {
 
     /// The address of an operand in the modes 1 to 7. A register changes also if
     /// the access that follows has an error (Table B, items 29 and 30).
-    fn address<const B: bool>(&mut self, bus: &mut impl Bus, spec: u16) -> Access<u16> {
+    /// `step` is the change of a register in the modes 2 and 4.
+    fn address(&mut self, bus: &mut impl Bus, spec: u16, step: i8) -> Access<u16> {
         let n = usize::from(spec & 7);
-        let step = if B && n < SP { 1 } else { 2 };
         // An absolute address is in the I space (Handbook, page 6-6).
         let words = if n == PC { Space::I } else { Space::D };
         Ok(match spec >> 3 & 7 {
@@ -99,16 +99,27 @@ impl Cpu {
 
     /// `spec` can have other bits above the 6 bits of the operand. `space` is that
     /// of the operand, if it is not an immediate one.
-    fn place<const B: bool>(
+    pub(crate) fn place<const B: bool>(
         &mut self,
         bus: &mut impl Bus,
         spec: u16,
         space: Space,
     ) -> Access<Place> {
+        let step = if B && spec & 7 < 6 { 1 } else { 2 };
+        self.place_of(bus, spec, step, space)
+    }
+
+    pub(crate) fn place_of(
+        &mut self,
+        bus: &mut impl Bus,
+        spec: u16,
+        step: i8,
+        space: Space,
+    ) -> Access<Place> {
         if spec & 0o70 == 0 {
             return Ok(Place::Register(usize::from(spec & 7)));
         }
-        let address = self.address::<B>(bus, spec)?;
+        let address = self.address(bus, spec, step)?;
         Ok(Place::Memory {
             address,
             space: match spec & 0o77 {
@@ -147,7 +158,12 @@ impl Cpu {
     }
 
     /// A byte goes to the low half of a register. The high half does not change.
-    fn store<const B: bool>(&mut self, bus: &mut impl Bus, place: Place, value: u16) -> Access<()> {
+    pub(crate) fn store<const B: bool>(
+        &mut self,
+        bus: &mut impl Bus,
+        place: Place,
+        value: u16,
+    ) -> Access<()> {
         match place {
             Place::Register(n) => {
                 self.r[n] = self.r[n] & !mask::<B>() | value & mask::<B>();
@@ -176,7 +192,11 @@ impl Cpu {
     }
 
     /// An operand that the instruction only reads, from the destination field.
-    fn destination<const B: bool>(&mut self, bus: &mut impl Bus, spec: u16) -> Access<u16> {
+    pub(crate) fn destination<const B: bool>(
+        &mut self,
+        bus: &mut impl Bus,
+        spec: u16,
+    ) -> Access<u16> {
         let place = self.place::<B>(bus, spec, Space::Destination)?;
         self.load::<B>(bus, place)
     }
@@ -268,7 +288,7 @@ impl Cpu {
             // Table B, item 5.
             return Err(Abort::Trap(VECTOR_ERROR));
         }
-        self.address::<false>(bus, word)
+        self.address(bus, word, 2)
     }
 
     // ---- The multiply group ----------------------------------------------------------
@@ -560,7 +580,8 @@ impl Cpu {
             Op::Wait => self.state = State::Wait,
             Op::Reset if self.kernel() => self.init(bus),
             Op::Reset => {}
-            Op::Reserved => return Err(Abort::Trap(VECTOR_RESERVED)),
+            _ if word >= 0o170000 => self.floating(bus, op, word)?,
+            _ => return Err(Abort::Trap(VECTOR_RESERVED)),
         }
         // Table B, items 10 and 11: the trap comes after RTI, and one
         // instruction after RTT.

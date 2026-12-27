@@ -37,8 +37,8 @@ NeoKB11 is software only for now, but it already has the right face:
   work.
 * The front panel ([docs](docs/common/front-panel.md)): blinkenlights in the style of the KI10, in a window on your desktop
   or straight from the FPGA over HDMI. The real KS10 has three lamps, which is no way to live.
-* `neokb11` ([docs](docs/pdp11/architecture.md)): the PDP-11/70. It boots RT-11 and plays Dungeon, and it boots Unix V5 to
-  a shell, with its own front panel. No C compiler yet: it wants floating point, which is next.
+* `neokb11` ([docs](docs/pdp11/architecture.md)): the PDP-11/70. It boots RT-11 and plays Dungeon, and it boots Unix V5,
+  which can compile its own kernel and boot that too. It has its own front panel.
 * Tools for when things go wrong: record and replay of a complete run, checkpoints, breakpoints, scripts, and a control
   socket ([docs](docs/pdp10/emulator.md#operator-console)).
 * [`archive/`](archive): things that ended. The big one is my [first core](archive/ucode-core/README.md), which ran the
@@ -130,7 +130,8 @@ I don't trust a processor just because it boots, so there is a lot of machinery 
   diagnostics that need no paging, and a boot of ITS with a login and an assembly.
 * A run on the board can be recorded and replayed on a PC. The final state, the output and the disk must be the same.
 * The PDP-11 runs the DEC diagnostics of the 11/70 processor and its memory management, and random programs against SIMH.
-  After the same work with files, its RT-11 disk is the same as the one from SIMH.
+  After the same work with files, its RT-11 disk is the same as the one from SIMH, and so are the checksums of a Unix
+  kernel that Unix V5 builds on it.
 * The microcode model boots ITS on the ITS microcode. With DEC's microcode, it gets the TOPS-10 7.04 tape as far as the
   monitor.
 

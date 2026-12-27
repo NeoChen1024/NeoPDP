@@ -488,7 +488,7 @@ $(TOPS10_TAPE): $(wildcard $(TOPS10_TAPE_BZ2)) $(DIAG_STAMP)
 
 UCODE_V130 ?= $(abspath 3rdparty/KS10FPGA/microcode/V130/ks10.mcr)
 # The DEC diagnostics of the PDP-11/70: the processor, the memory management, the
-# Unibus map, the clock and the serial line. KB11_XXDP names the image of an XXDP+ RL01; it is not in the repository.
+# Unibus map, the floating point, the clock and the serial line. KB11_XXDP names the image of an XXDP+ RL01; it is not in the repository.
 diag-pdp11:
 	@test -f "$(KB11_XXDP)" || { echo "diag-pdp11: KB11_XXDP must name an XXDP+ RL01 image" >&2; exit 2; }
 	cd emu && KB11_XXDP=$(abspath $(KB11_XXDP)) $(NICE) $(CARGO) test --locked --release -p kb11-machine \
@@ -514,16 +514,18 @@ rt11-boot:
 	    sha256sum -c $(CURDIR)/tests/pdp11/rt11/files.sha256
 
 # Unix V5 on neokb11, from a copy of the RK05 image that KB11_UNIX names (it is not
-# in the repository). The script has the numbers that the same session gives on SIMH.
+# in the repository). The scripts have the numbers that the same work gives on SIMH.
 UNIX_DIR = $(abspath $(BUILD_DIR))/unix-v5
 unix-boot:
 	@test -f "$(KB11_UNIX)" || { echo "unix-boot: KB11_UNIX must name an RK05 image of Unix V5" >&2; exit 2; }
 	cd emu && $(NICE) $(CARGO) build --locked --release -p neokb11
 	rm -rf $(UNIX_DIR) && mkdir -p $(UNIX_DIR)
-	cp "$(KB11_UNIX)" $(UNIX_DIR)/session.dsk && chmod u+w $(UNIX_DIR)/session.dsk
-	$(NICE) emu/target/release/neokb11 --no-control --pace fast --script tests/pdp11/unix-v5/session.script \
-	    $(UNIX_DIR)/session.dsk < /dev/null > $(UNIX_DIR)/session.out
-	@echo "unix-boot: session.script is done"
+	@for s in session basic kernel; do \
+	    cp "$(KB11_UNIX)" $(UNIX_DIR)/$$s.dsk && chmod u+w $(UNIX_DIR)/$$s.dsk && \
+	    $(NICE) emu/target/release/neokb11 --no-control --pace fast --script tests/pdp11/unix-v5/$$s.script \
+	        $(UNIX_DIR)/$$s.dsk < /dev/null > $(UNIX_DIR)/$$s.out || exit 1; \
+	    echo "unix-boot: $$s.script is done"; \
+	done
 
 diag-uop: $(DIAG_STAMP) $(UCODE_V123_STAMP) $(TOPS10_TAPE)
 	cd emu && KS10_DIAG_DIR=$(DIAG_DIR)/files KS10_UCODE_V130=$(UCODE_V130) \

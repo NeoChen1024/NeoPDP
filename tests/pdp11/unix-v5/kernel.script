@@ -1,0 +1,28 @@
+# The kernel of Unix V5, built on Unix V5 (make unix-boot). The numbers are those of the
+# same build on SIMH: the sum and the blocks of two object files and of the kernel, then
+# its size. The new kernel then starts. The C compiler uses floating point.
+boot disk
+expect "@" --steps 20000000
+send "unix\r"
+expect "login: " --steps 100000000
+send "root\r"
+expect "# " --steps 50000000
+send "chdir /usr/sys/ken; cc -c -O *.c\r"
+expect "# " --steps 9000000000
+send "chdir ../dmr; cc -c -O bio.c tty.c rk.c kl.c partab.c pc.c dc.c\r"
+expect "# " --steps 9000000000
+send "chdir ..; ld -x low.o mch.o conf.o ken/*.o dmr/*.o lib2; sum ken/*.o a.out; size a.out\r"
+expect "\r\n49028 8\r\n34497 4\r\n" --steps 900000000
+expect "\r\n21487 52\r\n21372+1102+15540=38014 (0112176)\r\n" --steps 900000000
+expect "# " --steps 50000000
+send "mv a.out /nunix; sync; sync; sync\r"
+expect "# " --steps 900000000
+boot disk
+expect "@" --steps 20000000
+send "nunix\r"
+expect "login: " --steps 100000000
+send "root\r"
+expect "# " --steps 50000000
+send "echo new kernel\r"
+expect "\r\nnew kernel\r\n# " --steps 100000000
+quit

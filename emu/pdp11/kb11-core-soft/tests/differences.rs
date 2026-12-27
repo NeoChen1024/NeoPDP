@@ -52,7 +52,6 @@ fn jmp_and_jsr_to_a_register_trap_to_4() {
         (0o000100, VECTOR_4),
         (0o004501, VECTOR_4),
         (0o007000, VECTOR_10),
-        (0o170000, VECTOR_10),
     ] {
         let (mut cpu, mut memory) = machine(&[code], 0o1000, 0);
         cpu.step(&mut memory);

@@ -12,7 +12,10 @@
 //! management, and a hash of its page registers.
 //!
 //! The cases use one of eight first states of the memory. Two of them have the
-//! memory management off, and each of the others has its own random pages.
+//! memory management off, and each of the others has its own random pages. In every
+//! second state, half of the instructions are those of the floating point processor.
+//! The accumulators then start with random numbers, and the comparison has the
+//! registers of that processor also.
 //!
 //! KB11_SEED and KB11_CASES change the seed and the number of the cases.
 
@@ -36,6 +39,9 @@ const HANDLER: u16 = 0o600;
 /// the 64 pages (the mode, the space and the number are the index), then MMR0
 /// and MMR3. The trace hook of SIMH reads it here.
 const PAGES: u16 = 0o4000;
+/// After them: a word that is 1 for a state with floating point instructions, then
+/// the accumulators.
+const FLOATING: u16 = PAGES + 2 * 130;
 const STATES: usize = 8;
 const STEPS: usize = 40;
 const SIMH_SYSTEM_ID: u16 = 0o11064;
@@ -63,6 +69,22 @@ impl Rng {
     }
     fn one_in(&mut self, n: u16) -> bool {
         self.below(n) == 0
+    }
+    /// The first word of a floating point number. Most exponents are near 200, so
+    /// that a sum needs both numbers.
+    fn floating(&mut self) -> u16 {
+        let exponent = match self.below(16) {
+            0 => 0,
+            1 => 0o377,
+            2 | 3 => self.below(0o400),
+            _ => 0o170 + self.below(0o30),
+        };
+        let fraction = match self.below(3) {
+            0 => 0,
+            1 => 0o177,
+            _ => self.below(0o200),
+        };
+        self.below(2) << 15 | exponent << 7 | fraction
     }
     /// A number, often at a boundary.
     fn number(&mut self) -> u16 {
@@ -111,8 +133,12 @@ struct Memory {
     other_device: bool,
     /// The first read of the instruction: its address, or None without an answer.
     first: Option<Option<u32>>,
-    /// The vectors that the instruction and the traps after it read.
+    /// The vectors that the instruction and the traps after it read, and how many of
+    /// them are for an error of an access.
     vectors: u32,
+    aborts: u32,
+    /// The number of the words that the instruction wrote, and the first address.
+    written: Option<(u32, u32)>,
 }
 
 impl Memory {
@@ -120,6 +146,22 @@ impl Memory {
         self.other_device |=
             address >= 0o17_000_000 && !(0o17_764_000..0o17_764_200).contains(&address);
         self.words.get_mut(address as usize / 2)
+    }
+
+    /// ABS and NEG write only the first word of a number that is not zero (FP11-C
+    /// Maintenance Manual, page 3-18). SIMH writes all words, also those that do not
+    /// change: they are in its hash.
+    fn restored(&mut self, cpu: &Cpu) {
+        let Some((1, address)) = self.written else {
+            return;
+        };
+        let words = if cpu.fpp.status & 0o200 != 0 { 4 } else { 2 };
+        for k in 1..words {
+            let address = address + 2 * k;
+            if let Some(word) = self.words.get(address as usize / 2).copied() {
+                self.note(address, 0, word);
+            }
+        }
     }
 
     fn note(&mut self, address: u32, byte: u64, data: u16) {
@@ -133,10 +175,13 @@ impl Bus for Memory {
         let word = self.find(address).copied();
         self.first.get_or_insert(word.map(|_| address));
         self.vectors += u32::from(address < 0o400 && address % 4 == 0);
+        self.aborts += u32::from(address == 0o4 || address == 0o250);
         word
     }
     fn write(&mut self, address: u32, word: u16) -> Option<()> {
         *self.find(address)? = word;
+        let (count, first) = self.written.unwrap_or((0, address));
+        self.written = Some((count + 1, first));
         self.note(address, 0, word);
         Some(())
     }
@@ -182,15 +227,30 @@ fn operand(rng: &mut Rng, extra: &mut Vec<u16>) -> u16 {
     mode << 3 | register
 }
 
-fn instruction(rng: &mut Rng, code: &mut Vec<u16>) {
+/// An instruction that a program must not have: it stops the processor, or it is a
+/// maintenance instruction, which SIMH does not have.
+fn not_permitted(op: Op) -> bool {
+    matches!(
+        op,
+        Op::Halt | Op::Wait | Op::Ldub | Op::Msn | Op::Stao | Op::Stqo
+    )
+}
+
+fn instruction(rng: &mut Rng, code: &mut Vec<u16>, floating: bool) {
+    let first = OPS.iter().position(|i| i.op == Op::Cfcc).unwrap();
+    let range = if floating && rng.one_in(2) {
+        first..OPS.len()
+    } else {
+        0..first
+    };
     let Info {
         op,
         code: base,
         bits,
         format,
         ..
-    } = OPS[usize::from(rng.below(OPS.len() as u16))];
-    if matches!(op, Op::Halt | Op::Wait) {
+    } = OPS[range.start + usize::from(rng.below(range.len() as u16))];
+    if not_permitted(op) {
         return;
     }
     let mut extra = Vec::new();
@@ -198,7 +258,14 @@ fn instruction(rng: &mut Rng, code: &mut Vec<u16>) {
         Format::None => 0,
         Format::R | Format::N | Format::Cc => rng.below(1 << bits),
         Format::Nn => rng.below(4),
+        Format::Dd if op == Op::Ldfps && rng.one_in(2) => {
+            // A new mode.
+            extra.push(rng.next() as u16 & !0o20);
+            0o27
+        }
         Format::Dd => operand(rng, &mut extra),
+        Format::Fop => operand(rng, &mut extra),
+        Format::Acdd | Format::Acfop => rng.below(4) << 6 | operand(rng, &mut extra),
         Format::Branch => rng.below(3),
         Format::Code => rng.below(0o400),
         Format::Rss | Format::Rdd => rng.below(7) << 6 | operand(rng, &mut extra),
@@ -213,10 +280,10 @@ fn instruction(rng: &mut Rng, code: &mut Vec<u16>) {
 }
 
 /// The program of one case.
-fn case(rng: &mut Rng) -> Vec<u16> {
+fn case(rng: &mut Rng, floating: bool) -> Vec<u16> {
     let mut code = Vec::new();
     for n in 0..6 {
-        let value = if rng.one_in(3) {
+        let value = if rng.one_in(if floating { 12 } else { 3 }) {
             rng.number()
         } else {
             rng.address()
@@ -231,18 +298,20 @@ fn case(rng: &mut Rng) -> Vec<u16> {
         rng.below(0o400)
     };
     code.extend([0o012737, ps, 0o177776]);
+    if floating {
+        code.extend([0o170127, rng.next() as u16 & !0o20]);
+    }
     while code.len() < 0o70 {
         if rng.one_in(12) {
-            // A word that is not an instruction, but not the floating point group.
-            code.push(rng.next() as u16 & 0o107777);
+            code.push(rng.next() as u16);
         } else {
-            instruction(rng, &mut code);
+            instruction(rng, &mut code, floating);
         }
     }
     code.truncate(0o70);
     // Random data must not stop the processor.
     for word in &mut code {
-        if matches!(decode(*word), Op::Halt | Op::Wait) {
+        if not_permitted(decode(*word)) {
             *word = 0o240;
         }
     }
@@ -279,7 +348,7 @@ fn pages(rng: &mut Rng) -> Vec<u16> {
 
 /// The first contents of the memory: the vectors, their handler, the data and the
 /// state of the memory management.
-fn first_memory(rng: &mut Rng, relocated: bool) -> Vec<(u16, u16)> {
+fn first_memory(rng: &mut Rng, relocated: bool, floating: bool) -> Vec<(u16, u16)> {
     let mut words = Vec::new();
     if relocated {
         for (n, word) in pages(rng).into_iter().enumerate() {
@@ -307,7 +376,23 @@ fn first_memory(rng: &mut Rng, relocated: bool) -> Vec<(u16, u16)> {
         ));
     }
     for n in 0..DATA_WORDS {
-        words.push((DATA + 2 * n, rng.number() | 0o400));
+        let word = if floating && n % 4 == 0 {
+            rng.floating()
+        } else {
+            rng.number() | 0o400
+        };
+        words.push((DATA + 2 * n, word));
+    }
+    if floating {
+        words.push((FLOATING, 1));
+        for n in 0..24 {
+            let word = if n % 4 == 0 {
+                rng.floating()
+            } else {
+                rng.number()
+            };
+            words.push((FLOATING + 2 + 2 * n, word));
+        }
     }
     words
 }
@@ -361,7 +446,7 @@ fn simh(program: &Path, directory: &Path, run: &Run) -> Vec<Vec<String>> {
     let script = directory.join("run.ini");
     let trace = directory.join("trace");
     let _ = std::fs::remove_file(&trace);
-    let mut text = String::from("set cpu 11/70\nset cpu nofpp\nset cpu 56K\n");
+    let mut text = String::from("set cpu 11/70\nset cpu fpp\nset cpu 56K\n");
     text += "dep STOP_SPA 0\ndep STOP_VECA 0\ndep STOP_TRAPS 0\n";
     for (n, first) in run.first.iter().enumerate() {
         std::fs::write(
@@ -466,7 +551,22 @@ fn reference_line(text: &str) -> String {
     fields.join(" ")
 }
 
-fn line(cpu: &mut Cpu, bus: &mut Memory) -> String {
+/// The physical address of the PC.
+fn instruction_address(cpu: &mut Cpu, bus: &mut Memory) -> u32 {
+    let pc = u32::from(cpu.registers()[7]);
+    if cpu.access(bus, MMR0, None).unwrap() & 1 == 0 {
+        return pc;
+    }
+    let mode = match cpu.ps() >> 14 {
+        0 => 0o17_772_340,
+        1 => 0o17_772_240,
+        _ => 0o17_777_640,
+    };
+    let base = cpu.access(bus, mode + (pc >> 13) * 2, None).unwrap();
+    ((u32::from(base) << 6) + (pc & 0o17777)) & 0o777_777
+}
+
+fn line(cpu: &mut Cpu, bus: &mut Memory, floating: bool) -> String {
     let other_device = bus.other_device;
     let mut read = |address| cpu.access(bus, address, None).unwrap();
     let hash = page_registers().fold(0u64, |hash, (base, descriptor)| {
@@ -487,6 +587,21 @@ fn line(cpu: &mut Cpu, bus: &mut Memory) -> String {
     write!(text, " {:06o} {:016x}", cpu.error(), bus.hash).unwrap();
     for value in status {
         write!(text, " {value:06o}").unwrap();
+    }
+    if floating {
+        let fpp = &cpu.fpp;
+        write!(
+            text,
+            " {:06o} {:06o} {:06o}",
+            // SIMH does not have the maintenance bit.
+            fpp.status & !0o20,
+            fpp.code,
+            fpp.address
+        )
+        .unwrap();
+        for ac in fpp.ac {
+            write!(text, " {ac:016x}").unwrap();
+        }
     }
     write!(text, " {hash:016x}").unwrap();
     text
@@ -516,23 +631,125 @@ fn stack_operand(word: u16) -> bool {
     }
 }
 
+/// The accumulators of two states differ only in their low 16 bits.
+fn near(a: &str, b: &str) -> bool {
+    let high = |text: &str| -> Vec<String> {
+        let fields = text.split(' ').skip(17).take(6);
+        fields.map(|f| f[..12].to_string()).collect()
+    };
+    high(a) == high(b)
+}
+
+/// `explain` for an instruction of the floating point processor. "MM" is the FP11-C
+/// Maintenance Manual.
+fn floating_difference(
+    op: Op,
+    words: [u16; 3],
+    before: [u16; 8],
+    cpu: &Cpu,
+    now: &str,
+    reference: &str,
+) -> Option<&'static str> {
+    // The numbers of the fields.
+    const FPS: usize = 14;
+    const AC0: usize = 17;
+    const AC5: usize = 22;
+    const CHOP: u16 = 0o40;
+    const DOUBLE: u16 = 0o200;
+    let word = words[0];
+    let status = cpu.fpp.status;
+    let exception = |codes: &[u16]| status & 0o100000 != 0 && codes.contains(&cpu.fpp.code);
+    let different: Vec<usize> = (now.split(' ').zip(reference.split(' ')).enumerate())
+        .filter(|(_, (a, b))| a != b)
+        .map(|(n, _)| n)
+        .collect();
+    let accumulators = different.iter().all(|n| (AC0..=AC5).contains(n));
+    // The register of the operand, or an absolute address.
+    let operand = if word & 7 == 7 {
+        words[1]
+    } else {
+        before[usize::from(word & 7)]
+    };
+    let last = now.split(' ').count() - 1;
+    let one_word = matches!(op, Op::Tstf | Op::Absf | Op::Negf);
+    if word < 0o170000 {
+        None
+    } else if matches!(op, Op::Ldub | Op::Msn | Op::Stao | Op::Stqo) {
+        Some("a maintenance instruction: an illegal code in SIMH")
+    } else if word & 0o70 != 0 && !(0o20..0o177760).contains(&operand) {
+        Some("the PS as a floating point operand: SIMH has another order")
+    } else if op == Op::Stfps && cpu.fpp.status & 0o20 != 0 {
+        Some("the maintenance bit of the FPS, which SIMH does not have")
+    } else if one_word
+        && word & 0o70 != 0
+        && (operand >= 0o160000 || different.iter().any(|n| [9, 10, 11, last].contains(n)))
+    {
+        // MM, page 3-18.
+        Some("TST, ABS or NEG: SIMH reads and writes all words, not only the first one")
+    } else if op == Op::Modf
+        && status & DOUBLE != 0
+        && different.iter().all(|n| (FPS..=AC5).contains(n))
+    {
+        // Handbook, page 8-25.
+        Some("the last bits of MODD: SIMH has another number of bits in the product")
+    } else if matches!(word & 0o77, 0o17 | 0o47) {
+        // EFPB, test 50.
+        Some("(PC) or -(PC) as a floating point operand: SIMH reads more than one word")
+    } else if op == Op::Ldexp && exception(&[0o10, 0o12]) {
+        // Handbook, page 8-31.
+        Some("LDEXP with an overflow or an underflow: SIMH keeps 8 bits of the exponent")
+    } else if matches!(op, Op::Tstf | Op::Absf | Op::Negf) && exception(&[0o14]) {
+        // Handbook, pages 8-19, 8-35 and 8-36.
+        Some("TST, ABS or NEG of an undefined variable: SIMH does not execute it")
+    } else if op == Op::Stcfd && word & 0o70 == 0 && status & DOUBLE != 0 && accumulators {
+        // EFPA, test 7.
+        Some("STCDF to an accumulator: SIMH does not clear the low half")
+    } else if matches!(op, Op::Addf | Op::Subf)
+        && status & CHOP != 0
+        && accumulators
+        && (status & DOUBLE == 0 || near(now, reference))
+    {
+        // MM, page 5-5.
+        Some("a chopped sum: SIMH has more bits of the smaller number")
+    } else {
+        None
+    }
+}
+
 /// Two states differ only in the last field, the page registers.
 fn only_pages(a: &str, b: &str) -> bool {
     let rest = |text: &str| text.rsplit_once(' ').map(|(rest, _)| rest.to_string());
     rest(a) == rest(b)
 }
 
-/// The instruction can use MMR0 or MMR1: one of its addresses is there.
-fn reads_status(words: [u16; 3], before: [u16; 8]) -> bool {
+/// The address of a descriptor of page 7, the page that has the descriptors.
+fn own_descriptor(address: u16) -> bool {
+    matches!(address & !0o21, 0o172216 | 0o172316 | 0o177616)
+}
+
+/// The instruction can use MMR0 or MMR1: one of its addresses is there, or a word
+/// that it can use as an address.
+fn reads_status(bus: &Memory, words: [u16; 3], before: [u16; 8]) -> bool {
     let status = |address: u16| (0o177570..=0o177577).contains(&address);
-    let near = |address: u16| status(address) || status(address.wrapping_sub(2));
-    before.iter().any(|r| near(*r))
+    // A register can change by 8 before the access.
+    let near = |address: u16| {
+        [0, 2, 4, 8]
+            .iter()
+            .any(|k| status(address.wrapping_sub(*k)))
+    };
+    let pointer = |address: u16| {
+        let word = bus.words.get(usize::from(address) / 2);
+        status(address) || word.is_some_and(|w| status(*w))
+    };
+    before
+        .iter()
+        .any(|r| near(*r) || pointer(*r) || pointer(r.wrapping_sub(2)))
         || words[1..].iter().any(|w| {
-            status(*w)
+            pointer(*w)
                 || before.iter().any(|r| {
                     [0, 2, 4, 6]
                         .iter()
-                        .any(|k| status(r.wrapping_add(*w).wrapping_add(*k)))
+                        .any(|k| pointer(r.wrapping_add(*w).wrapping_add(*k)))
                 })
         })
 }
@@ -540,7 +757,7 @@ fn reads_status(words: [u16; 3], before: [u16; 8]) -> bool {
 /// The reason, if a state that is not equal comes from a known difference:
 /// SIMH differs from the documents of the KB11, or has a register that this
 /// processor does not have. `words` is the last instruction, and `before` has the
-/// registers before it. `status` is
+/// registers before it, and its PS. `status` is
 /// MMR0 now, and `now` the state.
 ///
 /// Such a reason also hides an error of this processor. Thus
@@ -549,7 +766,7 @@ fn explain(
     cpu: &Cpu,
     bus: &Memory,
     words: [u16; 3],
-    before: [u16; 8],
+    (before, before_ps): ([u16; 8], u16),
     status: u16,
     now: &str,
     reference: &str,
@@ -582,15 +799,33 @@ fn explain(
         Some("a trap condition with an abort, or at a register of the memory management")
     } else if status & 0o401 == 0o400 {
         Some("the maintenance mode, which SIMH does not have")
+    } else if let Some(reason) = floating_difference(op, words, before, cpu, now, reference) {
+        Some(reason)
+    } else if word >= 0o170000 && before_ps & TRACE != 0 && bus.vectors != 0 {
+        // KB11-C manual, table 6-2: the exception comes first, and its PS has no T bit.
+        Some("a floating point exception with the T bit on: SIMH does both traps")
+    } else if op == Op::Reset {
+        // Handbook, page 8-6: RESET clears FER.
+        Some("RESET: SIMH does not change the FPS")
+    } else if before.iter().any(|r| {
+        let pointer = bus.words.get(usize::from(*r) / 2).copied().unwrap_or(0);
+        // A number of the floating point processor has 8 bytes.
+        [0, 2].iter().any(|k| own_descriptor(r.wrapping_sub(*k)))
+            || [0, 2, 4, 6]
+                .iter()
+                .any(|k| own_descriptor(pointer.wrapping_add(*k)))
+    }) {
+        // KB11-C manual, page IV-6-2.
+        Some("the descriptor of the page in which it is: SIMH sets A and W before it reads it")
     } else if bus.vectors > 1 {
         // KB11-C manual, page IV-9-5, and EKBE: MMR1 has both changes of the SP.
         Some("a trap whose push has an error: SIMH does not change the SP")
-    } else if reads_status(words, before) {
+    } else if reads_status(bus, words, before) {
         // Handbook, pages 6-12 and 6-13; EKBE, test 11.
         Some("MMR0 or MMR1 as an operand: SIMH has other bits in it")
     } else if bus.other_device {
         Some("a register that SIMH has and this processor does not have")
-    } else if mode_2(cpu.ps()) || mode_2(ps) {
+    } else if mode_2(cpu.ps()) || mode_2(ps) || mode_2(before_ps) {
         // The test cannot set the first value of its stack pointer in SIMH.
         Some("mode 2, which does not exist")
     } else if sp.max(reference_sp) >= 0o177700 {
@@ -619,7 +854,7 @@ fn explain(
     {
         // Table B, item 36.
         Some("CLR or SXT: SIMH changes the condition codes before the address, and does not read")
-    } else if op == Op::Spl && ps & TRACE != 0 {
+    } else if op == Op::Spl && (cpu.ps() | ps) & TRACE != 0 {
         // KB11-C manual, page II-3-8: no trap comes between SPL and the next
         // instruction.
         Some("SPL with the T bit on: SIMH does the trap before the next instruction")
@@ -636,9 +871,9 @@ fn compare(program: &Path, directory: &Path, seed: u64, count: usize) {
     let mut rng = Rng(seed);
     let run = Run {
         first: (0..STATES)
-            .map(|n| image(&first_memory(&mut rng, n >= 2)))
+            .map(|n| image(&first_memory(&mut rng, n >= 2, n % 2 != 0)))
             .collect(),
-        cases: (0..count).map(|_| case(&mut rng)).collect(),
+        cases: (0..count).map(|n| case(&mut rng, n % 2 != 0)).collect(),
     };
     let reference = simh(program, directory, &run);
     assert_eq!(
@@ -656,6 +891,8 @@ fn compare(program: &Path, directory: &Path, seed: u64, count: usize) {
             other_device: false,
             first: None,
             vectors: 0,
+            aborts: 0,
+            written: None,
         };
         let first = &run.first[n % STATES];
         bus.words[..first.len()].copy_from_slice(first);
@@ -681,27 +918,50 @@ fn compare(program: &Path, directory: &Path, seed: u64, count: usize) {
             cpu.access(&mut bus, base, Some(words[0]));
             cpu.access(&mut bus, descriptor, Some(words[1]));
         }
+        if state[130] != 0 {
+            for (ac, words) in cpu.fpp.ac.iter_mut().zip(state[131..].as_chunks::<4>().0) {
+                *ac = words
+                    .iter()
+                    .fold(0, |bits, word| bits << 16 | u64::from(*word));
+            }
+        }
         cpu.access(&mut bus, MMR3, Some(state[129]));
         cpu.access(&mut bus, MMR0, Some(state[128]));
         let mut last = [0; 3];
-        let mut before = cpu.registers();
+        let (mut before, mut before_ps) = (cpu.registers(), cpu.ps());
         let mut history: Vec<String> = Vec::new();
         for (k, expected) in lines.iter().map(|l| reference_line(l)).enumerate() {
             if !cpu.service(&mut bus) {
                 // The traps have no end.
                 break;
             }
-            let got = line(&mut cpu, &mut bus);
+            let got = line(&mut cpu, &mut bus, n % 2 != 0);
             let status = cpu.access(&mut bus, MMR0, None).unwrap();
-            let pc = usize::from(cpu.registers()[7]);
+            let pc = instruction_address(&mut cpu, &mut bus) as usize;
             let words = [0, 1, 2].map(|i| bus.words.get(pc / 2 + i).copied().unwrap_or(0));
             let [first, second, third] = words;
             history.push(format!(
                 "{got}  {:?} {first:06o} {second:06o} {third:06o}",
                 decode(first)
             ));
+            if last[0] >= 0o170000 && bus.aborts != 0 {
+                // Table B, item 30, and Handbook, page 6-12. The register can be in the
+                // other set.
+                *known
+                    .entry("a floating point instruction with an error of an access: SIMH does not change the register")
+                    .or_default() += 1;
+                break;
+            }
             if got != expected
-                && let Some(reason) = explain(&cpu, &bus, last, before, status, &got, &expected)
+                && let Some(reason) = explain(
+                    &cpu,
+                    &bus,
+                    last,
+                    (before, before_ps),
+                    status,
+                    &got,
+                    &expected,
+                )
             {
                 *known.entry(reason).or_default() += 1;
                 break;
@@ -710,7 +970,7 @@ fn compare(program: &Path, directory: &Path, seed: u64, count: usize) {
                 let from = history.len().saturating_sub(4);
                 panic!(
                     "seed {seed}, case {n}, step {k}: the state before the instruction differs\n  \
-                     PC     PS     R0     R1     R2     R3     R4     R5     SP     error  hash             MMR0   MMR1   MMR2   pages\n  {}\nSIMH:\n  {expected}",
+                     PC     PS     R0     R1     R2     R3     R4     R5     SP     error  hash             MMR0   MMR1   MMR2   (FPS    FEC    FEA    AC0 to AC5)   pages\n  {}\nSIMH:\n  {expected}",
                     history[from..].join("\n  ")
                 );
             }
@@ -726,9 +986,14 @@ fn compare(program: &Path, directory: &Path, seed: u64, count: usize) {
                 break;
             }
             last = words;
-            before = cpu.registers();
-            (bus.first, bus.vectors) = (None, 0);
+            (before, before_ps) = (cpu.registers(), cpu.ps());
+            bus.written = None;
+            (bus.first, bus.vectors, bus.aborts) = (None, 0, 0);
             cpu.execute(&mut bus);
+            let immediate = matches!(first & 0o77, 0o17 | 0o27 | 0o47);
+            if matches!(decode(first), Op::Absf | Op::Negf) && !immediate {
+                bus.restored(&cpu);
+            }
             instructions += 1;
             if cpu.state() != State::Run {
                 break;

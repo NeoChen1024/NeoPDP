@@ -50,7 +50,7 @@ lists the options. The guest writes to the images; `--ro` protects them.
 
 | Crate | Contents |
 |---|---|
-| `kb11-core-soft` | The processor with the memory management. The memory and the devices are behind a trait |
+| `kb11-core-soft` | The processor with the memory management and the floating point processor. The memory and the devices are behind a trait |
 | `kb11-machine` | The memory with the Unibus map, the DL11, the KW11-L and the RK11 |
 | `kb11-panel` | The table of the lamps |
 | `neokb11`, `neokb11-panel` | The program and the window |
@@ -140,17 +140,17 @@ a system by a script.
 
 | Command | Test |
 |---|---|
-| `make diag-pdp11 KB11_XXDP=<rl01.dsk>` | The diagnostics of the processor, the memory management, the Unibus map, the clock and the serial line on `kb11-machine`, from a local XXDP+ RL01 image |
+| `make diag-pdp11 KB11_XXDP=<rl01.dsk>` | The diagnostics of the processor, the memory management, the Unibus map, the floating point, the clock and the serial line on `kb11-machine`, from a local XXDP+ RL01 image |
 | `make rt11-boot KB11_RT11=<rk05.dsk>` | RT-11SJ V04.00C on `neokb11`: Dungeon by a script, and work with files |
-| `make unix-boot KB11_UNIX=<rk05.dsk>` | Unix V5 on `neokb11`: a login, the assembler, a sort, the editor and the clock, by a script |
+| `make unix-boot KB11_UNIX=<rk05.dsk>` | Unix V5 on `neokb11`, by scripts: the assembler, a sort, the editor and the clock; BASIC with floating point; a build of the Unix kernel, which then starts |
 | `make oracle-pdp11` | Gets SIMH from the network at the commit of `oracle/simh-pdp11.pin` and builds it with a trace hook |
-| `make check-oracle-pdp11` | Random programs on `kb11-core-soft` and on that SIMH (part of `make check`). Three quarters of them start with random pages. It compares the PC, the PS, the registers, the CPU error register, the registers of the memory management and all writes before each instruction |
+| `make check-oracle-pdp11` | Random programs on `kb11-core-soft` and on that SIMH (part of `make check`). Three quarters of them start with random pages, and one half has floating point instructions. It compares the PC, the PS, the registers, the CPU error register, the registers of the memory management and of the floating point processor, and all writes before each instruction |
 
 If the two differ and a DEC document or a diagnostic decides against SIMH, the
 difference is in a list in `tests/oracle.rs`, and it ends the comparison of
 that program. Such a rule can also hide an error of `kb11-core-soft`. This
-occurred one time: EKBB found it. Thus `tests/differences.rs` and `tests/mmu.rs`
-test this side of each difference.
+occurred one time: EKBB found it. Thus `tests/differences.rs`,
+`tests/mmu.rs` and `tests/fpp.rs` test this side of each difference.
 
 `make rt11-boot` compares the disk. RT-11 copies, assembles, links, deletes and
 squeezes files. The same commands on SIMH change the same blocks to the same
@@ -164,8 +164,9 @@ contents. The hash in `tests/pdp11/rt11/files.sha256` comes from the disk of SIM
   `kb11-machine/tests/rk11.rs` get their values from the Peripherals Handbook.
 
 `make unix-boot` compares numbers: the checksum of an assembled file, the number of
-the different words in the kernel sources, and the checksum of an edited file. They come from
-the same session on SIMH **[measured]** (2026-12-27). The C compiler of Unix V5 needs the
+the different words in the kernel sources, the results of a BASIC program, and the
+checksums of a kernel that the C compiler makes from its sources. They come from the
+same work on SIMH **[measured]** (2026-12-27). The C compiler of Unix V5 needs the
 floating point processor. Without it, the compiler stops with "Fatal error in
 /lib/c0", on SIMH also.
 
@@ -185,8 +186,8 @@ program). The titles come from the XXDP+ diagnostic index
 | `EKBFD1` | 11/70 Unibus map | Errors. The first: the cache address registers | Passes, without the tests 16, 32 to 35 and 41 to 44. They need the parity of the cache |
 | `EKBGC0` | 11/70 power fail | Waits for a power failure | Not run |
 | `EQKCE1` | 11/70 instruction exerciser | Waits for a character. Not run further | Not run |
-| `EFPAA0` | FP11-C part 1 | Errors. The first: a trap to 244 in test 1 | Not run |
-| `EFPBA1` | FP11-C part 2 | No message in 30 s | Not run |
+| `EFPAA0` | FP11-C part 1 | Errors. The first: a trap to 244 in test 1 | Passes, with 24 known errors |
+| `EFPBA1` | FP11-C part 2 | No message in 30 s | Passes, with 14 known errors |
 | `CKBAB0` to `CKBDC0` | SXT, SOB, XOR, MARK | No message in 30 s | Passes |
 | `CKBEC0` | RTI, RTT | Stops at a HALT | Passes |
 | `CKBIB0` | ASH | Repeats without an error | Passes |
@@ -197,6 +198,14 @@ program). The titles come from the XXDP+ diagnostic index
 - A diagnostic without a message is not a pass. Its listing or its switch
   settings must show how it reports the end of a pass.
 - `KFPA` to `KFPC` test the FP11-F, which is not the floating point of the 11/70.
+- `EFPA` and `EFPB` test the data paths of the FP11-C with its maintenance mode: a
+  trap at an address of the microprogram, and instructions that show an internal
+  register. `kb11-core-soft` has no model of these. The test program gives the trap, so
+  that the diagnostics get to their end. 36 of the known errors are in such tests.
+- The other 2 known errors come from the time. In a KB11, an interrupt can come before a
+  floating point instruction that the processor already fetched. The trap of the FP11-C
+  can come one instruction later, because it works at the same time as the processor.
+  Here the trap comes directly after its instruction.
 - The implementation follows a diagnostic only where a program can need the
   behaviour. The tests of the cache data paths and of the parity errors are not
   a goal.
@@ -215,7 +224,7 @@ program). The titles come from the XXDP+ diagnostic index
 | 2. Done | DL11, KW11-L, RK11 and a small program with a console and scripts | RT-11 starts from the RK05, and a script plays Dungeon. The disk after work with files is that of SIMH. `neokb11-panel` writes a picture of the lamps **[measured]** (2026-12-27) |
 | 3. Done | The division of the directories, and the name NeoPDP | All tests of both machines pass. Only paths change in the generated files |
 | 4. Done | Memory management and the Unibus map | `EKBE`, and the parts of `EKBF` that apply; Unix V5 to a shell. 80000 random programs with 1.6 million instructions agree with SIMH, apart from the listed differences **[measured]** (2026-12-27) |
-| 5 | The FP11-C | `EFPA`, `EFPB`; a differential run; the C compiler of Unix V5 |
+| 5. Done | The FP11-C | The parts of `EFPA` and `EFPB` that apply; the kernel of Unix V5, built on Unix V5, has the checksums of the same build on SIMH, and it starts. 120000 random programs with 2.1 million instructions agree with SIMH, apart from the listed differences **[measured]** (2026-12-27) |
 | 6 | The interface for Unibus devices, then the DZ11 of the KS10 on both machines | The tests of the DZ11 on the KS10; the DZ11 diagnostic on the 11/70 |
 | 7 | The interface between the engine of `neoks10` and a machine | One console, one set of commands for both machines |
 
@@ -264,6 +273,9 @@ machines must pass.
      first;
    - a push of a trap on a kernel stack that is not permitted: it is a fatal stack
      error.
+
+   `RESET` clears all bits of the FPS here. The handbook gives only the error bit, and
+   SIMH does not change the FPS.
 4. If a DEC document gives the microcode of the KB11-C in a form that a program
    can read.
 5. Which system a public demonstration can use. The licence of each image must

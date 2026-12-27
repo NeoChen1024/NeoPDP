@@ -1,0 +1,17 @@
+# BASIC of Unix V5 (make unix-boot): the floating point functions and a product. The
+# numbers are those of the same program on SIMH.
+boot disk
+expect "@" --steps 20000000
+send "unix\r"
+expect "login: " --steps 100000000
+send "root\r"
+expect "# " --steps 50000000
+send "bas\r"
+expect "\n" --steps 50000000
+send "10 for i = 1 9\r20 print i/7 sqr(i) exp(i) log(i) sin(i) atn(i)\r30 next\r"
+send "40 x = 1\r50 for i = 1 30\r60 x = x*i\r70 next\r80 print x\rrun\r"
+expect ".142857142912.7182818280.8414709848.7853981634\r\n" --steps 500000000
+expect ".28571428571.4142135627.389056099.6931471806.90929742681.107148718\r\n" --steps 500000000
+expect "1.28571428638103.0839282.197224577.41211848521.460139106\r\n" --steps 500000000
+expect "2.652528598e32\r\n" --steps 500000000
+quit

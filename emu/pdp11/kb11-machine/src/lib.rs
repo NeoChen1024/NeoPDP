@@ -20,7 +20,7 @@ use std::fs::File;
 use std::time::Duration;
 
 pub use dl11::Dl11;
-pub use kb11_core_soft::{Cpu, Mapping, State};
+pub use kb11_core_soft::{Cpu, Fpp, Mapping, State};
 pub use kw11l::Kw11l;
 pub use memory::Memory;
 pub use rk11::{DRIVES, Rk11};

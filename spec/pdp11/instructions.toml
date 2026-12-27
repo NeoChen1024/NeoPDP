@@ -2,9 +2,11 @@
 # instruction set of the KB11 (AGENTS.md). `make gen` writes the Rust table
 # from it (spec/pdp11/gen_pdp11.py).
 #
-# Source: PDP-11/70 Processor Handbook, 1977-78, chapter 4. The floating point
-# instructions (17xxxx, chapter 8) are not in the table yet: without an entry,
-# an instruction is reserved and traps to 10.
+# Source: PDP-11/70 Processor Handbook, 1977-78, chapter 4, and chapter 8 for the
+# floating point instructions (17xxxx). Without an entry, an instruction is
+# reserved: it traps to 10, or it is an illegal code of the floating point
+# processor. A floating point instruction has the name of its form for single
+# precision and short integers: bits of the FPS select the form.
 #
 # format: the fields of the instruction word. Each letter is one octal digit,
 # except in the formats with "o", an 8-bit offset or code.
@@ -13,6 +15,9 @@
 #   r       a register            n      a priority
 #   rss     register and source   rdd    register and destination
 #   rnn     register and count    nn     a count
+#   fop     a floating point operand
+#   acfop   accumulator and floating point operand
+#   acdd    accumulator and an operand of the processor
 #   branch  a word offset         code   a number for the trap handler
 # [format]: the number of low bits that the fields use. An instruction with byte
 # = true has a second form for bytes, with bit 15 set and a B after the name.
@@ -24,6 +29,9 @@ n = 3
 cc = 5
 nn = 6
 dd = 6
+fop = 6
+acfop = 8
+acdd = 8
 branch = 8
 code = 8
 rss = 9
@@ -89,3 +97,28 @@ codes = { MOV = 0o010000, CMP = 0o020000, BIT = 0o030000, BIC = 0o040000, BIS = 
 [[op]]
 format = "ssdd"
 codes = { ADD = 0o060000, SUB = 0o160000 }
+
+[[op]]
+format = "none"
+codes = { CFCC = 0o170000, SETF = 0o170001, SETI = 0o170002, SETD = 0o170011, SETL = 0o170012 }
+
+# The maintenance instructions (FP11-C Maintenance Manual, table 3-2).
+[[op]]
+format = "none"
+codes = { LDUB = 0o170003, MSN = 0o170004, STAO = 0o170005, STQO = 0o170007 }
+
+[[op]]
+format = "dd"
+codes = { LDFPS = 0o170100, STFPS = 0o170200, STST = 0o170300 }
+
+[[op]]
+format = "fop"
+codes = { CLRF = 0o170400, TSTF = 0o170500, ABSF = 0o170600, NEGF = 0o170700 }
+
+[[op]]
+format = "acfop"
+codes = { MULF = 0o171000, MODF = 0o171400, ADDF = 0o172000, LDF = 0o172400, SUBF = 0o173000, CMPF = 0o173400, STF = 0o174000, DIVF = 0o174400, STCFD = 0o176000, LDCDF = 0o177400 }
+
+[[op]]
+format = "acdd"
+codes = { STEXP = 0o175000, STCFI = 0o175400, LDEXP = 0o176400, LDCIF = 0o177000 }

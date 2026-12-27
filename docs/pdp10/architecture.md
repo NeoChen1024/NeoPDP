@@ -1,8 +1,10 @@
 # Architecture and plan
 
-This document is the map of NeoKS10. It gives the parts, the reasons
-for the division, the components, the target machine, the levels of
-verification, the plan and an index of all the documents.
+This document is the map of NeoKS10, the PDP-10 of the repository NeoPDP. It
+gives the parts, the reasons for the division, the components, the target
+machine, the levels of verification, the plan and an index of all the
+documents. [`docs/pdp11/architecture.md`](../pdp11/architecture.md) is the map of
+NeoKB11, the PDP-11/70.
 
 ## Parts
 
@@ -258,7 +260,7 @@ decisions.
 | Document | Contents |
 |---|---|
 | [`time.md`](time.md) | One time base in nanoseconds for all the cores |
-| [`pdp11.md`](../pdp11/architecture.md) | The second machine, a PDP-11/70: decisions, sources, tests, steps, and the points to decide |
+| [`docs/pdp11/architecture.md`](../pdp11/architecture.md) | The second machine, a PDP-11/70: decisions, sources, tests, steps, and the points to decide |
 | [`dual-issue.md`](dual-issue.md) | Two instructions in each clock in the pipelined core: the measurements, the cost, the steps and the points to decide |
 | [`unified-core.md`](unified-core.md) | One processor in software: the microcode-level model with a fast path. Set aside on 2026-12-24 |
 

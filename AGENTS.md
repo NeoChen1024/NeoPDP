@@ -4,15 +4,18 @@ This file is a workflow guide. It is not a specification. Do not copy
 instruction semantics, bit layouts or other numbers from this file into code.
 Get them from the sources below.
 
-`README.md` gives the goal and the state of the project.
-`docs/pdp10/architecture.md` gives the parts, the verification levels and the
-plan. Read both first.
+`README.md` gives the goal and the state of the project. The repository NeoPDP has
+two machines: NeoKS10, a PDP-10 (KS10), and NeoKB11, a PDP-11/70.
+`docs/pdp10/architecture.md` and `docs/pdp11/architecture.md` give the parts, the
+verification levels and the plan of each one. Read `README.md` and the
+architecture of your machine first.
 
 ## Status
 
-The emulator, the microcode-level model and the pipelined core in the PL
-(`docs/pdp10/core.md`) run ITS. An earlier core in the PL is in
+For NeoKS10, the emulator, the microcode-level model and the pipelined core in the
+PL (`docs/pdp10/core.md`) run ITS. An earlier core in the PL is in
 `archive/ucode-core/`. `docs/pdp10/architecture.md`, "Plan", gives the state of each step.
+For NeoKB11, there is an emulator that runs RT-11.
 For the parts that do not exist yet, the layout and the commands in this
 file are a plan. When you create a directory or a command, use the name
 that is given here. If a different name is necessary, change this file in
@@ -102,19 +105,32 @@ Each statement about the machine in `docs/` or in a code comment has a mark.
 
 ## Layout
 
+`spec/`, `emu/`, `rtl/`, `tb/`, `fpga/`, `tests/` and `docs/` have the same division:
+
+- `common/` has what knows no machine. Do not put a fact of a machine into it.
+- `pdp10/` has the parts of NeoKS10.
+- `pdp11/` has the parts of NeoKB11. They use nothing of the KS10.
+
+A directory of this division exists only if it has a file.
+
 | Path | Contents |
 |---|---|
-| `spec/` | Instruction table, register map (`regmap.toml`), the implementation differences (`impldef.toml`), the processor state of a checkpoint (`state.toml`), the check bits of the memory (`ecc.toml`), the front panel (`panel.toml`, `panel_font.txt`), and their generators. `pdp11/` has the tables of the PDP-11/70: instructions, device registers, front panel. `micro.py` is the microcode assembler |
-| `emu/` | The Rust workspace: emulator, software processor, image tools. `pdp10` has the word type, the instruction tables and the implementation differences from `spec/`. `ks10-machine` is the machine around the processor: the memory size, the Unibus adapters, the devices, the 8080 console and boot commands. `ks10-core-soft` is the software processor. `ks10-core-uop` is the microcode-level model. `ks10-core-pl` is the driver of the pipelined core in the PL, on the board or on its Verilator model, with the register map. `ks10-perf` is the performance model of the pipelined core. `ks10-cosim` compares that core with `ks10-core-soft`. `ks10-csl` is the CSL board with the DEC 8080 console program, for tests only. `plio` is the access to the PL, with the trait `Regs` for a register window and `plio::sim` for the Verilator model of a design. `pdp11/` has the crates of the PDP-11/70 (`docs/pdp11/architecture.md`): `kb11-core-soft` is its software processor, `kb11-machine` the machine around it, `neokb11` the program, `kb11-panel` and `neokb11-panel` its front panel. They use nothing of the KS10. `neoks10` is the program `neoks10`: configuration, operator console, control socket, scripts. `front-panel` has the lamps and the picture of a front panel, `front-panel-window` the program that shows it, and `ks10-panel` and `neoks10-panel` are the same for the KS10. `plio`, `front-panel` and `front-panel-window` know no machine: do not put a fact of the KS10 into them |
-| `rtl/` | SystemVerilog: core, memory bridge, panel. `rtl/pdp10/core/` is the pipelined core. `rtl/common/panel/` is the front panel on HDMI, for any machine. `rtl/pdp10/gen/` has generated files |
-| `tb/` | Verilator co-simulation, mutation scripts (`mutate.py`), SymbiYosys proofs. `tb/pdp10/cachesim/` is the cache model of Part A of the memory path experiment. `tb/pdp10/core/` is the testbench of `rtl/pdp10/core/` for `ks10-cosim`, `tb/common/panel/` that of `rtl/common/panel/`. `tb/pdp10/gen/` has generated files |
+| `spec/common/` | The generator of a front panel (`gen_panel.py`, `panel_font.txt`) |
+| `spec/pdp10/` | Instruction table, register map (`regmap.toml`), the implementation differences (`impldef.toml`), the processor state of a checkpoint (`state.toml`), the check bits of the memory (`ecc.toml`), the front panel (`panel.toml`), and their generators. `micro.py` is the microcode assembler |
+| `spec/pdp11/` | Instructions, device registers, front panel, and their generator |
+| `emu/` | The Rust workspace of all machines |
+| `emu/common/` | `plio` is the access to the PL, with the trait `Regs` for a register window and `plio::sim` for the Verilator model of a design. `front-panel` has the lamps, the times of the samples and the picture of a front panel, `front-panel-window` the program that shows it |
+| `emu/pdp10/` | `pdp10` has the word type, the instruction tables and the implementation differences from `spec/`. `ks10-machine` is the machine around the processor: the memory size, the Unibus adapters, the devices, the 8080 console and boot commands. `ks10-core-soft` is the software processor. `ks10-core-uop` is the microcode-level model. `ks10-core-pl` is the driver of the pipelined core in the PL, on the board or on its Verilator model, with the register map. `ks10-perf` is the performance model of the pipelined core. `ks10-cosim` compares that core with `ks10-core-soft`. `ks10-csl` is the CSL board with the DEC 8080 console program, for tests only. `neoks10` is the program `neoks10`: configuration, operator console, control socket, scripts. `ks10-panel` and `neoks10-panel` are its front panel |
+| `emu/pdp11/` | `kb11-core-soft` is the software processor, `kb11-machine` the machine around it, `neokb11` the program, `kb11-panel` and `neokb11-panel` its front panel |
+| `rtl/` | SystemVerilog. `rtl/pdp10/core/` is the pipelined core with its memory bridge. `rtl/common/panel/` is the front panel on HDMI. `rtl/pdp10/gen/` and `rtl/pdp11/gen/` have generated files |
+| `tb/` | Verilator co-simulation, mutation scripts (`tb/mutate.py`), SymbiYosys proofs. `tb/pdp10/cachesim/` is the cache model of Part A of the memory path experiment. `tb/pdp10/core/` is the testbench of `rtl/pdp10/core/` for `ks10-cosim`, `tb/common/panel/` that of `rtl/common/panel/`. `tb/pdp10/gen/` has generated files |
 | `fpga/` | Vivado scripts and constraints for the PYNQ-Z2. `fpga/pdp10/core/` builds `rtl/pdp10/core/` with `rtl/common/panel/` |
 | `archive/` | Work that ended. `archive/ucode-core/` is the core with the KS10 data path, its tests, its driver and its documents. `archive/memprobe/` is the test of the memory path, `archive/core-path/` the timing experiment of the pipelined core. Do not maintain them, and do not build on their files in place: copy what a live part needs |
 | `oracle/` | Pinned commits and patch files for the reference emulators |
 | `3rdparty/` | Git submodules: `its` is the PDP-10/its fork with the build changes, `PYNQ-Z2` is the board data, `KS10FPGA` is the FPGA KS10 that is a reference for the data path (shallow) |
 | `its/` | The files that PDP-10/its needs under `build/<emulator>/` |
-| `tests/` | Guest programs, saved random seeds, expected traces. `tests/pdp11/rt11/` has the scripts of RT-11 for `neokb11` |
-| `docs/` | The design documents, the proposals, the references, the records and the lists. `architecture.md`, "Documents", is the index. Among them: `verification.md` (the tests and their results), `machine.md` (`ks10-machine`), `csl-model.md` (`ks10-csl`), `data-path.md` (the KS10 data path), `unknowns.md`, `discrepancies.md`, and the generated `regmap.md` |
+| `tests/` | Guest programs, scripts, saved random seeds, expected traces |
+| `docs/` | The design documents, the proposals, the references, the records and the lists. `docs/pdp10/architecture.md`, "Documents", is the index. Among those of the KS10: `verification.md` (the tests and their results), `machine.md` (`ks10-machine`), `csl-model.md` (`ks10-csl`), `data-path.md` (the KS10 data path), `unknowns.md`, `discrepancies.md`, and the generated `regmap.md` |
 | `references/` | Third-party manuals from `third-party.lock`, made by `make references`. Git ignores it |
 | `third-party.lock` | Source URL and SHA-256 of each external file |
 
@@ -150,6 +166,7 @@ fails.
 | The software processor or a device | `make check` |
 | The model of the CSL board (`emu/pdp10/ks10-csl`) | `make check`, `make csl` |
 | The PDP-11/70 (`emu/pdp11`) | `make check`, `make diag-pdp11 KB11_XXDP=<rl01.dsk>`, `make rt11-boot KB11_RT11=<rk05.dsk>` |
+| A file in a `common/` directory | The rows of both machines |
 | A file in `rtl/` | `make check`, `make cosim`, and `make formal` for the changed module |
 | A new behaviour in `rtl/` | Also `make mutate` for the changed module |
 | Before a merge | `make diag` and `make its-boot` |

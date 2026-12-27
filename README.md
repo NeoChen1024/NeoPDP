@@ -1,17 +1,23 @@
-# NeoKS10
+# NeoPDP
 
-A KS10-compatible PDP-10 in an FPGA, built to run [ITS](https://github.com/PDP-10/its), the Incompatible Timesharing
-System, as fast as I can make it go. It lives on a [PYNQ-Z2](https://github.com/NeoChen1024/PYNQ-Z2) board: a pipelined
-processor of my own design in the programmable logic, and a Rust program on the ARM cores next to it that plays the
-rest of the machine (disks, tapes, terminals, network, console).
+DEC's PDP computers, built again from scratch, as fast as I can make them go. There are two machines so far:
 
-It is not a museum replica. Nothing here copies the speed or the timing of a real KS10, and quirks that no software
-needs are not reproduced bug for bug. What counts is that ITS is happy: it boots on the board, talks TELNET and FTP,
+| | What | Runs | State |
+|---|---|---|---|
+| **NeoKS10** | A KS10-compatible PDP-10 | [ITS](https://github.com/PDP-10/its), the Incompatible Timesharing System | In an FPGA, and as an emulator on a PC |
+| **NeoKB11** | A PDP-11/70 | RT-11, so far | Emulator only, and still young |
+
+NeoKS10 lives on a [PYNQ-Z2](https://github.com/NeoChen1024/PYNQ-Z2) board: a pipelined processor of my own design in the
+programmable logic, and a Rust program on the ARM cores next to it that plays the rest of the machine (disks, tapes,
+terminals, network, console).
+
+These are not museum replicas. Nothing here copies the speed or the timing of the real machines, and quirks that no software
+needs are not reproduced bug for bug. What counts is that the software is happy: ITS boots on the board, talks TELNET and FTP,
 compiles MUDDLE, and rebuilds itself from source.
 
 ![The front panel while ITS runs the MUDDLE compiler](docs/pdp10/images/front-panel.png)
 
-No board? The same Rust program is also a complete emulator that runs on a Linux PC.
+No board? The same Rust program is also a complete PDP-10 emulator that runs on a Linux PC.
 
 ## What's in here
 
@@ -27,8 +33,8 @@ No board? The same Rust program is also a complete emulator that runs on a Linux
   work.
 * The front panel ([docs](docs/common/front-panel.md)): blinkenlights in the style of the KI10, in a window on your desktop
   or straight from the FPGA over HDMI. The real KS10 has three lamps, which is no way to live.
-* `neokb11` ([docs](docs/pdp11/architecture.md)): the beginning of a second machine, a PDP-11/70. It boots RT-11 from an RK05 and
-  plays Dungeon, with its own front panel. No Unix yet: the memory management is next.
+* `neokb11` ([docs](docs/pdp11/architecture.md)): the PDP-11/70. It boots RT-11 from an RK05 and plays Dungeon, with its own
+  front panel. No Unix yet: the memory management is next.
 * Tools for when things go wrong: record and replay of a complete run, checkpoints, breakpoints, scripts, and a control
   socket ([docs](docs/pdp10/emulator.md#operator-console)).
 * [`archive/`](archive): things that ended. The big one is my [first core](archive/ucode-core/README.md), which ran the
@@ -36,14 +42,14 @@ No board? The same Rust program is also a complete emulator that runs on a Linux
 
 ## Quickstart
 
-### On a PC
+### The PDP-10 on a PC
 
 You need Rust, Python 3 and the build tools of [PDP-10/its](https://github.com/PDP-10/its). ITS has to be built once,
 which takes a while:
 
 ```shell
-git clone --recursive https://github.com/NeoChen1024/NeoKS10
-cd NeoKS10
+git clone --recursive https://github.com/NeoChen1024/NeoPDP
+cd NeoPDP
 make -C 3rdparty/its EMULATOR=pdp10-ks
 (cd emu && cargo build --release -p neoks10 -p neoks10-panel)
 ```
@@ -77,7 +83,7 @@ another terminal:
 emu/target/release/neoks10-panel --control ~/its/neoks10.sock
 ```
 
-### On the board
+### The PDP-10 on the board
 
 The PYNQ-Z2 needs the Linux system from [its own repository](https://github.com/NeoChen1024/PYNQ-Z2), which is also the
 submodule `3rdparty/PYNQ-Z2`. You also need Vivado for the bitstream, the USB cable of the board to load it, and the
@@ -97,6 +103,18 @@ sudo ./neoks10 run its.toml --cpu pl
 
 The front panel comes up on HDMI by itself (1280×720).
 
+### The PDP-11 on a PC
+
+Bring your own RK05 image of RT-11, because I can't give you one:
+
+```shell
+(cd emu && cargo build --release -p neokb11 -p neokb11-panel)
+emu/target/release/neokb11 rt11.dsk     # writes to the image, so give it a copy
+emu/target/release/neokb11-panel        # the lamps, in another terminal
+```
+
+`Ctrl-]` opens the operator console here too, and `help` lists its commands.
+
 ## Does it actually work?
 
 I don't trust a processor just because it boots, so there is a lot of machinery to catch it lying:
@@ -106,6 +124,8 @@ I don't trust a processor just because it boots, so there is a lot of machinery 
 * The FPGA core runs in Verilator next to the emulator, which checks each instruction: random programs, the DEC
   diagnostics that need no paging, and a boot of ITS with a login and an assembly.
 * A run on the board can be recorded and replayed on a PC. The final state, the output and the disk must be the same.
+* The PDP-11 runs the DEC diagnostics of the 11/70 processor, and random programs against SIMH. After the same work with
+  files, its RT-11 disk is the same as the one from SIMH.
 * The microcode model boots ITS on the ITS microcode. With DEC's microcode, it gets the TOPS-10 7.04 tape as far as the
   monitor.
 
@@ -113,6 +133,8 @@ Not everything is perfect: some of the DEC device diagnostics still find faults 
 [docs/pdp10/verification.md](docs/pdp10/verification.md) has the full list, including what fails.
 
 ## Rough numbers
+
+All of NeoKS10:
 
 * On the board, at 100 MHz: about 35 MIPS in a MacLisp floating point loop. An instruction takes 2 to 3 clocks,
   depending on the work.
@@ -129,8 +151,9 @@ Not everything is perfect: some of the DEC device diagnostics still find faults 
 
 ## Docs and roadmap
 
-* Start with [docs/pdp10/architecture.md](docs/pdp10/architecture.md): the parts, the design decisions, the plan, and an index of
-  everything else.
+* Start with [docs/pdp10/architecture.md](docs/pdp10/architecture.md) for the PDP-10: the parts, the design decisions, the
+  plan, and an index of everything else. [docs/pdp11/architecture.md](docs/pdp11/architecture.md) is the same for the
+  PDP-11. `emu/`, `rtl/`, `spec/`, `docs/` and the others all have the same three parts: `common/`, `pdp10/`, `pdp11/`.
 * [docs/pdp10/conformance.md](docs/pdp10/conformance.md) says what a core must do to count as a KS10, and what it may ignore.
 * Parked ideas: [two instructions in each clock](docs/pdp10/dual-issue.md), where a first prototype gained only about 1 %,
   and running TOPS-10 or TOPS-20 on the FPGA core.

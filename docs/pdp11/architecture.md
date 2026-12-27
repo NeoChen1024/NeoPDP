@@ -1,7 +1,7 @@
 # NeoKB11: a PDP-11/70
 
 This document is the plan of the second machine, a PDP-11/70, and the state of
-its parts. The steps 1 and 2 are done: `neokb11` starts RT-11 from an RK05.
+its parts. The steps 1 to 3 are done: `neokb11` starts RT-11 from an RK05.
 "Decisions" is decided. The steps that are not done are a proposal, and "Open
 points" lists what must be decided before the step that needs it.
 
@@ -16,8 +16,7 @@ All are of 2026-12-27.
 3. All machines stay in one repository. A shared interface changes often while
    the second machine grows. In one repository, one commit changes the
    interface and all its users.
-4. The repository gets the name NeoPDP. NeoKS10 stays the name of the KS10.
-   The new name comes with the move of the directories (step 3).
+4. The repository has the name NeoPDP. NeoKS10 is the name of the KS10.
 5. Disk images of RT-11, Unix and XXDP+ stay local. They are not in the
    repository. A test takes the path of an image from a variable, as with
    `KS10_ITS_DISK`. Without the image, the test prints SKIPPED: a skip is not a
@@ -205,7 +204,7 @@ program). The titles come from the XXDP+ diagnostic index
 |---|---|---|
 | 1. Done | The processor in software, as a crate that uses nothing of the KS10: the instructions, the traps, the two register sets, the three modes | `EKBA`, `EKBB` and the 11/45 tests above; 80000 random programs with 1.8 million instructions agree with SIMH, apart from the listed differences **[measured]** (2026-12-27) |
 | 2. Done | DL11, KW11-L, RK11 and a small program with a console and scripts | RT-11 starts from the RK05, and a script plays Dungeon. The disk after work with files is that of SIMH. `neokb11-panel` writes a picture of the lamps **[measured]** (2026-12-27) |
-| 3 | The move to the new directories and the new name | All tests of the KS10 pass. The generated files do not change |
+| 3. Done | The division of the directories, and the name NeoPDP | All tests of both machines pass. Only paths change in the generated files |
 | 4 | Memory management and the Unibus map | The parts of `EKBE` and `EKBF` that apply; Unix V5 |
 | 5 | The FP11-C | `EFPA`, `EFPB`; a differential run |
 | 6 | The interface for Unibus devices, then the DZ11 of the KS10 on both machines | The tests of the DZ11 on the KS10; the DZ11 diagnostic on the 11/70 |
@@ -230,22 +229,18 @@ for the KS10.
 A shared part gets a trait for the bus, with the width of the data and the
 transfer to the memory. It does not test which machine it is in.
 
-## Directories after the move
+## Directories
 
-| Path | Contents |
+`emu/`, `rtl/`, `tb/`, `fpga/`, `spec/`, `docs/` and `tests/` have the same division:
+
+| Part | Contents |
 |---|---|
-| `emu/common/` | Engine, console, front panel, `plio` |
-| `emu/unibus/` | Devices of the Unibus |
-| `emu/pdp10/pdp10/` | The crates of the KS10 and `neoks10` |
-| `emu/pdp11/` | The crates of the 11/70 |
-| `rtl/`, `spec/`, `docs/`, `tests/` | The same division: common, `pdp10/`, `pdp11/` |
+| `common/` | What knows no machine: the front panel, `plio`. Later: the engine, the console, and the devices of the Unibus |
+| `pdp10/` | NeoKS10 |
+| `pdp11/` | NeoKB11 |
 
-- The commit of the move changes only paths, so that the history of each file
-  stays easy to follow.
-- `AGENTS.md` keeps the common rules. Each machine gets its own list of
-  sources.
-- The test rows get a name for each machine. A change of a common part runs the
-  rows of all machines.
+`AGENTS.md`, "Layout", has the details. If a common part changes, the tests of both
+machines must pass.
 
 ## Open points
 

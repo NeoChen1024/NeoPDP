@@ -157,26 +157,26 @@ fn read_page(m: &mut impl Processor, unit: u16, cyl: u16, da: u16) -> Result<(),
         );
     }
     wr(m, r::CS2, unit);
-    if rd(m, r::DS) & r::ds::DPR as u16 == 0 {
+    if rd(m, r::DS) & r::ds::DPR == 0 {
         return Err(BootError::NoDrive);
     }
     wait(m);
-    wr(m, r::CS2, r::cs2::CLR as u16);
+    wr(m, r::CS2, r::cs2::CLR);
     wr(m, r::CS2, unit);
-    wr(m, r::CS1, r::cs1_cmd::DCLR as u16);
-    wr(m, r::CS1, r::cs1_cmd::PRESET as u16);
+    wr(m, r::CS1, r::cs1_cmd::DCLR);
+    wr(m, r::CS1, r::cs1_cmd::PRESET);
     wait(m);
-    if rd(m, r::DS) & r::ds::VV as u16 == 0 {
+    if rd(m, r::DS) & r::ds::VV == 0 {
         return Err(BootError::NoDrive);
     }
     wr(m, r::DA, da);
     wr(m, r::DC, cyl);
     wr(m, r::WC, 0o176000);
     wr(m, r::BA, 0o4000);
-    wr(m, r::CS1, r::cs1_cmd::READ as u16);
+    wr(m, r::CS1, r::cs1_cmd::READ);
     wait(m);
     let (cs1, ds, er1) = (rd(m, r::CS1), rd(m, r::DS), rd(m, r::ER1));
-    if ds & r::ds::ERR as u16 != 0 || cs1 & (r::cs1::TRE | r::cs1::MCPE) as u16 != 0 {
+    if ds & r::ds::ERR != 0 || cs1 & (r::cs1::TRE | r::cs1::MCPE) != 0 {
         return Err(BootError::Disk { cs1, ds, er1 });
     }
     Ok(())
@@ -204,10 +204,10 @@ pub const RAM_FILE_WORDS: usize = 3 * 0o4000;
 fn read_next_page(m: &mut impl Processor) -> Result<(), BootError> {
     wr(m, r::WC, 0o176000);
     wr(m, r::BA, 0o4000);
-    wr(m, r::CS1, r::cs1_cmd::READ as u16);
+    wr(m, r::CS1, r::cs1_cmd::READ);
     wait(m);
     let (cs1, ds, er1) = (rd(m, r::CS1), rd(m, r::DS), rd(m, r::ER1));
-    if ds & r::ds::ERR as u16 != 0 || cs1 & (r::cs1::TRE | r::cs1::MCPE) as u16 != 0 {
+    if ds & r::ds::ERR != 0 || cs1 & (r::cs1::TRE | r::cs1::MCPE) != 0 {
         return Err(BootError::Disk { cs1, ds, er1 });
     }
     Ok(())

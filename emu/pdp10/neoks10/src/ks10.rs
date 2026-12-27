@@ -201,9 +201,10 @@ impl engine::Machine for Ks10 {
         unit: usize,
         file: File,
         read_only: bool,
+        _model: Option<&str>,
     ) -> Result<(), String> {
         match kind {
-            Kind::Disk => self.io().disk.attach(unit, file, read_only),
+            Kind::Disk => self.io().attach_disk(unit, file, read_only),
             Kind::Tape => self.io().tape.mount(unit, file, read_only),
         }
         Ok(())
@@ -211,13 +212,13 @@ impl engine::Machine for Ks10 {
 
     fn detach(&mut self, kind: Kind, unit: usize) -> Result<(), String> {
         match kind {
-            Kind::Disk => self.io().disk.drives[unit] = None,
+            Kind::Disk => self.io().disk.detach(unit),
             Kind::Tape => self.io().tape.unmount(unit),
         }
         Ok(())
     }
 
-    fn create(kind: Kind, path: &Path) -> Result<(), String> {
+    fn create(kind: Kind, path: &Path, _model: Option<&str>) -> Result<(), String> {
         image::create(kind, path)
     }
 

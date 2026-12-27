@@ -1,0 +1,34 @@
+# 2.11BSD (make bsd-boot): the system is an RP06 on unit 1, and unit 0 is a new RP07. The
+# numbers are those of the same commands on SIMH: the sum, the blocks and the sizes of a
+# program that the C compiler makes, the sum of the sources of /usr/src/bin and of their
+# copy on the RP07, and what fsck finds there.
+disk 1 attach system.dsk
+disk 0 attach rp07.dsk --create --type rp07
+boot disk 1
+expect "to abort:" --steps 50000000
+cty send "\r"
+expect "login: " --steps 2000000000
+cty send "root\r"
+expect "# " --steps 200000000
+cty send "PS1=ok:; cd /usr/src/bin\r"
+expect "\r\nok:" --steps 100000000
+cty send "cc -O -o /tmp/ls ls/ls.c; sum /tmp/ls; size /tmp/ls\r"
+expect "\r\n48502    54\r\n" --steps 1000000000
+expect "\r\n20262   1530    7746    29538   7362\r\n" --steps 100000000
+expect "ok:" --steps 100000000
+cty send "awk 'BEGIN { print exp(1), sqrt(2), log(2) }' < /dev/null\r"
+expect "\r\n2.71828 1.41421 0.693147\r\n" --steps 100000000
+expect "ok:" --steps 100000000
+cty send "disklabel -w -r xp0 rp07; newfs /dev/rxp0d; mount /dev/xp0d /mnt\r"
+expect "isize = 40000\r\n" --steps 1000000000
+expect "ok:" --steps 1000000000
+cty send "tar cf /mnt/b.tar .; cd /mnt; tar xf b.tar; rm b.tar; cd /\r"
+expect "ok:" --steps 1000000000
+cty send "cat /usr/src/bin/*/*.c | sum; cat /mnt/*/*.c | sum\r"
+expect "\r\n15227  1604\r\n15227  1604\r\nok:" --steps 1000000000
+cty send "umount /mnt; fsck -t /tmp/f /dev/rxp0d\r"
+expect "\r\n340 files, 2727 used, 154771 free\r\n" --steps 1000000000
+expect "ok:" --steps 100000000
+cty send "sync; halt\r"
+expect "halting" --steps 1000000000
+quit

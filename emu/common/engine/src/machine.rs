@@ -132,18 +132,20 @@ pub trait Machine: Sized + Send + 'static {
         None
     }
 
+    /// `model` is the type of the unit, from the configuration or from `--type`.
     fn attach(
         &mut self,
         kind: Kind,
         unit: usize,
         file: File,
         read_only: bool,
+        model: Option<&str>,
     ) -> Result<(), String>;
 
     fn detach(&mut self, kind: Kind, unit: usize) -> Result<(), String>;
 
     /// Make a new empty image. The file must not exist.
-    fn create(kind: Kind, path: &Path) -> Result<(), String>;
+    fn create(kind: Kind, path: &Path, model: Option<&str>) -> Result<(), String>;
 
     /// The terminal lines.
     fn lines(&mut self) -> &mut Dz11;

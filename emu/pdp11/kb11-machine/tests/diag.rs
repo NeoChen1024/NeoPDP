@@ -7,7 +7,10 @@
 //! KB11_DIAG=NAME runs one program, for example EKBBF0, and prints its messages.
 //! KB11_SWITCHES has its switches, in octal, and KB11_ANSWERS the lines that it gets.
 
-use kb11_machine::{Fpp, MEMORY, Machine, State};
+use std::fs::File;
+use std::path::Path;
+
+use kb11_machine::{DiskType, DriveType, Fpp, MEMORY, Machine, State};
 
 /// The start address of the diagnostics.
 const START: u16 = 0o200;
@@ -124,6 +127,16 @@ fn text_of(output: &[u8]) -> String {
     output.iter().map(|c| char::from(c & 0o177)).collect()
 }
 
+/// An empty RP06 on unit 0, for the diagnostic of the RH70.
+fn attach_scratch(m: &mut Machine, name: &str) {
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}.dsk"));
+    let mut options = File::options();
+    let options = options.read(true).write(true).create(true).truncate(true);
+    let file = options.open(path).unwrap();
+    let kind = DiskType::Massbus(DriveType::Rp06);
+    m.attach_disk(0, file, false, Some(kind)).unwrap();
+}
+
 /// Runs a diagnostic until it printed `text` `count` times, or it stopped, or
 /// for the time `time`. It gets the switches, and an answer when it waits.
 /// Returns its messages and the reason.
@@ -136,6 +149,9 @@ fn run_with(
 ) -> (String, String) {
     let mut m = Machine::new(MEMORY);
     load(m.bus.memory.words_mut(), &file(disk, name));
+    if name.starts_with("ERHA") {
+        attach_scratch(&mut m, name);
+    }
     m.cpu.switches = switches;
     m.cpu.start(START, 0o340);
     let mut answers = answers.iter();
@@ -411,4 +427,66 @@ fn the_multiplexer() {
     assert!(output.contains("ERRORS: 000000"), "CZDZA:\n{output}");
     assert!(!output.contains("TEST NO: "), "CZDZA:\n{output}");
     println!("CZDZA: 2 passes");
+}
+
+/// The errors of CERHA: the address and the number of the test. The RH70 is the model of
+/// `unibus_devices::rh11`, which says why.
+///
+/// - 21 and 30 to 33 make parity errors with PAT and IPCK.
+/// - 26 looks into the data buffer during a transfer.
+/// - 34 to 37 and 54 to 61 make a write check with an error, and look how many words the
+///   RH70 already has from the memory.
+const ERHA_ERRORS: [&str; 30] = [
+    "022562  000021",
+    "024176  000026",
+    "024602  000030",
+    "024672  000030",
+    "025204  000031",
+    "025274  000031",
+    "025704  000032",
+    "025740  000032",
+    "025774  000032",
+    "026432  000033",
+    "026466  000033",
+    "026522  000033",
+    "027146  000034",
+    "027544  000035",
+    "030142  000036",
+    "030540  000037",
+    "034602  000054",
+    "034630  000054",
+    "035030  000055",
+    "035056  000055",
+    "035166  000056",
+    "035256  000056",
+    "035304  000056",
+    "035414  000057",
+    "035504  000057",
+    "035532  000057",
+    "035732  000060",
+    "035760  000060",
+    "036166  000061",
+    "036214  000061",
+];
+
+/// The controller diagnostic of the RH70, with an empty RP06.
+#[test]
+fn the_massbus() {
+    let Some(disk) = disk() else { return };
+    let end = "TOTAL NO OF ERRORS ON THIS PASS    30";
+    let (output, reason) = run_with(&disk, "ERHAE1", (0, &[]), (end, 1), 400_000_000);
+    assert_eq!(reason, "", "CERHA:\n{output}");
+    assert!(
+        output.contains("FOUND RP06 SINGLE PORT"),
+        "CERHA:\n{output}"
+    );
+    let output = output.replace(['\r', '\0', '\x7f'], "");
+    let errors = output.lines().filter_map(|line| line.get(..14));
+    let is_error = |e: &&str| {
+        e.split("  ")
+            .all(|n| n.len() == 6 && n.parse::<u32>().is_ok())
+    };
+    let errors: Vec<&str> = errors.filter(is_error).collect();
+    assert_eq!(errors, ERHA_ERRORS, "CERHA:\n{output}");
+    println!("CERHA: 1 pass, with the 30 known errors");
 }

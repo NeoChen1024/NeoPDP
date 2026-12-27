@@ -10,8 +10,22 @@
 //!   in one second when it is made.
 //!
 //! A request for an interrupt is a public field. The machine has the vector and the
-//! level, and clears the field when the processor takes the interrupt.
+//! level. It calls `acknowledge` when the processor takes the interrupt, or clears the
+//! field if the device has no such function.
+//!
+//! A device that moves data gets the memory of the machine with the call of `event`.
 
 #[rustfmt::skip]
 pub mod devregs;
 pub mod dz11;
+pub mod rh11;
+
+/// The memory, as a device sees it. A transfer moves the words at `address`, `address` +
+/// `step` and so on. `data` has them in the form of the image of the device. The result is
+/// the number of the words before the first one that got no answer.
+pub trait Memory {
+    /// From the memory to `data`.
+    fn load(&mut self, address: u32, step: u32, data: &mut [u8], words: usize) -> usize;
+    /// From `data` to the memory.
+    fn store(&mut self, address: u32, step: u32, data: &[u8], words: usize) -> usize;
+}

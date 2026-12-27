@@ -95,7 +95,7 @@ fn main() {
     let mut m = Machine::new();
     if let Some(disk) = &disk {
         let (f, ro) = open(disk);
-        m.io.disk.attach(0, f, ro);
+        m.io.attach_disk(0, f, ro);
     }
     for (n, path) in &tapes {
         let (f, ro) = open(path);
@@ -141,21 +141,14 @@ fn main() {
     for (pc, w, f) in &last {
         println!("  {pc} {} flags {f:06o}", w.halves_text());
     }
-    if let Some(d) = &m.io.disk.drives[0] {
-        println!(
-            "disk 0: cmd {:o} pip {} attn {} da {:o} dc {:o} er1 {:o}; cs1 {:o} cs2 {:o} wc {:o}; events {:?}",
-            d.cmd,
-            d.pip,
-            d.attn,
-            d.da,
-            d.dc,
-            d.er1,
-            m.io.disk.cs1,
-            m.io.disk.cs2,
-            m.io.disk.wc,
-            m.io.events
-        );
-    }
+    use ks10_machine::devregs::rh11 as r;
+    let registers = [r::CS1, r::CS2, r::WC, r::DS, r::ER1, r::DA, r::DC];
+    let registers = registers.map(|a| format!("{:06o}", m.io.disk.read(a, 0)));
+    println!(
+        "disk CS1 CS2 WC DS ER1 DA DC: {}; events {:?}",
+        registers.join(" "),
+        m.io.events
+    );
     println!(
         "APR enabled {:o} flags {:o} level {}; PI {}; flags {:o}; 33 = {}; 32 = {}; paging {}",
         m.apr.enabled,

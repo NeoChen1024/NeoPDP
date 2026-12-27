@@ -93,7 +93,7 @@ A path is relative to the directory of the file. All sections are optional.
 memory_kib = 1024            # 8 to 3840
 
 [disk.0]                     # units 0 to 7
-type = "rk05"
+type = "rk05"                # or rp06, rp07; without it, the size of the image decides
 image = "rk0.dsk"
 read_only = false
 

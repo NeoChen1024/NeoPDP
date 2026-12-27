@@ -47,7 +47,7 @@ impl Test {
         let mut m = Machine::new(MEMORY);
         for drive in [0, 2] {
             let file = File::options().read(true).write(true).open(&path).unwrap();
-            m.attach_disk(drive, file, false).unwrap();
+            m.attach_disk(drive, file, false, None).unwrap();
         }
         // WAIT; BR to it: the time goes on, and no interrupt comes.
         m.bus.memory.words_mut()[..2].copy_from_slice(&[0o000001, 0o000776]);

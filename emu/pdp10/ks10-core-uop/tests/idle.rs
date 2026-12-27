@@ -35,7 +35,7 @@ fn run(name: &str, idle: bool) -> (Machine, u64) {
         .open(&copy)
         .expect("open the copy");
     let mut m = machine(FILLS[0]);
-    m.io.disk.attach(0, f, false);
+    m.io.attach_disk(0, f, false);
     boot::boot_disk(&mut m, 0).expect("BT on the model");
     let mut script = Script::default();
     script.answer("DSKDMP", "its\r");

@@ -1,6 +1,7 @@
 # The kernel of Unix V5, built on Unix V5 (make unix-boot). The numbers are those of the
 # same build on SIMH: the sum and the blocks of two object files and of the kernel, then
 # its size. The new kernel then starts. The C compiler uses floating point.
+disk 0 attach system.dsk
 boot disk
 expect "@" --steps 20000000
 send "unix\r"

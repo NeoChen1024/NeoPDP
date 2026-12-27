@@ -1,5 +1,6 @@
 # RT-11SJ V04.00C starts from an RK05, and Dungeon runs (make rt11-boot). The
 # texts are those that the same disk gives on SIMH 87eb7d5e (docs/pdp11/architecture.md).
+disk 0 attach system.dsk
 boot disk
 expect "RT-11SJ  V04.00C" --steps 50000000
 expect "do NOT require such modification." --steps 50000000

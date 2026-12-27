@@ -72,8 +72,8 @@ fn disk(name: &str, ram_file: &[W36]) -> (PathBuf, std::fs::File) {
     let mut f = std::fs::File::create(&path).unwrap();
     f.set_len(ks10_machine::rh11::IMAGE_BYTES).unwrap();
     let mut put = |cyl: u32, track: u32, sector: u32, words: &[W36]| {
-        let s = (cyl * rp06::TRACKS + track) * rp06::SECTORS + sector;
-        let at = u64::from(s) * u64::from(rp06::WORDS_PER_SECTOR) * 8;
+        let s = (cyl * u32::from(rp06::TRACKS) + track) * u32::from(rp06::SECTORS_18) + sector;
+        let at = u64::from(s) * 128 * 8;
         f.seek(SeekFrom::Start(at)).unwrap();
         let bytes: Vec<u8> = words.iter().flat_map(|w| w.get().to_le_bytes()).collect();
         f.write_all(&bytes).unwrap();
@@ -121,7 +121,7 @@ fn bt_loads_the_microcode_of_the_disk_and_lb_keeps_the_control_ram() {
     let (want, words) = marked(0o1234);
     let (path, f) = disk("boot-bt.dsk", &words);
     let mut m = machine(FILLS[0]);
-    m.io.disk.attach(0, f, true);
+    m.io.attach_disk(0, f, true);
     boot::boot_disk(&mut m, 0).expect("BT");
     assert_eq!(m.cram(), &want[..]);
     assert!(m.its_microcode());
@@ -130,8 +130,7 @@ fn bt_loads_the_microcode_of_the_disk_and_lb_keeps_the_control_ram() {
     // LB with the diagnostic pre-boot (`LB 1`): the control RAM stays.
     let mut m = machine(FILLS[0]);
     let before = m.cram().to_vec();
-    m.io.disk
-        .attach(0, std::fs::File::open(&path).unwrap(), true);
+    m.io.attach_disk(0, std::fs::File::open(&path).unwrap(), true);
     boot::boot_disk_with(&mut m, 0, false, PreBoot::Diagnostic).expect("LB 1");
     assert_eq!(m.cram(), &before[..]);
     assert_eq!(ac1(&mut m), 0o222);
@@ -143,7 +142,7 @@ fn a_microcode_file_of_zero_words_is_not_loaded() {
     let (path, f) = disk("boot-zero.dsk", &vec![W36::ZERO; boot::RAM_FILE_WORDS]);
     let mut m = machine(FILLS[0]);
     let before = m.cram().to_vec();
-    m.io.disk.attach(0, f, true);
+    m.io.attach_disk(0, f, true);
     assert_eq!(boot::boot_disk(&mut m, 0), Err(BootError::NoMicrocode));
     assert_eq!(m.cram(), &before[..]);
     let _ = std::fs::remove_file(&path);
@@ -183,7 +182,7 @@ fn bt_and_mt_load_the_dec_microcode() {
 
     let (path, f) = disk("boot-dec.dsk", &words);
     let mut m = machine(FILLS[0]);
-    m.io.disk.attach(0, f, true);
+    m.io.attach_disk(0, f, true);
     boot::boot_disk(&mut m, 0).expect("BT");
     assert_eq!(m.cram(), &want[..]);
     assert!(!m.its_microcode());
@@ -206,7 +205,7 @@ fn the_software_processor_skips_the_microcode() {
     let (path, f) = disk("boot-soft.dsk", &vec![W36::ZERO; boot::RAM_FILE_WORDS]);
     let mut m = ks10_core_soft::Machine::new();
     assert!(!m.has_control_ram());
-    m.io.disk.attach(0, f, true);
+    m.io.attach_disk(0, f, true);
     boot::boot_disk(&mut m, 0).expect("BT on the software processor");
     let _ = std::fs::remove_file(&path);
 }

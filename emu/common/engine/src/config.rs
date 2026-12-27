@@ -59,13 +59,14 @@ fn unit_number(k: &str) -> Option<usize> {
     k.parse::<usize>().ok().filter(|&n| n < UNITS)
 }
 
-/// Look at the units of `kind`: their numbers, and their type if they have one.
-pub fn check_units(kind: Kind, units: &Units, known: Option<&str>) -> Result<(), String> {
+/// Look at the units of `kind`: their numbers, and their type if they have one. `known`
+/// has the types of the machine.
+pub fn check_units(kind: Kind, units: &Units, known: &[&str]) -> Result<(), String> {
     let kind = kind.name();
     for (k, image) in units {
         unit_number(k).ok_or_else(|| format!("{kind}.{k}: the unit must be 0 to 7"))?;
         if let Some(t) = &image.kind
-            && Some(t.as_str()) != known
+            && !known.contains(&t.as_str())
         {
             return Err(format!("{kind}.{k}: type \"{t}\" is not known"));
         }
@@ -110,12 +111,12 @@ mod tests {
     fn the_units_of_a_file() {
         let parse = |t: &str| toml::from_str::<Units>(t).map_err(|e| e.to_string());
         let good = parse("[3]\nimage = \"x\"\ntype = \"rk05\"\nread_only = true\n").unwrap();
-        check_units(Kind::Disk, &good, Some("rk05")).unwrap();
+        check_units(Kind::Disk, &good, &["rk05", "rp06"]).unwrap();
         assert!(units(&good).all(|(n, i)| n == 3 && i.read_only));
-        assert!(check_units(Kind::Disk, &good, Some("rp06")).is_err());
-        assert!(check_units(Kind::Tape, &good, None).is_err());
+        assert!(check_units(Kind::Disk, &good, &["rp06"]).is_err());
+        assert!(check_units(Kind::Tape, &good, &[]).is_err());
         let bad = parse("[8]\nimage = \"x\"\n").unwrap();
-        assert!(check_units(Kind::Disk, &bad, None).is_err());
+        assert!(check_units(Kind::Disk, &bad, &[]).is_err());
         assert!(parse("[0]\nimgae = \"x\"\n").is_err());
     }
 }

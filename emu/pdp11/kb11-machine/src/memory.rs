@@ -67,3 +67,31 @@ impl Memory {
         self.map[n] = (self.map[n] & !mask | word & mask) & bits;
     }
 }
+
+/// The RH70 moves its data without the Unibus and its map (RH70, chapter 1): an address
+/// has 22 bits.
+impl unibus_devices::Memory for Memory {
+    fn load(&mut self, address: u32, step: u32, data: &mut [u8], words: usize) -> usize {
+        let mut n = 0;
+        for bytes in data.as_chunks_mut::<2>().0.iter_mut().take(words) {
+            let Some(word) = self.at((address + step * n as u32) & 0o17_777_777) else {
+                break;
+            };
+            *bytes = word.to_le_bytes();
+            n += 1;
+        }
+        n
+    }
+
+    fn store(&mut self, address: u32, step: u32, data: &[u8], words: usize) -> usize {
+        let mut n = 0;
+        for bytes in data.as_chunks::<2>().0.iter().take(words) {
+            let Some(word) = self.at((address + step * n as u32) & 0o17_777_777) else {
+                break;
+            };
+            *word = u16::from_le_bytes(*bytes);
+            n += 1;
+        }
+        n
+    }
+}

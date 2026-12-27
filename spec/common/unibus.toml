@@ -8,7 +8,10 @@
 #
 # Offsets are octal, in bytes from the base address of the device. Fields: `lsb` is
 # the number of the low bit, `width` the number of bits (default 1).
-# "UG" is the DZ11 User's Guide, EK-DZ110-UG-002.
+# "UG" is the DZ11 User's Guide, EK-DZ110-UG-002. "PH" is the PDP-11 Peripherals Handbook
+# of 1976, "RH70" the RH70 Option Description of February 1977 (CSS-MO-F-5.2-27),
+# "RP05/06" the RP05/RP06 Maintenance Manual, EK-RP056-MM-01, and "RP07" the RP07 Service
+# Manual, ER-ORP07-SV.
 
 [[device]]
 name = "dz11"
@@ -68,4 +71,198 @@ fields = [
   { name = "CD", lsb = 8, width = 8, title = "Carrier detect" },
   { name = "TDR_CHAR", lsb = 0, width = 8, title = "TDR: character" },
   { name = "TDR_BRK", lsb = 8, width = 8, title = "TDR: break" },
+]
+
+[[device]]
+name = "rh11"
+title = "RH11 or RH70 Massbus controller with RP06 or RP07 disk drives"
+source = "PH, pages 4-387 to 4-402; RH70, chapters 3 and 4; RP05/06, chapter 2"
+registers = [
+  { name = "CS1", offset = 0o0, title = "Control and status 1" },
+  { name = "WC", offset = 0o2, title = "Word count" },
+  { name = "BA", offset = 0o4, title = "Unibus address" },
+  { name = "DA", offset = 0o6, title = "Desired address (track, sector)" },
+  { name = "CS2", offset = 0o10, title = "Control and status 2" },
+  { name = "DS", offset = 0o12, title = "Drive status" },
+  { name = "ER1", offset = 0o14, title = "Error 1" },
+  { name = "AS", offset = 0o16, title = "Attention summary" },
+  { name = "LA", offset = 0o20, title = "Look ahead" },
+  { name = "DB", offset = 0o22, title = "Data buffer" },
+  { name = "MR", offset = 0o24, title = "Maintenance" },
+  { name = "DT", offset = 0o26, title = "Drive type" },
+  { name = "SN", offset = 0o30, title = "Serial number" },
+  { name = "OF", offset = 0o32, title = "Offset" },
+  { name = "DC", offset = 0o34, title = "Desired cylinder" },
+  { name = "CC", offset = 0o36, title = "Current cylinder" },
+  { name = "ER2", offset = 0o40, title = "Error 2" },
+  { name = "ER3", offset = 0o42, title = "Error 3" },
+  { name = "EC1", offset = 0o44, title = "ECC position" },
+  { name = "EC2", offset = 0o46, title = "ECC pattern" },
+  { name = "BAE", offset = 0o50, title = "RH70: bus address extension" },
+  { name = "CS3", offset = 0o52, title = "RH70: control and status 3" },
+]
+
+[[device.fields]]
+register = "CS1"
+fields = [
+  { name = "SC", lsb = 15, title = "Special condition" },
+  { name = "TRE", lsb = 14, title = "Transfer error" },
+  { name = "MCPE", lsb = 13, title = "Massbus control bus parity error" },
+  { name = "DVA", lsb = 11, title = "Drive available" },
+  { name = "PSEL", lsb = 10, title = "Port select" },
+  { name = "A17", lsb = 9, title = "Unibus address bit 17" },
+  { name = "A16", lsb = 8, title = "Unibus address bit 16" },
+  { name = "RDY", lsb = 7, title = "Ready" },
+  { name = "IE", lsb = 6, title = "Interrupt enable" },
+  { name = "CMD", lsb = 0, width = 6, title = "Function code with GO" },
+  { name = "GO", lsb = 0, title = "Go" },
+]
+
+# The sizes of the RP07. The RP06 uses fewer bits.
+[[device.fields]]
+register = "DA"
+fields = [
+  { name = "TRK", lsb = 8, width = 6, title = "Track" },
+  { name = "SEC", lsb = 0, width = 7, title = "Sector" },
+]
+
+[[device.fields]]
+register = "CS2"
+fields = [
+  { name = "DLT", lsb = 15, title = "Data late" },
+  { name = "WCE", lsb = 14, title = "Write check error" },
+  { name = "PE", lsb = 13, title = "Parity error" },
+  { name = "NED", lsb = 12, title = "Nonexistent drive" },
+  { name = "NEM", lsb = 11, title = "Nonexistent memory on DMA" },
+  { name = "PGE", lsb = 10, title = "Program error" },
+  { name = "MXF", lsb = 9, title = "Missed transfer" },
+  { name = "MDPE", lsb = 8, title = "Massbus data bus parity error" },
+  { name = "OR", lsb = 7, title = "Output ready" },
+  { name = "IR", lsb = 6, title = "Input ready" },
+  { name = "CLR", lsb = 5, title = "Controller clear" },
+  { name = "PAT", lsb = 4, title = "Parity test" },
+  { name = "BAI", lsb = 3, title = "Unibus address increment inhibit" },
+  { name = "UNIT", lsb = 0, width = 3, title = "Unit select" },
+]
+
+[[device.fields]]
+register = "DS"
+fields = [
+  { name = "ATA", lsb = 15, title = "Attention active" },
+  { name = "ERR", lsb = 14, title = "Error" },
+  { name = "PIP", lsb = 13, title = "Positioning in progress" },
+  { name = "MOL", lsb = 12, title = "Medium on-line" },
+  { name = "WRL", lsb = 11, title = "Write locked" },
+  { name = "LST", lsb = 10, title = "Last sector transferred" },
+  { name = "PGM", lsb = 9, title = "Programmable" },
+  { name = "DPR", lsb = 8, title = "Drive present" },
+  { name = "DRY", lsb = 7, title = "Drive ready" },
+  { name = "VV", lsb = 6, title = "Volume valid" },
+]
+
+[[device.fields]]
+register = "ER1"
+fields = [
+  { name = "DCK", lsb = 15, title = "Data check" },
+  { name = "UNS", lsb = 14, title = "Unsafe" },
+  { name = "OPI", lsb = 13, title = "Operation incomplete" },
+  { name = "DTE", lsb = 12, title = "Drive timing error" },
+  { name = "WLE", lsb = 11, title = "Write lock error" },
+  { name = "IAE", lsb = 10, title = "Invalid address error" },
+  { name = "AOE", lsb = 9, title = "Address overflow error" },
+  { name = "HCRC", lsb = 8, title = "Header CRC error" },
+  { name = "HCE", lsb = 7, title = "Header compare error" },
+  { name = "ECH", lsb = 6, title = "ECC hard error" },
+  { name = "WCF", lsb = 5, title = "Write clock fail" },
+  { name = "FER", lsb = 4, title = "Format error" },
+  { name = "PAR", lsb = 3, title = "Parity error" },
+  { name = "RMR", lsb = 2, title = "Register modification refused" },
+  { name = "ILR", lsb = 1, title = "Illegal register" },
+  { name = "ILF", lsb = 0, title = "Illegal function" },
+]
+
+[[device.fields]]
+register = "ER3"
+fields = [
+  { name = "OCYL", lsb = 15, title = "Off cylinder" },
+  { name = "SKI", lsb = 14, title = "Seek incomplete" },
+]
+
+[[device.fields]]
+register = "OF"
+fields = [
+  { name = "FMT16", lsb = 12, title = "The sectors have 256 words of 16 bits, and not of 18" },
+]
+
+[[device.fields]]
+register = "BAE"
+fields = [
+  { name = "A", lsb = 0, width = 6, title = "Bus address bits 16 to 21" },
+]
+
+# Bits 15 to 13: RH70, pages 3-20 to 3-24 and 4-44. The others are those of SIMH
+# (pdp11_rh.c, 87eb7d5e) **[emulator]**.
+[[device.fields]]
+register = "CS3"
+fields = [
+  { name = "APE", lsb = 15, title = "Address parity error" },
+  { name = "DPE_ODD", lsb = 14, title = "Data parity error, odd word" },
+  { name = "DPE_EVEN", lsb = 13, title = "Data parity error, even word" },
+  { name = "WCE_ODD", lsb = 12, title = "Write check error, odd word" },
+  { name = "WCE_EVEN", lsb = 11, title = "Write check error, even word" },
+  { name = "DBL", lsb = 10, title = "The last transfer had two words" },
+  { name = "IE", lsb = 6, title = "Interrupt enable, as in CS1" },
+  { name = "IPCK", lsb = 0, width = 4, title = "Invert the parity check" },
+]
+
+# The functions of CS1 bits 0 to 5, with GO.
+[[device.values]]
+register = "CS1"
+field = "CMD"
+values = [
+  { name = "NOP", value = 0o0 },
+  { name = "UNLOAD", value = 0o3 },
+  { name = "SEEK", value = 0o5 },
+  { name = "RECAL", value = 0o7 },
+  { name = "DCLR", value = 0o11 },
+  { name = "RELEASE", value = 0o13 },
+  { name = "OFFSET", value = 0o15 },
+  { name = "CENTER", value = 0o17 },
+  { name = "PRESET", value = 0o21 },
+  { name = "PACK_ACK", value = 0o23 },
+  { name = "SEARCH", value = 0o31 },
+  { name = "WCHK", value = 0o51 },
+  { name = "WCHK_HD", value = 0o53 },
+  { name = "WRITE", value = 0o61 },
+  { name = "WRITE_HD", value = 0o63 },
+  { name = "READ", value = 0o71 },
+  { name = "READ_HD", value = 0o73 },
+]
+
+[[device]]
+name = "rp06"
+title = "RP06 disk drive"
+source = "RP05/06, pages 1-11, 2-5 and 2-26"
+registers = []
+constants = [
+  { name = "CYLINDERS", value = 815, title = "Cylinders" },
+  { name = "TRACKS", value = 19, title = "Tracks for each cylinder" },
+  { name = "SECTORS_16", value = 22, title = "Sectors for each track, with words of 16 bits" },
+  { name = "SECTORS_18", value = 20, title = "Sectors for each track, with words of 18 bits" },
+  { name = "TYPE", value = 0o20022, title = "The drive type register" },
+]
+
+# The type is that of the ITS sources **[its]** (rh11.defs48, %HRTYP). The two cylinders
+# for the maintenance are not here.
+[[device]]
+name = "rp07"
+title = "RP07 disk drive"
+source = "RP07, pages 1-9 and 1-16"
+registers = []
+constants = [
+  { name = "CYLINDERS", value = 630, title = "Cylinders" },
+  { name = "TRACKS", value = 32, title = "Tracks for each cylinder" },
+  { name = "SECTORS_16", value = 50, title = "Sectors for each track, with words of 16 bits" },
+  { name = "SECTORS_18", value = 43, title = "Sectors for each track, with words of 18 bits" },
+  { name = "TYPE", value = 0o20042, title = "The drive type register" },
 ]

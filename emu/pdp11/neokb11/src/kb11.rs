@@ -9,7 +9,7 @@ use engine::command::Table;
 use engine::terminal::ESCAPE;
 use engine::{Dz11, Kind, Reply};
 use front_panel::Layout;
-use kb11_machine::{Cycle, DISK_BYTES, INSTRUCTION, LINE, MEMORY_MAX, Machine, State};
+use kb11_machine::{Cycle, DiskType, INSTRUCTION, LINE, MEMORY_MAX, Machine, State};
 use kb11_panel::table::LAYOUT;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -106,6 +106,12 @@ impl Kb11 {
         }
         Ok(())
     }
+}
+
+fn disk_type(name: &str) -> Result<DiskType, String> {
+    let mut all = DiskType::ALL.into_iter();
+    all.find(|t| t.name() == name)
+        .ok_or_else(|| format!("type \"{name}\" is not known"))
 }
 
 impl engine::Machine for Kb11 {
@@ -236,24 +242,31 @@ impl engine::Machine for Kb11 {
         unit: usize,
         file: File,
         read_only: bool,
+        model: Option<&str>,
     ) -> Result<(), String> {
         match kind {
-            Kind::Disk => self.machine.attach_disk(unit, file, read_only),
+            Kind::Disk => {
+                let model = model.map(disk_type).transpose()?;
+                self.machine.attach_disk(unit, file, read_only, model)
+            }
             Kind::Tape => Err("this machine has no tape".into()),
         }
     }
 
     fn detach(&mut self, kind: Kind, unit: usize) -> Result<(), String> {
         match kind {
-            Kind::Disk => self.machine.bus.disk.detach(unit),
+            Kind::Disk => self.machine.detach_disk(unit),
             Kind::Tape => return Err("this machine has no tape".into()),
         }
         Ok(())
     }
 
-    fn create(kind: Kind, path: &Path) -> Result<(), String> {
+    fn create(kind: Kind, path: &Path, model: Option<&str>) -> Result<(), String> {
         match kind {
-            Kind::Disk => engine::new_image(path, DISK_BYTES),
+            Kind::Disk => {
+                let model = model.map_or(Ok(DiskType::Rk05), disk_type)?;
+                engine::new_image(path, model.image_bytes())
+            }
             Kind::Tape => Err("this machine has no tape".into()),
         }
     }

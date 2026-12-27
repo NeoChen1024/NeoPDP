@@ -1,5 +1,6 @@
 # Unix V5 on an RK05 (make unix-boot): the assembler, a sort of the kernel sources,
 # the editor, and the clock. The numbers are those of the same session on SIMH.
+disk 0 attach system.dsk
 boot disk
 expect "@" --steps 20000000
 send "unix\r"

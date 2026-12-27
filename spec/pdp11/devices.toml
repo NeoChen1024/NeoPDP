@@ -170,6 +170,16 @@ registers = [
   { name = "HIT_MISS", offset = 0o17752, title = "Hit/Miss of the last six references" },
 ]
 
+# The first RH70. spec/common/unibus.toml has its registers.
+[[device]]
+name = "rh11"
+common = true
+base = 0o17776700
+constants = [
+  { name = "LEVEL", value = 0o5, title = "The level of the interrupt request" },
+  { name = "VECTOR", value = 0o254, title = "The vector" },
+]
+
 # The first DZ11 without another device in the floating address space (UG, 3.1.1).
 # spec/common/unibus.toml has its registers.
 [[device]]

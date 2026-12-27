@@ -1,7 +1,10 @@
 //! The commands of the operator console: those that only the PDP-11/70 has, and the table
 //! of all (`engine::command`).
 
-use engine::command::{Args, Space, Spec, Table, Tok::*, Unit, octal};
+use engine::Kind;
+use engine::command::{Args, Space, Spec, Table, Tok::*, Unit, attach, octal};
+
+use crate::config::DISK_TYPES;
 
 pub type Command = engine::Command<Cmd>;
 
@@ -93,7 +96,21 @@ pub static TABLE: Table<Cmd> = Table {
             input: true,
             make: |a| own(Cmd::Boot(a.unit())),
         },
-        Spec::DISK_ATTACH,
+        Spec {
+            toks: &[
+                Lit("disk"),
+                Unit(Unit::Disk),
+                Lit("attach"),
+                File(&["dsk"]),
+                Flag("--ro"),
+                Flag("--create"),
+                Choice("--type", &DISK_TYPES),
+            ],
+            help: "Attach a disk image to a unit; without --type, its size decides; --create makes a new image, of an RK05 without --type",
+            halted: false,
+            input: true,
+            make: |a| Ok(attach(Kind::Disk, a)),
+        },
         Spec::DISK_DETACH,
         Spec {
             toks: &[Lit("mem"), Lit("examine"), Range],
@@ -127,7 +144,7 @@ pub static TABLE: Table<Cmd> = Table {
         ("boot", "Start the system on a disk"),
         ("cpu", "The processor: show, halt, continue, step, start"),
         ("cty", "The console terminal"),
-        ("disk", "The RK05 disk units"),
+        ("disk", "The disk units: RK05, RP06 and RP07"),
         ("dz", "The DZ11 lines: Telnet listeners and connections"),
         ("expect", "Wait for text in the CTY output"),
         ("help", "List the commands"),
@@ -176,6 +193,26 @@ mod tests {
         ] {
             assert_eq!(parse(line).unwrap().command, Command::Machine(command));
         }
+        let line = "disk 1 attach x --ro --type rp07";
+        let attach = Command::Attach {
+            kind: Kind::Disk,
+            unit: 1,
+            path: "x".into(),
+            read_only: true,
+            create: false,
+            model: Some("rp07"),
+        };
+        assert_eq!(parse(line).unwrap().command, attach);
+        let found = |line: &str| {
+            let found = TABLE.complete(line, line.len(), &Default::default()).1;
+            found.into_iter().map(|c| c.value).collect::<Vec<_>>()
+        };
+        assert_eq!(found("disk 1 attach x --t"), ["--type"]);
+        assert_eq!(found("disk 1 attach x --type rp"), ["rp06", "rp07"]);
+        assert_eq!(
+            found("disk 1 attach x --type rp06 --"),
+            ["--ro", "--create"]
+        );
         // `panel` alone is the stream of the lamps.
         assert_eq!(parse("panel").unwrap().command, Command::Panel);
         assert!(parse("mem examine phys:0").is_err(), "one address space");
@@ -189,6 +226,10 @@ mod tests {
             (
                 "mem examine 20000000",
                 "\"20000000\": an octal address up to 17777777 expected",
+            ),
+            (
+                "disk 1 attach x --type",
+                "--type: one of rk05, rp06, rp07 expected",
             ),
             (
                 "panel data x",

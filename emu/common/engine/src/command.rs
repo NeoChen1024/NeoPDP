@@ -38,6 +38,8 @@ pub enum Tok {
     Flag(&'static str),
     /// An optional flag with a decimal number.
     Num(&'static str),
+    /// An optional flag with one of these names.
+    Choice(&'static str, &'static [&'static str]),
 }
 
 use Tok::*;
@@ -102,6 +104,8 @@ pub enum Command<C> {
         path: String,
         read_only: bool,
         create: bool,
+        /// The type of the unit, of `--type`.
+        model: Option<&'static str>,
     },
     Detach(Kind, usize),
     CtySend(Vec<u8>),
@@ -345,13 +349,16 @@ impl<C> Spec<C> {
     .input();
 }
 
-fn attach<C>(kind: Kind, a: &Args) -> Command<C> {
+/// The command of a row with a unit and a file, and the flags `--ro`, `--create` and
+/// `--type`.
+pub fn attach<C>(kind: Kind, a: &Args) -> Command<C> {
     Command::Attach {
         kind,
         unit: a.unit(),
         path: a.path(),
         read_only: a.flag("--ro"),
         create: a.flag("--create"),
+        model: a.choice("--type"),
     }
 }
 
@@ -404,6 +411,7 @@ enum Val {
     Count(u64),
     Flag(&'static str),
     Num(&'static str, u64),
+    Choice(&'static str, &'static str),
 }
 
 /// The arguments of a command.
@@ -451,6 +459,13 @@ impl Args {
     pub fn num(&self, name: &str) -> Option<u64> {
         self.find(|v| match v {
             Val::Num(f, n) if *f == name => Some(*n),
+            _ => None,
+        })
+    }
+
+    pub fn choice(&self, name: &str) -> Option<&'static str> {
+        self.find(|v| match v {
+            Val::Choice(f, n) if *f == name => Some(*n),
             _ => None,
         })
     }
@@ -602,18 +617,19 @@ fn tok_name(t: Tok) -> String {
         Count => "N".into(),
         Flag(f) => format!("[{f}]"),
         Num(f) => format!("[{f} N]"),
+        Choice(f, names) => format!("[{f} {}]", names.join("|")),
     }
 }
 
 fn optional(t: Tok) -> bool {
-    matches!(t, OptUnit(_) | OptCount | Flag(_) | Num(_))
+    matches!(t, OptUnit(_) | OptCount | Flag(_) | Num(_) | Choice(..))
 }
 
 fn opt_matches(t: Tok, x: &str) -> bool {
     match t {
         OptUnit(_) => unit(x).is_some(),
         OptCount => x.parse::<u64>().is_ok(),
-        Flag(f) | Num(f) => x == f,
+        Flag(f) | Num(f) | Choice(f, _) => x == f,
         _ => false,
     }
 }
@@ -770,6 +786,13 @@ impl<C> Table<C> {
                         .ok_or((i, format!("{f}: a decimal number expected")))?;
                     vals.push(Val::Num(f, n));
                 }
+                Choice(f, names) => {
+                    i += 1;
+                    let name = w.get(i).and_then(|n| names.iter().find(|x| *x == n));
+                    let name =
+                        name.ok_or((i, format!("{f}: one of {} expected", names.join(", "))))?;
+                    vals.push(Val::Choice(f, name));
+                }
                 _ => {}
             }
             i += 1;
@@ -906,7 +929,7 @@ impl<C> Table<C> {
                             push(&n.to_string(), format!("{} {n}: {d}", k.name()), true);
                         }
                     }
-                    Flag(f) | Num(f) => push(f, tok_name(t), true),
+                    Flag(f) | Num(f) | Choice(f, _) => push(f, tok_name(t), true),
                     Name(_, names) => {
                         for n in names {
                             push(n, String::new(), true);
@@ -968,11 +991,14 @@ fn next_toks<C>(s: &Spec<C>, done: &[String]) -> Vec<Tok> {
             None => {
                 // Among the optional words: offer the unused ones.
                 let used = &done[fixed.len()..];
-                if used
-                    .last()
-                    .is_some_and(|l| opts.iter().any(|&t| matches!(t, Num(f) if f == l)))
-                {
-                    return Vec::new();
+                for &t in &opts {
+                    match t {
+                        Num(f) if used.last().is_some_and(|l| f == l) => return Vec::new(),
+                        Choice(f, names) if used.last().is_some_and(|l| f == l) => {
+                            return vec![Name("TYPE", names)];
+                        }
+                        _ => {}
+                    }
                 }
                 return opts
                     .iter()

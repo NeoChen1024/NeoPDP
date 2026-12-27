@@ -80,7 +80,7 @@ Fields of STATUS:
 | FRC | 7-1 | 376 |  | Force check bits CP, C40, C20, C10, C04, C02, C01 (W) |
 | OFF | 0 | 1 |  | Disable error correction (W) |
 
-## rh11: RH11 Massbus controller and RP06 disk drive
+## rh11: RH11 or RH70 Massbus controller with RP06 or RP07 disk drives
 
 Source: `rh11.defs48`.
 
@@ -104,6 +104,10 @@ Source: `rh11.defs48`.
 | CC | +36 | %HRCCY | Current cylinder |
 | ER2 | +40 | %HRER2 | Error 2 |
 | ER3 | +42 | %HRER3 | Error 3 |
+| EC1 | +44 |  | ECC position |
+| EC2 | +46 |  | ECC pattern |
+| BAE | +50 |  | RH70: bus address extension |
+| CS3 | +52 |  | RH70: control and status 3 |
 
 Fields of CS1:
 
@@ -190,6 +194,31 @@ Fields of ER3:
 | OCYL | 15 | 100000 | %H3OFC | Off cylinder |
 | SKI | 14 | 40000 | %H3SKI | Seek incomplete |
 
+Fields of OF:
+
+| Field | Bits | Mask | ITS name | Function |
+|---|---|---|---|---|
+| FMT16 | 12 | 10000 |  | The sectors have 256 words of 16 bits, and not of 18 |
+
+Fields of BAE:
+
+| Field | Bits | Mask | ITS name | Function |
+|---|---|---|---|---|
+| A | 5-0 | 77 |  | Bus address bits 16 to 21 |
+
+Fields of CS3:
+
+| Field | Bits | Mask | ITS name | Function |
+|---|---|---|---|---|
+| APE | 15 | 100000 |  | Address parity error |
+| DPE_ODD | 14 | 40000 |  | Data parity error, odd word |
+| DPE_EVEN | 13 | 20000 |  | Data parity error, even word |
+| WCE_ODD | 12 | 10000 |  | Write check error, odd word |
+| WCE_EVEN | 11 | 4000 |  | Write check error, even word |
+| DBL | 10 | 2000 |  | The last transfer had two words |
+| IE | 6 | 100 |  | Interrupt enable, as in CS1 |
+| IPCK | 3-0 | 17 |  | Invert the parity check |
+
 Values of CS1.CMD:
 
 | Name | Value | ITS name |
@@ -212,16 +241,17 @@ Values of CS1.CMD:
 | READ | 71 | %HMRED |
 | READ_HD | 73 | %HMRHD |
 
-## rp06: RP06 disk geometry
+## rp06: RP06 disk drive
 
 Source: `rp06.defs1`.
 
 | Constant | Value | ITS name | Meaning |
 |---|---|---|---|
-| CYLINDERS | 815 | NCYLS+XCYLS | Cylinders (812 used, 3 extra) |
+| CYLINDERS | 815 | NCYLS+XCYLS | Cylinders |
 | TRACKS | 19 | NHEDS | Tracks for each cylinder |
-| SECTORS | 20 | NSECS | Sectors for each track |
-| WORDS_PER_SECTOR | 128 |  | 36-bit words in a sector (docs/pdp10/machine.md, "Image formats") |
+| SECTORS_16 | 22 |  | Sectors for each track, with words of 16 bits |
+| SECTORS_18 | 20 | NSECS | Sectors for each track, with words of 18 bits |
+| TYPE | 8210 |  | The drive type register |
 
 ## tm03: RH11 Massbus controller and TM03 formatter
 

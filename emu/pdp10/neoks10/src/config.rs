@@ -219,8 +219,8 @@ impl Config {
                 default_memory()
             ));
         }
-        config::check_units(Kind::Disk, &self.disk, Some("rp06"))?;
-        config::check_units(Kind::Tape, &self.tape, None)?;
+        config::check_units(Kind::Disk, &self.disk, &["rp06"])?;
+        config::check_units(Kind::Tape, &self.tape, &[])?;
         self.machine.ucycle()?;
         if let Some(b) = self.boot
             && b.unit > 7

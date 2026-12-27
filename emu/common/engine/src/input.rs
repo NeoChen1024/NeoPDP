@@ -26,6 +26,9 @@ pub enum Input<I> {
         /// not exist.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         create: bool,
+        /// The type of the unit, if the machine has more than one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
         /// The SHA-256 of the image when the record was made: a replay
         /// checks that its image is the same. A new image has none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -217,17 +220,18 @@ impl<M: Machine> Engine<M> {
                 path,
                 read_only,
                 create,
+                model,
                 ..
             } => {
                 if create {
                     if read_only {
                         return Err("--create makes an image to write; it cannot be --ro".into());
                     }
-                    M::create(kind, &path)?;
+                    M::create(kind, &path, model.as_deref())?;
                 }
                 let f = open(&path, read_only)?;
                 self.m
-                    .attach(kind, unit, f, read_only)
+                    .attach(kind, unit, f, read_only, model.as_deref())
                     .map_err(|e| format!("{}: {e}", path.display()))?;
                 let t = format!("{} {unit}: {}", kind.name(), path.display());
                 self.images[kind as usize][unit] = Some((path, read_only));

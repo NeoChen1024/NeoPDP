@@ -207,9 +207,11 @@ each difference.
   directly, without this module.
 - The adapters: the paging RAM, the status register with the PI levels
   of the two request groups, Unibus init, and DMA through the map.
-- RH11 and RP06: the registers, the commands of `rh11.defs48`, attention
-  and the interrupt with IE, DMA of 18-bit words. A command ends after a
-  fixed delay of device time; a data transfer moves its data at that end.
+- RH11 and RP06: the crate `unibus-devices` in `emu/common/`, which the PDP-11/70 also uses
+  for its RH70. It has the registers, the commands, attention, the errors, the write check
+  and the interrupt with IE. A command ends after a fixed delay of device time; a data
+  transfer moves its data at that end. `rh11.rs` has the DMA of 18-bit words through the
+  map of the adapter.
 - RH11 and TM03 with up to 8 TU45 transports: the registers of
   `tm03s.defs5`, the commands that `nmtape.30` and the 8080 use, rewind
   with PIP, space with the frame count, read and write in the core dump

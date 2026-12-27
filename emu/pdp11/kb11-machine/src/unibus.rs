@@ -2,12 +2,15 @@
 
 use kb11_core_soft::{Bus, IO_PAGE};
 use unibus_devices::dz11::Dz11;
+use unibus_devices::rh11::{Model, Rh11, Words};
 
-use crate::devregs::{dl11, dz11, kw11l, memory, rk11};
+use crate::devregs::{dl11, dz11, kw11l, memory, rh11, rk11};
 use crate::{Dl11, INSTRUCTION, Kw11l, Memory, Rk11, Time};
 
 /// From this physical address on, the Unibus answers.
 const UNIBUS: u32 = 0o17_000_000;
+/// The units of the time in one second.
+const SECOND: Time = 1_000_000_000 / INSTRUCTION.as_nanos() as Time;
 
 /// One access of the processor to the bus.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -26,6 +29,8 @@ pub struct Unibus {
     pub console: Dl11,
     pub clock: Kw11l,
     pub disk: Rk11,
+    /// The RH70 with the Massbus disks.
+    pub massbus: Rh11,
     /// The multiplexer for terminals.
     pub multiplexer: Dz11,
     cache_control: u16,
@@ -43,7 +48,8 @@ impl Unibus {
             console: Dl11::default(),
             clock: Kw11l::default(),
             disk: Rk11::default(),
-            multiplexer: Dz11::new((1_000_000_000 / INSTRUCTION.as_nanos()) as u64),
+            massbus: Rh11::new(Model::Rh70, Words::Bits16, SECOND),
+            multiplexer: Dz11::new(SECOND),
             cache_control: 0,
             cache_maintenance: 0,
             last: Cycle::default(),
@@ -100,6 +106,7 @@ impl Unibus {
         self.console.event(self.now);
         self.clock.event(self.now);
         self.disk.event(self.now, &mut self.memory);
+        self.massbus.event(self.now, &mut self.memory);
         self.multiplexer.event(self.now);
         self.plan();
     }
@@ -110,6 +117,7 @@ impl Unibus {
             .next()
             .min(self.clock.next())
             .min(self.disk.next())
+            .min(self.massbus.next())
             .min(self.multiplexer.next());
     }
 
@@ -123,6 +131,7 @@ impl Unibus {
             }
             kw11l::LKS => self.clock.read(),
             rk11::RKDS..=rk11::RKDB => self.disk.read(address, self.now)?,
+            rh11::CS1..=rh11::CS3 => self.massbus.read(address - rh11::CS1, self.now),
             dz11::CSR..=dz11::MSR => self.multiplexer.read(address - dz11::CSR, self.now),
             memory::MAP..memory::MAP_END => self.memory.read_map(address),
             // There is no model of the cache: it always misses, and there is no
@@ -152,6 +161,10 @@ impl Unibus {
             dl11::RCSR..=dl11::XBUF => self.console.write(address, word, mask, self.now),
             kw11l::LKS => self.clock.write(word, mask),
             rk11::RKDS..=rk11::RKDB => self.disk.write(address, word, mask, self.now)?,
+            rh11::CS1..=rh11::CS3 => {
+                self.massbus
+                    .write(address - rh11::CS1, word, mask, self.now);
+            }
             dz11::CSR..=dz11::MSR => {
                 let offset = address - dz11::CSR;
                 self.multiplexer.write(offset, word, mask, self.now);
@@ -210,6 +223,7 @@ impl Bus for Unibus {
         let level = |request: bool, level: u16| if request { level as u8 } else { 0 };
         level(self.clock.request(), kw11l::LEVEL)
             .max(level(self.disk.request(), rk11::LEVEL))
+            .max(level(self.massbus.irq, rh11::LEVEL))
             .max(level(
                 self.multiplexer.rx_irq || self.multiplexer.tx_irq,
                 dz11::LEVEL,
@@ -220,8 +234,12 @@ impl Bus for Unibus {
     fn acknowledge(&mut self, level: u8) -> u16 {
         match u16::from(level) {
             kw11l::LEVEL => self.clock.acknowledge(),
-            // On level 5, the disk is nearer to the processor.
+            // On level 5, the disks are nearer to the processor.
             rk11::LEVEL if self.disk.request() => self.disk.acknowledge(),
+            rh11::LEVEL if self.massbus.irq => {
+                self.massbus.acknowledge();
+                rh11::VECTOR
+            }
             dz11::LEVEL if std::mem::take(&mut self.multiplexer.rx_irq) => dz11::VECTOR_RECEIVE,
             dz11::LEVEL => {
                 self.multiplexer.tx_irq = false;
@@ -235,6 +253,7 @@ impl Bus for Unibus {
         self.console.reset();
         self.clock.reset();
         self.disk.reset();
+        self.massbus.reset();
         self.multiplexer.reset();
         self.plan();
     }

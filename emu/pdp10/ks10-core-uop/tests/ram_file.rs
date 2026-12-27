@@ -83,7 +83,7 @@ fn the_ram_file_of_the_disk_decodes_to_the_generated_microcode() {
     // The 8080 path reads only; a read-only attachment keeps the image as it is.
     let f = std::fs::File::open(disk).expect("open the disk image");
     let mut m = Machine::new();
-    m.io.disk.attach(0, f, true);
+    m.io.attach_disk(0, f, true);
     let words = boot::read_microcode(&mut m, 0).expect("read the microcode");
     assert_eq!(words.len(), 3 * CRAM_WORDS);
     assert_eq!(sha256(&words), RAM_FILE_SHA256, "a different microcode");

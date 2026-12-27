@@ -25,9 +25,10 @@ usage: neokb11 [OPTION...] DISK...
        neokb11 ctl [--control PATH] [--json] COMMAND...
        neokb11 help [--markdown]
 
-Run a PDP-11/70. DISK is the image of an RK05: the images go to the units 0, 1 and
-so on, and the system starts from unit 0. The guest writes to the images. `run`
-takes the images from CONFIG (docs/common/engine.md).
+Run a PDP-11/70. DISK is the image of an RK05, an RP06 or an RP07; its size decides.
+The images go to the units 0, 1 and so on, and the system starts from unit 0. The
+guest writes to the images. `run` takes the images from CONFIG
+(docs/common/engine.md).
 
   --ro              do not write to the images
   --memory KIB      the memory, 8 to 3840 (default 1024)
@@ -106,16 +107,18 @@ fn run(a: RunArgs) -> Result<i32, String> {
             e.own_input(Own::Memory { kib })?;
         }
         let units = engine::config::units(&cfg.disk);
-        let units = units.map(|(unit, i)| (unit, cfg.dir.join(&i.image), i.read_only));
+        let units =
+            units.map(|(unit, i)| (unit, cfg.dir.join(&i.image), i.read_only, i.kind.clone()));
         let disks = a.disks.iter().cloned().enumerate();
-        let disks = disks.map(|(unit, path)| (unit, path, false));
-        for (unit, path, read_only) in units.chain(disks) {
+        let disks = disks.map(|(unit, path)| (unit, path, false, None));
+        for (unit, path, read_only, model) in units.chain(disks) {
             e.input(Input::Attach {
                 kind: Kind::Disk,
                 unit,
                 path: std::path::absolute(path).map_err(|x| x.to_string())?,
                 read_only: read_only || a.read_only,
                 create: false,
+                model,
                 sha256: None,
             })?;
         }

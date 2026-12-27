@@ -2223,7 +2223,7 @@ impl Machine {
             self.int_10();
         }
         self.io.poll(now);
-        if !self.io.events.is_empty() {
+        if self.io.has_events() {
             self.io.run_events(&mut self.memory, now);
             self.device_reads();
         }

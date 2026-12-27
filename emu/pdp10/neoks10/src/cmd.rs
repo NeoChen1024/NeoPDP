@@ -371,7 +371,8 @@ mod tests {
                 unit: 2,
                 path: "my tapes/minsys.tape".into(),
                 read_only: true,
-                create: false
+                create: false,
+                model: None,
             })
         );
         assert_eq!(
@@ -381,7 +382,8 @@ mod tests {
                 unit: 0,
                 path: "rp0.dsk".into(),
                 read_only: false,
-                create: true
+                create: true,
+                model: None,
             })
         );
         assert_eq!(

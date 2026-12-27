@@ -54,7 +54,7 @@ impl Its {
         // The file goes away when the machine does.
         std::fs::remove_file(copy).map_err(io)?;
         let mut m = Machine::new();
-        m.io.disk.attach(0, f, false);
+        m.io.attach_disk(0, f, false);
         boot::boot_disk(&mut m, 0).map_err(|e| format!("the boot: {e:?}"))?;
         Ok(Its {
             m,

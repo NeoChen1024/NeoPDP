@@ -34,8 +34,9 @@ const MAGIC: &str = "neoks10 checkpoint";
 /// state of a device changes its form; a change of spec/pdp10/state.toml
 /// changes `state_spec`. Since format 3, the device times of the console and
 /// the devices are in ns of `time_ns` (docs/pdp10/time.md, "Records and
-/// checkpoints"). Format 4 has another state of the DZ11.
-pub const FORMAT: u32 = 4;
+/// checkpoints"). Format 4 has another state of the DZ11, and format 5
+/// another one of the disk RH11.
+pub const FORMAT: u32 = 5;
 
 /// An image of the machine at the point.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

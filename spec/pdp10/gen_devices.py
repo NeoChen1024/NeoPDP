@@ -31,11 +31,10 @@ OUT_MD = "docs/pdp10/devices.md"
 
 def with_common(dev: dict, common: dict) -> dict:
     """A device of spec/common/unibus.toml with its names in the ITS sources."""
-    name, names = dev["name"], dev.get("its", {})
+    name, names = dev["name"], dict(dev.get("its", {}))
     if name not in common:
         raise DeviceError(f"{name}: not a common device")
-    fields = dict(names.get("fields", {}))
-    registers = {k: v for k, v in names.items() if k != "fields"}
+    groups = {k: dict(names.pop(k, {})) for k in ("fields", "values", "constants")}
 
     def named(items: list, its: dict, where: str) -> list:
         unknown = set(its) - {i["name"] for i in items}
@@ -43,13 +42,17 @@ def with_common(dev: dict, common: dict) -> dict:
             raise DeviceError(f"{where}: ITS names for unknown {sorted(unknown)}")
         return [i | ({"its": its[i["name"]]} if i["name"] in its else {}) for i in items]
 
-    dev = common[name] | {"common": True, "source": dev["source"]}
-    dev["registers"] = named(dev["registers"], registers, name)
-    dev["fields"] = [g | {"fields": named(g["fields"], fields.pop(g["register"], {}), f"{name}.{g['register']}")}
-                     for g in dev["fields"]]
-    if fields:
-        raise DeviceError(f"{name}: ITS names for the fields of unknown {sorted(fields)}")
-    return dev
+    out = common[name] | {k: v for k, v in dev.items() if k != "its"}
+    out["registers"] = named(out["registers"], names, name)
+    if "constants" in out or groups["constants"]:
+        out["constants"] = named(out.get("constants", []), groups["constants"], name)
+    for kind, place in (("fields", "{register}"), ("values", "{register}.{field}")):
+        its = groups[kind]
+        out[kind] = [g | {kind: named(g[kind], its.pop(k, {}), f"{name}.{k}")}
+                     for g in out.get(kind, []) for k in [place.format(**g)]]
+        if its:
+            raise DeviceError(f"{name}: ITS names for the {kind} of unknown {sorted(its)}")
+    return out
 
 
 def load(root: Path) -> dict:

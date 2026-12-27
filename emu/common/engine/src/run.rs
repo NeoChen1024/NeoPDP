@@ -284,6 +284,7 @@ impl<M: Machine> Engine<M> {
                 path,
                 read_only,
                 create,
+                model,
             } => self
                 .input(Input::Attach {
                     kind,
@@ -291,6 +292,7 @@ impl<M: Machine> Engine<M> {
                     path: absolute(&path),
                     read_only,
                     create,
+                    model: model.map(Into::into),
                     sha256: None,
                 })
                 .into(),

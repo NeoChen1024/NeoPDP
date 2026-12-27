@@ -18,7 +18,7 @@ fn machine(src: &std::ffi::OsStr, name: &str) -> (Machine, std::path::PathBuf) {
         .open(&copy)
         .expect("open the copy");
     let mut m = Machine::new();
-    m.io.disk.attach(0, f, false);
+    m.io.attach_disk(0, f, false);
     boot::boot_disk(&mut m, 0).expect("BT");
     (m, copy)
 }

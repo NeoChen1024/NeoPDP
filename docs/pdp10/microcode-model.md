@@ -933,9 +933,9 @@ the make targets that run them.
   The unit tests of `machine.rs` check the copy of the latch (CRA2 E98)
   for `SKIP/-IO BUSY` (`skip_io_busy_reads_the_copy_of_the_latch`). One
   error of the I/O model does not show in these programs: a byte read
-  that reads a word reads the same register, because the RH11 of
+  that reads a word reads the same register, because
   `emu/pdp10/ks10-machine` ignores the low bit of the register address
-  (`rh11.rs`).
+  of the RH11 (`unibus.rs`).
 - `record.rs`: **[measured]** 2026-11-28: ST 1000 of MOVEI, MOVEM, AOS
   and HALT gives 4 records, with the PC values 1000 to 1003 and one
   write for each of MOVEM and AOS. Expected values: the instructions and

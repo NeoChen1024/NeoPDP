@@ -6,7 +6,7 @@
 //! KLH10 6d733f2 (dvtm03.c) and sims 9556eca0 (kx10_tu.c) for the details
 //! that the ITS sources leave open:
 //!
-//! - The controller part is the RH11 of `rh11.rs`: IE, RDY, TRE, the word
+//! - The controller part is an RH11, as `unibus_devices::rh11`: IE, RDY, TRE, the word
 //!   count of 18-bit words, the byte address, controller clear. The
 //!   formatter is drive 0 of the controller.
 //! - The tape control register (TC) selects the transport, the density and
@@ -46,7 +46,7 @@ use crate::devregs::{Instance, tm03 as t};
 use crate::unibus::{Event, Uba};
 
 /// The time of a command, in ns of device time. **[estimate]**: as the
-/// disk (`rh11::DELAY`); a real record takes milliseconds
+/// disk (`unibus_devices::rh11`); a real record takes milliseconds
 /// (docs/pdp10/unknowns.md).
 pub const DELAY: u64 = 100_000;
 

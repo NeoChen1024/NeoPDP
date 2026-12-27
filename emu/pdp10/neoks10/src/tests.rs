@@ -117,6 +117,7 @@ fn a_record_in_another_directory() {
         path: dir.join("run/t.tape"),
         read_only: true,
         create: false,
+        model: None,
         sha256: None,
     })
     .unwrap();
@@ -210,6 +211,7 @@ fn saved_run_on(dir: &Path, kind: cpu::Kind, time: Option<Own>) -> Engine {
             path: dir.join(name),
             read_only,
             create: false,
+            model: None,
             sha256: None,
         })
         .unwrap();
@@ -791,6 +793,7 @@ fn attach_with_create_makes_a_new_image() {
         path: path.to_path_buf(),
         read_only,
         create: true,
+        model: None,
         sha256: None,
     };
     let mut a = engine(options(Some(rec.clone()), None)).unwrap();
@@ -829,6 +832,7 @@ fn replay_checks_the_image() {
         path: tape.clone(),
         read_only: true,
         create: false,
+        model: None,
         sha256: None,
     })
     .unwrap();

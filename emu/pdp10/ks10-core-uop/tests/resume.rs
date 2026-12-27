@@ -205,7 +205,7 @@ fn the_model_starts_at_an_instruction_boundary() {
     let disk = tmp("uop-resume-a.dsk");
     std::fs::copy(&src, &disk).expect("copy the disk image");
     let mut a = machine(FILLS[0]);
-    a.io.disk.attach(0, open(&disk), false);
+    a.io.attach_disk(0, open(&disk), false);
     boot::boot_disk(&mut a, 0).expect("BT on the model");
     let mut script = Script::default();
     script.answer("DSKDMP", "its\r");

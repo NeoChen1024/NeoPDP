@@ -38,7 +38,7 @@ fn main() -> Result<(), String> {
         std::fs::File::create(Path::new(out)).map_err(|e| format!("{out}: {e}"))?,
     );
     let mut m = Machine::its(W40::ZERO);
-    m.io.disk.attach(0, f, false);
+    m.io.attach_disk(0, f, false);
     boot::boot_disk(&mut m, 0).map_err(|e| format!("BT: {e:?}"))?;
     m.trace = Some(Vec::new());
     m.memory.log_device_writes(true);

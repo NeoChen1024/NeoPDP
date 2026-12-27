@@ -146,6 +146,17 @@ fn a_new_disk() {
     let late = e.own_input(Own::Memory { kib: 256 });
     assert!(late.is_err(), "the new memory would lose the disk");
     assert!(cmd(&mut e, "show devices").text.starts_with("disk 1: "));
+    // With a type: RP06 and RP07 (their sizes are in unibus-devices).
+    for (unit, kind, bytes) in [(2, "rp06", 174_423_040), (3, "rp07", 516_096_000)] {
+        let path = dir.join(kind);
+        let line = format!("disk {unit} attach {} --type {kind}", path.display());
+        assert!(!cmd(&mut e, &line).ok, "no such file");
+        assert!(cmd(&mut e, &format!("{line} --create")).ok);
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), bytes);
+        assert!(e.m.machine.bus.massbus.drives[unit].is_some());
+        assert!(cmd(&mut e, &format!("disk {unit} detach")).ok);
+        assert!(e.m.machine.bus.massbus.drives[unit].is_none());
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -269,6 +280,7 @@ fn the_record() {
         path: disk.clone(),
         read_only: true,
         create: false,
+        model: None,
         sha256: None,
     })
     .unwrap();

@@ -51,7 +51,7 @@ fn boot_its_from_disk() {
     };
     let (copy, f) = copy_image(Path::new(&src), "uop-boot-model.dsk");
     let mut m = machine(FILLS[0]);
-    m.io.disk.attach(0, f, false);
+    m.io.attach_disk(0, f, false);
     boot::boot_disk(&mut m, 0).expect("BT on the model");
 
     let mut script = Script::default();

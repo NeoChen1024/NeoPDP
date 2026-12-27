@@ -1,6 +1,7 @@
 # RT-11SJ V04.00C copies, assembles, links and squeezes files (make rt11-boot).
 # files.sha256 has the hash of the disk after the same commands on SIMH 87eb7d5e,
 # without SWAP.SYS (docs/pdp11/architecture.md).
+disk 0 attach system.dsk
 boot disk
 expect ".D 56=0" --steps 50000000
 expect "." --steps 50000000

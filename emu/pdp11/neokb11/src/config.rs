@@ -4,14 +4,26 @@ use std::path::{Path, PathBuf};
 
 use engine::Kind;
 use engine::config::{self, Control, Dz11, Units};
+use kb11_machine::DiskType;
 use serde::Deserialize;
+
+/// The types of the disk units, for `type` and `--type`.
+pub const DISK_TYPES: [&str; DiskType::ALL.len()] = {
+    let mut names = [""; _];
+    let mut n = 0;
+    while n < names.len() {
+        names[n] = DiskType::ALL[n].name();
+        n += 1;
+    }
+    names
+};
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     #[serde(default)]
     pub machine: MachineCfg,
-    /// The RK05 units by number: `[disk.0]`.
+    /// The disk units by number: `[disk.0]`.
     #[serde(default)]
     pub disk: Units,
     pub boot: Option<BootCfg>,
@@ -46,7 +58,7 @@ impl Config {
     }
 
     fn check(&self) -> Result<(), String> {
-        config::check_units(Kind::Disk, &self.disk, Some("rk05"))?;
+        config::check_units(Kind::Disk, &self.disk, &DISK_TYPES)?;
         if self.boot.is_some_and(|b| b.device != Kind::Disk) {
             return Err("boot.device must be \"disk\"".into());
         }
@@ -70,6 +82,11 @@ mod tests {
         assert_eq!(c.disk["0"].image, PathBuf::from("rk0.dsk"));
         assert_eq!(c.boot.unwrap().unit, 0);
         assert!(c.dz11.is_some());
+        let typed = |t: &str| format!("[disk.0]\nimage = \"x\"\ntype = \"{t}\"\n");
+        for (t, good) in [("rp06", true), ("rp07", true), ("rl01", false)] {
+            let c: Config = toml::from_str(&typed(t)).unwrap();
+            assert_eq!(c.check().is_ok(), good, "{t}");
+        }
         let c: Config = toml::from_str("[boot]\ndevice = \"tape\"\n").unwrap();
         assert!(c.check().is_err());
     }

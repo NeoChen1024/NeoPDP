@@ -96,3 +96,262 @@ pub mod dz11 {
         pub const TDR_BRK_LSB: u32 = 8;
     }
 }
+
+/// RH11 or RH70 Massbus controller with RP06 or RP07 disk drives (PH, pages 4-387 to 4-402; RH70, chapters 3 and 4; RP05/06, chapter 2).
+pub mod rh11 {
+    /// Control and status 1.
+    pub const CS1: u32 = 0o0;
+    /// Word count.
+    pub const WC: u32 = 0o2;
+    /// Unibus address.
+    pub const BA: u32 = 0o4;
+    /// Desired address (track, sector).
+    pub const DA: u32 = 0o6;
+    /// Control and status 2.
+    pub const CS2: u32 = 0o10;
+    /// Drive status.
+    pub const DS: u32 = 0o12;
+    /// Error 1.
+    pub const ER1: u32 = 0o14;
+    /// Attention summary.
+    pub const AS: u32 = 0o16;
+    /// Look ahead.
+    pub const LA: u32 = 0o20;
+    /// Data buffer.
+    pub const DB: u32 = 0o22;
+    /// Maintenance.
+    pub const MR: u32 = 0o24;
+    /// Drive type.
+    pub const DT: u32 = 0o26;
+    /// Serial number.
+    pub const SN: u32 = 0o30;
+    /// Offset.
+    pub const OF: u32 = 0o32;
+    /// Desired cylinder.
+    pub const DC: u32 = 0o34;
+    /// Current cylinder.
+    pub const CC: u32 = 0o36;
+    /// Error 2.
+    pub const ER2: u32 = 0o40;
+    /// Error 3.
+    pub const ER3: u32 = 0o42;
+    /// ECC position.
+    pub const EC1: u32 = 0o44;
+    /// ECC pattern.
+    pub const EC2: u32 = 0o46;
+    /// RH70: bus address extension.
+    pub const BAE: u32 = 0o50;
+    /// RH70: control and status 3.
+    pub const CS3: u32 = 0o52;
+    /// Fields of CS1.
+    pub mod cs1 {
+        /// Special condition.
+        pub const SC: u16 = 0o100000;
+        /// Transfer error.
+        pub const TRE: u16 = 0o40000;
+        /// Massbus control bus parity error.
+        pub const MCPE: u16 = 0o20000;
+        /// Drive available.
+        pub const DVA: u16 = 0o4000;
+        /// Port select.
+        pub const PSEL: u16 = 0o2000;
+        /// Unibus address bit 17.
+        pub const A17: u16 = 0o1000;
+        /// Unibus address bit 16.
+        pub const A16: u16 = 0o400;
+        /// Ready.
+        pub const RDY: u16 = 0o200;
+        /// Interrupt enable.
+        pub const IE: u16 = 0o100;
+        /// Function code with GO.
+        pub const CMD: u16 = 0o77;
+        pub const CMD_LSB: u32 = 0;
+        /// Go.
+        pub const GO: u16 = 0o1;
+    }
+    /// Fields of DA.
+    pub mod da {
+        /// Track.
+        pub const TRK: u16 = 0o37400;
+        pub const TRK_LSB: u32 = 8;
+        /// Sector.
+        pub const SEC: u16 = 0o177;
+        pub const SEC_LSB: u32 = 0;
+    }
+    /// Fields of CS2.
+    pub mod cs2 {
+        /// Data late.
+        pub const DLT: u16 = 0o100000;
+        /// Write check error.
+        pub const WCE: u16 = 0o40000;
+        /// Parity error.
+        pub const PE: u16 = 0o20000;
+        /// Nonexistent drive.
+        pub const NED: u16 = 0o10000;
+        /// Nonexistent memory on DMA.
+        pub const NEM: u16 = 0o4000;
+        /// Program error.
+        pub const PGE: u16 = 0o2000;
+        /// Missed transfer.
+        pub const MXF: u16 = 0o1000;
+        /// Massbus data bus parity error.
+        pub const MDPE: u16 = 0o400;
+        /// Output ready.
+        pub const OR: u16 = 0o200;
+        /// Input ready.
+        pub const IR: u16 = 0o100;
+        /// Controller clear.
+        pub const CLR: u16 = 0o40;
+        /// Parity test.
+        pub const PAT: u16 = 0o20;
+        /// Unibus address increment inhibit.
+        pub const BAI: u16 = 0o10;
+        /// Unit select.
+        pub const UNIT: u16 = 0o7;
+        pub const UNIT_LSB: u32 = 0;
+    }
+    /// Fields of DS.
+    pub mod ds {
+        /// Attention active.
+        pub const ATA: u16 = 0o100000;
+        /// Error.
+        pub const ERR: u16 = 0o40000;
+        /// Positioning in progress.
+        pub const PIP: u16 = 0o20000;
+        /// Medium on-line.
+        pub const MOL: u16 = 0o10000;
+        /// Write locked.
+        pub const WRL: u16 = 0o4000;
+        /// Last sector transferred.
+        pub const LST: u16 = 0o2000;
+        /// Programmable.
+        pub const PGM: u16 = 0o1000;
+        /// Drive present.
+        pub const DPR: u16 = 0o400;
+        /// Drive ready.
+        pub const DRY: u16 = 0o200;
+        /// Volume valid.
+        pub const VV: u16 = 0o100;
+    }
+    /// Fields of ER1.
+    pub mod er1 {
+        /// Data check.
+        pub const DCK: u16 = 0o100000;
+        /// Unsafe.
+        pub const UNS: u16 = 0o40000;
+        /// Operation incomplete.
+        pub const OPI: u16 = 0o20000;
+        /// Drive timing error.
+        pub const DTE: u16 = 0o10000;
+        /// Write lock error.
+        pub const WLE: u16 = 0o4000;
+        /// Invalid address error.
+        pub const IAE: u16 = 0o2000;
+        /// Address overflow error.
+        pub const AOE: u16 = 0o1000;
+        /// Header CRC error.
+        pub const HCRC: u16 = 0o400;
+        /// Header compare error.
+        pub const HCE: u16 = 0o200;
+        /// ECC hard error.
+        pub const ECH: u16 = 0o100;
+        /// Write clock fail.
+        pub const WCF: u16 = 0o40;
+        /// Format error.
+        pub const FER: u16 = 0o20;
+        /// Parity error.
+        pub const PAR: u16 = 0o10;
+        /// Register modification refused.
+        pub const RMR: u16 = 0o4;
+        /// Illegal register.
+        pub const ILR: u16 = 0o2;
+        /// Illegal function.
+        pub const ILF: u16 = 0o1;
+    }
+    /// Fields of ER3.
+    pub mod er3 {
+        /// Off cylinder.
+        pub const OCYL: u16 = 0o100000;
+        /// Seek incomplete.
+        pub const SKI: u16 = 0o40000;
+    }
+    /// Fields of OF.
+    pub mod of {
+        /// The sectors have 256 words of 16 bits, and not of 18.
+        pub const FMT16: u16 = 0o10000;
+    }
+    /// Fields of BAE.
+    pub mod bae {
+        /// Bus address bits 16 to 21.
+        pub const A: u16 = 0o77;
+        pub const A_LSB: u32 = 0;
+    }
+    /// Fields of CS3.
+    pub mod cs3 {
+        /// Address parity error.
+        pub const APE: u16 = 0o100000;
+        /// Data parity error, odd word.
+        pub const DPE_ODD: u16 = 0o40000;
+        /// Data parity error, even word.
+        pub const DPE_EVEN: u16 = 0o20000;
+        /// Write check error, odd word.
+        pub const WCE_ODD: u16 = 0o10000;
+        /// Write check error, even word.
+        pub const WCE_EVEN: u16 = 0o4000;
+        /// The last transfer had two words.
+        pub const DBL: u16 = 0o2000;
+        /// Interrupt enable, as in CS1.
+        pub const IE: u16 = 0o100;
+        /// Invert the parity check.
+        pub const IPCK: u16 = 0o17;
+        pub const IPCK_LSB: u32 = 0;
+    }
+    /// Values of CS1.CMD.
+    pub mod cs1_cmd {
+        pub const NOP: u16 = 0o0;
+        pub const UNLOAD: u16 = 0o3;
+        pub const SEEK: u16 = 0o5;
+        pub const RECAL: u16 = 0o7;
+        pub const DCLR: u16 = 0o11;
+        pub const RELEASE: u16 = 0o13;
+        pub const OFFSET: u16 = 0o15;
+        pub const CENTER: u16 = 0o17;
+        pub const PRESET: u16 = 0o21;
+        pub const PACK_ACK: u16 = 0o23;
+        pub const SEARCH: u16 = 0o31;
+        pub const WCHK: u16 = 0o51;
+        pub const WCHK_HD: u16 = 0o53;
+        pub const WRITE: u16 = 0o61;
+        pub const WRITE_HD: u16 = 0o63;
+        pub const READ: u16 = 0o71;
+        pub const READ_HD: u16 = 0o73;
+    }
+}
+
+/// RP06 disk drive (RP05/06, pages 1-11, 2-5 and 2-26).
+pub mod rp06 {
+    /// Cylinders.
+    pub const CYLINDERS: u16 = 0o1457;
+    /// Tracks for each cylinder.
+    pub const TRACKS: u16 = 0o23;
+    /// Sectors for each track, with words of 16 bits.
+    pub const SECTORS_16: u16 = 0o26;
+    /// Sectors for each track, with words of 18 bits.
+    pub const SECTORS_18: u16 = 0o24;
+    /// The drive type register.
+    pub const TYPE: u16 = 0o20022;
+}
+
+/// RP07 disk drive (RP07, pages 1-9 and 1-16).
+pub mod rp07 {
+    /// Cylinders.
+    pub const CYLINDERS: u16 = 0o1166;
+    /// Tracks for each cylinder.
+    pub const TRACKS: u16 = 0o40;
+    /// Sectors for each track, with words of 16 bits.
+    pub const SECTORS_16: u16 = 0o62;
+    /// Sectors for each track, with words of 18 bits.
+    pub const SECTORS_18: u16 = 0o53;
+    /// The drive type register.
+    pub const TYPE: u16 = 0o20042;
+}

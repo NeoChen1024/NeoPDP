@@ -670,7 +670,7 @@ impl Machine {
         self.console();
         let now = self.now_ns();
         self.io.poll(now);
-        if !self.io.events.is_empty() {
+        if self.io.has_events() {
             self.io.run_events(&mut self.mem, now);
             self.device_reads();
         }

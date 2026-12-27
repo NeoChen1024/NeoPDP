@@ -5,7 +5,7 @@ DEC's PDP computers, built again from scratch, as fast as I can make them go. Th
 | | What | Runs | State |
 |---|---|---|---|
 | **NeoKS10** | A KS10-compatible PDP-10 | [ITS](https://github.com/PDP-10/its), the Incompatible Timesharing System | In an FPGA, and as an emulator on a PC |
-| **NeoKB11** | A PDP-11/70 | RT-11 and Unix V5 | Emulator only, and still young |
+| **NeoKB11** | A PDP-11/70 | RT-11, Unix V5 and 2.11BSD | Emulator only, and still young |
 
 NeoKS10 lives on a [PYNQ-Z2](https://github.com/NeoChen1024/PYNQ-Z2) board: a pipelined processor of my own design in the
 programmable logic, and a Rust program on the ARM cores next to it that plays the rest of the machine (disks, tapes,
@@ -109,7 +109,7 @@ The front panel comes up on HDMI by itself (1280×720).
 
 ### The PDP-11 on a PC
 
-Bring your own RK05 image of RT-11 or Unix V5, because I can't give you one:
+Bring your own disk image of RT-11, Unix V5 (RK05) or 2.11BSD (RP06), because I can't give you one:
 
 ```shell
 (cd emu && cargo build --release -p neokb11 -p neokb11-panel)
@@ -118,7 +118,8 @@ emu/target/release/neokb11-panel        # the lamps, in another terminal
 ```
 
 `Ctrl-]` opens the operator console here too, and `help` lists its commands. Unix V5 greets you with a bare `@`: type
-`unix`, then log in as `root`.
+`unix`, then log in as `root`. 2.11BSD is happy with the default 1 MiB, and
+`--memory 3840` gives it all that an 11/70 can have.
 
 ## Does it actually work?
 

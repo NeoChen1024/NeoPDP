@@ -450,7 +450,7 @@ fn main() -> Result<(), String> {
         .open(copy)
         .map_err(|e| format!("{copy}: {e}"))?;
     let mut m = Machine::new();
-    m.io.disk.attach(0, f, false);
+    m.io.attach_disk(0, f, false);
     boot::boot_disk(&mut m, 0).map_err(|e| format!("BT: {e:?}"))?;
     m.debug.log_refs(true);
     m.mem.log_device_writes(true);

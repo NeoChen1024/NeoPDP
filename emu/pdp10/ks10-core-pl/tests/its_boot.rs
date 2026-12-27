@@ -42,7 +42,7 @@ fn attach(m: &mut Soft, disk: &Path, name: &str) {
         .open(&copy)
         .unwrap();
     std::fs::remove_file(copy).unwrap();
-    m.io.disk.attach(0, f, false);
+    m.io.attach_disk(0, f, false);
     boot::boot_disk(m, 0).unwrap();
 }
 

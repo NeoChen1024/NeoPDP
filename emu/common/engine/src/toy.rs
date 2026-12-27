@@ -200,7 +200,14 @@ impl Machine for Toy {
         Reply::ok(e.state(), serde_json::Value::Null)
     }
 
-    fn attach(&mut self, kind: Kind, _: usize, _: File, _: bool) -> Result<(), String> {
+    fn attach(
+        &mut self,
+        kind: Kind,
+        _: usize,
+        _: File,
+        _: bool,
+        _: Option<&str>,
+    ) -> Result<(), String> {
         match kind {
             Kind::Disk => Ok(()),
             Kind::Tape => Err("no tapes".into()),
@@ -211,7 +218,7 @@ impl Machine for Toy {
         Ok(())
     }
 
-    fn create(_: Kind, path: &Path) -> Result<(), String> {
+    fn create(_: Kind, path: &Path, _: Option<&str>) -> Result<(), String> {
         crate::new_image(path, 0)
     }
 

@@ -152,7 +152,7 @@ const PROMPT: &str = "DSKDMP";
 /// prompt: the expected text from another implementation of the console.
 fn high_level_boot(f: std::fs::File) -> String {
     let mut m = Machine::its(W40::ZERO);
-    m.io.disk.attach(0, f, false);
+    m.io.attach_disk(0, f, false);
     ks10_machine::boot::boot_disk(&mut m, 0).expect("BT on the model");
     for _ in 0..200_000_000u64 {
         m.step().expect("a run of the model");
@@ -179,7 +179,7 @@ fn the_boot_loads_the_control_ram_and_starts_the_disk_program() {
     };
     let empty = vec![Microword::default(); CRAM_WORDS];
     let mut m = Machine::new(empty, ucode::DROM.to_vec(), W40::ZERO);
-    m.io.disk.attach(0, f, false);
+    m.io.attach_disk(0, f, false);
     let mut c = board(rom, m);
     let banner = "\r\nKS10 CSL.V5.2\r\nBT AUTO\r\n";
     let mut out = String::new();
@@ -336,7 +336,7 @@ const CHAR_STATES: u64 = 1707;
 /// does, up to `done`.
 fn high_level_its(f: std::fs::File, done: &str) -> String {
     let mut m = Machine::its(W40::ZERO);
-    m.io.disk.attach(0, f, false);
+    m.io.attach_disk(0, f, false);
     ks10_machine::boot::boot_disk(&mut m, 0).expect("BT on the model");
     let mut script = ks10_machine::console::Script::default();
     script.answer("DSKDMP", "its\r");
@@ -376,7 +376,7 @@ fn the_8080_program_passes_the_cty_input_to_its() {
     };
     let empty = vec![Microword::default(); CRAM_WORDS];
     let mut m = Machine::new(empty, ucode::DROM.to_vec(), W40::ZERO);
-    m.io.disk.attach(0, f, false);
+    m.io.attach_disk(0, f, false);
     let config = Config {
         switches: 0o140,
         cty_carrier: false,

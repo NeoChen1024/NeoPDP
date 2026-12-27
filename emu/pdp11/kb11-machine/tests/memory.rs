@@ -93,7 +93,7 @@ fn a_disk_through_the_map() {
     std::fs::write(&path, &image).unwrap();
     let mut m = machine();
     let file = File::options().read(true).write(true).open(&path).unwrap();
-    m.attach_disk(0, file, false).unwrap();
+    m.attach_disk(0, file, false, None).unwrap();
     // 417000 and the blocks 20 and 21 (octal): the extension bits are 2.
     map(&mut m, 0o20, 0o14_000_000);
     map(&mut m, 0o21, 0o00_400_000);

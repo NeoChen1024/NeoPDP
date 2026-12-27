@@ -201,6 +201,58 @@ pub mod memory {
     pub const HIT_MISS: u32 = 0o17777752;
 }
 
+/// RH11 or RH70 Massbus controller with RP06 or RP07 disk drives (PH, pages 4-387 to 4-402; RH70, chapters 3 and 4; RP05/06, chapter 2).
+pub mod rh11 {
+    /// Control and status 1.
+    pub const CS1: u32 = 0o17776700;
+    /// Word count.
+    pub const WC: u32 = 0o17776702;
+    /// Unibus address.
+    pub const BA: u32 = 0o17776704;
+    /// Desired address (track, sector).
+    pub const DA: u32 = 0o17776706;
+    /// Control and status 2.
+    pub const CS2: u32 = 0o17776710;
+    /// Drive status.
+    pub const DS: u32 = 0o17776712;
+    /// Error 1.
+    pub const ER1: u32 = 0o17776714;
+    /// Attention summary.
+    pub const AS: u32 = 0o17776716;
+    /// Look ahead.
+    pub const LA: u32 = 0o17776720;
+    /// Data buffer.
+    pub const DB: u32 = 0o17776722;
+    /// Maintenance.
+    pub const MR: u32 = 0o17776724;
+    /// Drive type.
+    pub const DT: u32 = 0o17776726;
+    /// Serial number.
+    pub const SN: u32 = 0o17776730;
+    /// Offset.
+    pub const OF: u32 = 0o17776732;
+    /// Desired cylinder.
+    pub const DC: u32 = 0o17776734;
+    /// Current cylinder.
+    pub const CC: u32 = 0o17776736;
+    /// Error 2.
+    pub const ER2: u32 = 0o17776740;
+    /// Error 3.
+    pub const ER3: u32 = 0o17776742;
+    /// ECC position.
+    pub const EC1: u32 = 0o17776744;
+    /// ECC pattern.
+    pub const EC2: u32 = 0o17776746;
+    /// RH70: bus address extension.
+    pub const BAE: u32 = 0o17776750;
+    /// RH70: control and status 3.
+    pub const CS3: u32 = 0o17776752;
+    /// The level of the interrupt request.
+    pub const LEVEL: u16 = 0o5;
+    /// The vector.
+    pub const VECTOR: u16 = 0o254;
+}
+
 /// DZ11 asynchronous multiplexer (8 lines) (UG, 3.2).
 pub mod dz11 {
     /// Control and status.

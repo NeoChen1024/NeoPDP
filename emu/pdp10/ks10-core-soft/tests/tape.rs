@@ -96,7 +96,7 @@ fn read_tapes() {
     let mut copies = Copies(Vec::new());
     let mut m = Machine::new();
     let f = copy(&mut copies, Some(&disk), "tape-read-rp0.dsk");
-    m.io.disk.attach(0, f, false);
+    m.io.attach_disk(0, f, false);
     let f = copy(
         &mut copies,
         Some(&dir.join("dskdmp.tape")),
@@ -139,7 +139,7 @@ fn write_tape() {
     let mut copies = Copies(Vec::new());
     let mut m = Machine::new();
     let f = copy(&mut copies, Some(Path::new(&disk)), "tape-write-rp0.dsk");
-    m.io.disk.attach(0, f, false);
+    m.io.attach_disk(0, f, false);
     let f = copy(&mut copies, None, "tape-write-blank.tape");
     m.io.tape.attach(0, f, false);
     boot::boot_disk(&mut m, 0).expect("BT");

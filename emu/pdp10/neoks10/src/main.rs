@@ -299,6 +299,7 @@ fn run(args: &[String]) -> Result<i32, String> {
                     path,
                     read_only: img.read_only,
                     create: false,
+                    model: None,
                     sha256: None,
                 })?;
             }

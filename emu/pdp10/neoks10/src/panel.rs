@@ -55,7 +55,7 @@ impl Panel {
         // A command is a new number. The first look has only the numbers.
         let mut n = [io.tape.serial; 9];
         for (n, d) in n.iter_mut().zip(&io.disk.drives) {
-            *n = d.as_ref().map_or(0, |d| d.serial);
+            *n = d.as_ref().map_or(0, |d| d.commands);
         }
         let old = self.serials.replace(n).unwrap_or(n);
         for k in (0..9).filter(|&k| n[k] != old[k]) {

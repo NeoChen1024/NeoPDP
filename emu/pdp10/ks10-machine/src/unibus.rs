@@ -17,14 +17,17 @@
 //!   Two 18-bit Unibus words fill one KS10 word: A mod 4 = 0 is the left
 //!   half (simple.42, UBABLT: "Unibus format").
 
+use std::fs::File;
+
 use crate::memory::{Memory, Read};
 use pdp10::{Half, W36};
 use unibus_devices::dz11::Dz11;
+use unibus_devices::rh11::{DriveType, Model, Rh11, Words};
 
 use crate::ch11::Ch11;
-use crate::devregs::{self, DZ0, Instance, uba};
+use crate::devregs::{self, DISK, DZ0, Instance, uba};
 use crate::imp::Imp;
-use crate::rh11::Rh11;
+use crate::rh11::Mapped;
 use crate::tm03::Tm03;
 
 /// One Unibus adapter.
@@ -123,8 +126,6 @@ impl Uba {
 /// A device event, due at a device time (ns).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Event {
-    /// Disk drive `unit` finishes the command with this number.
-    Disk(u8, u32),
     /// The CH11 transmission ends.
     Chaos,
     /// A transfer of the IMP interface ends, if the interface had no reset
@@ -160,7 +161,7 @@ impl Default for Io {
     fn default() -> Self {
         Io {
             uba: Default::default(),
-            disk: Rh11::new(devregs::DISK),
+            disk: Rh11::new(Model::Rh11, Words::Bits18, 1_000_000_000),
             tape: Tm03::new(devregs::TAPE),
             dz: Dz11::new(1_000_000_000),
             // ITS config.202, configuration DB: MYCHAD==177002.
@@ -169,6 +170,12 @@ impl Default for Io {
             events: Vec::new(),
         }
     }
+}
+
+/// The offset of a register of the disk RH11 at the address `ub` of adapter `a`.
+fn disk_offset(a: u32, ub: u32) -> Option<u32> {
+    let registers = DISK.base..DISK.base + Model::Rh11.size();
+    (a == DISK.adapter && registers.contains(&ub)).then(|| (ub - DISK.base) & !1)
 }
 
 /// The offset of a register of the DZ11 at the address `ub` of adapter `a`.
@@ -184,13 +191,18 @@ pub enum Reply {
 }
 
 impl Io {
+    /// Attach the image of an RP06 to disk drive `unit`.
+    pub fn attach_disk(&mut self, unit: usize, file: File, read_only: bool) {
+        self.disk.attach(unit, DriveType::Rp06, file, read_only);
+    }
+
     /// The interrupt requests of the devices: adapter, bus request
     /// level, vector, and which request (for the acknowledge).
     fn sources(&self) -> [(bool, Instance, u32, u8); 8] {
         let (d, z, c, i) = (&self.disk, &self.dz, &self.chaos, &self.imp);
         let t = &self.tape;
         [
-            (d.irq, d.inst, d.inst.vector, 0),
+            (d.irq, DISK, DISK.vector, 0),
             (t.irq, t.inst, t.inst.vector, 7),
             (i.rx_irq, i.inst, i.inst.vector, 5),
             (i.tx_irq, i.inst, i.inst.vector + 4, 6),
@@ -259,7 +271,7 @@ impl Io {
         }
         let (_, vec, which) = best?;
         match which {
-            0 => self.disk.irq = false,
+            0 => self.disk.acknowledge(),
             7 => self.tape.irq = false,
             1 => self.dz.rx_irq = false,
             2 => self.dz.tx_irq = false,
@@ -334,8 +346,8 @@ impl Io {
         if ub == uba::MNT {
             return Reply::Value(0);
         }
-        if let Some(off) = self.disk.offset(a, ub) {
-            return Reply::Value(u64::from(self.disk.read(off)));
+        if let Some(off) = disk_offset(a, ub) {
+            return Reply::Value(u64::from(self.disk.read(off, now)));
         }
         if let Some(off) = self.tape.offset(a, ub) {
             return Reply::Value(u64::from(self.tape.read(off)));
@@ -385,12 +397,8 @@ impl Io {
         if ub == uba::MNT {
             return true;
         }
-        if let Some(off) = self.disk.offset(a, ub) {
-            let Io {
-                uba, disk, events, ..
-            } = self;
-            disk.write(off, value as u16, mask, &uba[a as usize], mem, now, events);
-            self.note_bad_data(a as usize, mem);
+        if let Some(off) = disk_offset(a, ub) {
+            self.disk.write(off, value as u16, mask, now);
             return true;
         }
         if let Some(off) = self.tape.offset(a, ub) {
@@ -452,9 +460,8 @@ impl Io {
         let set = v & (uba::sta::DXF | uba::sta::PIH | uba::sta::PIL);
         u.status = keep | set;
         if v & uba::sta::INI != 0 {
-            if self.disk.inst.adapter == a {
+            if DISK.adapter == a {
                 self.disk.reset();
-                self.events.retain(|e| !matches!(e.1, Event::Disk(..)));
             }
             if self.tape.inst.adapter == a {
                 self.tape.reset();
@@ -477,7 +484,7 @@ impl Io {
     /// I/O.
     pub fn deadline(&self) -> u64 {
         let events = self.events.iter().map(|e| e.0).min().unwrap_or(u64::MAX);
-        events.min(self.dz.next())
+        events.min(self.dz.next()).min(self.disk.next())
     }
 
     /// Move the device times of the events and of the DZ11 from the time
@@ -492,6 +499,7 @@ impl Io {
             e.0 = shift(e.0);
         }
         self.dz.shift_time(shift);
+        self.disk.shift_time(shift);
     }
 
     /// Device work between instructions: the DZ11.
@@ -504,17 +512,22 @@ impl Io {
         self.imp.arrive(datagram, &mut self.events);
     }
 
+    /// Whether [`Io::run_events`] can have work now or later.
+    pub fn has_events(&self) -> bool {
+        !self.events.is_empty() || self.disk.next() != u64::MAX
+    }
+
     /// Run the events that are due at `now`.
     pub fn run_events(&mut self, mem: &mut Memory, now: u64) {
+        if self.disk.next() <= now {
+            let a = DISK.adapter as usize;
+            let uba = &self.uba[a];
+            self.disk.event(now, &mut Mapped { uba, mem });
+            self.note_bad_data(a, mem);
+        }
         while let Some(k) = self.events.iter().position(|e| e.0 <= now) {
             let (_, ev) = self.events.swap_remove(k);
             match ev {
-                Event::Disk(unit, serial) => {
-                    let Io { uba, disk, .. } = self;
-                    let a = disk.inst.adapter as usize;
-                    disk.finish(unit, serial, &uba[a], mem);
-                    self.note_bad_data(a, mem);
-                }
                 Event::Chaos => self.chaos.done(),
                 Event::ImpInput(serial) => {
                     let Io { uba, imp, .. } = self;
@@ -552,6 +565,40 @@ impl Io {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The disk RH11 on adapter 1: the time of its command, the request on BR 6 with the
+    // vector 254 **[its]** (rh11.defs48, PHVEC), and the Unibus INIT of the adapter.
+    #[test]
+    fn the_disk_on_the_bus() {
+        use crate::devregs::rh11 as r;
+        let mut io = Io::default();
+        let mut mem = Memory::new(0o2000);
+        io.attach_disk(0, File::open("/dev/null").unwrap(), true);
+        let address = |off: u32| DISK.adapter << 18 | (DISK.base + off);
+        let status = DISK.adapter << 18 | uba::STA;
+        let seek = u64::from(r::cs1_cmd::SEEK | r::cs1::IE);
+        let mut start = |io: &mut Io, now| {
+            let level = 2 << uba::sta::PIH_LSB;
+            io.write(&mut mem, now, status, level, 0o177777);
+            io.write(&mut mem, now, address(r::CS1), seek, 0o177777);
+        };
+        assert!(!io.has_events());
+        start(&mut io, 7);
+        assert!(io.has_events());
+        assert_eq!(io.deadline(), 7 + 100_000);
+        io.shift_time(7, 1000);
+        assert_eq!(io.deadline(), 101_000);
+        let mut done = Memory::new(0o2000);
+        io.run_events(&mut done, 100_999);
+        assert_eq!(io.requests(), 0);
+        io.run_events(&mut done, 101_000);
+        assert_eq!(io.requests(), level_bit(2));
+        assert_eq!(io.acknowledge(2), Some((1, 0o254)));
+        assert_eq!((io.requests(), io.has_events()), (0, false));
+        start(&mut io, 0);
+        io.write(&mut done, 0, status, uba::sta::INI, 0o177777);
+        assert!(!io.has_events());
+    }
 
     // EK-OKS10-TM-002 figure 5-30, with bits from the left: 3 PAR ERR, 4
     // ECC ON, 12 POWER FAIL, 14-35 the error address (here the address

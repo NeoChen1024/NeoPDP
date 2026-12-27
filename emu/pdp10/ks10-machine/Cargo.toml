@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 pdp10 = { path = "../pdp10" }
+unibus-devices = { path = "../../common/unibus-devices" }
 serde = { version = "1.0.229", features = ["derive"] }
 
 [dev-dependencies]

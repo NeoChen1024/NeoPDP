@@ -472,6 +472,26 @@ fn dsmmb_dsmmc_dec_v117() {
     run_jobs(Ucode::Dec(&cram), &d, &jobs);
 }
 
+/// DSDZA (DZ11) of the diagnostic tape, on the DEC microcode V117, under SUBSM with all
+/// switches 0, to the end of the first pass. It finds the DZ11 and uses its maintenance
+/// mode. It waits for a character in loops of instructions, for the time of a KS10. At
+/// 400 ns for each microcycle these loops are long enough, and at 350 ns the wait for
+/// 16 characters is too short.
+#[test]
+fn dsdza_at_400_ns() {
+    let Some((d, cram)) = v117() else {
+        println!("SKIPPED: DSDZA: KS10_DIAG_DIR is not set");
+        return;
+    };
+    let jobs = [(
+        "DSDZA".to_string(),
+        How::Subsm("000000"),
+        "0".to_string(),
+        1,
+    )];
+    run_jobs_at(Ucode::Dec(&cram), 400, &d, &jobs);
+}
+
 /// V117 from the diagnostic tape, or `None` (SKIPPED) without
 /// `KS10_DIAG_DIR`.
 fn v117() -> Option<(PathBuf, Vec<Microword>)> {

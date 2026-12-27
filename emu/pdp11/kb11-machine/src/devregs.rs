@@ -200,3 +200,21 @@ pub mod memory {
     /// Hit/Miss of the last six references.
     pub const HIT_MISS: u32 = 0o17777752;
 }
+
+/// DZ11 asynchronous multiplexer (8 lines) (UG, 3.2).
+pub mod dz11 {
+    /// Control and status.
+    pub const CSR: u32 = 0o17760100;
+    /// Receiver buffer (read); line parameters (write).
+    pub const RBUF: u32 = 0o17760102;
+    /// Transmitter control, data terminal ready.
+    pub const TCR: u32 = 0o17760104;
+    /// Modem status (read); transmitter data (write).
+    pub const MSR: u32 = 0o17760106;
+    /// The level of the interrupt requests.
+    pub const LEVEL: u16 = 0o5;
+    /// The vector of the receiver.
+    pub const VECTOR_RECEIVE: u16 = 0o300;
+    /// The vector of the transmitter.
+    pub const VECTOR_TRANSMIT: u16 = 0o304;
+}

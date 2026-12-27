@@ -4,7 +4,8 @@ Usage: tcp.py NEOKS10 DISK DIR
 
 ITS boots with an IMP and the time server of the Chaosnet, and saves a checkpoint
 (`--pace fast`). From the checkpoint,
-with `--pace normal`, programs of this computer and ITS connect to each other. All
+with `--pace normal`, programs of this computer and ITS connect to each other, and a
+terminal logs in on a line of the DZ11. All
 connections stay on the loopback interface. The TCP of ITS and that of the
 host are the two ends, so each checks the NAT between them.
 """
@@ -86,13 +87,33 @@ def read_until(s, text):
     return data
 
 
+def free_ports(count):
+    """The first of `count` free ports in a row."""
+    for _ in range(100):
+        sockets = [socket.socket()]
+        try:
+            sockets[0].bind(("127.0.0.1", 0))
+            first = sockets[0].getsockname()[1]
+            for port in range(first + 1, first + count):
+                sockets.append(socket.socket())
+                sockets[-1].bind(("127.0.0.1", port))
+            return first
+        except (OSError, OverflowError):
+            continue
+        finally:
+            for s in sockets:
+                s.close()
+    fail(f"no {count} free ports in a row")
+
+
 def boot(neoks10, disk, where):
-    ports = {}
+    ports = {"dz11": free_ports(8)}
     for name in SERVICES:
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             ports[name] = s.getsockname()[1]
     net = "[chaosnet]\n[imp]\n[imp.forward]\n" + "".join(f"{ports[k]} = {p}\n" for k, p in SERVICES.items())
+    net += f'[dz11]\nlisten = "127.0.0.1:{ports["dz11"]}"\n'
     (where / "net.toml").write_text(net)
     (where / "its.toml").write_text((SOURCE / "its.toml").read_text() + net)
     shutil.copy(SOURCE / "tcp-boot.script", where)
@@ -126,6 +147,18 @@ def to_its(ports):
         s.sendall(b"\xff\xfb\x03\xff\xfd\x03\xff\xfd\x01\xff\xfe\x15")
         read_until(s, b"Happy hacking!")
         s.sendall(b":login neot\r")
+        read_until(s, b"NON-EXISTENT DIRECTORY")
+        s.sendall(b":listf sys;\r")
+        read_until(s, b"FREE BLOCKS")
+
+
+def terminal(ports):
+    """A terminal on line 2 of the DZ11."""
+    with socket.create_connection(("127.0.0.1", ports["dz11"] + 2)) as s:
+        read_until(s, b"DZ11 line 2")
+        s.sendall(b"\x1a")
+        read_until(s, b"Happy hacking!")
+        s.sendall(b":login neod\r")
         read_until(s, b"NON-EXISTENT DIRECTORY")
         s.sendall(b":listf sys;\r")
         read_until(s, b"FREE BLOCKS")
@@ -187,6 +220,7 @@ def main():
         its.type("\\x1a", "Happy hacking!")
         its.type(":login neoi\\r", "NON-EXISTENT DIRECTORY")
         to_its(ports)
+        terminal(ports)
         files(ports)
         from_its(its)
         show = json.loads(its.control("--json", "imp", "show"))["result"]
@@ -197,7 +231,7 @@ def main():
     for name in ("rp0.dsk", "up.ckpt", "up.ckpt.disk0"):
         (where / name).unlink()
     print(
-        "its-tcp: FINGER, SMTP, TELNET and FTP to ITS, and TELNET from ITS;",
+        "its-tcp: FINGER, SMTP, TELNET and FTP to ITS, TELNET from ITS, and a terminal on the DZ11;",
         f"{show['from_its']} datagrams from ITS, {show['to_its']} to ITS",
     )
 

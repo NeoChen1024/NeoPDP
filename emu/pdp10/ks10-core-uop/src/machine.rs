@@ -3477,9 +3477,9 @@ mod tests {
         let mut m = zero_machine();
         m.instructions = 1000;
         m.time.set(1_000_000, 0, 0, 0).unwrap();
-        m.io.events = vec![(1_000_000, Event::Dz), (1_000_001, Event::Dz)];
+        m.io.events = vec![(1_000_000, Event::Chaos), (1_000_001, Event::Chaos)];
         m.instruction_boundary();
-        assert_eq!(m.io.events, [(1_000_001, Event::Dz)]);
+        assert_eq!(m.io.events, [(1_000_001, Event::Chaos)]);
         assert_eq!(m.instructions, 1001);
     }
 
@@ -3561,13 +3561,13 @@ mod tests {
         // event 24 976 (4096 / 0.164 = 24 975.6).
         use ks10_machine::unibus::Event;
         let mut m = zero_machine();
-        m.io.events = vec![(999_960, Event::Dz), (1_000_040, Event::Dz)];
+        m.io.events = vec![(999_960, Event::Chaos), (1_000_040, Event::Chaos)];
         m.csl.one_ms_en = true;
         m.idle(24_975);
         assert!(!m.one_ms);
         m.idle(25);
         assert!(m.one_ms);
-        assert_eq!(m.io.events, [(1_000_040, Event::Dz)]);
+        assert_eq!(m.io.events, [(1_000_040, Event::Chaos)]);
         assert_eq!((m.instructions, m.now(), m.idle), (0, 1_000_000, 25_000));
         assert_eq!(m.cycles, 0);
     }

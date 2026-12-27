@@ -203,9 +203,10 @@ microcycles at `PFTICK` on V117, V123 and V130).
   ("The software processor").
 - The delays of `ks10-machine` are in nanoseconds: the output and input
   gaps of the CTY (`OUTPUT_DELAY`, `INPUT_GAP`), the timing of the RH11,
-  the TM03, the DZ11, the CH11 and the IMP. Their values are the
+  the TM03, the CH11 and the IMP. Their values are the
   estimates of the time base in instructions, at 1000 ns for each
-  instruction ([`unknowns.md`](unknowns.md)).
+  instruction ([`unknowns.md`](unknowns.md)). The DZ11 calculates the time of a
+  character from the parameters of the line.
 - `Machine::now` of the model and the deadlines of the devices are
   nanoseconds of `time_ns`. The model has no rate and no register of the
   last tick.

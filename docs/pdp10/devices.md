@@ -407,6 +407,13 @@ Fields of RBUF:
 | LPR_SPEED | 11-8 | 7400 |  | LPR: speed code |
 | LPR_RXON | 12 | 10000 | %DZLRO | LPR: receiver on |
 
+Fields of TCR:
+
+| Field | Bits | Mask | ITS name | Function |
+|---|---|---|---|---|
+| LINES | 7-0 | 377 |  | Line enable, for the transmitter |
+| DTR | 15-8 | 177400 |  | Data terminal ready |
+
 Fields of MSR:
 
 | Field | Bits | Mask | ITS name | Function |

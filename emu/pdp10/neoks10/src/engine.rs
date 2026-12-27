@@ -340,7 +340,6 @@ impl Engine {
 
     /// `checkpoint save FILE`: the state at this instruction boundary.
     fn checkpoint_save(&mut self, file: &Path) -> Result<String, String> {
-        self.m.settle();
         let (processor, mem, console, io) = self.m.machine_state()?;
         let mut images = Vec::new();
         for (k, kind) in [Kind::Disk, Kind::Tape].into_iter().enumerate() {

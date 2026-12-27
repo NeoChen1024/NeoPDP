@@ -600,10 +600,6 @@ both have.
   ITS"). A run that loads the checkpoint of the other processor thus
   goes on with the same guest program, but its state is not that of a
   run on the processor that saved it.
-- The devices of a checkpoint do not have the period of the DZ11
-  receive poll, a setting of the tests (`Dz11::set_poll_period`;
-  [`machine.md`](machine.md), "Device model"). A loaded DZ11 polls each
-  `CHAR_TIME`.
 
 | Command | Effect |
 |---|---|
@@ -902,9 +898,9 @@ connects to the same port again thus gets the same ITS terminal.
   the line, as if its transmitter were busy, and ITS waits. At 32 KiB
   (`HOLD_LOW`) the line goes on. No output is lost. The hold and its end
   are inputs of the host layer (`dz_hold` in a record).
-- In `--pace normal`, a line sends about 1 character for each 1000
-  instructions (`CHAR_TIME`), at the full speed of the guest: about
-  20000 characters a second on the x86-64 host, not 960 as at 9600 baud
+- ITS sets a line to 9600 bits per second, so a character takes 1042 instructions. In
+  `--pace normal`, at the full speed of the guest, this is about
+  20000 characters a second on the x86-64 host, not 960
   (see [Open items](#open-items)). **[estimate]** Basis: the ITS boot with
   `--no-idle` did 138 million instructions in 6.1 s.
 - A connection sets the carrier of the line, and its end clears it.

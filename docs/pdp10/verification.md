@@ -58,7 +58,9 @@ This project reads it as a reference only
      output.
   4. `make its-checkpoint` saves and loads checkpoints on both
      processors ([`emulator.md`](emulator.md), "Checkpoints").
-  5. `make its-boot-core` boots ITS on the pipelined core in simulation and
+  5. `make its-tcp` connects the TCP/IP of ITS with programs of the host, and a
+     terminal logs in on a line of the DZ11 ([`emulator.md`](emulator.md), "TCP/IP").
+  6. `make its-boot-core` boots ITS on the pipelined core in simulation and
      compares each instruction ([`core.md`](core.md), "The comparison").
   Steps 2 and 3 run with `--cpu soft` and again with `--cpu uop`.
   The record is not in git: it belongs to the image of one ITS build
@@ -495,15 +497,14 @@ unit 0 and an empty scratch tape on transport 0 **[measured]**
 | DSMMC | Fast AC diagnostic | `END PASS 1.` after 10425949 instructions (2026-11-30, 40 ns), no error; `tests/diag.rs` |
 | DSMMA | 1024K memory diagnostic | No pass and no output after 300 million instructions: a loop in AC 6 to 13 writes memory with a step of 4000 |
 | DSMMD | Memory diagnostic | Asks for the test selection; not run to a pass |
-| DSDZA | DZ11 | Finds the DZ11 (3760010, vector 340, BR 5); then "AFTER XMITTING CHAR RDONE DID NOT SET" in each transmit and receive test |
+| DSDZA | DZ11 | `END PASS 1.` after 31302468 instructions, no error (2026-12-27, 400 ns for each microcycle); `tests/diag.rs`. It waits in loops of instructions. At 350 ns and less, a loop ends before the last character comes |
 | DSUBA | Unibus adapter exerciser | On adapter 1: test 10, "TIMOUT AND NED DID NOT BOTH SET ON WRITING TO A NON-EXISTENT DEVICE"; tests 11 to 15, 21 and 22, the wrap-around transfers, fail with a page fail and NED |
 | DSRPA | RP06 and RH11 basic drive diagnostic | Finds drive 0; 179 error messages in about 10 tests, for example test 11, "RHCLR IS NOT CLEARING C00-C06 REG-11" |
 | DSTUA | TM02/TM03 and TU45 basic device diagnostic | Asks for the TM03 numbers and the slave type; not run further |
 
-The errors of DSDZA, DSUBA and DSRPA are in the device model of
-`emu/pdp10/ks10-machine`, which both processors use: the maintenance loop of
-the DZ11, the time-out bit and the wrap-around of the Unibus adapter,
-and registers of the RH11 and the RP06. Each one needs a check against
+The errors of DSUBA and DSRPA are in the device model of
+`emu/pdp10/ks10-machine`, which both processors use: the time-out bit and the
+wrap-around of the Unibus adapter, and registers of the RH11 and the RP06. Each one needs a check against
 the DEC manuals before a change ([`machine.md`](machine.md), "Open items").
 
 ### The diagnostic magtape DSXLA

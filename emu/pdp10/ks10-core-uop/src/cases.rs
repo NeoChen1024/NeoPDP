@@ -1259,19 +1259,19 @@ pub fn device_programs() -> Vec<Program> {
         halt: 0o1202,
         check: vec![0o1200, 0o1300, 0o1301],
     };
-    let tie_mse = dz11::csr::TIE | dz11::csr::MSE;
+    let tie_mse = u64::from(dz11::csr::TIE | dz11::csr::MSE);
     let dzp = Program {
         name: "DZ11 transmit interrupt".into(),
         words: unibus(&[
-            (0o1006, i(0o201, 2, dz11::csr::MSE)),            // MOVEI 2,MSE
+            (0o1006, i(0o201, 2, dz11::csr::MSE.into())), // MOVEI 2,MSE
             (0o1007, i(0o714, 2, dz + u64::from(dz11::CSR))), // IOWRI 2,CSR
-            (0o1010, i(0o201, 3, 1)),                         // MOVEI 3,1: line 0
+            (0o1010, i(0o201, 3, 1)),                     // MOVEI 3,1: line 0
             (0o1011, i(0o714, 3, dz + u64::from(dz11::TCR))), // IOWRI 3,TCR
-            (0o1012, i(0o201, 2, tie_mse)),                   // MOVEI 2,TIE+MSE
+            (0o1012, i(0o201, 2, tie_mse)),               // MOVEI 2,TIE+MSE
             (0o1013, i(0o714, 2, dz + u64::from(dz11::CSR))), // IOWRI 2,CSR
-            (0o1014, i(0o201, 6, 0o100)),                     // MOVEI 6,100
-            (0o1015, i(0o367, 6, 0o1015)),                    // SOJG 6,.
-            (0o1016, i(0o254, 4, 0o1016)),                    // HALT 1016
+            (0o1014, i(0o201, 6, 0o100)),                 // MOVEI 6,100
+            (0o1015, i(0o367, 6, 0o1015)),                // SOJG 6,.
+            (0o1016, i(0o254, 4, 0o1016)),                // HALT 1016
             (0o103, 0o1500),
             (0o1570, i(0o264, 0, 0o1210)), // JSR 1210: vector 340
             (0o1571, i(0o264, 0, 0o1200)), // JSR 1200: vector 344

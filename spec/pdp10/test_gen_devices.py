@@ -30,30 +30,22 @@ class Expressions(unittest.TestCase):
             self.assertEqual(gd.evaluate(s["%HXSC"], s), 1 << 15)
 
 
-class Validation(unittest.TestCase):
-    def base(self):
-        return {"device": [{"name": "d", "title": "t", "source": "s",
-                            "registers": [{"name": "A", "offset": 0, "title": "a"}],
-                            "fields": [{"register": "A", "fields": [
-                                {"name": "F", "lsb": 15, "title": "f"}]}]}]}
+class Common(unittest.TestCase):
+    COMMON = {"d": {"name": "d", "title": "t", "source": "manual",
+                    "registers": [{"name": "A", "offset": 0, "title": "a"}],
+                    "fields": [{"register": "A", "fields": [{"name": "F", "lsb": 1, "title": "f"}]}]}}
 
-    def test_accepts(self):
-        gd.validate(self.base())
+    def test_names(self):
+        dev = gd.with_common({"name": "d", "common": True, "source": "x.defs",
+                              "its": {"A": "REG", "fields": {"A": {"F": "BIT"}}}}, self.COMMON)
+        self.assertEqual(dev["source"], "x.defs")
+        self.assertEqual(dev["registers"][0]["its"], "REG")
+        self.assertEqual(dev["fields"][0]["fields"][0]["its"], "BIT")
 
-    def test_rejects_wide_field(self):
-        d = self.base()
-        d["device"][0]["fields"][0]["fields"][0]["width"] = 2
-        with self.assertRaises(gd.DeviceError):
-            gd.validate(d)
-
-    def test_rejects_odd_offset_and_overlap(self):
-        d = self.base()
-        d["device"][0]["registers"].append({"name": "B", "offset": 1, "title": "b"})
-        with self.assertRaises(gd.DeviceError):
-            gd.validate(d)
-        d["device"][0]["registers"][1]["offset"] = 0
-        with self.assertRaises(gd.DeviceError):
-            gd.validate(d)
+    def test_unknown_names(self):
+        for its in ({"B": "REG"}, {"fields": {"A": {"G": "BIT"}}}, {"fields": {"B": {"F": "BIT"}}}):
+            with self.assertRaises(gd.DeviceError):
+                gd.with_common({"name": "d", "common": True, "source": "x.defs", "its": its}, self.COMMON)
 
 
 class AgainstIts(unittest.TestCase):
@@ -74,7 +66,7 @@ class AgainstIts(unittest.TestCase):
         its = ROOT / "3rdparty" / "its"
         if not (its / "src" / "system").exists():
             self.skipTest("no ITS tree")
-        self.assertEqual(gd.check_its(gd.load(ROOT / gd.SOURCE), its), [])
+        self.assertEqual(gd.check_its(gd.load(ROOT), its), [])
 
 
 if __name__ == "__main__":

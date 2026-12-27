@@ -3,8 +3,8 @@
 //! [`unibus::Io`], and uses this crate for them.
 //!
 //! - [`unibus`]: the I/O bus, the adapters; [`rh11`]: the disk; [`tm03`]:
-//!   the tape; [`dz11`]: the terminal multiplexer; [`ch11`]: the Chaosnet
-//!   interface; [`imp`]: the IMP interface.
+//!   the tape; [`ch11`]: the Chaosnet interface; [`imp`]: the IMP interface.
+//!   The DZ11 is in the crate `unibus-devices`.
 //! - [`devregs`]: the device registers, generated from spec/pdp10/devices.toml.
 //! - [`console`]: the 8080 console words.
 //! - [`boot`]: the 8080 boot commands.
@@ -40,7 +40,6 @@ pub mod debug;
 #[rustfmt::skip]
 pub mod devregs;
 pub mod diag;
-pub mod dz11;
 pub mod ecc;
 pub mod imp;
 pub mod memory;

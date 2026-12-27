@@ -55,7 +55,8 @@ source.
    has the mark [emulator] until a DEC schematic or manual gives it.
 5. Inside this repository:
    - `spec/pdp10/instructions.*` is the only definition of the instruction set.
-   - `spec/pdp10/devices.*` is the only definition of the I/O device registers.
+   - `spec/pdp10/devices.*` is the only definition of the I/O device registers, apart from
+     the devices of `spec/common/unibus.toml`.
    - `spec/pdp10/regmap.*` is the only definition of the PS/PL interface.
    - `spec/pdp10/state.*` is the only list of the processor state of a
      checkpoint.
@@ -116,11 +117,11 @@ A directory of this division exists only if it has a file.
 | Path | Contents |
 |---|---|
 | `mk/` | The parts of the `Makefile`: the logic, each machine, and the reference emulators |
-| `spec/common/` | The generator of a front panel (`gen_panel.py`, `panel_font.txt`) |
+| `spec/common/` | The generator of a front panel (`gen_panel.py`, `panel_font.txt`), and the registers of the Unibus devices that more than one machine has (`unibus.toml`, `gen_unibus.py`) |
 | `spec/pdp10/` | Instruction table, register map (`regmap.toml`), the implementation differences (`impldef.toml`), the processor state of a checkpoint (`state.toml`), the check bits of the memory (`ecc.toml`), the front panel (`panel.toml`), and their generators. `micro.py` is the microcode assembler |
 | `spec/pdp11/` | Instructions, device registers, front panel, and their generator |
 | `emu/` | The Rust workspace of all machines |
-| `emu/common/` | `plio` is the access to the PL, with the trait `Regs` for a register window and `plio::sim` for the Verilator model of a design. `front-panel` has the lamps, the times of the samples and the picture of a front panel, `front-panel-window` the program that shows it |
+| `emu/common/` | `plio` is the access to the PL, with the trait `Regs` for a register window and `plio::sim` for the Verilator model of a design. `unibus-devices` has the devices of the Unibus that know no machine: the DZ11. `front-panel` has the lamps, the times of the samples and the picture of a front panel, `front-panel-window` the program that shows it |
 | `emu/pdp10/` | `pdp10` has the word type, the instruction tables and the implementation differences from `spec/`. `ks10-machine` is the machine around the processor: the memory size, the Unibus adapters, the devices, the 8080 console and boot commands. `ks10-core-soft` is the software processor. `ks10-core-uop` is the microcode-level model. `ks10-core-pl` is the driver of the pipelined core in the PL, on the board or on its Verilator model, with the register map. `ks10-perf` is the performance model of the pipelined core. `ks10-cosim` compares that core with `ks10-core-soft`. `ks10-csl` is the CSL board with the DEC 8080 console program, for tests only. `neoks10` is the program `neoks10`: configuration, operator console, control socket, scripts. `ks10-panel` and `neoks10-panel` are its front panel |
 | `emu/pdp11/` | `kb11-core-soft` is the software processor, `kb11-machine` the machine around it, `neokb11` the program, `kb11-panel` and `neokb11-panel` its front panel |
 | `rtl/` | SystemVerilog. `rtl/pdp10/core/` is the pipelined core with its memory bridge. `rtl/common/panel/` is the front panel on HDMI. `rtl/pdp10/gen/` and `rtl/pdp11/gen/` have generated files |
@@ -152,6 +153,7 @@ and `emu/pdp10/ks10-machine/src/ecc.rs` and `rtl/pdp10/gen/ks10_ecc_pkg.sv` from
 `rtl/pdp10/gen/panel_pkg.sv`, `rtl/pdp10/gen/panel_map.hex` and `rtl/pdp10/gen/panel_tiles.hex` from
 `spec/pdp10/panel.toml`, and `emu/pdp11/kb11-panel/src/table.rs` and the same files in `rtl/pdp11/gen/` from
 `spec/pdp11/panel.toml`.
+It writes `emu/common/unibus-devices/src/devregs.rs` from `spec/common/unibus.toml`.
 It writes `emu/pdp11/kb11-core-soft/src/instructions.rs` and
 `emu/pdp11/kb11-machine/src/devregs.rs` from `spec/pdp11/`.
 It also writes `docs/pdp10/console.md` from the command table

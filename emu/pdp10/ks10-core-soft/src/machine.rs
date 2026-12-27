@@ -669,7 +669,6 @@ impl Machine {
         timer::run(self);
         self.console();
         let now = self.now_ns();
-        self.settle();
         self.io.poll(now);
         if !self.io.events.is_empty() {
             self.io.run_events(&mut self.mem, now);
@@ -681,13 +680,6 @@ impl Machine {
     /// [`INSTRUCTION_NS`] for each instruction.
     pub(crate) fn now_ns(&self) -> u64 {
         self.count.wrapping_mul(INSTRUCTION_NS)
-    }
-
-    /// Complete the state of the devices at this count: no step stops for a poll of
-    /// the DZ11 that finds no input ([`ks10_machine::dz11::Dz11::skip_polls`]). A
-    /// caller does this before it changes or keeps the state of the devices.
-    pub fn settle(&mut self) {
-        self.io.dz.skip_polls(self.now_ns());
     }
 
     /// A device read with corrected data presets APR flag 29, as a read of
@@ -709,7 +701,7 @@ impl Machine {
             self.timer.last_tick + self.timer.per_ms
         };
         tick.min(count_at(self.console.deadline()))
-            .min(count_at(self.io.input_deadline()))
+            .min(count_at(self.io.deadline()))
     }
 
     /// The work between two instructions, if it is due: [`Machine::step`]
@@ -747,7 +739,6 @@ impl Machine {
         if self.device_deadline() <= self.count {
             return false;
         }
-        self.settle();
         self.io.poll(self.now_ns());
         if self.device_deadline() <= self.count {
             return false;
@@ -1884,10 +1875,10 @@ mod tests {
         let lines: Vec<_> = z
             .lines
             .iter()
-            .map(|l| (l.input.len(), l.busy_until))
+            .map(|l| (l.input.len(), l.empty_at, l.idle_at))
             .collect();
         format!(
-            "{} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {} {} {:?} {} {} {} {:?}",
+            "{} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {} {} {:?} {} {} {:?}",
             m.count,
             m.pc,
             m.flags,
@@ -1903,16 +1894,20 @@ mod tests {
             z.silo,
             z.rx_irq,
             z.tx_irq,
-            z.tick_pending,
             lines
         )
     }
 
+    /// 9600 bits per second, 8 data bits, the receiver is off (DZ11 User's Guide, Tables 3-3
+    /// and 3-4).
+    const LINE_9600: u16 = 0o7030;
+
     /// The ITS null job loop (its.1652, NULJOB): AOJA 0,17 in AC 17. AC 0
     /// overflows after 40000 passes. The sources of work have times that
     /// differ, so that each one ends a skip: the timer ticks at 1300 +
-    /// 1000 k, the DZ11 polls at 1000 k (line 4 has input), the transmitter
-    /// of line 2 is busy to 3500, and a tape event is at 2650.
+    /// 1000 k, line 4 of the DZ11 has three characters (each one takes 1042 at 9600 bits
+    /// per second), the transmitter of line 2 is busy to 3500, and a tape event is at
+    /// 2650.
     fn idle_machine() -> Machine {
         use ks10_machine::devregs::dz11 as d;
         let mut m = Machine::new();
@@ -1925,10 +1920,10 @@ mod tests {
         m.io.events
             .push((2650, ks10_machine::unibus::Event::Tape(999)));
         let z = &mut m.io.dz;
-        z.csr = d::csr::MSE as u16;
+        z.csr = d::csr::MSE;
         z.tcr = 1 << 2;
-        z.lines[2].busy_until = 3500;
-        z.lines[4].lpr = d::rbuf::LPR_RXON as u16;
+        z.lines[2].empty_at = 3500;
+        z.lines[4].lpr = LINE_9600 | d::rbuf::LPR_RXON;
         z.lines[4].input.extend(b"xyz");
         m
     }
@@ -1964,8 +1959,8 @@ mod tests {
                 m.pc = Half::wrap(0o1000);
                 m.io.uba[3].status = 3; // PI level 3 for BR5 and BR4
                 let z = &mut m.io.dz;
-                z.csr = (d::csr::MSE | d::csr::RIE) as u16;
-                z.silo.push_back(d::rbuf::VALID as u16 | u16::from(b'x'));
+                z.csr = d::csr::MSE | d::csr::RIE;
+                z.silo.push_back(d::rbuf::VALID | u16::from(b'x'));
                 m
             },
             20,
@@ -1975,10 +1970,10 @@ mod tests {
     }
 
     // The program turns the receiver of a line of the DZ11 on and off, and the host
-    // gives input, at any time and at the time of a poll. Each character must
-    // come at the same count as in a machine that does each poll.
+    // gives input, at any time and at the end of a character. Each character must
+    // come at the same count as in a machine that runs the devices before each step.
     #[test]
-    fn polls_without_input_do_not_change_the_devices() {
+    fn input_comes_at_the_same_count() {
         use ks10_machine::devregs::dz11 as d;
         let make = |each_step| {
             let mut m = Machine::new();
@@ -1989,17 +1984,17 @@ mod tests {
             put(&mut m, 0o1002, 0o714040_760012); // write the LPR of line 0 from AC 1
             put(&mut m, 0o1003, 0o200100_000004); // MOVE 2,4
             put(&mut m, 0o1004, 0o254000_001000); // JRST 1000
-            m.ac[3] = W36::wrap(d::rbuf::LPR_RXON);
+            m.ac[1] = W36::wrap(LINE_9600.into());
+            m.ac[3] = W36::wrap(d::rbuf::LPR_RXON.into());
             m.ac[4] = W36::wrap(2700);
             m.pc = Half::wrap(0o1000);
-            m.io.dz.csr = d::csr::MSE as u16;
+            m.io.dz.csr = d::csr::MSE;
             m
         };
         let (mut a, mut b) = (make(true), make(false));
         for _ in 0..150_000 {
             if a.count % 7919 == 0 || a.count % 13_000 == 0 {
                 for m in [&mut a, &mut b] {
-                    m.settle();
                     m.io.dz.lines[0].input.push_back(b'x');
                     m.wake();
                 }

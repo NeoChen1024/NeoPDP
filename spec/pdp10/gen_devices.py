@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Generate the device register files from spec/pdp10/devices.toml.
 
+The registers of a device with `common = true` are in spec/common/unibus.toml.
+
 Outputs (paths relative to the repository root):
   emu/pdp10/ks10-machine/src/devregs.rs   one Rust module for each device
   docs/pdp10/devices.md           the tables for people
@@ -19,112 +21,43 @@ import sys
 import tomllib
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "common"))
+
+from gen_unibus import DeviceError, common_devices, field_mask, validate  # noqa: E402
+
 SOURCE = "spec/pdp10/devices.toml"
 OUT_RS = "emu/pdp10/ks10-machine/src/devregs.rs"
 OUT_MD = "docs/pdp10/devices.md"
-NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
-DEV_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+
+def with_common(dev: dict, common: dict) -> dict:
+    """A device of spec/common/unibus.toml with its names in the ITS sources."""
+    name, names = dev["name"], dev.get("its", {})
+    if name not in common:
+        raise DeviceError(f"{name}: not a common device")
+    fields = dict(names.get("fields", {}))
+    registers = {k: v for k, v in names.items() if k != "fields"}
+
+    def named(items: list, its: dict, where: str) -> list:
+        unknown = set(its) - {i["name"] for i in items}
+        if unknown:
+            raise DeviceError(f"{where}: ITS names for unknown {sorted(unknown)}")
+        return [i | ({"its": its[i["name"]]} if i["name"] in its else {}) for i in items]
+
+    dev = common[name] | {"common": True, "source": dev["source"]}
+    dev["registers"] = named(dev["registers"], registers, name)
+    dev["fields"] = [g | {"fields": named(g["fields"], fields.pop(g["register"], {}), f"{name}.{g['register']}")}
+                     for g in dev["fields"]]
+    if fields:
+        raise DeviceError(f"{name}: ITS names for the fields of unknown {sorted(fields)}")
+    return dev
 
 
-class DeviceError(Exception):
-    """The device table is not valid."""
-
-
-def _int(t, k, where, default=None):
-    v = t.get(k, default)
-    if not isinstance(v, int) or isinstance(v, bool):
-        raise DeviceError(f"{where}: '{k}' must be an integer")
-    return v
-
-
-def load(path: Path) -> dict:
-    data = tomllib.loads(path.read_text())
+def load(root: Path) -> dict:
+    data = tomllib.loads((root / SOURCE).read_text())
+    common = common_devices(root)
+    data["device"] = [with_common(d, common) if d.get("common") else d for d in data["device"]]
     validate(data)
     return data
-
-
-def register_bits(reg: dict) -> int:
-    """Unibus registers have 16 bits; I/O bus registers (with `addr`) 36."""
-    return 36 if "addr" in reg else 16
-
-
-def validate(data: dict) -> None:
-    names = set()
-    for dev in data.get("device", []):
-        dn = dev.get("name", "")
-        if not DEV_RE.match(dn) or dn in names:
-            raise DeviceError(f"device name {dn!r} is not valid or not unique")
-        names.add(dn)
-        regs = {}
-        places = set()
-        for r in dev.get("registers", []):
-            rn = r.get("name", "")
-            where = f"{dn}.{rn}"
-            if not NAME_RE.match(rn) or rn in regs:
-                raise DeviceError(f"{where}: register name not valid or not unique")
-            if ("offset" in r) == ("addr" in r):
-                raise DeviceError(f"{where}: give one of 'offset' and 'addr'")
-            place = _int(r, "offset" if "offset" in r else "addr", where)
-            if "offset" in r and place % 2:
-                raise DeviceError(f"{where}: a Unibus offset must be even")
-            count = _int(r, "count", where, 1)
-            for k in range(count):
-                if (place + k) in places:
-                    raise DeviceError(f"{where}: overlaps another register")
-                places.add(place + k)
-            regs[rn] = r
-        for group in dev.get("fields", []):
-            rn = group.get("register")
-            if rn not in regs:
-                raise DeviceError(f"{dn}: fields for unknown register {rn!r}")
-            bits = register_bits(regs[rn])
-            seen = set()
-            for f in group.get("fields", []):
-                fn = f.get("name", "")
-                where = f"{dn}.{rn}.{fn}"
-                if not NAME_RE.match(fn) or fn in seen:
-                    raise DeviceError(f"{where}: field name not valid or not unique")
-                seen.add(fn)
-                lsb = _int(f, "lsb", where)
-                width = _int(f, "width", where, 1)
-                if lsb < 0 or width < 1 or lsb + width > bits:
-                    raise DeviceError(f"{where}: field outside the {bits}-bit register")
-        for group in dev.get("values", []):
-            rn, fname = group.get("register"), group.get("field")
-            fields = [f for g in dev.get("fields", []) if g["register"] == rn for f in g["fields"]]
-            match = [f for f in fields if f["name"] == fname]
-            if not match:
-                raise DeviceError(f"{dn}: values for unknown field {rn}.{fname}")
-            width = match[0].get("width", 1)
-            seen = set()
-            for v in group.get("values", []):
-                vn = v.get("name", "")
-                where = f"{dn}.{rn}.{fname}.{vn}"
-                if not NAME_RE.match(vn) or vn in seen:
-                    raise DeviceError(f"{where}: value name not valid or not unique")
-                seen.add(vn)
-                if not 0 <= _int(v, "value", where) < (1 << width):
-                    raise DeviceError(f"{where}: value does not fit in the field")
-        for c in dev.get("constants", []):
-            if not NAME_RE.match(c.get("name", "")):
-                raise DeviceError(f"{dn}: constant name not valid")
-            _int(c, "value", f"{dn}.{c.get('name')}")
-    inst = set()
-    for i in data.get("instance", []):
-        n = i.get("name", "")
-        if not DEV_RE.match(n) or n in inst:
-            raise DeviceError(f"instance name {n!r} is not valid or not unique")
-        inst.add(n)
-        if i.get("device") not in names:
-            raise DeviceError(f"instance {n}: unknown device")
-        for k in ("adapter", "base", "vector", "br"):
-            _int(i, k, f"instance {n}")
-        if i["vector"] % 4:
-            raise DeviceError(f"instance {n}: a vector is a multiple of 4")
-
-
-def field_mask(f: dict) -> int:
-    return ((1 << f.get("width", 1)) - 1) << f["lsb"]
 
 
 def oct_(v: int) -> str:
@@ -142,6 +75,10 @@ def render_rust(data: dict) -> str:
         "",
     ]
     for dev in data["device"]:
+        if dev.get("common"):
+            out.append(f"pub use unibus_devices::devregs::{dev['name']};")
+            out.append("")
+            continue
         out.append(f"/// {dev['title']} ({dev['source']}).")
         out.append(f"pub mod {dev['name']} {{")
         for r in dev.get("registers", []):
@@ -400,7 +337,7 @@ def main(argv=None) -> int:
     ap.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent.parent)
     args = ap.parse_args(argv)
     try:
-        data = load(args.root / SOURCE)
+        data = load(args.root)
     except (DeviceError, tomllib.TOMLDecodeError) as e:
         print(f"{SOURCE}: {e}", file=sys.stderr)
         return 1

@@ -97,7 +97,7 @@ repeat the run that saved it (decision 4).
 
 | Part | Contents |
 |---|---|
-| Header | The format version (3 since step R2b), the SHA-256 of `spec/pdp10/state.toml`, the processor that made it, the state hash. Later: the recipe. A change of `spec/pdp10/state.toml` changes the SHA-256, not the format version: the 14-bit entries of step R2c thus make a checkpoint of an earlier list fail to load, and its recipe makes it again |
+| Header | The format version (`checkpoint::FORMAT`), the SHA-256 of `spec/pdp10/state.toml`, the processor that made it, the state hash. Later: the recipe. A change of `spec/pdp10/state.toml` changes the SHA-256, not the format version: the 14-bit entries of step R2c thus make a checkpoint of an earlier list fail to load, and its recipe makes it again |
 | Processor | The accumulators of each block, PC, the flags, the paging registers, the PI and APR state, the timers, the one-proceed state. The time: the instruction count, `time_ns` and the MSEC counter with their remainders, the increment of `ucycle_ns`, the tick that is due, and the rate of `ks10-core-soft` ([`time.md`](time.md), "Records and checkpoints"). From the model also its page table and the copy of the 1 ms flag |
 | Memory | Each word as 36 bits of data. A word whose check bits are not those of its data also has its correction code ([`memory-word.md`](memory-word.md)) |
 | Devices | The state of each device model and of the console, and the list of events that are due |

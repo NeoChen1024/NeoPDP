@@ -19,10 +19,10 @@
 
 use crate::memory::{Memory, Read};
 use pdp10::{Half, W36};
+use unibus_devices::dz11::Dz11;
 
 use crate::ch11::Ch11;
-use crate::devregs::{self, Instance, uba};
-use crate::dz11::Dz11;
+use crate::devregs::{self, DZ0, Instance, uba};
 use crate::imp::Imp;
 use crate::rh11::Rh11;
 use crate::tm03::Tm03;
@@ -125,8 +125,6 @@ impl Uba {
 pub enum Event {
     /// Disk drive `unit` finishes the command with this number.
     Disk(u8, u32),
-    /// A DZ11 transmitter is free again.
-    Dz,
     /// The CH11 transmission ends.
     Chaos,
     /// A transfer of the IMP interface ends, if the interface had no reset
@@ -164,13 +162,18 @@ impl Default for Io {
             uba: Default::default(),
             disk: Rh11::new(devregs::DISK),
             tape: Tm03::new(devregs::TAPE),
-            dz: Dz11::new(devregs::DZ0),
+            dz: Dz11::new(1_000_000_000),
             // ITS config.202, configuration DB: MYCHAD==177002.
             chaos: Ch11::new(devregs::CHAOS, 0o177002),
             imp: Imp::new(devregs::IMP),
             events: Vec::new(),
         }
     }
+}
+
+/// The offset of a register of the DZ11 at the address `ub` of adapter `a`.
+fn dz_offset(a: u32, ub: u32) -> Option<u32> {
+    (a == DZ0.adapter && (DZ0.base..DZ0.base + 0o10).contains(&ub)).then(|| (ub - DZ0.base) & !1)
 }
 
 /// The reply of a bus reference.
@@ -191,8 +194,8 @@ impl Io {
             (t.irq, t.inst, t.inst.vector, 7),
             (i.rx_irq, i.inst, i.inst.vector, 5),
             (i.tx_irq, i.inst, i.inst.vector + 4, 6),
-            (z.rx_irq, z.inst, z.inst.vector, 1),
-            (z.tx_irq, z.inst, z.inst.vector + 4, 2),
+            (z.rx_irq, DZ0, DZ0.vector, 1),
+            (z.tx_irq, DZ0, DZ0.vector + 4, 2),
             (c.rx_irq, c.inst, c.inst.vector, 3),
             (c.tx_irq, c.inst, c.inst.vector, 4),
         ]
@@ -337,8 +340,8 @@ impl Io {
         if let Some(off) = self.tape.offset(a, ub) {
             return Reply::Value(u64::from(self.tape.read(off)));
         }
-        if let Some(off) = self.dz.offset(a, ub) {
-            return Reply::Value(u64::from(self.dz.read(off)));
+        if let Some(off) = dz_offset(a, ub) {
+            return Reply::Value(u64::from(self.dz.read(off, now)));
         }
         if let Some(off) = self.chaos.offset(a, ub) {
             return Reply::Value(u64::from(self.chaos.read(off, now, &mut self.events)));
@@ -398,9 +401,8 @@ impl Io {
             self.note_bad_data(a as usize, mem);
             return true;
         }
-        if let Some(off) = self.dz.offset(a, ub) {
-            self.dz
-                .write(off, value as u16, mask, now, &mut self.events);
+        if let Some(off) = dz_offset(a, ub) {
+            self.dz.write(off, value as u16, mask, now);
             return true;
         }
         if let Some(off) = self.chaos.offset(a, ub) {
@@ -458,7 +460,7 @@ impl Io {
                 self.tape.reset();
                 self.events.retain(|e| !matches!(e.1, Event::Tape(_)));
             }
-            if self.dz.inst.adapter == a {
+            if DZ0.adapter == a {
                 self.dz.reset();
             }
             if self.chaos.inst.adapter == a {
@@ -474,17 +476,8 @@ impl Io {
     /// [`Io::run_events`] can change the state, if the processor does no
     /// I/O.
     pub fn deadline(&self) -> u64 {
-        self.events_deadline().min(self.dz.deadline())
-    }
-
-    /// As [`Io::deadline`], without the polls of the DZ11 that find no input
-    /// ([`Dz11::input_deadline`]).
-    pub fn input_deadline(&self) -> u64 {
-        self.events_deadline().min(self.dz.input_deadline())
-    }
-
-    fn events_deadline(&self) -> u64 {
-        self.events.iter().map(|e| e.0).min().unwrap_or(u64::MAX)
+        let events = self.events.iter().map(|e| e.0).min().unwrap_or(u64::MAX);
+        events.min(self.dz.next())
     }
 
     /// Move the device times of the events and of the DZ11 from the time
@@ -501,9 +494,9 @@ impl Io {
         self.dz.shift_time(shift);
     }
 
-    /// Device work between instructions: the DZ11 receivers.
+    /// Device work between instructions: the DZ11.
     pub fn poll(&mut self, now: u64) {
-        self.dz.poll(now, &mut self.events);
+        self.dz.event(now);
     }
 
     /// An IP datagram for ITS comes from the IMP ([`Imp::arrive`]).
@@ -522,7 +515,6 @@ impl Io {
                     disk.finish(unit, serial, &uba[a], mem);
                     self.note_bad_data(a, mem);
                 }
-                Event::Dz => self.dz.tick(now, &mut self.events),
                 Event::Chaos => self.chaos.done(),
                 Event::ImpInput(serial) => {
                     let Io { uba, imp, .. } = self;

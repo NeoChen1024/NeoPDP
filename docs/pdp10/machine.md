@@ -191,15 +191,11 @@ each difference.
   MSEC counter and their remainders.
 - A device time plus a delay wraps at 2^64 ns, as `time_ns` wraps
   ([`pl-core.md`](../../archive/ucode-core/docs/pl-core.md), decision 53): the times of the CTY
-  service and of the next input, the RH11 and TM03 events, the DZ11 poll
-  and transmitter, and the CH11 transmission. So a guest near 2^64 ns
+  service and of the next input, the RH11 and TM03 events, and the CH11
+  transmission. The times of the DZ11 stop at the largest number. So a guest near 2^64 ns
   causes no panic. The behaviour after the wrap is not a goal (2^64 ns is
   584 years). `Io::shift_time` keeps its clamp: it moves a checkpoint to
   another time base.
-- `ks10-core-soft` and the core in the PL do not stop for a poll of the DZ11 that finds
-  no input. `Dz11::skip_polls` counts these polls later, so the state is that of a
-  machine that does each poll. The microcode-level model does each poll: its
-  time of a poll is that of a microcycle.
 - `ks10_machine::bus` gives the answers of the bus to the I/O cycles of
   the microcode-level model and of the archived microcode core
   ([`pl-core.md`](../../archive/ucode-core/docs/pl-core.md), decisions 6, 34 and
@@ -219,10 +215,11 @@ each difference.
   with PIP, space with the frame count, read and write in the core dump
   and industry compatible formats. Read reverse moves the words of the
   record in reverse order.
-- DZ11: the silo, the transmit scanner, the line parameters, both
-  interrupts. The receive poll comes each `CHAR_TIME`. A test can set
-  another period (`Dz11::set_poll_period`); the period is not state of a
-  checkpoint, and a restored DZ11 polls each `CHAR_TIME`.
+- DZ11: the crate `unibus-devices` in `emu/common/`, which the PDP-11/70 also uses. It has
+  the silo, the transmit scanner, the speed and the length of the characters, the
+  maintenance mode and both interrupts. The device has work only when a character ends
+  and while the terminal has input. ITS sets all 8 lines to 9600 bits
+  per second, 8 data bits and no parity (ts3tty.402, `DZINIT`; ttytyp.323, `MCONDX DB`) **[its]**.
 - CH11: transmit, receive, loop back, the check of a message, the lost count.
   A message waits on the cable while the receiver is full.
 - IMP: the interface with DMA of 18-bit halves, and a simple IMP (`SSIMP`) behind it: the NOP
@@ -289,6 +286,5 @@ with the same `KS10_ITS_DISK`; the tapes come from the same directory):
 - The device errors of the second round of diagnostics
   ([`verification.md`](verification.md), "Second round: memory and device
   diagnostics"):
-  the DZ11 maintenance loop (DSDZA), the time-out bit and the
-  wrap-around of the Unibus adapter (DSUBA), and the RH11 and RP06
-  registers (DSRPA). Then DSTUA, DSMMD and DSMMA to a pass.
+  the time-out bit and the wrap-around of the Unibus adapter (DSUBA), and
+  the RH11 and RP06 registers (DSRPA). Then DSTUA, DSMMD and DSMMA to a pass.

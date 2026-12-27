@@ -12,3 +12,4 @@ workspace = true
 
 [dependencies]
 kb11-core-soft = { path = "../kb11-core-soft" }
+unibus-devices = { path = "../../common/unibus-devices" }

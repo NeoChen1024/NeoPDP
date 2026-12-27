@@ -20,8 +20,7 @@ one of these kinds:
 - **Approximated.** The device times in `emu/pdp10/ks10-machine`, in ns of
   device time: the estimates of the time base in instructions at 1000 ns
   each ([`time.md`](time.md), "Units of the constants"). The RP06 seek
-  and transfer time (`rh11.rs`, DELAY = 100 µs), the DZ11 character
-  time (`dz11.rs`, 9600 baud), the CTY output and input times
+  and transfer time (`rh11.rs`, DELAY = 100 µs), the CTY output and input times
   (`console.rs`), the CH11 transmission time (`ch11.rs`), the TM03
   command time and rewind time (`tm03.rs`, DELAY = 100 µs, REWIND_TIME
   = 1 ms).

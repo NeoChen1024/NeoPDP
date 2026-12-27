@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "common/plio",
+    "common/unibus-devices",
     "common/front-panel",
     "common/front-panel-window",
     "pdp10/pdp10",
@@ -50,6 +51,9 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.kb11-core-soft]
+opt-level = 3
+
+[profile.dev.package.unibus-devices]
 opt-level = 3
 
 [profile.dev.package.kb11-machine]

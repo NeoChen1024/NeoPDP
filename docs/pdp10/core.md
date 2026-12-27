@@ -873,7 +873,7 @@ each ms. The program is a loop of MacLisp that adds the sines of square roots:
 - The numbers are the difference of two runs with 1024 and 262 144 passes, so they do
   not have the boot.
 - The starts are for the ticks and for the end of a batch of `neoks10`, which has
-  10 000 instructions. The core does not stop for a poll of the DZ11 without input
+  10 000 instructions. The DZ11 has no work while no terminal has input
   ([`machine.md`](machine.md)).
 - An I/O instruction waits 3.0 µs for the PS on average in the boot, the login and
   MIDAS. This work takes 5.7 s.

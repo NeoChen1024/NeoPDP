@@ -1,0 +1,71 @@
+# The registers of the Unibus devices that more than one machine has.
+#
+# This is the only definition of these registers in the repository (AGENTS.md,
+# "Sources of truth"). spec/common/gen_unibus.py writes the Rust constants
+# (emu/common/unibus-devices/src/devregs.rs) from it. Where a machine has the
+# device, and at which level it interrupts, is in the table of the machine:
+# spec/pdp10/devices.toml and spec/pdp11/devices.toml.
+#
+# Offsets are octal, in bytes from the base address of the device. Fields: `lsb` is
+# the number of the low bit, `width` the number of bits (default 1).
+# "UG" is the DZ11 User's Guide, EK-DZ110-UG-002.
+
+[[device]]
+name = "dz11"
+title = "DZ11 asynchronous multiplexer (8 lines)"
+source = "UG, 3.2"
+registers = [
+  { name = "CSR", offset = 0o0, title = "Control and status" },
+  { name = "RBUF", offset = 0o2, title = "Receiver buffer (read); line parameters (write)" },
+  { name = "TCR", offset = 0o4, title = "Transmitter control, data terminal ready" },
+  { name = "MSR", offset = 0o6, title = "Modem status (read); transmitter data (write)" },
+]
+
+[[device.fields]]
+register = "CSR"
+fields = [
+  { name = "MAINT", lsb = 3, title = "Maintenance" },
+  { name = "CLR", lsb = 4, title = "Clear" },
+  { name = "MSE", lsb = 5, title = "Master scan enable" },
+  { name = "RIE", lsb = 6, title = "Receiver interrupt enable" },
+  { name = "RDONE", lsb = 7, title = "Receiver done" },
+  { name = "TLINE", lsb = 8, width = 3, title = "Transmit line number" },
+  { name = "SAE", lsb = 12, title = "Silo alarm enable" },
+  { name = "SA", lsb = 13, title = "Silo alarm" },
+  { name = "TIE", lsb = 14, title = "Transmitter interrupt enable" },
+  { name = "TRDY", lsb = 15, title = "Transmitter ready" },
+]
+
+[[device.fields]]
+register = "RBUF"
+fields = [
+  { name = "CHAR", lsb = 0, width = 8, title = "Character" },
+  { name = "LINE", lsb = 8, width = 3, title = "Line number" },
+  { name = "PE", lsb = 12, title = "Parity error" },
+  { name = "FE", lsb = 13, title = "Framing error (break)" },
+  { name = "OVR", lsb = 14, title = "Overrun" },
+  { name = "VALID", lsb = 15, title = "Data valid" },
+  { name = "LPR_LINE", lsb = 0, width = 3, title = "LPR: line number" },
+  { name = "LPR_LEN", lsb = 3, width = 2, title = "LPR: character length" },
+  { name = "LPR_STOP", lsb = 5, title = "LPR: stop code" },
+  { name = "LPR_PAR", lsb = 6, title = "LPR: parity enable" },
+  { name = "LPR_ODD", lsb = 7, title = "LPR: odd parity" },
+  { name = "LPR_SPEED", lsb = 8, width = 4, title = "LPR: speed code" },
+  { name = "LPR_RXON", lsb = 12, title = "LPR: receiver on" },
+]
+
+[[device.fields]]
+register = "TCR"
+fields = [
+  { name = "LINES", lsb = 0, width = 8, title = "Line enable, for the transmitter" },
+  { name = "DTR", lsb = 8, width = 8, title = "Data terminal ready" },
+]
+
+[[device.fields]]
+register = "MSR"
+fields = [
+  { name = "RI", lsb = 0, width = 8, title = "Ring detect" },
+  { name = "CD", lsb = 8, width = 8, title = "Carrier detect" },
+  { name = "TDR_CHAR", lsb = 0, width = 8, title = "TDR: character" },
+  { name = "TDR_BRK", lsb = 8, width = 8, title = "TDR: break" },
+]

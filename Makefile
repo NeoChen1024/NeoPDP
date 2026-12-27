@@ -42,6 +42,7 @@ help: ## List the targets
 # The generators: $(1) is empty, or --check to compare only. The ITS sources of the
 # submodule are compared with the tables in both cases.
 define generators
+	$(PYTHON) spec/common/gen_unibus.py $(1)
 	$(PYTHON) spec/pdp10/gen_regmap.py $(1)
 	$(PYTHON) spec/pdp10/gen_instructions.py $(1) --its $(ITS_TREE)
 	$(PYTHON) spec/pdp10/gen_devices.py $(1) --its $(ITS_TREE)

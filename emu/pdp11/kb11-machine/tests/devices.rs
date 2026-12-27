@@ -1,6 +1,7 @@
 //! The DL11 and the KW11-L against the PDP-11 Peripherals Handbook of 1976, pages
-//! 4-136 to 4-141 and 4-332. The addresses and the bits are here in octal a second
-//! time, from the handbook.
+//! 4-136 to 4-141 and 4-332, and the place of the DZ11 on the bus against its User's
+//! Guide, 3.1 and 3.2. The addresses and the bits are here in octal a second time, from
+//! these documents.
 
 use kb11_core_soft::Bus;
 use kb11_machine::Machine;
@@ -86,4 +87,38 @@ fn the_clock_ticks_60_times_a_second() {
     // A program cannot set the monitor bit.
     m.bus.write(LKS, 0o200).unwrap();
     assert_eq!(m.bus.read(LKS), Some(0));
+}
+
+// The receiver has the first vector (UG, 3.3.5). A disk on the same level is first.
+#[test]
+fn the_multiplexer() {
+    const CSR: u32 = 0o17_760_100;
+    const LPR: u32 = CSR + 2;
+    const TCR: u32 = CSR + 4;
+    const MSR: u32 = CSR + 6;
+    let mut m = machine();
+    // The interrupts of both sides, the scanner and the maintenance mode.
+    m.bus.write(CSR, 0o40150).unwrap();
+    // Line 3: 9600 bits per second, 8 data bits, the receiver is on.
+    m.bus.write(LPR, 0o17033).unwrap();
+    m.bus.write(TCR, 1 << 3).unwrap();
+    assert_eq!((m.bus.request(), m.bus.acknowledge(5)), (5, 0o304));
+    assert_eq!(m.bus.request(), 0);
+    m.bus.write_byte(MSR, b'x').unwrap();
+    assert_eq!(m.bus.acknowledge(5), 0o304);
+    wait(&mut m, 1040);
+    assert_eq!((m.bus.read(CSR), m.bus.request()), (Some(0o141550), 0));
+    wait(&mut m, 2);
+    assert_eq!((m.bus.read(CSR), m.bus.request()), (Some(0o141750), 5));
+    // A disk function without a drive interrupts at once.
+    m.bus.write(0o17_777_404, 0o105).unwrap();
+    wait(&mut m, 1000);
+    assert_eq!(m.bus.acknowledge(5), 0o220);
+    assert_eq!(m.bus.acknowledge(5), 0o300);
+    assert_eq!(m.bus.read(LPR), Some(0o101570));
+    m.bus.write(TCR, 0o400).unwrap();
+    m.bus.reset();
+    assert_eq!((m.bus.read(CSR), m.bus.read(TCR)), (Some(0), Some(0)));
+    // The device has four registers.
+    assert_eq!((m.bus.read(CSR - 2), m.bus.read(MSR + 2)), (None, None));
 }

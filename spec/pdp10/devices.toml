@@ -3,7 +3,7 @@
 # DZ11).
 #
 # This is the only definition of these registers in the repository
-# (AGENTS.md, "Sources of truth"). spec/pdp10/gen_devices.py writes the Rust
+# (AGENTS.md, "Sources of truth"), apart from those of spec/common/unibus.toml. spec/pdp10/gen_devices.py writes the Rust
 # constants (emu/pdp10/ks10-machine/src/devregs.rs) and docs/pdp10/devices.md from it.
 # `gen_devices.py --check --its DIR` compares every entry that has an
 # `its` name with the value of that symbol in the ITS system sources
@@ -382,58 +382,23 @@ values = [
   { name = "D1600", its = "%TMD16", value = 4 },
 ]
 
+# spec/common/unibus.toml has the registers of the DZ11. `its` gives their names in the
+# ITS sources.
 [[device]]
 name = "dz11"
-title = "DZ11 asynchronous multiplexer (8 lines)"
+common = true
 source = "dz11.10"
-registers = [
-  { name = "CSR", its = "%DZRCS", offset = 0o0, title = "Control and status" },
-  { name = "RBUF", its = "%DZRDR", offset = 0o2, title = "Receiver buffer (read); line parameters (write)" },
-  { name = "TCR", its = "%DZRTC", offset = 0o4, title = "Transmitter control, data terminal ready" },
-  { name = "MSR", its = "%DZRMS", offset = 0o6, title = "Modem status (read); transmitter data (write)" },
-]
 
-[[device.fields]]
-register = "CSR"
-fields = [
-  { name = "MAINT", lsb = 3, its = "%DZCMN", title = "Maintenance" },
-  { name = "CLR", lsb = 4, its = "%DZCCL", title = "Clear" },
-  { name = "MSE", lsb = 5, its = "%DZCMS", title = "Master scan enable" },
-  { name = "RIE", lsb = 6, its = "%DZCRE", title = "Receiver interrupt enable" },
-  { name = "RDONE", lsb = 7, its = "%DZCRD", title = "Receiver done" },
-  { name = "TLINE", lsb = 8, width = 3, its = "%DZLM", title = "Transmit line number" },
-  { name = "SAE", lsb = 12, its = "%DZCSE", title = "Silo alarm enable" },
-  { name = "SA", lsb = 13, its = "%DZCSA", title = "Silo alarm" },
-  { name = "TIE", lsb = 14, its = "%DZCTE", title = "Transmitter interrupt enable" },
-  { name = "TRDY", lsb = 15, its = "%DZCTR", title = "Transmitter ready" },
-]
+[device.its]
+CSR = "%DZRCS"
+RBUF = "%DZRDR"
+TCR = "%DZRTC"
+MSR = "%DZRMS"
 
-[[device.fields]]
-register = "RBUF"
-fields = [
-  { name = "CHAR", lsb = 0, width = 8, its = "%DZDCM", title = "Character" },
-  { name = "LINE", lsb = 8, width = 3, its = "%DZLM", title = "Line number" },
-  { name = "PE", lsb = 12, its = "%DZDPE", title = "Parity error" },
-  { name = "FE", lsb = 13, its = "%DZDFE", title = "Framing error (break)" },
-  { name = "OVR", lsb = 14, its = "%DZDOR", title = "Overrun" },
-  { name = "VALID", lsb = 15, its = "%DZDDV", title = "Data valid" },
-  { name = "LPR_LINE", lsb = 0, width = 3, its = "%DZLLM", title = "LPR: line number" },
-  { name = "LPR_LEN", lsb = 3, width = 2, title = "LPR: character length" },
-  { name = "LPR_STOP", lsb = 5, its = "%DZLSC", title = "LPR: stop code" },
-  { name = "LPR_PAR", lsb = 6, its = "%DZLPY", title = "LPR: parity enable" },
-  { name = "LPR_ODD", lsb = 7, its = "%DZLOP", title = "LPR: odd parity" },
-  { name = "LPR_SPEED", lsb = 8, width = 4, title = "LPR: speed code" },
-  { name = "LPR_RXON", lsb = 12, its = "%DZLRO", title = "LPR: receiver on" },
-]
-
-[[device.fields]]
-register = "MSR"
-fields = [
-  { name = "RI", lsb = 0, width = 8, its = "%DZMRI", title = "Ring detect" },
-  { name = "CD", lsb = 8, width = 8, its = "%DZMCD", title = "Carrier detect" },
-  { name = "TDR_CHAR", lsb = 0, width = 8, its = "%DZTCM", title = "TDR: character" },
-  { name = "TDR_BRK", lsb = 8, width = 8, its = "%DZTBM", title = "TDR: break" },
-]
+[device.its.fields]
+CSR = { MAINT = "%DZCMN", CLR = "%DZCCL", MSE = "%DZCMS", RIE = "%DZCRE", RDONE = "%DZCRD", TLINE = "%DZLM", SAE = "%DZCSE", SA = "%DZCSA", TIE = "%DZCTE", TRDY = "%DZCTR" }
+RBUF = { CHAR = "%DZDCM", LINE = "%DZLM", PE = "%DZDPE", FE = "%DZDFE", OVR = "%DZDOR", VALID = "%DZDDV", LPR_LINE = "%DZLLM", LPR_STOP = "%DZLSC", LPR_PAR = "%DZLPY", LPR_ODD = "%DZLOP", LPR_RXON = "%DZLRO" }
+MSR = { RI = "%DZMRI", CD = "%DZMCD", TDR_CHAR = "%DZTCM", TDR_BRK = "%DZTBM" }
 
 [[device]]
 name = "ch11"

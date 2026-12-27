@@ -396,3 +396,19 @@ fn the_serial_line() {
     ];
     passes(&disk, "ZDLDH0", ("END PASS", 2), &title);
 }
+
+/// CZDZA in the maintenance mode, on all lines of the DZ11. The other modes need a
+/// test connector.
+#[test]
+fn the_multiplexer() {
+    let Some(disk) = disk() else { return };
+    // The address, the vector, the level, the module with modem control, the mode, one
+    // DZ11, all lines, and 9600 bits per second. Switch 0: the program asks for them.
+    let answers = ["160100", "300", "5", "A", "I", "1", "377", "16"];
+    let (output, reason) = run_with(&disk, "ZDZAG1", (1, &answers), ("END PASS", 2), 400_000_000);
+    assert_eq!(reason, "", "CZDZA:\n{output}");
+    assert!(output.contains("RUNNING"), "CZDZA:\n{output}");
+    assert!(output.contains("ERRORS: 000000"), "CZDZA:\n{output}");
+    assert!(!output.contains("TEST NO: "), "CZDZA:\n{output}");
+    println!("CZDZA: 2 passes");
+}

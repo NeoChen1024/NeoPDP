@@ -1,0 +1,17 @@
+//! Devices of the Unibus that know no machine.
+//!
+//! A machine puts a device at an address, and gives it the reads and writes of its
+//! registers: the offset from that address, and for a write the mask of the bits (a
+//! byte or the word). All devices have the same functions for the time:
+//!
+//! - `next` gives the first time at which the device has work, if the program does not
+//!   write its registers. `event` does the work that is due.
+//! - The unit of the time is a choice of the machine. A device gets the number of units
+//!   in one second when it is made.
+//!
+//! A request for an interrupt is a public field. The machine has the vector and the
+//! level, and clears the field when the processor takes the interrupt.
+
+#[rustfmt::skip]
+pub mod devregs;
+pub mod dz11;

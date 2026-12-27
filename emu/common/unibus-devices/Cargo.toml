@@ -1,0 +1,14 @@
+[package]
+name = "unibus-devices"
+version = "0.1.0"
+description = "Devices of the Unibus that know no machine"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }

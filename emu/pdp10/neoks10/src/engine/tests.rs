@@ -1444,11 +1444,11 @@ fn the_end_of_a_hold_frees_the_line_at_the_next_step() {
     e.m.soft().mem.set(0o1000, W36::wrap(0o254000_001000)); // JRST 1000
     e.m.soft().pc = pdp10::Half::wrap(0o1000);
     let z = &mut e.m.soft().io.dz;
-    z.csr = (d::csr::MSE | d::csr::TIE) as u16;
+    z.csr = d::csr::MSE | d::csr::TIE;
     z.tcr = 1 << 2;
     z.lines[2].hold = true;
     e.m.step().unwrap();
-    let trdy = |e: &Engine| e.m.soft_ref().io.dz.csr & d::csr::TRDY as u16 != 0;
+    let trdy = |e: &Engine| e.m.soft_ref().io.dz.csr & d::csr::TRDY != 0;
     assert!(!trdy(&e));
     e.input(Input::DzHold { line: 2, on: false }).unwrap();
     e.m.step().unwrap();
@@ -1457,11 +1457,11 @@ fn the_end_of_a_hold_frees_the_line_at_the_next_step() {
 }
 
 // Input for a line of the DZ11 comes at the same count, and a checkpoint has the
-// same devices, as in a machine that does each receive poll.
+// same devices, as in a machine that runs the devices before each step.
 #[test]
-fn dz_input_without_polls() {
+fn dz_input_comes_at_the_same_count() {
     use ks10_machine::devregs::dz11 as d;
-    let dir = test_dir("dz-polls");
+    let dir = test_dir("dz-input");
     let run = |each_step: bool| {
         let mut e = Engine::new(options(None, None)).unwrap();
         let m = e.m.soft();
@@ -1469,8 +1469,8 @@ fn dz_input_without_polls() {
         m.wall_clock = true;
         m.mem.set(0o1000, W36::wrap(0o254000_001000)); // JRST 1000
         m.pc = pdp10::Half::wrap(0o1000);
-        m.io.dz.csr = d::csr::MSE as u16;
-        m.io.dz.lines[2].lpr = d::rbuf::LPR_RXON as u16;
+        m.io.dz.csr = d::csr::MSE;
+        m.io.dz.lines[2].lpr = d::rbuf::LPR_RXON | 0o7030; // 9600, 8 bits
         let mut came = vec![];
         for step in 1..=20_300 {
             if step == 7_400 || step == 12_001 {

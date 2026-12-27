@@ -1,10 +1,10 @@
 //! The memory, and the registers in the I/O page.
 
 use kb11_core_soft::{Bus, IO_PAGE};
+use unibus_devices::dz11::Dz11;
 
-use crate::Time;
-use crate::devregs::{dl11, kw11l, memory, rk11};
-use crate::{Dl11, Kw11l, Memory, Rk11};
+use crate::devregs::{dl11, dz11, kw11l, memory, rk11};
+use crate::{Dl11, INSTRUCTION, Kw11l, Memory, Rk11, Time};
 
 /// From this physical address on, the Unibus answers.
 const UNIBUS: u32 = 0o17_000_000;
@@ -26,6 +26,8 @@ pub struct Unibus {
     pub console: Dl11,
     pub clock: Kw11l,
     pub disk: Rk11,
+    /// The multiplexer for terminals.
+    pub multiplexer: Dz11,
     cache_control: u16,
     cache_maintenance: u16,
     /// The last access of the processor, for the front panel.
@@ -41,6 +43,7 @@ impl Unibus {
             console: Dl11::default(),
             clock: Kw11l::default(),
             disk: Rk11::default(),
+            multiplexer: Dz11::new((1_000_000_000 / INSTRUCTION.as_nanos()) as u64),
             cache_control: 0,
             cache_maintenance: 0,
             last: Cycle::default(),
@@ -77,6 +80,7 @@ impl Unibus {
         self.console.event(self.now);
         self.clock.event(self.now);
         self.disk.event(self.now, &mut self.memory);
+        self.multiplexer.event(self.now);
         self.plan();
     }
 
@@ -85,7 +89,8 @@ impl Unibus {
             .console
             .next()
             .min(self.clock.next())
-            .min(self.disk.next());
+            .min(self.disk.next())
+            .min(self.multiplexer.next());
     }
 
     fn read_register(&mut self, address: u32) -> Option<u16> {
@@ -98,6 +103,7 @@ impl Unibus {
             }
             kw11l::LKS => self.clock.read(),
             rk11::RKDS..=rk11::RKDB => self.disk.read(address, self.now)?,
+            dz11::CSR..=dz11::MSR => self.multiplexer.read(address - dz11::CSR, self.now),
             memory::MAP..memory::MAP_END => self.memory.read_map(address),
             // There is no model of the cache: it always misses, and there is no
             // parity error (Handbook, pages 7-7 to 7-11).
@@ -126,6 +132,10 @@ impl Unibus {
             dl11::RCSR..=dl11::XBUF => self.console.write(address, word, mask, self.now),
             kw11l::LKS => self.clock.write(word, mask),
             rk11::RKDS..=rk11::RKDB => self.disk.write(address, word, mask, self.now)?,
+            dz11::CSR..=dz11::MSR => {
+                let offset = address - dz11::CSR;
+                self.multiplexer.write(offset, word, mask, self.now);
+            }
             memory::MAP..memory::MAP_END => self.memory.write_map(address, word, mask),
             memory::ERROR_LOW | memory::ERROR_HIGH | memory::ERROR | memory::HIT_MISS => {}
             memory::CONTROL => self.cache_control = merge(self.cache_control) & 0o77,
@@ -180,13 +190,23 @@ impl Bus for Unibus {
         let level = |request: bool, level: u16| if request { level as u8 } else { 0 };
         level(self.clock.request(), kw11l::LEVEL)
             .max(level(self.disk.request(), rk11::LEVEL))
+            .max(level(
+                self.multiplexer.rx_irq || self.multiplexer.tx_irq,
+                dz11::LEVEL,
+            ))
             .max(level(self.console.request(), dl11::LEVEL))
     }
 
     fn acknowledge(&mut self, level: u8) -> u16 {
         match u16::from(level) {
             kw11l::LEVEL => self.clock.acknowledge(),
-            rk11::LEVEL => self.disk.acknowledge(),
+            // On level 5, the disk is nearer to the processor.
+            rk11::LEVEL if self.disk.request() => self.disk.acknowledge(),
+            dz11::LEVEL if std::mem::take(&mut self.multiplexer.rx_irq) => dz11::VECTOR_RECEIVE,
+            dz11::LEVEL => {
+                self.multiplexer.tx_irq = false;
+                dz11::VECTOR_TRANSMIT
+            }
             _ => self.console.acknowledge(),
         }
     }
@@ -195,6 +215,7 @@ impl Bus for Unibus {
         self.console.reset();
         self.clock.reset();
         self.disk.reset();
+        self.multiplexer.reset();
         self.plan();
     }
 

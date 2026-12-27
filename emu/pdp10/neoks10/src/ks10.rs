@@ -8,6 +8,7 @@ use std::sync::mpsc::Sender;
 use std::time::Instant;
 
 use engine::command::Table;
+use engine::nat::Nat;
 use engine::terminal::ESCAPE;
 use engine::{Dz11, Images, Kind, Reply, Stamped, Work, absolute};
 use front_panel::Layout;
@@ -19,7 +20,6 @@ use crate::cmd::{Cmd, TABLE};
 use crate::cpu::{self, Cpu};
 use crate::debug::{self, BUILT_IN};
 use crate::input::{self, MODEL_TIME_FIRST, Own, check_model_time};
-use crate::nat::Nat;
 use crate::panel::{self, Panel};
 use crate::{chaos, checkpoint, image};
 
@@ -37,7 +37,7 @@ const CONSOLE_ESCAPE: u8 = 0o34;
 pub enum Net {
     /// A message from a host of the Chaosnet (`chaos.rs`).
     Chaos(Vec<u16>),
-    /// An IP datagram for ITS (`nat.rs`).
+    /// An IP datagram for ITS (`engine::nat`).
     Ip(Vec<u8>),
 }
 

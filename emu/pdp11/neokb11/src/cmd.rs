@@ -26,6 +26,7 @@ pub enum Cmd {
     AddressSelect(usize),
     DataSelect(usize),
     Switches(u16),
+    SlipShow,
 }
 
 fn own(c: Cmd) -> Result<Command, String> {
@@ -144,6 +145,13 @@ pub static TABLE: Table<Cmd> = Table {
         Spec::SCRIPT_RUN,
         Spec::SCRIPT_STOP,
         Spec::SCRIPT_SHOW,
+        Spec {
+            toks: &[Lit("slip"), Lit("show")],
+            help: "Show the network on the second DL11: the address of the guest, forwards, datagrams",
+            halted: false,
+            input: false,
+            make: |_| own(Cmd::SlipShow),
+        },
         Spec::DZ_SHOW,
         Spec::DZ_LISTEN,
         Spec::DZ_CLOSE,
@@ -164,6 +172,7 @@ pub static TABLE: Table<Cmd> = Table {
         ("script", "Run a script file while the machine runs"),
         ("send", "Type text on the CTY"),
         ("show", "Show the devices"),
+        ("slip", "The network on the second DL11"),
         ("tape", "The TU10 tape transports"),
     ],
     spaces: &[Space {

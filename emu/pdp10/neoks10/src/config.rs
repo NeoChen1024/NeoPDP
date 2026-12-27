@@ -7,8 +7,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use engine::Kind;
-use engine::config::{self, Control, Dz11, Units};
-use ks10_machine::imp::Address;
+use engine::config::{self, Control, Dz11, Interface, Units};
 use ks10_machine::time::Increment;
 use serde::Deserialize;
 
@@ -28,7 +27,8 @@ pub struct Config {
     pub control: Control,
     pub dz11: Option<Dz11>,
     pub chaosnet: Option<ChaosCfg>,
-    pub imp: Option<ImpCfg>,
+    /// `[imp]`: TCP/IP of ITS.
+    pub imp: Option<Interface>,
     /// The directory of the file, for the relative paths.
     #[serde(skip)]
     pub dir: PathBuf,
@@ -64,51 +64,6 @@ impl ChaosCfg {
                 _ => Err(format!("[chaosnet.hosts] {k}: an octal address expected")),
             })
             .collect()
-    }
-}
-
-/// `[imp]`: TCP/IP of ITS through the sockets of the host (`nat.rs`).
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ImpCfg {
-    /// The address of ITS and the length of its network part. The default is
-    /// the address of the host table of the ITS build.
-    #[serde(default = "default_address")]
-    pub address: String,
-    /// PORT or HOST:PORT of the host, with the port of ITS.
-    #[serde(default)]
-    pub forward: BTreeMap<String, u16>,
-}
-
-fn default_address() -> String {
-    "192.168.1.100/24".into()
-}
-
-impl ImpCfg {
-    pub fn address(&self) -> Result<Address, String> {
-        let parse = || {
-            let (ip, prefix) = self.address.split_once('/')?;
-            let ip = ip.parse::<std::net::Ipv4Addr>().ok()?.octets();
-            let prefix = prefix.parse().ok().filter(|p| (8..=30).contains(p))?;
-            let a = Address { ip, prefix };
-            // `Imp` tells ITS the address by its first byte.
-            (ip[0] != 0 && a.gateway() != ip).then_some(a)
-        };
-        parse().ok_or_else(|| {
-            format!(
-                "[imp] address = \"{}\": A.B.C.D/N expected, N from 8 to 30, not host 2 of its network",
-                self.address
-            )
-        })
-    }
-
-    /// The listeners, on the loopback address if the key is only a port.
-    pub fn forwards(&self) -> Vec<(String, u16)> {
-        let host = |k: &String| match k.contains(':') {
-            true => k.clone(),
-            false => format!("127.0.0.1:{k}"),
-        };
-        self.forward.iter().map(|(k, &p)| (host(k), p)).collect()
     }
 }
 
@@ -291,22 +246,9 @@ mod tests {
         let chaos = c.chaosnet.unwrap();
         assert_eq!(chaos.address, Some(0o177001));
         assert_eq!(chaos.hosts().unwrap()[&0o177002], "127.0.0.1:42043");
-        let imp = c.imp.unwrap();
-        let a = imp.address().unwrap();
-        assert_eq!((a.ip, a.prefix), ([192, 168, 1, 100], 24));
-        let f = imp.forwards();
+        let f = c.imp.unwrap().forwards();
         assert_eq!(f[0], ("0.0.0.0:10079".into(), 79));
         assert_eq!(f[1], ("127.0.0.1:10023".into(), 23));
-        for bad in [
-            "10.0.0.5",
-            "10.0.0.5/31",
-            "10.0.0.2/24",
-            "x/24",
-            "0.0.0.5/24",
-        ] {
-            let c = Config::parse(&format!("[imp]\naddress = \"{bad}\"\n")).unwrap();
-            assert!(c.imp.unwrap().address().is_err(), "{bad}");
-        }
         let c = Config::parse("[chaosnet]\nlisten = \"x:1\"\n[chaosnet.hosts]\n188 = \"y:1\"\n");
         assert!(c.unwrap().chaosnet.unwrap().hosts().is_err());
     }

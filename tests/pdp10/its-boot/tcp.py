@@ -20,71 +20,15 @@ import socket
 import subprocess
 import sys
 import threading
-import time
 from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parent
+sys.path.insert(0, str(SOURCE.parents[1] / "common"))
+
+from live import TIMEOUT, Live, fail, free_port, read_until  # noqa: E402
+
 # The ports of the services of ITS that the NAT forwards.
 SERVICES = {"ftp": 21, "telnet": 23, "smtp": 25, "finger": 79}
-# In seconds, also for a computer with much other work.
-TIMEOUT = 90
-
-
-def fail(text):
-    sys.exit(f"its-tcp: {text}")
-
-
-class Its:
-    """The running machine, with its console through the control socket."""
-
-    def __init__(self, neoks10, where):
-        self.neoks10 = neoks10
-        self.where = where
-        with open(where / "out.txt", "wb") as out:
-            command = [neoks10, "run", "net.toml", "--checkpoint", "up.ckpt", "--pace", "normal"]
-            self.process = subprocess.Popen(command, cwd=where, stdin=subprocess.DEVNULL, stdout=out)
-
-    def wait(self):
-        """Until the control socket answers."""
-        command = [self.neoks10, "ctl", "cpu", "show"]
-        end = time.monotonic() + TIMEOUT
-        while subprocess.run(command, cwd=self.where, capture_output=True).returncode != 0:
-            if self.process.poll() is not None or time.monotonic() > end:
-                fail(f"the run from the checkpoint did not start: {self.where / 'out.txt'}")
-            time.sleep(0.1)
-
-    def control(self, *command):
-        r = subprocess.run([self.neoks10, "ctl", *command], cwd=self.where, capture_output=True, text=True)
-        if r.returncode != 0:
-            fail(f"{command}: {r.stdout}{r.stderr}")
-        return r.stdout
-
-    def output(self):
-        return (self.where / "out.txt").read_bytes().replace(b"\r", b"")
-
-    def type(self, text, answer):
-        """Type `text`, then wait for `answer` in the new output of the console."""
-        start = len(self.output())
-        self.control("cty", "send", text)
-        end = time.monotonic() + TIMEOUT
-        while answer.encode() not in self.output()[start:]:
-            if time.monotonic() > end:
-                fail(f"no {answer!r} after {text!r}: {self.output()[start:]!r}")
-            time.sleep(0.05)
-
-
-def read_until(s, text):
-    s.settimeout(TIMEOUT)
-    data = b""
-    while text not in data:
-        try:
-            b = s.recv(4096)
-        except TimeoutError:
-            b = b""
-        if not b:
-            fail(f"the connection gave no {text!r}: {data!r}")
-        data += b
-    return data
 
 
 def free_ports(count):
@@ -109,9 +53,7 @@ def free_ports(count):
 def boot(neoks10, disk, where):
     ports = {"dz11": free_ports(8)}
     for name in SERVICES:
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            ports[name] = s.getsockname()[1]
+        ports[name] = free_port()
     net = "[chaosnet]\n[imp]\n[imp.forward]\n" + "".join(f"{ports[k]} = {p}\n" for k, p in SERVICES.items())
     net += f'[dz11]\nlisten = "127.0.0.1:{ports["dz11"]}"\n'
     (where / "net.toml").write_text(net)
@@ -214,7 +156,7 @@ def main():
     shutil.rmtree(where, ignore_errors=True)
     where.mkdir(parents=True)
     ports = boot(neoks10, disk, where)
-    its = Its(neoks10, where)
+    its = Live(neoks10, where, "net.toml", "--checkpoint", "up.ckpt")
     try:
         its.wait()
         its.type("\\x1a", "Happy hacking!")
@@ -232,7 +174,7 @@ def main():
         (where / name).unlink()
     print(
         "its-tcp: FINGER, SMTP, TELNET and FTP to ITS, TELNET from ITS, and a terminal on the DZ11;",
-        f"{show['from_its']} datagrams from ITS, {show['to_its']} to ITS",
+        f"{show['from_guest']} datagrams from ITS, {show['to_guest']} to ITS",
     )
 
 

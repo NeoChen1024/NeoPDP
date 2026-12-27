@@ -49,6 +49,76 @@ fn the_receiver() {
     assert!(m.bus.console.input_done());
 }
 
+// The interrupt routine of 2.11BSD reads RBUF and then sets the reader enable, which
+// clears DONE a second time. No character is lost, also if the next one was late.
+#[test]
+fn the_reader_enable() {
+    let mut m = machine();
+    m.bus.type_text(b"abc");
+    let mut text = Vec::new();
+    for _ in 0..3 {
+        wait(&mut m, 5000);
+        assert_eq!(m.bus.read(RCSR).unwrap() & 0o200, 0o200);
+        text.push(m.bus.read(RBUF).unwrap() as u8);
+        wait(&mut m, 2);
+        m.bus.write(RCSR, 1).unwrap();
+        assert_eq!(m.bus.read(RCSR).unwrap() & 0o200, 0, "DONE");
+    }
+    assert_eq!(text, b"abc");
+    wait(&mut m, 5000);
+    assert_eq!(m.bus.read(RCSR).unwrap() & 0o200, 0, "no more");
+    // The same for a program that never read the character.
+    m.bus.type_text(b"d");
+    wait(&mut m, 5000);
+    m.bus.write(RCSR, 1).unwrap();
+    wait(&mut m, 5000);
+    assert_eq!(m.bus.read(RBUF).unwrap(), b'd'.into());
+    // In the maintenance mode, the characters of the transmitter come, and those of the
+    // terminal wait.
+    m.bus.write(XCSR, 4).unwrap();
+    m.bus.type_text(b"e");
+    m.bus.write(XBUF, b'x'.into()).unwrap();
+    wait(&mut m, 5000);
+    assert_eq!(m.bus.read(RBUF).unwrap(), b'x'.into());
+    m.bus.write(XCSR, 0).unwrap();
+    wait(&mut m, 5000);
+    assert_eq!(m.bus.read(RBUF).unwrap(), b'e'.into());
+}
+
+// The unit 1 has the vectors 310 and 314, and its own characters.
+#[test]
+fn the_second_line() {
+    let mut m = machine();
+    let line = RCSR - 0o1060;
+    assert_eq!(line, 0o17_776_500);
+    assert_eq!((m.bus.read(line), m.bus.write(line, 0)), (None, None));
+    m.bus.serial_input(&[0o301]);
+    m.bus.add_serial();
+    m.bus.serial_input(&[0o300]);
+    m.bus.write(line, 0o100).unwrap();
+    m.bus.write(line + 4, 0o100).unwrap();
+    assert_eq!((m.bus.request(), m.bus.acknowledge(4)), (4, 0o314));
+    m.bus.write(line + 6, 0o333).unwrap();
+    wait(&mut m, 1100);
+    assert_eq!((m.bus.request(), m.bus.acknowledge(4)), (4, 0o310));
+    assert_eq!((m.bus.request(), m.bus.acknowledge(4)), (4, 0o314));
+    assert_eq!(m.bus.request(), 0);
+    assert_eq!(m.bus.read(line + 2), Some(0o300));
+    assert_eq!(m.bus.serial.as_ref().unwrap().output, [0o333]);
+    assert!(m.bus.console.output.is_empty());
+    assert_eq!(m.bus.read(RCSR).unwrap() & 0o200, 0);
+    // The console is nearer to the processor.
+    m.bus.write(line + 4, 0).unwrap();
+    m.bus.write(line + 4, 0o100).unwrap();
+    m.bus.write(RCSR + 4, 0o100).unwrap();
+    assert_eq!((m.bus.acknowledge(4), m.bus.acknowledge(4)), (0o64, 0o314));
+    m.bus.write(line + 4, 0).unwrap();
+    m.bus.write(line + 4, 0o100).unwrap();
+    m.bus.reset();
+    assert_eq!((m.bus.request(), m.bus.read(line)), (0, Some(0)));
+    assert_eq!(m.bus.read(line + 8), None, "no unit 2");
+}
+
 #[test]
 fn the_transmitter() {
     let mut m = machine();

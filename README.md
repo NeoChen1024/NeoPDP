@@ -39,6 +39,7 @@ NeoKB11 is software only for now, but it already has the right face:
   or straight from the FPGA over HDMI. The real KS10 has three lamps, which is no way to live.
 * `neokb11` ([docs](docs/pdp11/architecture.md)): the PDP-11/70. It boots RT-11 and plays Dungeon, and it boots Unix V5,
   which can compile its own kernel and boot that too. 2.11BSD runs from an RP06, writes a boot tape and starts from it.
+  It also has TCP/IP, over a serial line like it's 1988.
   It has its own front panel.
 * Tools for when things go wrong: record and replay of a complete run, checkpoints, breakpoints, scripts, and a control
   socket ([docs](docs/pdp10/emulator.md#operator-console)).

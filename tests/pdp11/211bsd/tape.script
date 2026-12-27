@@ -1,5 +1,5 @@
-# 2.11BSD with magnetic tapes (make bsd-boot). Its kernel /unix has the driver of a TS11,
-# so the script takes /genunix, which has that of the TM11. The numbers are those of the same
+# 2.11BSD with magnetic tapes (make bsd-boot). The kernel /unix of this image has the driver
+# of a TS11, so the script takes /genunix, which has that of the TM11. The numbers are those of the same
 # commands on SIMH, and tape.sha256 has the hash of the first tape there.
 #
 # The first tape has a boot program, a file and an archive. The second one has records with

@@ -38,6 +38,8 @@ fn the_clock_of_the_host() {
         let mut e = Engine::new(Kb11::new(), options).unwrap();
         // The memory stays without a clock of its own if its size changes.
         e.own_input(Own::Memory { kib: 256 }).unwrap();
+        // The clock starts with the processor.
+        let start = Instant::now();
         for line in [
             // MOV #1000,SP; MOV #100,@#LKS; WAIT and BR .-2, or BR .
             &format!("mem deposit 1000 12706 1000 12737 100 177546 {wait}"),
@@ -51,7 +53,6 @@ fn the_clock_of_the_host() {
         e.m.host_stops(Duration::from_secs(1));
         let script = "expect x --steps 100000\n";
         e.set_script(Script::parse(&TABLE, "t", script).unwrap(), true);
-        let start = Instant::now();
         serve(&mut e);
         // 60 ticks of 1000 instructions without a wait, then 1000 instructions each ms.
         let time = start.elapsed();
@@ -315,5 +316,104 @@ fn the_record() {
     serve(&mut b);
     assert_eq!(b.m.machine.bus.memory.words().len(), 128 * 1024);
     assert_eq!((b.m.machine.cpu.switches, b.exit), (0o123, 0));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The Internet checksum (RFC 1071) of `data`, at the byte `at` of it.
+fn checksum(mut data: Vec<u8>, at: usize) -> Vec<u8> {
+    let words = data
+        .chunks(2)
+        .map(|w| u32::from(w[0]) << 8 | u32::from(w[1]));
+    let sum: u32 = words.sum();
+    let sum = !((sum & 0xffff) + (sum >> 16)) as u16;
+    data[at..at + 2].copy_from_slice(&sum.to_be_bytes());
+    data
+}
+
+/// An ICMP echo (RFC 792) between 10.0.2.`from` and 10.0.2.`to`.
+fn echo(kind: u8, from: u8, to: u8) -> Vec<u8> {
+    let ip = [
+        69, 0, 0, 30, 0, 0, 0, 0, 64, 1, 0, 0, 10, 0, 2, from, 10, 0, 2, to,
+    ];
+    let icmp = [kind, 0, 0, 0, 1, 2, 3, 4, 0o300, 0o333];
+    [checksum(ip.into(), 10), checksum(icmp.into(), 2)].concat()
+}
+
+// The characters of the second DL11 are datagrams for the NAT, and its answer is a request.
+#[test]
+fn the_network() {
+    let mut e = engine(None, None);
+    assert_eq!(cmd(&mut e, "slip show").text, "slip: not connected\n");
+    let (tx, rx) = channel();
+    let interface = engine::config::Interface {
+        address: None,
+        forward: [("127.0.0.1:0".into(), 23)].into(),
+    };
+    let text = e.m.slip_open(&interface, tx).unwrap();
+    assert!(text.starts_with("slip: the guest is 10.0.2.15, 127.0.0.1:"));
+    // Without the second DL11, a datagram has no place to go.
+    e.request(Request::Machine(vec![1, 2, 3]));
+    e.own_input(Own::SerialLine).unwrap();
+    let line = |e: &mut Engine| e.m.machine.bus.serial.take().unwrap();
+    let mut dl11 = line(&mut e);
+    assert_eq!(dl11.waiting(), 0);
+    dl11.output.extend(crate::slip::encode(&echo(8, 15, 2)));
+    e.m.machine.bus.serial = Some(dl11);
+    e.distribute();
+    let waiting = |e: &Engine| {
+        let line = e.m.machine.bus.serial.as_ref().unwrap();
+        assert!(line.output.is_empty());
+        line.waiting()
+    };
+    let answer = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let Request::Machine(datagram) = &answer else {
+        panic!()
+    };
+    assert_eq!(datagram[12..], echo(0, 2, 15)[12..]);
+    e.request(answer);
+    // 30 bytes, two of them with an ESC, between two END.
+    assert_eq!(waiting(&e), 34);
+    let show = cmd(&mut e, "slip show").text;
+    assert!(show.contains("1 from the guest, 0 refused, 1 to the guest"));
+    // The line does not keep all that comes.
+    for _ in 0..100 {
+        e.request(Request::Machine(vec![0; 1000]));
+    }
+    assert_eq!(waiting(&e), 34 + 33 * 1002);
+}
+
+// A datagram for the guest is an input: a replay has it, and opens no socket.
+#[test]
+fn a_datagram_replays() {
+    let dir = test_dir("slip");
+    let record = dir.join("run.rec");
+    let mut e = engine(Some(record.clone()), None);
+    e.own_input(Own::SerialLine).unwrap();
+    for line in [
+        // MOV #2000,R1; TSTB @#176500; BPL .-4; MOVB @#176502,(R1)+; BR .-12
+        "mem deposit 1000 12701 2000 105737 176500 100375 113721 176502 771",
+        "cpu start 1000",
+    ] {
+        assert!(cmd(&mut e, line).ok);
+    }
+    e.request(Request::Machine(vec![0x45, 0o300, 2]));
+    for _ in 0..10_000 {
+        engine::Machine::step(&mut e.m).unwrap();
+    }
+    let words = e.m.machine.bus.memory.words()[0o1000..][..4].to_vec();
+    assert_eq!(
+        words,
+        [0x45 << 8 | 0o300, 0o334 << 8 | 0o333, 0o300 << 8 | 2, 0]
+    );
+    assert!(cmd(&mut e, "quit").ok);
+    let state = report(&mut e);
+    let text = std::fs::read_to_string(&record).unwrap();
+    assert!(text.contains(r#""input":{"slip":[69,192,2]}"#), "{text}");
+    let mut b = engine(None, Some(record));
+    b.m.machine.bus.add_serial();
+    b.request(Request::Machine(vec![1, 2, 3]));
+    assert_eq!(b.m.machine.bus.serial.as_ref().unwrap().waiting(), 0);
+    serve(&mut b);
+    assert_eq!(report(&mut b), state);
     std::fs::remove_dir_all(&dir).unwrap();
 }

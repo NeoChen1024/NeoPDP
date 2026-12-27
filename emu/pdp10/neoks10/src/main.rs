@@ -9,7 +9,6 @@ mod debug;
 mod image;
 mod input;
 mod ks10;
-mod nat;
 mod network;
 mod panel;
 #[cfg(test)]
@@ -274,7 +273,7 @@ fn run(args: &[String]) -> Result<i32, String> {
             e.own_input(Own::ChaosAddress(address))?;
         }
         if let Some(c) = &cfg.imp {
-            e.own_input(Own::ImpAddress(c.address()?))?;
+            e.own_input(Own::ImpAddress(network::imp_address(c)?))?;
         }
         let microcode = a
             .microcode

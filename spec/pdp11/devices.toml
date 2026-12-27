@@ -46,6 +46,22 @@ fields = [
   { name = "MAINT", lsb = 2, title = "The transmitter sends to the receiver (R/W)" },
 ]
 
+# The unit 1 (PH, page 4-137), with the fields and the level of dl11. Its vectors float: here
+# those of the DZ11 come first (docs/pdp11/architecture.md).
+[[device]]
+name = "dl11_line"
+title = "DL11: the second line"
+source = "PH, page 4-137"
+base = 0o17776500
+registers = [
+  { name = "RCSR", offset = 0o0, title = "Receiver status" },
+  { name = "XBUF", offset = 0o6, title = "Transmitter data, the last register" },
+]
+constants = [
+  { name = "VECTOR_RECEIVE", value = 0o310, title = "The vector of the receiver" },
+  { name = "VECTOR_TRANSMIT", value = 0o314, title = "The vector of the transmitter" },
+]
+
 [[device]]
 name = "kw11l"
 title = "KW11-L: the line clock"

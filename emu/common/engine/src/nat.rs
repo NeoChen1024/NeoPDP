@@ -1,11 +1,11 @@
-//! The host side of the IMP (docs/pdp10/emulator.md, "TCP/IP"): a NAT between the
-//! IP datagrams of ITS and the sockets of the host, as the user-mode network
-//! of QEMU.
+//! The host side of a network interface (docs/common/engine.md, "The network"): a NAT
+//! between the IP datagrams of the guest and the sockets of the host, as the user-mode
+//! network of QEMU.
 //!
 //! One thread has the TCP implementation of the crate `smoltcp`. It accepts the
-//! connections of ITS for each address, and makes one of the host for each.
+//! connections of the guest for each address, and makes one of the host for each.
 //! The threads of a connection only move bytes. No function here changes the
-//! machine: a datagram for ITS is a request, which the machine thread makes an
+//! machine: a datagram for the guest is a request, which the machine thread makes an
 //! input of the host layer.
 
 use std::collections::{HashMap, VecDeque};
@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
-use ks10_machine::imp::Address;
+use serde_json::{Value, json};
 use smoltcp::iface::{Config, Interface, SocketHandle, SocketSet};
 use smoltcp::phy::{ChecksumCapabilities, Device, DeviceCapabilities, Medium, RxToken, TxToken};
 use smoltcp::socket::tcp;
@@ -26,10 +26,7 @@ use smoltcp::wire::{
     UdpPacket, UdpRepr,
 };
 
-use crate::ks10::{Net, Request, Requests};
-
-/// The longest datagram for ITS (imp.369, `%IMMTU`).
-const MTU: usize = 1004;
+use crate::Reply;
 
 /// The buffers of a TCP connection, for each direction.
 const BUFFER: usize = 32 * 1024;
@@ -37,8 +34,7 @@ const BUFFER: usize = 32 * 1024;
 /// The bytes that wait for a host that does not read.
 const PENDING: usize = 64 * 1024;
 
-/// The connections and the UDP flows at one time. ITS has 30 connections
-/// (config.202, `XBL`).
+/// The connections and the UDP flows at one time.
 const FLOWS: usize = 128;
 
 const DIAL_TIME: Duration = Duration::from_secs(20);
@@ -49,12 +45,62 @@ const UDP_TIME: Duration = Duration::from_secs(60);
 /// The bytes of the headers of a UDP datagram.
 const UDP_HEADERS: usize = 28;
 
+/// The network between the guest and the NAT.
+#[derive(Clone, Copy, Debug)]
+pub struct Network {
+    /// The name of the interface in messages.
+    pub name: &'static str,
+    /// The address of the guest, and the length of its network part in bits.
+    pub ip: Ipv4Addr,
+    pub prefix: u8,
+    /// The address of the NAT: the host.
+    pub gateway: Ipv4Addr,
+    /// The longest datagram for the guest.
+    pub mtu: usize,
+}
+
+impl Network {
+    /// The reply of the command that shows the interface.
+    pub fn show(&self, nat: Option<&Nat>) -> Reply {
+        let (name, ip, prefix, gateway) = (self.name, self.ip, self.prefix, self.gateway);
+        let mut text = format!("{name}: address {ip}/{prefix}, the host is {gateway}\n");
+        let mut value = json!({"address": ip, "gateway": gateway});
+        let Some(nat) = nat else {
+            return Reply::ok(text + "no connection\n", value);
+        };
+        for (a, port) in &nat.forwards {
+            text += &format!("{a}: port {port} of the guest\n");
+        }
+        let n = |c: &AtomicU64| c.load(Ordering::SeqCst);
+        let c = &nat.counts;
+        let (from, refused, to) = (n(&c.from_guest), n(&c.refused), n(&c.to_guest));
+        let connections = c.connections.load(Ordering::SeqCst);
+        text += &format!(
+            "datagrams: {from} from the guest, {refused} refused, {to} to the guest; {connections} TCP connections\n"
+        );
+        value["forwards"] = json!(nat.forwards);
+        value["from_guest"] = json!(from);
+        value["refused"] = json!(refused);
+        value["to_guest"] = json!(to);
+        value["connections"] = json!(connections);
+        Reply::ok(text, value)
+    }
+}
+
+/// The reply of [`Network::show`] for a machine without the interface.
+pub fn not_connected(name: &str) -> Reply {
+    Reply::ok(format!("{name}: not connected\n"), Value::Null)
+}
+
+/// Takes a datagram for the guest. False if the machine is gone.
+type Give = Arc<dyn Fn(Vec<u8>) -> bool + Send + Sync>;
+
 enum Event {
-    /// A datagram of ITS.
-    Its(Vec<u8>),
+    /// A datagram of the guest.
+    Guest(Vec<u8>),
     /// The connection `id` to the host is there, or not.
     Dialed(u64, Option<TcpStream>),
-    /// A connection from the host to a port of ITS.
+    /// A connection from the host to a port of the guest.
     Accepted(TcpStream, u16),
     /// Bytes from the host. The thread waits for a credit after them.
     Data(u64, Vec<u8>),
@@ -69,10 +115,9 @@ enum Event {
 
 #[derive(Default)]
 pub struct Counts {
-    /// Datagrams from ITS and to ITS.
-    pub from_its: AtomicU64,
-    pub to_its: AtomicU64,
-    /// Datagrams from ITS that the NAT cannot send on: another protocol, a
+    pub from_guest: AtomicU64,
+    pub to_guest: AtomicU64,
+    /// Datagrams from the guest that the NAT cannot send on: another protocol, a
     /// fragment, or too many flows.
     pub refused: AtomicU64,
     /// TCP connections now.
@@ -80,7 +125,7 @@ pub struct Counts {
 }
 
 pub struct Nat {
-    /// The listeners of the host, with the port of ITS of each.
+    /// The listeners of the host, with the port of the guest of each.
     pub forwards: Vec<(SocketAddr, u16)>,
     pub counts: Arc<Counts>,
     events: Sender<Event>,
@@ -99,12 +144,12 @@ impl Drop for Nat {
 }
 
 impl Nat {
-    /// Start the NAT for ITS at `address`. Each entry of `forwards` is a
-    /// HOST:PORT of the host and a port of ITS.
+    /// Start the NAT. Each entry of `forwards` is a HOST:PORT of the host and a port of
+    /// the guest. `give` takes each datagram for the guest.
     pub fn open(
-        address: Address,
+        network: Network,
         forwards: &[(String, u16)],
-        requests: Requests,
+        give: impl Fn(Vec<u8>) -> bool + Send + Sync + 'static,
     ) -> Result<Nat, String> {
         let (events, rx) = channel();
         let mut nat = Nat {
@@ -115,7 +160,7 @@ impl Nat {
             threads: Vec::new(),
         };
         for (listen, port) in forwards {
-            let e = |x: std::io::Error| format!("imp: forward {listen}: {x}");
+            let e = |x: std::io::Error| format!("{}: forward {listen}: {x}", network.name);
             let l = TcpListener::bind(listen).map_err(e)?;
             l.set_nonblocking(true).map_err(e)?;
             nat.forwards.push((l.local_addr().map_err(e)?, *port));
@@ -132,21 +177,35 @@ impl Nat {
                 }
             }));
         }
-        let stack = Stack::new(address, nat.events.clone(), requests, nat.counts.clone());
+        let stack = Stack::new(
+            network,
+            nat.events.clone(),
+            Arc::new(give),
+            nat.counts.clone(),
+        );
         nat.threads
             .push(std::thread::spawn(move || stack.serve(&rx)));
         Ok(nat)
     }
 
-    /// A datagram of ITS.
+    /// The text about the interface at the start of the program.
+    pub fn describe(&self, network: &Network) -> String {
+        let mut t = format!("{}: the guest is {}", network.name, network.ip);
+        for (a, port) in &self.forwards {
+            t += &format!(", {a} is its port {port}");
+        }
+        t
+    }
+
+    /// A datagram of the guest.
     pub fn send(&self, datagram: Vec<u8>) {
-        let _ = self.events.send(Event::Its(datagram));
+        let _ = self.events.send(Event::Guest(datagram));
     }
 }
 
-/// The datagrams between `smoltcp` and ITS.
-#[derive(Default)]
+/// The datagrams between `smoltcp` and the guest.
 struct Queue {
+    mtu: usize,
     rx: VecDeque<Vec<u8>>,
     tx: Vec<Vec<u8>>,
 }
@@ -184,7 +243,7 @@ impl Device for Queue {
     fn capabilities(&self) -> DeviceCapabilities {
         let mut c = DeviceCapabilities::default();
         c.medium = Medium::Ip;
-        c.max_transmission_unit = MTU;
+        c.max_transmission_unit = self.mtu;
         c
     }
 }
@@ -196,7 +255,7 @@ struct Host {
     out: Option<Sender<Vec<u8>>>,
     /// The bytes that the thread has not yet written.
     pending: Arc<AtomicUsize>,
-    /// Bytes for ITS, and the credit that the thread gets when they are gone.
+    /// Bytes for the guest, and the credit that the thread gets when they are gone.
     data: Vec<u8>,
     credit: Sender<()>,
     ended: bool,
@@ -249,18 +308,18 @@ impl Host {
     }
 }
 
-/// The two ends of a flow that ITS started. ITS can use the address of its
+/// The two ends of a flow that the guest started. The guest can use the address of its
 /// Chaosnet interface here too (inet.139, `IPBSLA`), and the answers must go to it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Key {
-    its: SocketAddrV4,
+    guest: SocketAddrV4,
     host: SocketAddrV4,
 }
 
 struct Connection {
     id: u64,
     socket: SocketHandle,
-    /// The flow, for a connection that ITS started.
+    /// The flow, for a connection that the guest started.
     key: Option<Key>,
     /// `None` while the host dials.
     host: Option<Host>,
@@ -272,10 +331,9 @@ struct Udp {
 }
 
 struct Stack {
-    address: Address,
-    gateway: Ipv4Addr,
+    network: Network,
     events: Sender<Event>,
-    requests: Requests,
+    give: Give,
     counts: Arc<Counts>,
     start: std::time::Instant,
     iface: Interface,
@@ -287,14 +345,13 @@ struct Stack {
 }
 
 impl Stack {
-    fn new(
-        address: Address,
-        events: Sender<Event>,
-        requests: Requests,
-        counts: Arc<Counts>,
-    ) -> Stack {
-        let mut device = Queue::default();
-        let gateway = Ipv4Addr::from(address.gateway());
+    fn new(network: Network, events: Sender<Event>, give: Give, counts: Arc<Counts>) -> Stack {
+        let mut device = Queue {
+            mtu: network.mtu,
+            rx: VecDeque::new(),
+            tx: Vec::new(),
+        };
+        let gateway = network.gateway;
         let mut config = Config::new(HardwareAddress::Ip);
         // The start of the sequence numbers and of the ports.
         config.random_seed = std::time::SystemTime::now()
@@ -302,16 +359,15 @@ impl Stack {
             .map_or(1, |d| d.as_nanos() as u64);
         let mut iface = Interface::new(config, &mut device, Instant::ZERO);
         iface.update_ip_addrs(|a| {
-            let _ = a.push(IpCidr::new(IpAddress::Ipv4(gateway), address.prefix));
+            let _ = a.push(IpCidr::new(IpAddress::Ipv4(gateway), network.prefix));
         });
         // With a route to itself, the interface takes the datagrams for each address.
         let _ = iface.routes_mut().add_default_ipv4_route(gateway);
         iface.set_any_ip(true);
         Stack {
-            address,
-            gateway,
+            network,
             events,
-            requests,
+            give,
             counts,
             start: std::time::Instant::now(),
             iface,
@@ -352,15 +408,15 @@ impl Stack {
         let now = self.now();
         self.iface.poll(now, &mut self.device, &mut self.sockets);
         for d in self.device.tx.drain(..) {
-            self.counts.to_its.fetch_add(1, Ordering::SeqCst);
-            let _ = self.requests.send(Request::Machine(Net::Ip(d)));
+            self.counts.to_guest.fetch_add(1, Ordering::SeqCst);
+            let _ = (self.give)(d);
         }
     }
 
-    /// The address of the host for an address that ITS uses: the gateway is the
+    /// The address of the host for an address that the guest uses: the gateway is the
     /// host itself.
     fn target(&self, a: SocketAddrV4) -> SocketAddr {
-        if *a.ip() == self.gateway {
+        if *a.ip() == self.network.gateway {
             SocketAddr::from((Ipv4Addr::LOCALHOST, a.port()))
         } else {
             a.into()
@@ -371,7 +427,7 @@ impl Stack {
         let buffer = || tcp::SocketBuffer::new(vec![0; BUFFER]);
         let mut s = tcp::Socket::new(buffer(), buffer());
         s.set_nagle_enabled(false);
-        // If ITS halts, the connection ends.
+        // If the guest halts, the connection ends.
         s.set_timeout(Some(Duration::from_secs(300).into()));
         s.set_keep_alive(Some(Duration::from_secs(60).into()));
         s
@@ -379,8 +435,8 @@ impl Stack {
 
     fn event(&mut self, e: Event) {
         match e {
-            Event::Its(d) => {
-                self.counts.from_its.fetch_add(1, Ordering::SeqCst);
+            Event::Guest(d) => {
+                self.counts.from_guest.fetch_add(1, Ordering::SeqCst);
                 if self.datagram(d).is_none() {
                     self.counts.refused.fetch_add(1, Ordering::SeqCst);
                 }
@@ -390,7 +446,7 @@ impl Stack {
                 let host = stream.and_then(|s| Host::new(id, s, &self.events).ok());
                 let c = &mut self.connections[k];
                 let s = self.sockets.get_mut::<tcp::Socket>(c.socket);
-                // Now ITS gets the answer to its SYN: open or refused.
+                // Now the guest gets the answer to its SYN: open or refused.
                 s.pause_synack(false);
                 if host.is_none() {
                     s.abort();
@@ -427,18 +483,18 @@ impl Stack {
         self.connections[k].host.as_mut()
     }
 
-    /// A datagram of ITS. `None` if the NAT cannot send it on.
+    /// A datagram of the guest. `None` if the NAT cannot send it on.
     fn datagram(&mut self, mut d: Vec<u8>) -> Option<()> {
         let ip = Ipv4Packet::new_checked(&d[..]).ok()?;
         let (from, dest) = (ip.src_addr(), ip.dst_addr());
-        let key = |its, host| Key {
-            its: SocketAddrV4::new(from, its),
+        let key = |guest, host| Key {
+            guest: SocketAddrV4::new(from, guest),
             host: SocketAddrV4::new(dest, host),
         };
         if ip.more_frags() || ip.frag_offset() != 0 || !ip.verify_checksum() {
             return None;
         }
-        // The IMP moves whole words.
+        // An interface can move whole words only.
         let total = usize::from(ip.total_len());
         match ip.next_header() {
             IpProtocol::Tcp => {
@@ -456,7 +512,7 @@ impl Stack {
             }
             // The gateway answers an echo request. For another host, no answer
             // is better than a wrong one.
-            IpProtocol::Icmp if dest == self.gateway => {}
+            IpProtocol::Icmp if dest == self.network.gateway => {}
             _ => return None,
         }
         d.truncate(total);
@@ -464,7 +520,7 @@ impl Stack {
         Some(())
     }
 
-    /// ITS starts a connection: dial the host, and let ITS wait.
+    /// The guest starts a connection: dial the host, and let the guest wait.
     fn dial(&mut self, key: Key) -> Option<()> {
         // The SYN again, while the host dials.
         if self.connections.iter().any(|c| c.key == Some(key)) {
@@ -485,7 +541,7 @@ impl Stack {
         Some(())
     }
 
-    /// The host has a connection for the port `port` of ITS.
+    /// The host has a connection for the port `port` of the guest.
     fn accepted(&mut self, stream: TcpStream, port: u16) {
         if self.connections.len() >= FLOWS {
             return;
@@ -495,7 +551,7 @@ impl Stack {
             return;
         };
         let mut s = Stack::socket();
-        let its = IpEndpoint::new(IpAddress::Ipv4(self.address.ip.into()), port);
+        let guest = IpEndpoint::new(IpAddress::Ipv4(self.network.ip), port);
         let used = |p: u16| {
             self.connections.iter().any(|c| {
                 let s = self.sockets.get::<tcp::Socket>(c.socket);
@@ -506,8 +562,8 @@ impl Stack {
         let Some(from) = (first..=u16::MAX).chain(0xc000..first).find(|&p| !used(p)) else {
             return;
         };
-        let from = IpEndpoint::new(IpAddress::Ipv4(self.gateway), from);
-        if s.connect(self.iface.context(), its, from).is_ok() {
+        let from = IpEndpoint::new(IpAddress::Ipv4(self.network.gateway), from);
+        if s.connect(self.iface.context(), guest, from).is_ok() {
             self.add(s, None, Some(host));
         }
     }
@@ -552,7 +608,7 @@ impl Stack {
             if !opens && !s.may_recv() {
                 h.out = None;
             }
-            // To ITS.
+            // To the guest.
             if !h.data.is_empty() && s.can_send() {
                 let n = s.send_slice(&h.data).unwrap_or(0);
                 h.data.drain(..n);
@@ -569,7 +625,7 @@ impl Stack {
         moved
     }
 
-    /// Forget the connections that ended on the side of ITS.
+    /// Forget the connections that ended on the side of the guest.
     fn remove_closed(&mut self) {
         let sockets = &mut self.sockets;
         self.connections.retain(|c| {
@@ -578,7 +634,7 @@ impl Stack {
                 sockets.remove(c.socket);
                 if let Some(h) = &c.host {
                     // After a normal end, the thread can still write. If it has
-                    // nothing left, or if ITS broke the connection, all ends.
+                    // nothing left, or if the guest broke the connection, all ends.
                     if h.out.is_some() || h.pending.load(Ordering::SeqCst) == 0 {
                         let _ = h.stream.shutdown(Shutdown::Both);
                     }
@@ -591,7 +647,7 @@ impl Stack {
             .store(self.connections.len(), Ordering::SeqCst);
     }
 
-    /// The data of a UDP datagram of ITS: send it from the socket of its flow.
+    /// The data of a UDP datagram of the guest: send it from the socket of its flow.
     fn udp(&mut self, key: Key, data: &[u8]) -> Option<()> {
         self.udp.retain(|_, f| !f.ended.load(Ordering::SeqCst));
         if !self.udp.contains_key(&key) {
@@ -609,17 +665,18 @@ impl Stack {
             socket.set_read_timeout(Some(UDP_TIME)).ok()?;
             let r = socket.try_clone().ok()?;
             let ended = Arc::new(AtomicBool::new(false));
-            let (flag, tx, counts) = (ended.clone(), self.requests.clone(), self.counts.clone());
+            let room = self.network.mtu - UDP_HEADERS;
+            let (flag, give, counts) = (ended.clone(), self.give.clone(), self.counts.clone());
             std::thread::spawn(move || {
-                let mut b = [0; MTU - UDP_HEADERS + 1];
+                let mut b = vec![0; room + 1];
                 loop {
                     match r.recv(&mut b) {
-                        // ITS cannot take a longer datagram.
+                        // The guest cannot take a longer datagram.
                         Ok(n) if n == b.len() => {}
                         Ok(n) => {
-                            let d = udp_datagram(key.host, key.its, &b[..n]);
-                            counts.to_its.fetch_add(1, Ordering::SeqCst);
-                            if tx.send(Request::Machine(Net::Ip(d))).is_err() {
+                            let d = udp_datagram(key.host, key.guest, &b[..n]);
+                            counts.to_guest.fetch_add(1, Ordering::SeqCst);
+                            if !give(d) {
                                 break;
                             }
                         }
@@ -669,24 +726,25 @@ fn udp_datagram(from: SocketAddrV4, to: SocketAddrV4, data: &[u8]) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    const ITS: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 100);
+    const GUEST: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 100);
     const CHAOS: Ipv4Addr = Ipv4Addr::new(128, 31, 254, 2);
     const GATEWAY: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 2);
 
-    fn open(forwards: &[(String, u16)]) -> (Nat, Receiver<Request>) {
+    fn open(forwards: &[(String, u16)]) -> (Nat, Receiver<Vec<u8>>) {
         let (tx, rx) = channel();
-        let address = Address {
-            ip: ITS.octets(),
+        let network = Network {
+            name: "test",
+            ip: GUEST,
             prefix: 24,
+            gateway: GATEWAY,
+            mtu: 1004,
         };
-        (Nat::open(address, forwards, tx).unwrap(), rx)
+        let give = move |d| tx.send(d).is_ok();
+        (Nat::open(network, forwards, give).unwrap(), rx)
     }
 
-    fn answer(rx: &Receiver<Request>) -> Vec<u8> {
-        match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
-            Request::Machine(Net::Ip(d)) => d,
-            _ => panic!(),
-        }
+    fn answer(rx: &Receiver<Vec<u8>>) -> Vec<u8> {
+        rx.recv_timeout(Duration::from_secs(5)).unwrap()
     }
 
     /// The Internet checksum (RFC 1071).
@@ -729,21 +787,21 @@ mod tests {
             &[0, 0, 0, 7, 0, 0, 0, 0, 0x50, 2, 4, 0, 0, 0, 0, 0],
         ]
         .concat();
-        ip(ITS, GATEWAY, 6, &t, 16)
+        ip(GUEST, GATEWAY, 6, &t, 16)
     }
 
     // RFC 793: a SYN to a port with a program gets SYN and ACK; without a program,
     // it gets RST. The gateway is the loopback address of the host. A second SYN
     // during the dial makes no second connection.
     #[test]
-    fn a_connection_of_its() {
+    fn a_connection_of_the_guest() {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         let (nat, rx) = open(&[]);
         nat.send(syn(1025, port));
         nat.send(syn(1025, port));
         let d = answer(&rx);
-        assert_eq!(d[12..20], [GATEWAY.octets(), ITS.octets()].concat());
+        assert_eq!(d[12..20], [GATEWAY.octets(), GUEST.octets()].concat());
         assert_eq!(d[20..24], [port.to_be_bytes(), [4, 1]].concat());
         assert_eq!((d[33], &d[28..32]), (0x12, &[0, 0, 0, 8][..]), "SYN, ACK 8");
         l.accept().unwrap();
@@ -757,18 +815,20 @@ mod tests {
         assert_eq!(d[33] & 0x17, 0x14, "RST and ACK");
     }
 
-    // A connection to a listener of the host sends a SYN to the port of ITS.
+    // A connection to a listener of the host sends a SYN to the port of the guest.
     #[test]
-    fn a_connection_to_its() {
+    fn a_connection_to_guest() {
         let (nat, rx) = open(&[("127.0.0.1:0".into(), 23)]);
         let _s = TcpStream::connect(nat.forwards[0].0).unwrap();
         let d = answer(&rx);
-        assert_eq!(d[12..20], [GATEWAY.octets(), ITS.octets()].concat());
+        assert_eq!(d[12..20], [GATEWAY.octets(), GUEST.octets()].concat());
         assert_eq!((d[33], &d[22..24]), (2, &[0, 23][..]));
+        // The option of RFC 793 with the longest segment: 1004 bytes less two headers.
+        assert_eq!(d[40..44], [2, 4, 3, 196]);
         assert_eq!(nat.counts.connections.load(Ordering::SeqCst), 1);
     }
 
-    // The answer goes to the address that ITS used. IDs of RFC 768 and RFC 792.
+    // The answer goes to the address that the guest used. IDs of RFC 768 and RFC 792.
     #[test]
     fn udp_and_icmp() {
         let host = UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -780,6 +840,11 @@ mod tests {
         let mut b = [0; 100];
         let (n, from) = host.recv_from(&mut b).unwrap();
         assert_eq!(&b[..n], b"abc");
+        // The guest cannot take the first one.
+        host.send_to(&[0; 1004 - 27], from).unwrap();
+        host.send_to(&[1; 1004 - 28], from).unwrap();
+        let d = answer(&rx);
+        assert_eq!((d.len(), d[1003]), (1004, 1));
         host.send_to(b"defg", from).unwrap();
         let ports = [port.to_be_bytes(), [4, 5], [0, 12], [0, 0]].concat();
         let want = ip(GATEWAY, CHAOS, 17, &[&ports[..], b"defg"].concat(), 6);
@@ -788,8 +853,8 @@ mod tests {
         assert_eq!(sum(&[&d[..20]]), [0, 0]);
         // An echo request to another host has no answer.
         let echo = [8, 0, 0, 0, 1, 2, 3, 4, 5, 6];
-        nat.send(ip(ITS, Ipv4Addr::new(192, 0, 2, 1), 1, &echo, 2));
-        nat.send(ip(ITS, GATEWAY, 1, &echo, 2));
+        nat.send(ip(GUEST, Ipv4Addr::new(192, 0, 2, 1), 1, &echo, 2));
+        nat.send(ip(GUEST, GATEWAY, 1, &echo, 2));
         let d = answer(&rx);
         assert_eq!(d[12..16], GATEWAY.octets());
         assert_eq!((d[20], &d[24..]), (0, &echo[4..]));

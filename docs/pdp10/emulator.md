@@ -988,36 +988,23 @@ of `neoks10`.
 ### TCP/IP
 
 The IMP of `neoks10` is the `SSIMP` of the `DB` configuration: it moves IP datagrams.
-A NAT (`emu/pdp10/neoks10/src/nat.rs`) connects them to the sockets of the host, as the
-user-mode network of QEMU does. It needs no privilege and no device of the host.
+The NAT of the engine connects them to the sockets of the host
+([`engine.md`](../common/engine.md), "The network").
 
 - `[imp]` in the configuration connects the IMP. Without it, the interface reports
   "IMP not ready".
-- `[imp] address = "A.B.C.D/N"` is the address of ITS. ITS takes it from the IMP at its
-  start **[its]** (`imp.369`, `IMPIN`). The default is 192.168.1.100/24, which is
-  `DB-ITS` in the host table of the ITS build.
-- ITS can connect to each address that the host can reach. The host 2 of the network
-  (192.168.1.2) is the host itself: its loopback interface.
-- The host dials before ITS gets the answer to its SYN. So ITS sees a refused
-  connection as refused.
-- `[imp.forward]` has the listeners for connections to ITS: `10023 = 23` connects port
-  10023 of the host to port 23 of ITS. The listener is on the loopback interface. For another
-  interface, the key is `"HOST:PORT"`.
-- UDP works for flows that ITS starts. A flow ends after 60 s without an answer.
-- The gateway answers an ICMP echo request. A request to another host gets no
-  answer.
-- `imp show` gives the addresses, the listeners and the counts.
-- A datagram for ITS is an input of the host layer (`ip` in a record). So a replay
-  repeats it, and opens no socket.
-- As for the Chaosnet, use `--pace normal`. A run with `[imp]` ends only with `quit`.
+- ITS takes its address from the IMP at its start **[its]** (`imp.369`, `IMPIN`). The
+  default is 192.168.1.100/24, which is `DB-ITS` in the host table of the ITS build. The
+  host is then 192.168.1.2.
+- The input of a datagram has the name `ip` in a record.
 
 The ITS side **[measured]** 2026-12-26, `make its-tcp` and by hand:
 
 - **FTP and mail need the date.** The server (`ftps.336`) ends at once if ITS does not know the
   date. The time server of `neoks10` gives it ("Chaosnet"), or `:PDSET` sets it.
-- FTP has no PASV: the server opens the data connection. This works for a client on
-  the host, which gives 127.0.0.1 as its address. The FTP client of ITS does not work
-  with a server outside.
+- FTP has no PASV: the server opens the data connection. This works for a client on the host,
+  which gives 127.0.0.1 as its address: ITS has no loopback interface. The FTP client of ITS
+  does not work with a server outside.
 - ITS takes about 3 KB in each second. Its window has 2680 bytes, and it acknowledges a
   full window only at its clock, after up to 1 s.
 - The port of `:TELNET` is octal and comes before the host: `:TELNET 17141,192.168.1.2`.

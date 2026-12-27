@@ -1,7 +1,7 @@
 # NeoKB11: a PDP-11/70
 
 This document is the plan of the second machine, a PDP-11/70, and the state of
-its parts. The steps 1 to 9 are done: `neokb11` starts RT-11 and Unix V5 from an RK05, and
+its parts. The steps 1 to 10 are done: `neokb11` starts RT-11 and Unix V5 from an RK05, and
 2.11BSD from an RP06. All three use its magnetic tapes.
 "Decisions" is decided. The steps that are not done are a proposal, and "Open
 points" lists what must be decided before the step that needs it.
@@ -63,7 +63,7 @@ lists the options. The guest writes to the images; `--ro` protects them.
 | Crate | Contents |
 |---|---|
 | `kb11-core-soft` | The processor with the memory management and the floating point processor. The memory and the devices are behind a trait |
-| `kb11-machine` | The memory with the Unibus map, the DL11, the KW11-L, the RK11 and the TM11. The common crate `unibus-devices` has the DZ11, the RH70 with its disks, and the image of a tape |
+| `kb11-machine` | The memory with the Unibus map, the DL11 and a second one, the KW11-L, the RK11 and the TM11. The common crate `unibus-devices` has the DZ11, the RH70 with its disks, and the image of a tape |
 | `kb11-panel` | The table of the lamps |
 | `neokb11`, `neokb11-panel` | The program and the window |
 
@@ -83,6 +83,36 @@ The DZ11 has 8 lines, the address 17760100 and the vectors 300 and 304: those of
 DZ11 without another device in the floating address space **[manual]** (DZ11 User's Guide,
 EK-DZ110-UG-002, 3.1.1). `[dz11]` in the configuration, or the command `dz line N listen`,
 lets a Telnet client connect to a line. A line without a client has no carrier.
+
+With `[slip]` in the configuration, the machine has a second DL11. Its address is 17776500,
+that of the unit 1 **[manual]** (Peripherals Handbook, page 4-137). Its vectors are 310 and
+314, as in the `/etc/dtab` of the 2.11BSD image. The handbook gives the first floating vectors
+to a DL11 (page 4-137), but here the DZ11 has them. Without `[slip]`, there is no second DL11:
+the kernel `/genunix` of 2.11BSD has a table for one line only, and it stops at its start if
+it finds two **[measured]** (2026-12-27).
+
+A character stays on the line until the program reads RBUF. So a program cannot lose one if
+it clears DONE without a read. The interrupt routine of 2.11BSD does this after each read.
+
+## The network
+
+`[slip]` in the configuration connects the second DL11 to the NAT of the engine
+([`engine.md`](../common/engine.md), "The network"). The line has IP datagrams of at most
+1006 bytes, with the characters of SLIP (RFC 1055). The default address of the guest is
+10.0.2.15, and the host is 10.0.2.2.
+
+2.11BSD has a driver for SLIP. These commands connect it:
+
+```
+slattach /dev/ttyl1 9600
+ifconfig sl0 10.0.2.15 10.0.2.2
+route delete default 127.0.0.1
+route add default 10.0.2.2 1
+```
+
+The same lines can go into `/etc/netstart`. The echo server of 2.11BSD got and sent 100 KB in
+3.2 s with `--pace normal` **[measured]** (2026-12-27). The time of a character limits this: the
+line has 9600 bits per second of the time of the guest.
 
 ## Time
 
@@ -206,6 +236,7 @@ a system by a script.
 | `make rt11-boot` | RT-11SJ V04.00C on `neokb11`: Dungeon by a script, work with files, and a tape |
 | `make unix-boot` | Unix V5 on `neokb11`, by scripts: the assembler, a sort, the editor and the clock; BASIC with floating point; a build of the Unix kernel, which then starts; a kernel with the TM11, and a `tp` tape |
 | `make bsd-boot` | 2.11BSD on `neokb11`, by a script: the system on an RP06, the C compiler, a new RP07 with a file system, and two tapes. The machine then starts from the first one |
+| `make bsd-net` | TCP/IP of 2.11BSD on the SLIP line, with `--pace normal`: FINGER, the echo server, TELNET and FTP from the host, and TELNET to the host |
 | `make oracle-pdp11` | Gets SIMH from the network at the commit of `oracle/simh-pdp11.pin` and builds it with a trace hook |
 | `make check-oracle-pdp11` | Random programs on `kb11-core-soft` and on that SIMH (part of `make check`). Three quarters of them start with random pages, and one half has floating point instructions. It compares the PC, the PS, the registers, the CPU error register, the registers of the memory management and of the floating point processor, and all writes before each instruction |
 
@@ -237,8 +268,18 @@ floating point processor. Without it, the compiler stops with "Fatal error in
 `make bsd-boot` also compares numbers with the same commands on SIMH **[measured]**
 (2026-12-27): the checksum and the sizes of a program that the C compiler makes, the
 checksum of the sources of `/usr/src/bin` and of their copy on the RP07, and the files and
-blocks that `fsck` finds there. The image is an RP06 on unit 1, because its `/etc/fstab`
-names that unit. Its boot program needs a unit 0 too: without one, it stops, on SIMH also.
+blocks that `fsck` finds there.
+
+The image is not a new installation of 2.11BSD: it has patch level 499 and changes of its
+maker.
+
+- Its `/etc/fstab` names the unit 1, so the image is an RP06 on that unit.
+- Its kernel `/unix` has a configuration of its maker, with SLIP and without the TM11.
+  `/genunix` is the kernel of the distribution (`GENERIC`), with the TM11 and without a
+  network.
+- Its `/etc/dtab` has the TS11 and two more serial lines. `/etc/dtab.save` of 1991 has the
+  TM11, and no more serial line.
+- Its boot program needs a unit 0 too: without one, it stops, on SIMH also.
 
 **The tapes.** The hash of a tape comes from the tape that the same commands write on SIMH
 **[measured]** (2026-12-27): the `tp` tape of Unix V5, and the first tape of 2.11BSD with a
@@ -319,7 +360,9 @@ program). The titles come from the XXDP+ diagnostic index
 | 8. Done | One controller RH11 or RH70 with RP06 and RP07 disks for both machines, in `emu/common/unibus-devices` | `ERHA` with the known errors; 2.11BSD to multi-user, with the numbers of the same work on SIMH. On the KS10, all tests of the disk pass as before **[measured]** (2026-12-27) |
 | 9. Done | The TM11 with TU10 tapes. The image of a tape is a common part, which the TM03 of the KS10 uses too | RT-11, Unix V5 and 2.11BSD write tapes and read them, with the hashes from SIMH; 2.11BSD starts from its own boot tape **[measured]** (2026-12-27) |
 
-Later work: a network interface is next. Without an order: a core in the PL.
+| 10. Done | TCP/IP on a serial line (SLIP). The NAT of the KS10 is now a part of the engine | 2.11BSD and the host connect to each other in both directions **[measured]** (2026-12-27) |
+
+Later work: a DEUNA, the Ethernet interface, is next. Without an order: a core in the PL.
 
 Steps 6 and 7 come late on purpose: an interface with one user is a guess. The
 second layout of the front panel showed this: it found a width that was fixed
@@ -349,7 +392,7 @@ also gives the number of the sectors. A shared part does not test which machine 
 
 | Part | Contents |
 |---|---|
-| `common/` | What knows no machine: the engine with the console, the front panel, `plio`, the DZ11, the RH11 and the RH70, the image of a tape |
+| `common/` | What knows no machine: the engine with the console and the NAT, the front panel, `plio`, the DZ11, the RH11 and the RH70, the image of a tape |
 | `pdp10/` | NeoKS10 |
 | `pdp11/` | NeoKB11 |
 

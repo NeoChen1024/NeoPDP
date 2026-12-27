@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use engine::Kind;
-use engine::config::{self, Control, Dz11, Units};
+use engine::config::{self, Control, Dz11, Interface, Units};
 use kb11_machine::DiskType;
 use serde::Deserialize;
 
@@ -33,6 +33,8 @@ pub struct Config {
     #[serde(default)]
     pub control: Control,
     pub dz11: Option<Dz11>,
+    /// A second DL11, with TCP/IP on its serial line (`slip.rs`).
+    pub slip: Option<Interface>,
     /// The directory of the file, for the relative paths.
     #[serde(skip)]
     pub dir: PathBuf,
@@ -69,6 +71,7 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::slip;
 
     // The example of docs/common/engine.md.
     #[test]
@@ -82,6 +85,10 @@ mod tests {
         assert_eq!(c.disk["0"].image, PathBuf::from("rk0.dsk"));
         assert_eq!(c.boot.unwrap().unit, 0);
         assert!(c.dz11.is_some());
+        let slip = c.slip.unwrap();
+        let network = |default| slip.network("slip", default, slip::MTU).unwrap();
+        assert_eq!(network("10.9.9.9/8").ip, network(slip::ADDRESS).ip);
+        assert_eq!(slip.forwards(), [("127.0.0.1:10023".into(), 23)]);
         let typed = |t: &str| format!("[disk.0]\nimage = \"x\"\ntype = \"{t}\"\n");
         for (t, good) in [("rp06", true), ("rp07", true), ("rl01", false)] {
             let c: Config = toml::from_str(&typed(t)).unwrap();

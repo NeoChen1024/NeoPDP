@@ -69,6 +69,28 @@ A run with a terminal or a socket uses `normal`, and a run with a script or a re
 machine that is more than 100 ms later than the wall clock does not catch up, for example
 after a sleep of the host.
 
+## The network
+
+A NAT (`nat.rs`) connects a network interface of the guest to the sockets of the host, as the
+user-mode network of QEMU does. It needs no privilege and no device of the host. The interface
+is the IMP of the KS10 (`[imp]`), or a serial line of the PDP-11/70 (`[slip]`).
+
+- `address = "A.B.C.D/N"` is the address of the guest and the length of its network part.
+- The guest can connect to each address that the host can reach. The host 2 of the network is
+  the host itself: its loopback interface.
+- The host dials before the guest gets the answer to its SYN. So the guest sees a refused
+  connection as refused.
+- `[imp.forward]` or `[slip.forward]` has the listeners for connections to the guest:
+  `10023 = 23` connects port 10023 of the host to port 23 of the guest. The listener is on the
+  loopback interface. For another interface, the key is `"HOST:PORT"`.
+- UDP works for flows that the guest starts. A flow ends after 60 s without an answer.
+- The gateway answers an ICMP echo request. A request to another host gets no answer.
+- The NAT does not change the data of a connection. FTP has addresses in its data, so a client
+  that connects to the guest gives the address of the gateway for the data connection.
+- `imp show` or `slip show` gives the addresses, the listeners and the counts.
+- A datagram for the guest is an input. So a replay repeats it, and opens no socket.
+- Use `--pace normal`. A run with a network ends only with `quit`.
+
 ## `neokb11`
 
 | | `neoks10` | `neokb11` |
@@ -109,4 +131,10 @@ socket = "neokb11.sock"      # the default
 
 [dz11]
 listen = "127.0.0.1:10100"   # line 0; line k listens on the port + k
+
+[slip]                       # a second DL11, with TCP/IP on its line
+address = "10.0.2.15/24"     # of the guest: the default
+
+[slip.forward]
+10023 = 23                   # a port of the host, and one of the guest
 ```

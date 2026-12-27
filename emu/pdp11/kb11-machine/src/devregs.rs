@@ -41,6 +41,18 @@ pub mod dl11 {
     }
 }
 
+/// DL11: the second line (PH, page 4-137).
+pub mod dl11_line {
+    /// Receiver status.
+    pub const RCSR: u32 = 0o17776500;
+    /// Transmitter data, the last register.
+    pub const XBUF: u32 = 0o17776506;
+    /// The vector of the receiver.
+    pub const VECTOR_RECEIVE: u16 = 0o310;
+    /// The vector of the transmitter.
+    pub const VECTOR_TRANSMIT: u16 = 0o314;
+}
+
 /// KW11-L: the line clock (PH, page 4-332).
 pub mod kw11l {
     /// Clock status.

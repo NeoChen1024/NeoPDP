@@ -4,6 +4,7 @@ mod cmd;
 mod config;
 mod kb11;
 mod panel;
+mod slip;
 #[cfg(test)]
 mod tests;
 
@@ -93,7 +94,7 @@ fn run(a: RunArgs) -> Result<i32, String> {
         Some(p) => Config::load(p)?,
         None => Config::default(),
     };
-    let connections = cfg.dz11.is_some();
+    let connections = cfg.dz11.is_some() || cfg.slip.is_some();
     let options = Options {
         pace: a.run.pace(connections)?,
         idle: !a.run.no_idle,
@@ -105,6 +106,9 @@ fn run(a: RunArgs) -> Result<i32, String> {
     if !e.replaying() {
         if let Some(kib) = a.memory.or(cfg.machine.memory_kib) {
             e.own_input(Own::Memory { kib })?;
+        }
+        if cfg.slip.is_some() {
+            e.own_input(Own::SerialLine)?;
         }
         let dir = &cfg.dir;
         let units = [(Kind::Disk, &cfg.disk), (Kind::Tape, &cfg.tape)];
@@ -143,6 +147,9 @@ fn run(a: RunArgs) -> Result<i32, String> {
             for (line, address) in d.addresses()?.iter().enumerate() {
                 eprintln!("neokb11: {}", e.dz_listen(line, address)?);
             }
+        }
+        if let Some(c) = &cfg.slip {
+            eprintln!("neokb11: {}", e.m.slip_open(c, requests.0.clone())?);
         }
     }
     let control = (!a.run.no_control).then(|| {

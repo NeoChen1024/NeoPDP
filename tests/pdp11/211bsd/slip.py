@@ -1,0 +1,159 @@
+"""`make bsd-net` (docs/pdp11/architecture.md, "Tests").
+
+Usage: slip.py NEOKB11 DISK DIR
+
+2.11BSD connects its second DL11 as a SLIP line, and programs of this computer and
+2.11BSD connect to each other. All connections stay on the loopback interface. The TCP of
+2.11BSD and that of the host are the two ends, so each checks the NAT between them.
+"""
+
+import ftplib
+import io
+import json
+import shutil
+import socket
+import sys
+import threading
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "common"))
+
+from live import TIMEOUT, Live, fail, free_port, read_until  # noqa: E402
+
+# The ports of the services of 2.11BSD that the NAT forwards.
+SERVICES = {"echo": 7, "ftp": 21, "telnet": 23, "finger": 79}
+PROMPT = "\nok:"
+PASSWORD = "Massbus-70"
+IAC, DONT, DO, WONT, WILL = 255, 254, 253, 252, 251
+
+
+def boot(bsd):
+    bsd.expect("to abort:")
+    bsd.type("\\r", "\nlogin: ")
+    bsd.type("root\\r", "\n# ")
+    bsd.type("PS1=ok:\\r", PROMPT)
+    bsd.type("slattach /dev/ttyl1 9600; ifconfig sl0 10.0.2.15 10.0.2.2\\r", PROMPT)
+    bsd.type("route delete default 127.0.0.1; route add default 10.0.2.2 1\\r", "add net default: gateway 10.0.2.2\nok:")
+    bsd.type("ping -c 3 10.0.2.2\\r", "3 packets received, 0% packet loss")
+    bsd.expect(PROMPT)
+
+
+def echo(port):
+    """All values of a byte, in the two directions at the same time."""
+    data = bytes(k * k % 257 % 256 for k in range(100_000))
+    back = b""
+    with socket.create_connection(("127.0.0.1", port), TIMEOUT) as s:
+        threading.Thread(target=s.sendall, args=(data,), daemon=True).start()
+        while len(back) < len(data):
+            b = s.recv(65536)
+            if not b:
+                break
+            back += b
+    if back != data:
+        fail(f"echo: {len(data)} bytes, {len(back)} other bytes back")
+
+
+def telnet(port):
+    """A login, without the options of Telnet."""
+    with socket.create_connection(("127.0.0.1", port), TIMEOUT) as s:
+        text = b""
+        while b"login: " not in text:
+            text += s.recv(4096)
+            while (k := text.find(IAC)) >= 0 and len(text) >= k + 3:
+                verb, option = text[k + 1], text[k + 2]
+                if verb in (DO, WILL):
+                    s.sendall(bytes([IAC, WONT if verb == DO else DONT, option]))
+                text = text[:k] + text[k + 3 :]
+        s.sendall(b"root\r")
+        read_until(s, b"# ")
+        s.sendall(b"stty -echo; netstat -in | grep sl0; tty\r")
+        read_until(s, b"10.0.2.15")
+        read_until(s, b"/dev/ttyp")
+
+
+class Ftp(ftplib.FTP):
+    """2.11BSD opens the data connections. 127.0.0.1 is its own loopback interface, so the
+    client gives the address of the gateway."""
+
+    def makeport(self):
+        listener = socket.create_server(("127.0.0.1", 0))
+        listener.settimeout(TIMEOUT)
+        self.sendport("10.0.2.2", listener.getsockname()[1])
+        return listener
+
+
+def files(bsd, port):
+    """A file to 2.11BSD and back."""
+    data = bytes(k * k % 251 for k in range(200_000))
+    # Its FTP server takes no user without a password, and not the users of a list.
+    bsd.type("cp /dev/null /etc/ftpusers; passwd\\r", "New password:")
+    bsd.type(PASSWORD + "\\r", "Retype new password:")
+    bsd.type(PASSWORD + "\\r", PROMPT)
+    with Ftp() as f:
+        f.connect("127.0.0.1", port, timeout=TIMEOUT)
+        f.login("root", PASSWORD)
+        f.set_pasv(False)
+        f.storbinary("STOR /tmp/x", io.BytesIO(data))
+        back = io.BytesIO()
+        f.retrbinary("RETR /tmp/x", back.write)
+    if back.getvalue() != data:
+        fail(f"FTP: {len(data)} bytes, {len(back.getvalue())} other bytes back")
+
+
+def from_bsd(bsd):
+    """Connections of 2.11BSD: to the gateway, which is this computer, and to a port
+    without a program."""
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        port = listener.getsockname()[1]
+
+        def serve():
+            with listener.accept()[0] as s:
+                s.sendall(b"hello from the host\r\n")
+                read_until(s, b"\n")
+                s.sendall(b"goodbye\r\n")
+
+        threading.Thread(target=serve, daemon=True).start()
+        bsd.type(f"telnet 10.0.2.2 {port}\\r", "hello from the host")
+        bsd.type("hello\\r", "goodbye\nConnection closed by foreign host.\nok:")
+    bsd.type(f"telnet 10.0.2.2 {port}\\r", "Connection refused")
+
+
+def main():
+    neokb11, disk, where = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+    shutil.rmtree(where, ignore_errors=True)
+    where.mkdir(parents=True)
+    ports = {name: free_port() for name in SERVICES}
+    forward = "".join(f"{ports[k]} = {p}\n" for k, p in SERVICES.items())
+    # The boot program of the image needs a drive 0.
+    (where / "bsd.toml").write_text(
+        '[disk.0]\nimage = "empty.dsk"\ntype = "rp06"\n[disk.1]\nimage = "system.dsk"\n'
+        f'[boot]\ndevice = "disk"\nunit = 1\n[slip]\n[slip.forward]\n{forward}'
+    )
+    (where / "empty.dsk").touch()
+    shutil.copyfile(disk, where / "system.dsk")
+    bsd = Live(neokb11, where, "bsd.toml")
+    try:
+        bsd.wait()
+        boot(bsd)
+        with socket.create_connection(("127.0.0.1", ports["finger"])) as s:
+            s.sendall(b"root\r\n")
+            read_until(s, b"Shell: /bin/sh")
+        echo(ports["echo"])
+        telnet(ports["telnet"])
+        files(bsd, ports["ftp"])
+        from_bsd(bsd)
+        show = json.loads(bsd.control("--json", "slip", "show"))["result"]
+        bsd.control("quit")
+        bsd.process.wait(TIMEOUT)
+    finally:
+        bsd.process.kill()
+    for name in ("empty.dsk", "system.dsk"):
+        (where / name).unlink()
+    print(
+        "bsd-net: FINGER, echo, TELNET and FTP to 2.11BSD, TELNET from 2.11BSD;",
+        f"{show['from_guest']} datagrams from 2.11BSD, {show['to_guest']} to 2.11BSD",
+    )
+
+
+if __name__ == "__main__":
+    main()

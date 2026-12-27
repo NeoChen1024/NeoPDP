@@ -1,11 +1,13 @@
 //! The PDP-11/70 as a machine of the engine (`engine::Machine`).
 
-use std::convert::Infallible;
 use std::fs::File;
 use std::path::Path;
+use std::sync::mpsc::Sender;
 use std::time::Instant;
 
 use engine::command::Table;
+use engine::config::Interface;
+use engine::nat::{self, Nat};
 use engine::terminal::ESCAPE;
 use engine::{Dz11, Kind, Reply};
 use front_panel::Layout;
@@ -16,9 +18,14 @@ use serde_json::{Value, json};
 
 use crate::cmd::{Cmd, TABLE};
 use crate::panel::{Console, sample};
+use crate::slip::{self, Decoder, Slip};
 
 pub type Engine = engine::Engine<Kb11>;
 pub type Input = engine::Input<Own>;
+pub type Request = engine::Request<Kb11>;
+
+/// The characters that can wait at the second DL11. More datagrams are lost.
+const LINE_QUEUE: usize = 32 * 1024;
 
 /// An input that only the PDP-11/70 has, as the record file has it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +49,10 @@ pub enum Own {
     Deposit { addr: u32, word: u16 },
     /// The switch register.
     Switches(u16),
+    /// The machine has a second DL11, before the other inputs.
+    SerialLine,
+    /// An IP datagram on the line to it.
+    Slip(Vec<u8>),
 }
 
 /// The machine with the rotary switches of its front panel.
@@ -50,6 +61,8 @@ pub struct Kb11 {
     pub console: Console,
     /// `--pace normal`: the line clock follows the clock of the host.
     clock: Option<LineClock>,
+    /// The network on the second DL11.
+    slip: Option<Slip>,
 }
 
 /// The ticks of the line since the processor started.
@@ -78,7 +91,27 @@ impl Kb11 {
             machine: Machine::new(kb11_machine::MEMORY),
             console: Console::default(),
             clock: None,
+            slip: None,
         }
+    }
+
+    /// Connect the second DL11 to the sockets of the host. A replay has no connection:
+    /// its record has the datagrams.
+    pub fn slip_open(
+        &mut self,
+        interface: &Interface,
+        requests: Sender<Request>,
+    ) -> Result<String, String> {
+        let network = interface.network("slip", slip::ADDRESS, slip::MTU)?;
+        let give = move |d| requests.send(Request::Machine(d)).is_ok();
+        let nat = Nat::open(network, &interface.forwards(), give)?;
+        let t = nat.describe(&network);
+        self.slip = Some(Slip {
+            network,
+            nat,
+            decoder: Decoder::default(),
+        });
+        Ok(t)
     }
 
     /// As after a stop of the host for the time `d`.
@@ -126,7 +159,8 @@ fn disk_type(name: &str) -> Result<DiskType, String> {
 impl engine::Machine for Kb11 {
     type Command = Cmd;
     type Input = Own;
-    type Request = Infallible;
+    /// An IP datagram for the guest.
+    type Request = Vec<u8>;
 
     const NAME: &'static str = "neokb11";
     const TABLE: &'static Table<Cmd> = &TABLE;
@@ -299,6 +333,10 @@ impl engine::Machine for Kb11 {
                 ok()
             }
             Cmd::Switches(word) => e.own_input(Own::Switches(word)).into(),
+            Cmd::SlipShow => match &e.m.slip {
+                Some(s) => s.network.show(Some(&s.nat)),
+                None => nat::not_connected("slip"),
+            },
             Cmd::AddressSelect(p) => {
                 e.m.console.address_select = p;
                 ok()
@@ -357,6 +395,21 @@ impl engine::Machine for Kb11 {
                 e.m.machine.cpu.switches = word;
                 Ok(String::new())
             }
+            Own::SerialLine => {
+                e.m.machine.bus.add_serial();
+                Ok("a second DL11".into())
+            }
+            Own::Slip(datagram) => {
+                let bus = &mut e.m.machine.bus;
+                if bus
+                    .serial
+                    .as_ref()
+                    .is_some_and(|l| l.waiting() < LINE_QUEUE)
+                {
+                    bus.serial_input(&slip::encode(&datagram));
+                }
+                Ok(String::new())
+            }
         }
     }
 
@@ -378,8 +431,19 @@ impl engine::Machine for Kb11 {
         }
     }
 
-    fn request(_: &mut Engine, request: Infallible) {
-        match request {}
+    fn request(e: &mut Engine, datagram: Vec<u8>) {
+        if !e.replaying() {
+            let _ = e.own_input(Own::Slip(datagram));
+        }
+    }
+
+    fn distribute(e: &mut Engine) {
+        if let (Some(line), Some(s)) = (&mut e.m.machine.bus.serial, &mut e.m.slip) {
+            let output = std::mem::take(&mut line.output);
+            for d in output.into_iter().filter_map(|c| s.decoder.take(c)) {
+                s.nat.send(d);
+            }
+        }
     }
 
     /// The hash of the memory and of the registers, which a replay must give too.

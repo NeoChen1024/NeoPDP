@@ -1,4 +1,5 @@
-//! DL11, the serial line of the console terminal (PH, pages 4-136 to 4-141).
+//! DL11, a serial line (PH, pages 4-136 to 4-141): that of the console terminal, and a
+//! second one. The addresses and the vectors here are those of the console.
 
 use std::collections::VecDeque;
 
@@ -11,12 +12,15 @@ const CHARACTER: Time = 1_000_000 * 10 / 9600;
 
 #[derive(Default)]
 pub struct Dl11 {
-    /// The characters that the terminal sends.
+    /// The characters that the terminal sends. One goes away when the program reads it.
     input: VecDeque<u8>,
     /// The time of the next character. The terminal waits while DONE is on, so
     /// that no character is lost: there is no overrun.
     receive_at: Time,
     buffer: u8,
+    /// The buffer has the first character of `input`, and the program has not read it. If
+    /// the program clears DONE without a read, the character comes again.
+    unread: bool,
     done: bool,
     receive_enable: bool,
     receive_request: bool,
@@ -45,6 +49,11 @@ impl Dl11 {
         self.input.is_empty() && !self.done
     }
 
+    /// The characters that wait for the program.
+    pub fn waiting(&self) -> usize {
+        self.input.len()
+    }
+
     /// The time at which the next character of the terminal is complete.
     fn next_input(&self) -> Time {
         if self.input.is_empty() || self.done || self.maintenance {
@@ -63,19 +72,20 @@ impl Dl11 {
             self.transmit_at = None;
             self.transmit_request = self.transmit_enable;
             if self.maintenance {
-                self.receive(self.transmitting);
+                self.receive(self.transmitting, false);
             }
         }
         if now >= self.next_input()
-            && let Some(c) = self.input.pop_front()
+            && let Some(&c) = self.input.front()
         {
             self.receive_at = now + CHARACTER;
-            self.receive(c);
+            self.receive(c, true);
         }
     }
 
-    fn receive(&mut self, c: u8) {
+    fn receive(&mut self, c: u8, line: bool) {
         self.buffer = c;
+        self.unread = line;
         self.done = true;
         self.receive_request = self.receive_enable;
     }
@@ -83,6 +93,14 @@ impl Dl11 {
     fn clear_done(&mut self) {
         self.done = false;
         self.receive_request = false;
+    }
+
+    /// An access to RBUF.
+    fn take(&mut self) {
+        if std::mem::take(&mut self.unread) {
+            self.input.pop_front();
+        }
+        self.clear_done();
     }
 
     /// A character is on the line to the receiver.
@@ -103,7 +121,7 @@ impl Dl11 {
                     | bit(self.receive_enable, rcsr::IE)
             }
             RBUF => {
-                self.clear_done();
+                self.take();
                 self.buffer.into()
             }
             XCSR => {
@@ -130,7 +148,7 @@ impl Dl11 {
                 self.receive_request = enable && (self.receive_request || on);
                 self.receive_enable = enable;
             }
-            RBUF => self.clear_done(),
+            RBUF => self.take(),
             XCSR => {
                 let enable = word & xcsr::IE != 0;
                 let on = enable && !self.transmit_enable && self.transmit_at.is_none();

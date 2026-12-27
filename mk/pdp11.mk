@@ -2,7 +2,7 @@
 
 ##@ NeoKB11 (KB11_XXDP=, KB11_RT11=, KB11_UNIX=, KB11_BSD= or local.mk)
 
-.PHONY: diag-pdp11 rt11-boot unix-boot bsd-boot
+.PHONY: diag-pdp11 rt11-boot unix-boot bsd-boot bsd-net
 diag-pdp11: need-KB11_XXDP ## The DEC diagnostics, from XXDP+
 	cd emu && KB11_XXDP=$(abspath $(KB11_XXDP)) $(TEST) -p kb11-machine --test diag -- --nocapture
 
@@ -29,3 +29,6 @@ unix-boot: need-KB11_UNIX neokb11 ## Unix V5: a session, BASIC, a new kernel, an
 bsd-boot: need-KB11_BSD neokb11 ## 2.11BSD from an RP06: a compiler, a new RP07, and tapes
 	$(call sessions,$(KB11_BSD),$(OUT)/211bsd,$(addprefix tests/pdp11/211bsd/,session.script tape.script))
 	$(call tape,$(OUT)/211bsd,211bsd)
+
+bsd-net: need-KB11_BSD neokb11 ## TCP/IP between 2.11BSD and programs of this computer
+	$(NICE) $(PYTHON) tests/pdp11/211bsd/slip.py $(BIN)/neokb11 $(abspath $(KB11_BSD)) $(OUT)/211bsd-net

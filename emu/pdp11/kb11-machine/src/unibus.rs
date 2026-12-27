@@ -4,13 +4,13 @@ use kb11_core_soft::{Bus, IO_PAGE};
 use unibus_devices::dz11::Dz11;
 use unibus_devices::rh11::{Model, Rh11, Words};
 
-use crate::devregs::{dl11, dz11, kw11l, memory, rh11, rk11, tm11};
+use crate::devregs::{dl11, dl11_line, dz11, kw11l, memory, rh11, rk11, tm11};
 use crate::{Dl11, INSTRUCTION, Kw11l, Memory, Rk11, Time, Tm11};
 
 /// From this physical address on, the Unibus answers.
 const UNIBUS: u32 = 0o17_000_000;
 /// The units of the time in one second.
-const SECOND: Time = 1_000_000_000 / INSTRUCTION.as_nanos() as Time;
+const ONE_SECOND: Time = 1_000_000_000 / INSTRUCTION.as_nanos() as Time;
 
 /// One access of the processor to the bus.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -27,6 +27,8 @@ pub struct Unibus {
     /// The time of the next event of a device.
     next: Time,
     pub console: Dl11,
+    /// The second DL11, if the machine has one, with a serial line to another computer.
+    pub serial: Option<Dl11>,
     pub clock: Kw11l,
     pub disk: Rk11,
     /// The RH70 with the Massbus disks.
@@ -47,11 +49,12 @@ impl Unibus {
             now: 0,
             next: 0,
             console: Dl11::default(),
+            serial: None,
             clock: Kw11l::default(),
             disk: Rk11::default(),
-            massbus: Rh11::new(Model::Rh70, Words::Bits16, SECOND),
+            massbus: Rh11::new(Model::Rh70, Words::Bits16, ONE_SECOND),
             tape: Tm11::default(),
-            multiplexer: Dz11::new(SECOND),
+            multiplexer: Dz11::new(ONE_SECOND),
             cache_control: 0,
             cache_maintenance: 0,
             last: Cycle::default(),
@@ -68,6 +71,19 @@ impl Unibus {
     pub fn type_text(&mut self, text: &[u8]) {
         self.console.type_text(text, self.now);
         self.plan();
+    }
+
+    /// Puts the second DL11 into the machine.
+    pub fn add_serial(&mut self) {
+        self.serial = Some(Dl11::default());
+    }
+
+    /// Sends characters to the second line.
+    pub fn serial_input(&mut self, bytes: &[u8]) {
+        if let Some(line) = &mut self.serial {
+            line.type_text(bytes, self.now);
+            self.plan();
+        }
     }
 
     /// The last time before the next event of a device; `Time::MAX` without one.
@@ -106,6 +122,9 @@ impl Unibus {
     #[cold]
     fn events(&mut self) {
         self.console.event(self.now);
+        if let Some(line) = &mut self.serial {
+            line.event(self.now);
+        }
         self.clock.event(self.now);
         self.disk.event(self.now, &mut self.memory);
         self.massbus.event(self.now, &mut self.memory);
@@ -118,6 +137,7 @@ impl Unibus {
         self.next = self
             .console
             .next()
+            .min(self.serial.as_ref().map_or(Time::MAX, Dl11::next))
             .min(self.clock.next())
             .min(self.disk.next())
             .min(self.massbus.next())
@@ -130,6 +150,12 @@ impl Unibus {
             dl11::RCSR..=dl11::XBUF => {
                 let word = self.console.read(address, self.now);
                 // After a read of RBUF, the next character can come.
+                self.plan();
+                word
+            }
+            dl11_line::RCSR..=dl11_line::XBUF => {
+                let address = address - dl11_line::RCSR + dl11::RCSR;
+                let word = self.serial.as_mut()?.read(address, self.now);
                 self.plan();
                 word
             }
@@ -164,6 +190,11 @@ impl Unibus {
         let merge = |old: u16| old & !mask | word & mask;
         match address {
             dl11::RCSR..=dl11::XBUF => self.console.write(address, word, mask, self.now),
+            dl11_line::RCSR..=dl11_line::XBUF => {
+                let address = address - dl11_line::RCSR + dl11::RCSR;
+                let line = self.serial.as_mut()?;
+                line.write(address, word, mask, self.now);
+            }
             kw11l::LKS => self.clock.write(word, mask),
             rk11::RKDS..=rk11::RKDB => self.disk.write(address, word, mask, self.now)?,
             rh11::CS1..=rh11::CS3 => {
@@ -235,7 +266,10 @@ impl Bus for Unibus {
                 self.multiplexer.rx_irq || self.multiplexer.tx_irq,
                 dz11::LEVEL,
             ))
-            .max(level(self.console.request(), dl11::LEVEL))
+            .max(level(
+                self.console.request() || self.serial.as_ref().is_some_and(Dl11::request),
+                dl11::LEVEL,
+            ))
     }
 
     fn acknowledge(&mut self, level: u8) -> u16 {
@@ -253,12 +287,21 @@ impl Bus for Unibus {
                 self.multiplexer.tx_irq = false;
                 dz11::VECTOR_TRANSMIT
             }
-            _ => self.console.acknowledge(),
+            // On level 4, the console is nearer.
+            _ => match &mut self.serial {
+                Some(line) if !self.console.request() => {
+                    line.acknowledge() - dl11::VECTOR_RECEIVE + dl11_line::VECTOR_RECEIVE
+                }
+                _ => self.console.acknowledge(),
+            },
         }
     }
 
     fn reset(&mut self) {
         self.console.reset();
+        if let Some(line) = &mut self.serial {
+            line.reset();
+        }
         self.clock.reset();
         self.disk.reset();
         self.massbus.reset();

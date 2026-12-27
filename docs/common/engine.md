@@ -78,7 +78,7 @@ after a sleep of the host.
 | `mem examine` | Has no effect on the guest | Is a bus cycle, as the switch EXAM. A read of a device register has its effects, so the command is an input |
 | `mem deposit`, `cpu start` | Need a stopped processor | Do not need one |
 | Escape characters | Ctrl-] and Ctrl-\ | Ctrl-] |
-| Units | Disks and tapes | Disks |
+| Units | Disks and tapes | Disks with a type, and tapes |
 | `--stats` | The hash of the state of a checkpoint | The hash of the memory, the registers and the PS |
 
 [`console.md`](../pdp11/console.md) has its commands. `neokb11 DISK...` starts the system on
@@ -97,8 +97,11 @@ type = "rk05"                # or rp06, rp07; without it, the size of the image 
 image = "rk0.dsk"
 read_only = false
 
+[tape.0]                     # units 0 to 7
+image = "work.tap"
+
 [boot]                       # without it, nothing starts
-device = "disk"
+device = "disk"              # or tape
 unit = 0
 
 [control]

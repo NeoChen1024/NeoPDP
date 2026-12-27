@@ -201,6 +201,96 @@ pub mod memory {
     pub const HIT_MISS: u32 = 0o17777752;
 }
 
+/// TM11: the controller of the TU10 magnetic tapes (PH, pages 4-505 to 4-513).
+pub mod tm11 {
+    /// Status (R).
+    pub const MTS: u32 = 0o17772520;
+    /// Command.
+    pub const MTC: u32 = 0o17772522;
+    /// Byte record counter, as the two's complement.
+    pub const MTBRC: u32 = 0o17772524;
+    /// Current memory address.
+    pub const MTCMA: u32 = 0o17772526;
+    /// Data buffer.
+    pub const MTD: u32 = 0o17772530;
+    /// TU10 read lines.
+    pub const MTRD: u32 = 0o17772532;
+    /// The level of the interrupt request.
+    pub const LEVEL: u16 = 0o5;
+    /// The vector.
+    pub const VECTOR: u16 = 0o224;
+    /// Fields of MTS.
+    pub mod mts {
+        /// Tape unit ready.
+        pub const TUR: u16 = 0o1;
+        /// Rewind status.
+        pub const RWS: u16 = 0o2;
+        /// Write lock.
+        pub const WRL: u16 = 0o4;
+        /// Beginning of tape.
+        pub const BOT: u16 = 0o40;
+        /// Select remote: the unit is on-line.
+        pub const SELR: u16 = 0o100;
+        /// Nonexistent memory.
+        pub const NXM: u16 = 0o200;
+        /// Bad tape error.
+        pub const BTE: u16 = 0o400;
+        /// Record length error.
+        pub const RLE: u16 = 0o1000;
+        /// Parity error.
+        pub const PAE: u16 = 0o10000;
+        /// End of file.
+        pub const EOF: u16 = 0o40000;
+        /// Illegal command.
+        pub const ILC: u16 = 0o100000;
+    }
+    /// Fields of MTC.
+    pub mod mtc {
+        /// Go.
+        pub const GO: u16 = 0o1;
+        /// Function.
+        pub const FUNCTION: u16 = 0o16;
+        pub const FUNCTION_LSB: u32 = 1;
+        /// Address bits 16 and 17.
+        pub const XBA: u16 = 0o60;
+        pub const XBA_LSB: u32 = 4;
+        /// Interrupt enable.
+        pub const IE: u16 = 0o100;
+        /// Control unit ready (R).
+        pub const CUR: u16 = 0o200;
+        /// Unit select.
+        pub const UNIT: u16 = 0o3400;
+        pub const UNIT_LSB: u32 = 8;
+        /// Even parity.
+        pub const PEVN: u16 = 0o4000;
+        /// Power clear (W).
+        pub const PCLR: u16 = 0o10000;
+        /// Density.
+        pub const DEN: u16 = 0o60000;
+        pub const DEN_LSB: u32 = 13;
+        /// Error (R).
+        pub const ERR: u16 = 0o100000;
+    }
+    /// Fields of MTRD.
+    pub mod mtrd {
+        /// Selects the CRC or the LPC character.
+        pub const SELECT: u16 = 0o40000;
+        /// A signal of 10 kHz (R).
+        pub const TIMER: u16 = 0o100000;
+    }
+    /// Values of MTC.FUNCTION.
+    pub mod mtc_function {
+        pub const OFF_LINE: u16 = 0o0;
+        pub const READ: u16 = 0o1;
+        pub const WRITE: u16 = 0o2;
+        pub const WRITE_EOF: u16 = 0o3;
+        pub const SPACE_FORWARD: u16 = 0o4;
+        pub const SPACE_REVERSE: u16 = 0o5;
+        pub const WRITE_GAP: u16 = 0o6;
+        pub const REWIND: u16 = 0o7;
+    }
+}
+
 /// RH11 or RH70 Massbus controller with RP06 or RP07 disk drives (PH, pages 4-387 to 4-402; RH70, chapters 3 and 4; RP05/06, chapter 2).
 pub mod rh11 {
     /// Control and status 1.

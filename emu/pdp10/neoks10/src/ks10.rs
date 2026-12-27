@@ -490,7 +490,7 @@ pub fn load(e: &mut Engine, file: &Path) -> Result<String, String> {
                     d.file = Some(f);
                 }
             }
-            Kind::Tape => e.m.io().tape.slaves[m.unit].file = Some(f),
+            Kind::Tape => e.m.io().tape.slaves[m.unit].tape.file = Some(f),
         }
         images[m.kind as usize][m.unit] = Some((path, m.read_only));
     }

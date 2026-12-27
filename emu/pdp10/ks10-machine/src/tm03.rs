@@ -31,16 +31,13 @@
 //! then the low 4 bits); industry compatible puts bits 0 to 31 into 4
 //! frames (tm03s.defs5, %TMFCD, %TMFIC; KLH10, wdstofcd, wdstofic).
 //!
-//! The tape image is the format that the ITS build tools write
-//! (docs/pdp10/machine.md, "Image formats"): each record is a 32-bit
-//! little-endian frame count, the frames, one pad byte if the count is
-//! odd, and the count again. A count of 0 is a tape mark.
+//! `unibus_devices::tape` has the image of a tape.
 
 use crate::memory::Memory;
 use std::fs::File;
-use std::os::unix::fs::FileExt;
 
 use pdp10::{Half, W36};
+use unibus_devices::tape::{Record, Tape};
 
 use crate::devregs::{Instance, tm03 as t};
 use crate::unibus::{Event, Uba};
@@ -64,19 +61,11 @@ pub const REWIND_TIME: u64 = 1_000_000;
 const DT_TU45: u16 = 0o142052;
 const DT_NONE: u16 = 0o140050;
 
-/// The record mark of a tape mark in the image.
-const MARK: u32 = 0;
-/// The largest record of the image that the emulator accepts, in frames.
-const MAX_RECORD: u32 = 0o777777;
-
 /// One TU45 transport with its tape image.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Transport {
-    #[serde(skip)]
-    pub file: Option<File>,
-    pub read_only: bool,
-    /// The byte position in the image.
-    pub pos: u64,
+    #[serde(flatten)]
+    pub tape: Tape,
     /// The last motion stopped at a tape mark.
     pub tm: bool,
     /// The tape is rewinding (PIP).
@@ -89,9 +78,10 @@ pub struct Transport {
 impl Transport {
     fn new() -> Self {
         Transport {
-            file: None,
-            read_only: true,
-            pos: 0,
+            tape: Tape {
+                read_only: true,
+                ..Tape::default()
+            },
             tm: false,
             rewinding: false,
             serial: 0,
@@ -99,92 +89,8 @@ impl Transport {
     }
 
     fn online(&self) -> bool {
-        self.file.is_some()
+        self.tape.loaded()
     }
-
-    fn word(&self, at: u64) -> Option<u32> {
-        let f = self.file.as_ref()?;
-        let mut b = [0u8; 4];
-        f.read_exact_at(&mut b, at).ok()?;
-        Some(u32::from_le_bytes(b))
-    }
-
-    /// The record at the position, forward.
-    fn next(&self) -> Rec {
-        match self.word(self.pos) {
-            None => Rec::End,
-            Some(MARK) => Rec::Mark,
-            Some(n) if n > MAX_RECORD => Rec::Bad,
-            Some(n) => Rec::Data(n),
-        }
-    }
-
-    /// Move over the record before the position, backward.
-    fn back(&mut self) -> Rec {
-        if self.pos < 4 {
-            return Rec::Start;
-        }
-        match self.word(self.pos - 4) {
-            None => Rec::Bad,
-            Some(MARK) => {
-                self.pos -= 4;
-                Rec::Mark
-            }
-            Some(n) if n > MAX_RECORD => Rec::Bad,
-            Some(n) => {
-                let size = 8 + u64::from(n) + u64::from(n & 1);
-                if self.pos < size {
-                    return Rec::Bad;
-                }
-                self.pos -= size;
-                Rec::Data(n)
-            }
-        }
-    }
-
-    fn skip(&mut self, n: u32) {
-        self.pos += 8 + u64::from(n) + u64::from(n & 1);
-    }
-
-    /// Read up to `want` frames of the data record of `n` frames at the
-    /// position.
-    fn data(&self, n: u32, want: usize) -> Option<Vec<u8>> {
-        let f = self.file.as_ref()?;
-        let mut b = vec![0u8; want.min(n as usize)];
-        f.read_exact_at(&mut b, self.pos + 4).ok()?;
-        Some(b)
-    }
-
-    /// Write a record (or a tape mark if `data` is empty) at the position;
-    /// the tape ends after it.
-    fn put(&mut self, data: &[u8]) -> bool {
-        let Some(f) = self.file.as_ref() else {
-            return false;
-        };
-        let n = data.len() as u32;
-        let mut b = n.to_le_bytes().to_vec();
-        if n != 0 {
-            b.extend_from_slice(data);
-            if n & 1 != 0 {
-                b.push(0);
-            }
-            b.extend_from_slice(&n.to_le_bytes());
-        }
-        let ok = f.write_all_at(&b, self.pos).is_ok();
-        self.pos += b.len() as u64;
-        ok && f.set_len(self.pos).is_ok()
-    }
-}
-
-enum Rec {
-    Data(u32),
-    Mark,
-    /// No more records (the end of the image).
-    End,
-    /// The load point (backward).
-    Start,
-    /// The image is not in the record format.
-    Bad,
 }
 
 /// The RH11 controller with its TM03 formatter.
@@ -302,13 +208,13 @@ impl Tm03 {
         bit(self.er != 0, t::fs::ERR);
         bit(s.rewinding, t::fs::PIP);
         bit(s.online(), t::fs::MOL);
-        bit(s.online() && s.read_only, t::fs::WRL);
+        bit(s.online() && s.tape.read_only, t::fs::WRL);
         bit(!self.busy(), t::fs::DRY);
         bit(self.ssc, t::fs::SSC);
         let den = u64::from(self.tc & t::tc::DEN as u16) >> t::tc::DEN_LSB;
         bit(den == t::tc_den::D1600, t::fs::PES);
         bit(s.tm, t::fs::TM);
-        bit(s.online() && s.pos == 0 && !s.rewinding, t::fs::BOT);
+        bit(s.online() && s.tape.pos == 0 && !s.rewinding, t::fs::BOT);
         v
     }
 
@@ -501,7 +407,7 @@ impl Tm03 {
         );
         // A write on a write-locked tape, or a write or space without a
         // frame count: non-executable function (KLH10, tm_cmdxct).
-        let locked = (f == c::WRITE || f == c::WTM || f == c::ERASE) && s.read_only;
+        let locked = (f == c::WRITE || f == c::WTM || f == c::ERASE) && s.tape.read_only;
         let no_count = (f == c::WRITE || f == c::SPACEF || f == c::SPACER) && !self.fcs;
         let error = if !known {
             Some(t::er::ILF)
@@ -533,7 +439,7 @@ impl Tm03 {
             ));
             if f == c::UNLOAD {
                 // The tape goes off line when the rewind ends.
-                s.read_only = true;
+                s.tape.read_only = true;
             }
             return;
         }
@@ -560,7 +466,7 @@ impl Tm03 {
             return;
         }
         s.rewinding = false;
-        s.pos = 0;
+        s.tape.pos = 0;
         self.ssc = true;
         self.attention();
         if n as usize == self.slave()
@@ -589,7 +495,7 @@ impl Tm03 {
             c::WTM => {
                 let s = &mut self.slaves[n];
                 s.tm = false;
-                if !s.put(&[]) {
+                if !s.tape.put(&[]) {
                     self.er |= t::er::UNS as u16;
                 }
                 self.attention();
@@ -605,28 +511,22 @@ impl Tm03 {
         s.tm = false;
         loop {
             let r = if reverse {
-                s.back()
+                s.tape.back()
             } else {
-                let r = s.next();
-                match r {
-                    Rec::Data(k) => s.skip(k),
-                    Rec::Mark => s.pos += 4,
-                    _ => {}
-                }
-                r
+                s.tape.forward()
             };
             match r {
-                Rec::Data(_) => {}
-                Rec::Mark => s.tm = true,
-                Rec::Start => {
+                Record::Data(_) => {}
+                Record::Mark => s.tm = true,
+                Record::Start => {
                     self.er |= t::er::NEF as u16;
                     break;
                 }
-                Rec::End => {
+                Record::End => {
                     self.er |= t::er::OPI as u16;
                     break;
                 }
-                Rec::Bad => {
+                Record::Bad => {
                     self.er |= t::er::INC as u16;
                     break;
                 }
@@ -699,28 +599,32 @@ impl Tm03 {
         let s = &mut self.slaves[n];
         s.tm = false;
         // Backward, the position moves to the start of the record first.
-        let rec = if reverse { s.back() } else { s.next() };
+        let rec = if reverse {
+            s.tape.back()
+        } else {
+            s.tape.next()
+        };
         let frames = match rec {
-            Rec::Data(k) => k,
-            Rec::Mark => {
+            Record::Data(k) => k,
+            Record::Mark => {
                 if !reverse {
-                    s.pos += 4;
+                    s.tape.pos += 4;
                 }
                 s.tm = true;
                 self.end_transfer(false);
                 return;
             }
-            Rec::Start => {
+            Record::Start => {
                 self.er |= t::er::NEF as u16;
                 self.end_transfer(false);
                 return;
             }
-            Rec::End => {
+            Record::End => {
                 self.er |= t::er::OPI as u16;
                 self.end_transfer(false);
                 return;
             }
-            Rec::Bad => {
+            Record::Bad => {
                 self.er |= t::er::INC as u16;
                 self.end_transfer(false);
                 return;
@@ -728,13 +632,13 @@ impl Tm03 {
         };
         let words = (frames as usize).div_ceil(fpw);
         let take = words.min(left.div_ceil(2));
-        let Some(mut data) = s.data(frames, take * fpw) else {
+        let Some(mut data) = s.tape.data(frames, take * fpw) else {
             self.er |= t::er::INC as u16;
             self.end_transfer(false);
             return;
         };
         if !reverse {
-            s.skip(frames);
+            s.tape.forward();
         }
         self.fc = (frames & 0o177777) as u16;
         data.resize(take * fpw, 0);
@@ -814,7 +718,7 @@ impl Tm03 {
         data.resize(frames, 0);
         let s = &mut self.slaves[n];
         s.tm = false;
-        if !s.put(&data) {
+        if !s.tape.put(&data) {
             self.er |= t::er::UNS as u16;
         }
         self.fc = 0;
@@ -836,8 +740,8 @@ impl Tm03 {
     /// Remove the tape of transport `n`; SSC and attention as for a mount.
     pub fn unmount(&mut self, n: usize) {
         let s = &mut self.slaves[n & 7];
-        s.file = None;
-        s.pos = 0;
+        s.tape.file = None;
+        s.tape.pos = 0;
         s.tm = false;
         s.rewinding = false;
         self.ssc = true;
@@ -847,9 +751,9 @@ impl Tm03 {
     /// Mount an image on transport `n` at the load point.
     pub fn attach(&mut self, n: usize, file: File, read_only: bool) {
         let s = &mut self.slaves[n & 7];
-        s.file = Some(file);
-        s.read_only = read_only;
-        s.pos = 0;
+        s.tape.file = Some(file);
+        s.tape.read_only = read_only;
+        s.tape.pos = 0;
         s.tm = false;
         s.rewinding = false;
     }
@@ -1021,7 +925,7 @@ mod tests {
         assert_eq!(r.tm.read(t::FC), 3);
         // The tape is at the record of the second file.
         // Each record of 10 frames takes 4 + 10 + 4 bytes.
-        assert_eq!(r.tm.slaves[0].pos, 2 * 18 + 4);
+        assert_eq!(r.tm.slaves[0].tape.pos, 2 * 18 + 4);
         // A space reverse of one record (nmtape.30: FC -1, SPR) moves
         // back over the tape mark.
         r.wr(t::CS1, t::cs1_cmd::CLEAR as u16);
@@ -1030,7 +934,7 @@ mod tests {
         r.run();
         assert_eq!(r.tm.read(t::ER), 0);
         assert_ne!(r.tm.read(t::FS) & t::fs::TM as u16, 0);
-        assert_eq!(r.tm.slaves[0].pos, 2 * 18);
+        assert_eq!(r.tm.slaves[0].tape.pos, 2 * 18);
         assert_eq!(r.tm.read(t::TC) & t::tc::FCS as u16, 0);
     }
 
@@ -1101,7 +1005,7 @@ mod tests {
     #[test]
     fn rewind_then_read() {
         let mut r = Rig::new("rewind", &record(&[0o377, 0, 0, 0, 0o17]), true);
-        r.tm.slaves[0].pos = 14;
+        r.tm.slaves[0].tape.pos = 14;
         r.wr(t::CS1, t::cs1_cmd::REWIND as u16);
         assert_eq!(r.tm.read(t::CS1) & t::cs1::GO as u16, 0);
         assert_ne!(r.tm.read(t::FS) & t::fs::PIP as u16, 0);
@@ -1154,7 +1058,7 @@ mod tests {
     fn the_device_times_wrap() {
         let near = u64::MAX - 1;
         let mut r = Rig::new("wrap", &record(&[0o377, 0, 0, 0, 0o17]), true);
-        r.tm.slaves[0].pos = 14;
+        r.tm.slaves[0].tape.pos = 14;
         let Rig {
             tm, uba, mem, ev, ..
         } = &mut r;

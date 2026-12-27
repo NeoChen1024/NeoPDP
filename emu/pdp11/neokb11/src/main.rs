@@ -106,14 +106,19 @@ fn run(a: RunArgs) -> Result<i32, String> {
         if let Some(kib) = a.memory.or(cfg.machine.memory_kib) {
             e.own_input(Own::Memory { kib })?;
         }
-        let units = engine::config::units(&cfg.disk);
-        let units =
-            units.map(|(unit, i)| (unit, cfg.dir.join(&i.image), i.read_only, i.kind.clone()));
+        let dir = &cfg.dir;
+        let units = [(Kind::Disk, &cfg.disk), (Kind::Tape, &cfg.tape)];
+        let units = units.into_iter().flat_map(|(kind, units)| {
+            engine::config::units(units).map(move |(unit, i)| {
+                let path = dir.join(&i.image);
+                (kind, unit, path, i.read_only, i.kind.clone())
+            })
+        });
         let disks = a.disks.iter().cloned().enumerate();
-        let disks = disks.map(|(unit, path)| (unit, path, false, None));
-        for (unit, path, read_only, model) in units.chain(disks) {
+        let disks = disks.map(|(unit, path)| (Kind::Disk, unit, path, false, None));
+        for (kind, unit, path, read_only, model) in units.chain(disks) {
             e.input(Input::Attach {
-                kind: Kind::Disk,
+                kind,
                 unit,
                 path: std::path::absolute(path).map_err(|x| x.to_string())?,
                 read_only: read_only || a.read_only,
@@ -123,8 +128,9 @@ fn run(a: RunArgs) -> Result<i32, String> {
             })?;
         }
         let short = !a.disks.is_empty() && a.run.script.is_none();
-        if let Some(unit) = cfg.boot.map(|b| b.unit).or(short.then_some(0)) {
-            e.own_input(Own::Boot { unit })?;
+        let boot = cfg.boot.map(|b| (b.device, b.unit));
+        if let Some((device, unit)) = boot.or(short.then_some((Kind::Disk, 0))) {
+            e.own_input(Own::Boot { device, unit })?;
         }
     }
     if let Some(p) = &a.run.script {

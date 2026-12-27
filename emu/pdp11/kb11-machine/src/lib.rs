@@ -15,12 +15,14 @@ mod idle;
 mod kw11l;
 mod memory;
 mod rk11;
+mod tm11;
 mod unibus;
 
 use std::fs::File;
 use std::time::Duration;
 
 use devregs::rh11;
+use devregs::tm11::{MTBRC, MTC, MTS, mtc, mtc_function as function, mts};
 use unibus_devices::devregs::rh11::{cs1, cs1_cmd, of};
 pub use unibus_devices::rh11::DriveType;
 use unibus_devices::rh11::Words;
@@ -30,6 +32,7 @@ pub use kb11_core_soft::{Cpu, Fpp, Mapping, State};
 pub use kw11l::{Kw11l, LINE};
 pub use memory::Memory;
 pub use rk11::{DRIVES, Rk11};
+pub use tm11::Tm11;
 pub use unibus::{Cycle, Unibus};
 
 /// The time that each instruction takes. This is a choice and not a
@@ -144,6 +147,31 @@ impl Machine {
         }
         self.cpu.set_register(0, unit as u16);
         self.cpu.set_register(1, rh11::CS1 as u16);
+        Ok(())
+    }
+
+    /// Starts the system on a tape, as a boot ROM does: the first record is a label, and the
+    /// second one goes to address 0. The system then has the registers of [`Self::boot_disk`]
+    /// for the tape **[emulator]** (SIMH 87eb7d5e, PDP11/pdp11_tm.c, `boot2_rom`).
+    pub fn boot_tape(&mut self, unit: usize) -> Result<(), String> {
+        self.start(0);
+        let bus = &mut self.bus;
+        const BAD: u16 = mts::ILC | mts::EOF | mts::PAE | mts::BTE | mts::NXM;
+        // 800 bits per inch, 9 tracks.
+        let command = mtc::DEN | (unit as u16) << mtc::UNIT_LSB | mtc::GO;
+        for (count, function) in [(1, function::SPACE_FORWARD), (0, function::READ)] {
+            let count = u16::wrapping_neg(count);
+            kb11_core_soft::Bus::write(bus, MTBRC, count);
+            let command = command | function << mtc::FUNCTION_LSB;
+            kb11_core_soft::Bus::write(bus, MTC, command);
+            bus.tape.event(Time::MAX, &mut bus.memory);
+            let status = kb11_core_soft::Bus::read(bus, MTS).unwrap_or(0);
+            if status & BAD != 0 {
+                return Err(format!("tape {unit}: no boot record (MTS {status:06o})"));
+            }
+        }
+        self.cpu.set_register(0, unit as u16);
+        self.cpu.set_register(1, MTC as u16);
         Ok(())
     }
 

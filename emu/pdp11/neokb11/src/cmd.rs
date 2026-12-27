@@ -18,7 +18,7 @@ pub const DATA: &[&str] = &["paths", "bus", "micro", "display"];
 /// The commands that only the PDP-11/70 has.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cmd {
-    Boot(usize),
+    Boot(Kind, usize),
     Start(u32),
     Examine(u32, u32),
     Deposit(u32, Vec<u16>),
@@ -94,7 +94,14 @@ pub static TABLE: Table<Cmd> = Table {
             help: "Start the system on a disk unit",
             halted: false,
             input: true,
-            make: |a| own(Cmd::Boot(a.unit())),
+            make: |a| own(Cmd::Boot(Kind::Disk, a.unit())),
+        },
+        Spec {
+            toks: &[Lit("boot"), Lit("tape"), OptUnit(Unit::Tape)],
+            help: "Start the system on a tape unit: its second record",
+            halted: false,
+            input: true,
+            make: |a| own(Cmd::Boot(Kind::Tape, a.unit())),
         },
         Spec {
             toks: &[
@@ -112,6 +119,8 @@ pub static TABLE: Table<Cmd> = Table {
             make: |a| Ok(attach(Kind::Disk, a)),
         },
         Spec::DISK_DETACH,
+        Spec::TAPE_MOUNT,
+        Spec::TAPE_UNMOUNT,
         Spec {
             toks: &[Lit("mem"), Lit("examine"), Range],
             help: "Show words at physical addresses (the switch EXAM); a read of a device register has its effects",
@@ -141,7 +150,7 @@ pub static TABLE: Table<Cmd> = Table {
         Spec::DZ_DISCONNECT,
     ],
     nouns: &[
-        ("boot", "Start the system on a disk"),
+        ("boot", "Start the system on a disk or a tape"),
         ("cpu", "The processor: show, halt, continue, step, start"),
         ("cty", "The console terminal"),
         ("disk", "The disk units: RK05, RP06 and RP07"),
@@ -155,6 +164,7 @@ pub static TABLE: Table<Cmd> = Table {
         ("script", "Run a script file while the machine runs"),
         ("send", "Type text on the CTY"),
         ("show", "Show the devices"),
+        ("tape", "The TU10 tape transports"),
     ],
     spaces: &[Space {
         name: "phys",
@@ -180,7 +190,8 @@ mod tests {
     fn commands() {
         let parse = |line: &str| TABLE.parse(line).map(|c| c.unwrap());
         for (line, command) in [
-            ("boot disk 2", Cmd::Boot(2)),
+            ("boot disk 2", Cmd::Boot(Kind::Disk, 2)),
+            ("boot tape", Cmd::Boot(Kind::Tape, 0)),
             ("cpu start 1000", Cmd::Start(0o1000)),
             ("mem examine 100..110", Cmd::Examine(0o100, 0o110)),
             (

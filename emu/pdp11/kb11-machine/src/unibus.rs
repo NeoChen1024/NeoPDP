@@ -4,8 +4,8 @@ use kb11_core_soft::{Bus, IO_PAGE};
 use unibus_devices::dz11::Dz11;
 use unibus_devices::rh11::{Model, Rh11, Words};
 
-use crate::devregs::{dl11, dz11, kw11l, memory, rh11, rk11};
-use crate::{Dl11, INSTRUCTION, Kw11l, Memory, Rk11, Time};
+use crate::devregs::{dl11, dz11, kw11l, memory, rh11, rk11, tm11};
+use crate::{Dl11, INSTRUCTION, Kw11l, Memory, Rk11, Time, Tm11};
 
 /// From this physical address on, the Unibus answers.
 const UNIBUS: u32 = 0o17_000_000;
@@ -31,6 +31,7 @@ pub struct Unibus {
     pub disk: Rk11,
     /// The RH70 with the Massbus disks.
     pub massbus: Rh11,
+    pub tape: Tm11,
     /// The multiplexer for terminals.
     pub multiplexer: Dz11,
     cache_control: u16,
@@ -49,6 +50,7 @@ impl Unibus {
             clock: Kw11l::default(),
             disk: Rk11::default(),
             massbus: Rh11::new(Model::Rh70, Words::Bits16, SECOND),
+            tape: Tm11::default(),
             multiplexer: Dz11::new(SECOND),
             cache_control: 0,
             cache_maintenance: 0,
@@ -107,6 +109,7 @@ impl Unibus {
         self.clock.event(self.now);
         self.disk.event(self.now, &mut self.memory);
         self.massbus.event(self.now, &mut self.memory);
+        self.tape.event(self.now, &mut self.memory);
         self.multiplexer.event(self.now);
         self.plan();
     }
@@ -118,6 +121,7 @@ impl Unibus {
             .min(self.clock.next())
             .min(self.disk.next())
             .min(self.massbus.next())
+            .min(self.tape.next())
             .min(self.multiplexer.next());
     }
 
@@ -132,6 +136,7 @@ impl Unibus {
             kw11l::LKS => self.clock.read(),
             rk11::RKDS..=rk11::RKDB => self.disk.read(address, self.now)?,
             rh11::CS1..=rh11::CS3 => self.massbus.read(address - rh11::CS1, self.now),
+            tm11::MTS..=tm11::MTRD => self.tape.read(address, self.now),
             dz11::CSR..=dz11::MSR => self.multiplexer.read(address - dz11::CSR, self.now),
             memory::MAP..memory::MAP_END => self.memory.read_map(address),
             // There is no model of the cache: it always misses, and there is no
@@ -165,6 +170,7 @@ impl Unibus {
                 self.massbus
                     .write(address - rh11::CS1, word, mask, self.now);
             }
+            tm11::MTS..=tm11::MTRD => self.tape.write(address, word, mask, self.now),
             dz11::CSR..=dz11::MSR => {
                 let offset = address - dz11::CSR;
                 self.multiplexer.write(offset, word, mask, self.now);
@@ -224,6 +230,7 @@ impl Bus for Unibus {
         level(self.clock.request(), kw11l::LEVEL)
             .max(level(self.disk.request(), rk11::LEVEL))
             .max(level(self.massbus.irq, rh11::LEVEL))
+            .max(level(self.tape.request(), tm11::LEVEL))
             .max(level(
                 self.multiplexer.rx_irq || self.multiplexer.tx_irq,
                 dz11::LEVEL,
@@ -234,12 +241,13 @@ impl Bus for Unibus {
     fn acknowledge(&mut self, level: u8) -> u16 {
         match u16::from(level) {
             kw11l::LEVEL => self.clock.acknowledge(),
-            // On level 5, the disks are nearer to the processor.
+            // On level 5, the disks and then the tapes are nearer to the processor.
             rk11::LEVEL if self.disk.request() => self.disk.acknowledge(),
             rh11::LEVEL if self.massbus.irq => {
                 self.massbus.acknowledge();
                 rh11::VECTOR
             }
+            tm11::LEVEL if self.tape.request() => self.tape.acknowledge(),
             dz11::LEVEL if std::mem::take(&mut self.multiplexer.rx_irq) => dz11::VECTOR_RECEIVE,
             dz11::LEVEL => {
                 self.multiplexer.tx_irq = false;
@@ -254,6 +262,7 @@ impl Bus for Unibus {
         self.clock.reset();
         self.disk.reset();
         self.massbus.reset();
+        self.tape.reset();
         self.multiplexer.reset();
         self.plan();
     }

@@ -12,14 +12,20 @@ sessions = $(NICE) sh tests/pdp11/sessions.sh $(BIN)/neokb11 $(abspath $(1)) $(2
 # RT-11SJ V04.00C. The disk after files.script has the hash of the same work on SIMH,
 # without the blocks 38 to 62. These are SWAP.SYS: it keeps the address at which the end
 # of a disk transfer interrupted a wait loop, and that depends on the time of the disk.
-rt11-boot: need-KB11_RT11 neokb11 ## RT-11: Dungeon, and work with files
-	$(call sessions,$(KB11_RT11),$(OUT)/rt11,$(addprefix tests/pdp11/rt11/,dungeon.script files.script))
+rt11-boot: need-KB11_RT11 neokb11 ## RT-11: Dungeon, work with files, and a tape
+	$(call sessions,$(KB11_RT11),$(OUT)/rt11,$(addprefix tests/pdp11/rt11/,dungeon.script files.script tape.script))
 	cd $(OUT)/rt11 && { head -c 19456 files/system.dsk; tail -c +32257 files/system.dsk; } > files.part && \
 	    sha256sum -c $(CURDIR)/tests/pdp11/rt11/files.sha256
 
-# The scripts have the numbers that the same work gives on SIMH.
-unix-boot: need-KB11_UNIX neokb11 ## Unix V5: a session, BASIC, and a new kernel
-	$(call sessions,$(KB11_UNIX),$(OUT)/unix-v5,$(addprefix tests/pdp11/unix-v5/,session.script basic.script kernel.script))
+# The scripts have the numbers that the same work gives on SIMH, and tape.sha256 has the
+# hash of the tape.
+# $(call tape,DIRECTORY,SYSTEM)
+tape = cd $(1)/tape && sha256sum -c $(CURDIR)/tests/pdp11/$(2)/tape.sha256
 
-bsd-boot: need-KB11_BSD neokb11 ## 2.11BSD from an RP06: a compiler, and a new RP07
-	$(call sessions,$(KB11_BSD),$(OUT)/211bsd,tests/pdp11/211bsd/session.script)
+unix-boot: need-KB11_UNIX neokb11 ## Unix V5: a session, BASIC, a new kernel, and a tape
+	$(call sessions,$(KB11_UNIX),$(OUT)/unix-v5,$(addprefix tests/pdp11/unix-v5/,session.script basic.script kernel.script tape.script))
+	$(call tape,$(OUT)/unix-v5,unix-v5)
+
+bsd-boot: need-KB11_BSD neokb11 ## 2.11BSD from an RP06: a compiler, a new RP07, and tapes
+	$(call sessions,$(KB11_BSD),$(OUT)/211bsd,$(addprefix tests/pdp11/211bsd/,session.script tape.script))
+	$(call tape,$(OUT)/211bsd,211bsd)

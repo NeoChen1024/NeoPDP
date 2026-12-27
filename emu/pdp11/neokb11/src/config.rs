@@ -26,6 +26,9 @@ pub struct Config {
     /// The disk units by number: `[disk.0]`.
     #[serde(default)]
     pub disk: Units,
+    /// The tape units by number: `[tape.0]`.
+    #[serde(default)]
+    pub tape: Units,
     pub boot: Option<BootCfg>,
     #[serde(default)]
     pub control: Control,
@@ -59,10 +62,7 @@ impl Config {
 
     fn check(&self) -> Result<(), String> {
         config::check_units(Kind::Disk, &self.disk, &DISK_TYPES)?;
-        if self.boot.is_some_and(|b| b.device != Kind::Disk) {
-            return Err("boot.device must be \"disk\"".into());
-        }
-        Ok(())
+        config::check_units(Kind::Tape, &self.tape, &[])
     }
 }
 
@@ -87,7 +87,7 @@ mod tests {
             let c: Config = toml::from_str(&typed(t)).unwrap();
             assert_eq!(c.check().is_ok(), good, "{t}");
         }
-        let c: Config = toml::from_str("[boot]\ndevice = \"tape\"\n").unwrap();
+        let c: Config = toml::from_str("[tape.8]\nimage = \"x\"\n").unwrap();
         assert!(c.check().is_err());
     }
 }

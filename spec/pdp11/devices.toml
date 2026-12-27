@@ -170,6 +170,76 @@ registers = [
   { name = "HIT_MISS", offset = 0o17752, title = "Hit/Miss of the last six references" },
 ]
 
+[[device]]
+name = "tm11"
+title = "TM11: the controller of the TU10 magnetic tapes"
+source = "PH, pages 4-505 to 4-513"
+base = 0o17772520
+registers = [
+  { name = "MTS", offset = 0o0, title = "Status (R)" },
+  { name = "MTC", offset = 0o2, title = "Command" },
+  { name = "MTBRC", offset = 0o4, title = "Byte record counter, as the two's complement" },
+  { name = "MTCMA", offset = 0o6, title = "Current memory address" },
+  { name = "MTD", offset = 0o10, title = "Data buffer" },
+  { name = "MTRD", offset = 0o12, title = "TU10 read lines" },
+]
+constants = [
+  { name = "LEVEL", value = 0o5, title = "The level of the interrupt request" },
+  { name = "VECTOR", value = 0o224, title = "The vector" },
+]
+
+[[device.fields]]
+register = "MTS"
+fields = [
+  { name = "TUR", lsb = 0, title = "Tape unit ready" },
+  { name = "RWS", lsb = 1, title = "Rewind status" },
+  { name = "WRL", lsb = 2, title = "Write lock" },
+  { name = "BOT", lsb = 5, title = "Beginning of tape" },
+  { name = "SELR", lsb = 6, title = "Select remote: the unit is on-line" },
+  { name = "NXM", lsb = 7, title = "Nonexistent memory" },
+  { name = "BTE", lsb = 8, title = "Bad tape error" },
+  { name = "RLE", lsb = 9, title = "Record length error" },
+  { name = "PAE", lsb = 12, title = "Parity error" },
+  { name = "EOF", lsb = 14, title = "End of file" },
+  { name = "ILC", lsb = 15, title = "Illegal command" },
+]
+
+[[device.fields]]
+register = "MTC"
+fields = [
+  { name = "GO", lsb = 0, title = "Go" },
+  { name = "FUNCTION", lsb = 1, width = 3, title = "Function" },
+  { name = "XBA", lsb = 4, width = 2, title = "Address bits 16 and 17" },
+  { name = "IE", lsb = 6, title = "Interrupt enable" },
+  { name = "CUR", lsb = 7, title = "Control unit ready (R)" },
+  { name = "UNIT", lsb = 8, width = 3, title = "Unit select" },
+  { name = "PEVN", lsb = 11, title = "Even parity" },
+  { name = "PCLR", lsb = 12, title = "Power clear (W)" },
+  { name = "DEN", lsb = 13, width = 2, title = "Density" },
+  { name = "ERR", lsb = 15, title = "Error (R)" },
+]
+
+[[device.fields]]
+register = "MTRD"
+fields = [
+  { name = "SELECT", lsb = 14, title = "Selects the CRC or the LPC character" },
+  { name = "TIMER", lsb = 15, title = "A signal of 10 kHz (R)" },
+]
+
+[[device.values]]
+register = "MTC"
+field = "FUNCTION"
+values = [
+  { name = "OFF_LINE", value = 0 },
+  { name = "READ", value = 1 },
+  { name = "WRITE", value = 2 },
+  { name = "WRITE_EOF", value = 3 },
+  { name = "SPACE_FORWARD", value = 4 },
+  { name = "SPACE_REVERSE", value = 5 },
+  { name = "WRITE_GAP", value = 6 },
+  { name = "REWIND", value = 7 },
+]
+
 # The first RH70. spec/common/unibus.toml has its registers.
 [[device]]
 name = "rh11"

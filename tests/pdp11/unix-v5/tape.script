@@ -1,0 +1,33 @@
+# Unix V5 with magnetic tapes (make unix-boot). The kernel on the disk has no TM11, so the
+# script makes one with it, as mkconf(8) says. tape.sha256 has the hash of the tape after
+# the same commands on SIMH.
+disk 0 attach system.dsk
+tape 0 mount tape.tap --create
+boot disk
+expect "@" --steps 20000000
+send "unix\r"
+expect "login: " --steps 100000000
+send "root\r"
+expect "# " --steps 50000000
+send "chdir /usr/sys/conf; cc mkconf.c; mv a.out mkconf; mkconf\r"
+expect "mkconf; mkconf\r\n" --steps 50000000
+send "rk\rtm\rpc\rdc\r" --quiet 5000000
+send "\x04" --quiet 5000000
+expect "# " --steps 900000000
+send "as l.s; cp a.out ../low.o; cc -c c.c; cp c.o ../conf.o\r"
+expect "# " --steps 900000000
+send "chdir ../dmr; cc -c -O tm.c; chdir ..; ld -x low.o mch.o conf.o dmr/tm.o lib1 lib2\r"
+expect "# " --steps 900000000
+send "mv a.out /tmunix; /etc/mknod /dev/mt0 b 1 0; /etc/mknod /dev/rmt0 c 6 0\r"
+expect "# " --steps 900000000
+send "ls -l /tmunix /dev/mt0; sync; sync; sync\r"
+expect "# " --steps 900000000
+boot disk
+expect "@" --steps 20000000
+send "tmunix\r"
+expect "login: " --steps 100000000
+send "root\r"
+expect "# " --steps 50000000
+send "chdir /usr/sys/ken; tp cm0 *.c; tp tm0v\r"
+expect "# " --steps 900000000
+quit

@@ -19,6 +19,7 @@
 pub mod devregs;
 pub mod dz11;
 pub mod rh11;
+pub mod tape;
 
 /// The memory, as a device sees it. A transfer moves the words at `address`, `address` +
 /// `step` and so on. `data` has them in the form of the image of the device. The result is

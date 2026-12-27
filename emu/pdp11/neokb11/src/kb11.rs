@@ -26,8 +26,13 @@ pub type Input = engine::Input<Own>;
 pub enum Own {
     /// The size of the memory in KiB, before the other inputs.
     Memory { kib: usize },
-    /// Start the system on a disk unit.
-    Boot { unit: usize },
+    /// Start the system on a disk or a tape.
+    Boot {
+        /// A record of an earlier program has no device: it is a disk.
+        #[serde(default = "disk")]
+        device: Kind,
+        unit: usize,
+    },
     /// The switch START.
     Start { addr: u32 },
     /// The switch EXAM, at each word from `first` to `last`: a read of a device register
@@ -106,6 +111,10 @@ impl Kb11 {
         }
         Ok(())
     }
+}
+
+fn disk() -> Kind {
+    Kind::Disk
 }
 
 fn disk_type(name: &str) -> Result<DiskType, String> {
@@ -249,14 +258,14 @@ impl engine::Machine for Kb11 {
                 let model = model.map(disk_type).transpose()?;
                 self.machine.attach_disk(unit, file, read_only, model)
             }
-            Kind::Tape => Err("this machine has no tape".into()),
+            Kind::Tape => self.machine.bus.tape.mount(unit, file, read_only),
         }
     }
 
     fn detach(&mut self, kind: Kind, unit: usize) -> Result<(), String> {
         match kind {
             Kind::Disk => self.machine.detach_disk(unit),
-            Kind::Tape => return Err("this machine has no tape".into()),
+            Kind::Tape => self.machine.bus.tape.unmount(unit),
         }
         Ok(())
     }
@@ -267,7 +276,7 @@ impl engine::Machine for Kb11 {
                 let model = model.map_or(Ok(DiskType::Rk05), disk_type)?;
                 engine::new_image(path, model.image_bytes())
             }
-            Kind::Tape => Err("this machine has no tape".into()),
+            Kind::Tape => engine::new_image(path, 0),
         }
     }
 
@@ -278,7 +287,7 @@ impl engine::Machine for Kb11 {
     fn command(e: &mut Engine, command: Cmd) -> Reply {
         let ok = || Reply::ok("", Value::Null);
         match command {
-            Cmd::Boot(unit) => e.own_input(Own::Boot { unit }).into(),
+            Cmd::Boot(device, unit) => e.own_input(Own::Boot { device, unit }).into(),
             Cmd::Start(addr) => e.own_input(Own::Start { addr }).into(),
             Cmd::Examine(first, last) => e.own_input(Own::Examine { first, last }).into(),
             Cmd::Deposit(addr, words) => {
@@ -317,10 +326,13 @@ impl engine::Machine for Kb11 {
                 }
                 Ok(format!("{kib} KiB of memory"))
             }
-            Own::Boot { unit } => {
-                e.m.machine.boot_disk(unit)?;
+            Own::Boot { device, unit } => {
+                match device {
+                    Kind::Disk => e.m.machine.boot_disk(unit)?,
+                    Kind::Tape => e.m.machine.boot_tape(unit)?,
+                }
                 e.start_running();
-                Ok(format!("booted from disk {unit}"))
+                Ok(format!("booted from {} {unit}", device.name()))
             }
             Own::Start { addr } => {
                 let pc = u16::try_from(addr)

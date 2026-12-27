@@ -1,0 +1,59 @@
+# 2.11BSD with magnetic tapes (make bsd-boot). Its kernel /unix has the driver of a TS11,
+# so the script takes /genunix, which has that of the TM11. The numbers are those of the same
+# commands on SIMH, and tape.sha256 has the hash of the first tape there.
+#
+# The first tape has a boot program, a file and an archive. The second one has records with
+# an odd number of bytes. At the end, the machine starts from the first tape.
+disk 1 attach system.dsk
+disk 0 attach empty.dsk --create --type rp06
+tape 0 mount tape.tap --create
+tape 1 mount odd.tap --create
+boot disk 1
+expect "to abort:" --steps 50000000
+cty send "\r"
+expect "login: " --steps 2000000000
+cty send "root\r"
+expect "# " --steps 200000000
+cty send "PS1=ok:\r"
+expect "\r\nok:" --steps 1000000000
+cty send "sed 's/^ts.*/tm ? 172520 224 5 tmintr/' /etc/dtab > /tmp/d; cp /tmp/d /etc/dtab\r"
+expect "\r\nok:" --steps 1000000000
+cty send "cd /dev; mknod rtm0 c 7 0; mknod nrtm0 c 7 4; mknod nrtm1 c 7 5\r"
+expect "\r\nok:" --steps 1000000000
+cty send "mv /unix /vixunix; ln /genunix /unix; sync; sync; reboot\r"
+expect "to abort:" --steps 1000000000
+cty send "\r"
+expect "login: " --steps 2000000000
+cty send "root\r"
+expect "# " --steps 200000000
+cty send "PS1=ok:; cd /usr/src/sys/pdpstand; make mtboot > /dev/null 2>&1\r"
+expect "\r\nok:" --steps 1000000000
+cty send "for i in 1 2; do dd if=mtboot bs=512 conv=sync; done > /tmp/b; cat /boot >> /tmp/b\r"
+expect "\r\nok:" --steps 1000000000
+cty send "dd if=/tmp/b of=/dev/nrtm0 bs=512; cd /usr/src/bin\r"
+expect "72+1 records out" --steps 1000000000
+expect "\r\nok:" --steps 1000000000
+cty send "dd if=cat.c of=/dev/nrtm0 bs=1000; tar cf /dev/nrtm0 ls cat.c\r"
+expect "3+1 records out" --steps 1000000000
+expect "\r\nok:" --steps 1000000000
+cty send "dd if=ls/ls.c of=/dev/nrtm1 bs=1001; mt -f /dev/nrtm1 rewind\r"
+expect "14+1 records out" --steps 1000000000
+expect "\r\nok:" --steps 1000000000
+cty send "dd if=/dev/nrtm1 bs=2000 | sum; mt -f /dev/nrtm1 bsr 1; mt -f /dev/nrtm1 bsr 2; dd if=/dev/nrtm1 bs=2000 | sum\r"
+expect "\r\n07574    15\r\n" --steps 1000000000
+expect "bsr 1 failed" --steps 1000000000
+expect "\r\n44221     2" --steps 1000000000
+expect "\r\nok:" --steps 1000000000
+cty send "mt -f /dev/rtm0 rewind; mt -f /dev/nrtm0 fsf 2; tar tvf /dev/nrtm0 | tail -1; mt -f /dev/nrtm0 bsf 2; mt -f /dev/nrtm0 fsf 1; dd if=/dev/nrtm0 bs=20b | sum\r"
+expect "1987 cat.c\r\n" --steps 1000000000
+expect "\r\n01150     4" --steps 1000000000
+expect "\r\nok:" --steps 1000000000
+cty send "mt -f /dev/rtm0 offline; mt -f /dev/rtm0 status\r"
+expect "te0: not online" --steps 1000000000
+expect "\r\nok:" --steps 1000000000
+cty send "sync; halt\r"
+expect "halting" --steps 1000000000
+tape 0 mount tape.tap
+boot tape
+expect "Boot from tm(0,0,0) at 0172522" --steps 100000000
+quit

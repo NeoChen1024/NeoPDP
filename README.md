@@ -38,7 +38,8 @@ NeoKB11 is software only for now, but it already has the right face:
 * The front panel ([docs](docs/common/front-panel.md)): blinkenlights in the style of the KI10, in a window on your desktop
   or straight from the FPGA over HDMI. The real KS10 has three lamps, which is no way to live.
 * `neokb11` ([docs](docs/pdp11/architecture.md)): the PDP-11/70. It boots RT-11 and plays Dungeon, and it boots Unix V5,
-  which can compile its own kernel and boot that too. It has its own front panel.
+  which can compile its own kernel and boot that too. 2.11BSD runs from an RP06, writes a boot tape and starts from it.
+  It has its own front panel.
 * Tools for when things go wrong: record and replay of a complete run, checkpoints, breakpoints, scripts, and a control
   socket ([docs](docs/pdp10/emulator.md#operator-console)).
 * [`archive/`](archive): things that ended. The big one is my [first core](archive/ucode-core/README.md), which ran the

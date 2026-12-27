@@ -1,0 +1,23 @@
+# RT-11SJ V04.00C with a magnetic tape (make rt11-boot): INITIALIZE writes the labels,
+# and a program that went to the tape and back is the same.
+disk 0 attach system.dsk
+tape 0 mount tape.tap --create
+boot disk
+expect ".D 56=0" --steps 50000000
+expect "." --steps 50000000
+send "DATE 27-DEC-82\r"
+expect "\n." --steps 50000000
+send "INITIALIZE/NOQUERY MT0:\r"
+expect "\n." --steps 50000000
+send "COPY PIP.SAV,DUP.SAV,DIR.SAV MT0:\r"
+expect "\n." --steps 500000000
+send "DIR MT0:\r"
+expect "PIP   .SAV    23  27-Dec-82      DUP   .SAV    41  27-Dec-82\r\n" --steps 50000000
+expect "DIR   .SAV    17  27-Dec-82      \r\n 3 Files, 81 Blocks" --steps 50000000
+expect "\n." --steps 50000000
+send "COPY MT0:DUP.SAV X.SAV\r"
+expect "\n." --steps 500000000
+send "DIFFERENCES/BINARY DUP.SAV X.SAV\r"
+expect "?BINCOM-I-No differences encountered" --steps 50000000
+expect "\n." --steps 50000000
+quit

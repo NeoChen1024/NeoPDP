@@ -216,7 +216,7 @@ fn saved_run_on(dir: &Path, kind: cpu::Kind, time: Option<Own>) -> Engine {
         })
         .unwrap();
     }
-    a.m.io().tape.slaves[1].pos = 8;
+    a.m.io().tape.slaves[1].tape.pos = 8;
     a.own_input(Own::Deposit {
         space: Space::Phys,
         addr: 0o1000,
@@ -316,15 +316,8 @@ fn a_loaded_checkpoint_runs_on_as_the_saved_run() {
     }
     assert_eq!(state_hash(&a), state_hash(&b));
     assert_ne!(b.m.soft().mem[0o32], W36::ZERO, "the 8080 gave a key");
-    assert_eq!(b.m.io().tape.slaves[1].pos, 8);
-    assert!(
-        b.m.io()
-            .tape
-            .slaves
-            .iter()
-            .take(2)
-            .all(|t| t.file.is_some())
-    );
+    assert_eq!(b.m.io().tape.slaves[1].tape.pos, 8);
+    assert!(b.m.io().tape.slaves.iter().take(2).all(|t| t.tape.loaded()));
     assert_eq!(
         b.images[1][0],
         Some((dir.join("a.ckpt.tape0"), true)),
@@ -483,7 +476,7 @@ fn checkpoints_load_into_each_processor() {
             assert_eq!(state_hash(&a), state_hash(&b), "{what}: after the run");
         }
         assert_ne!(b.m.phys_read(0o32), Some(W36::ZERO), "{what}: a key");
-        assert_eq!(b.m.io().tape.slaves[1].pos, 8, "{what}");
+        assert_eq!(b.m.io().tape.slaves[1].tape.pos, 8, "{what}");
         // Halted.
         a.input(Input::Halt).unwrap();
         let h = dir.join("h.ckpt");

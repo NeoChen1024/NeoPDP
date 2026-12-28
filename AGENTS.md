@@ -228,6 +228,8 @@ and `make bsd-install` makes the disks from it. The other targets do this if it 
   the processor.
 - `make perf-pdp11` runs the build of the Unix V5 kernel and a session of 2.11BSD on the
   performance model of the PDP-11 core (`docs/pdp11/perf-model.md`).
+- `make perf-core-pdp11` runs samples of the same workloads on the Verilator model of the
+  core, and compares each instruction with `kb11-core-soft`.
 - `make cross` builds the programs of `emu/`, without those with a window, for the board
   (armv7, musl, static), and runs their lint and unit tests for that target (qemu-arm).
 - `make cosim` has four parts. `cosim-core` compares the pipelined core with

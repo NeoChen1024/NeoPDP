@@ -70,7 +70,7 @@ PANEL_RTL = ["rtl/pdp10/gen/panel_pkg.sv", "rtl/common/panel/panel_video.sv", "r
              "rtl/common/panel/panel_lamps.sv", "tb/common/panel/panel_sim.sv"]
 COSIM = ROOT / "emu/target/release/ks10-cosim"
 COSIM_SEEDS = (1, 2, 3)
-KB11_RTL = [f"rtl/pdp11/core/kb11_{name}.sv" for name in ("pkg", "decode", "alu", "queue", "fetch", "core")]
+KB11_RTL = [f"rtl/pdp11/core/kb11_{name}.sv" for name in ("pkg", "decode", "alu", "queue", "eis", "fetch", "core")]
 KB11_COSIM = ROOT / "emu/target/release/kb11-cosim"
 
 

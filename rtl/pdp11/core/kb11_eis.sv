@@ -1,0 +1,128 @@
+// MUL, DIV, ASH and ASHC. One instruction is here at a time: its operands come from the ALUs
+// in one or two parts, and one or two parts take the result.
+//
+// The result is there 3 clocks after the start, and that of DIV after 19 clocks. `hold` ends
+// 2 clocks before, because a part needs this time from its queue to its ALU.
+module kb11_eis
+  import kb11_pkg::*;
+(
+    input  logic        clk,
+    input  logic        clear,
+    input  logic        claim,       // an instruction comes
+    output logic        busy,
+    output logic        hold,        // the parts that take the result cannot start
+    input  logic        put_pair,
+    input  logic [31:0] new_pair,
+    input  logic        start,
+    input  op_e         start_op,
+    input  logic [15:0] start_source,
+    input  logic [15:0] start_register,
+    input  logic        take_high,
+    input  logic        take_low,
+    output logic [15:0] high,
+    output logic [15:0] low,
+    output flags_t      flags
+);
+  logic [31:0] pair, value;
+  logic [15:0] source;
+  op_e op;
+  logic [4:0] step;  // 0: nothing to do
+
+  // ASH and ASHC. The amount is a number of 6 bits with a sign. A shift to the left by L is a
+  // shift of {0, value, 32 zeros} to the right by 32 - L, and a shift to the right by R is
+  // one of {signs, value, 0} by R. Both amounts are 1 + ~amount[4:0]. So bit 32 of the result
+  // is the last bit that went out to the left, and bit 0 the last one to the right. What comes
+  // in at the top does not reach the result of a shift to the left.
+  logic left, left_q, changed, changed_q;
+  logic [64:0] wide;
+  logic [40:0] part, part_q;
+  logic [2:0] rest;
+  logic [32:0] shifted;
+  logic [31:0] top;
+  assign left = !source[5];
+  assign wide = left ? {1'b0, value, 32'd0} : {{32{value[31]}}, value, 1'b0};
+  assign shifted = 33'(part_q >> rest);
+  always_comb begin
+    logic [63:0] w;
+    w = wide[64:1];
+    if (!source[4]) w = {{16{value[31]}}, w[63:16]};
+    if (!source[3]) w = {{8{value[31]}}, w[63:8]};
+    part = w[40:0];
+    // V: the sign changed at any time. These are the bits that were the sign.
+    for (int k = 0; k < 32; k++) top[31-k] = 5'(k) <= source[4:0];
+    changed = left && (value & top) != '0 && (value | ~top) != '1;
+  end
+
+  // MUL.
+  logic signed [31:0] product;
+
+  // DIV: the magnitudes, one bit in each clock.
+  logic [16:0] divisor;
+  logic [31:0] rest_quotient;  // the remainder, and the quotient behind it
+  logic [16:0] difference;
+  logic over;
+  logic quotient_sign, fits;
+  logic [15:0] quotient;
+  assign difference = rest_quotient[31:15] - divisor;
+  assign quotient_sign = pair[31] ^ source[15];
+  assign quotient = quotient_sign ? -rest_quotient[15:0] : rest_quotient[15:0];
+  assign fits = !over && (!rest_quotient[15] || quotient_sign && rest_quotient[14:0] == '0);
+
+  always_ff @(posedge clk) begin
+    if (put_pair) pair <= new_pair;
+    if (claim) {busy, hold} <= '1;
+    if (step != '0) step <= step + 5'd1;
+    if (start) begin
+      step <= 5'd1;
+      op <= start_op;
+      source <= start_source;
+      value <= start_op == OP_ASHC ? pair : {start_register, 16'd0};
+      if (start_op != OP_DIV) hold <= 1'b0;
+    end
+    left_q <= left;
+    changed_q <= changed;
+    part_q <= part;
+    rest <= ~source[2:0];
+    product <= $signed(value[31:16]) * $signed(source);
+    if (step == 5'd1) begin
+      divisor <= {1'b0, source[15] ? -source : source};
+      rest_quotient <= pair[31] ? -pair : pair;
+    end else begin
+      if (step == 5'd2) over <= rest_quotient[31:16] >= divisor[15:0];
+      rest_quotient <= {difference[16] ? rest_quotient[30:15] : difference[15:0],
+                        rest_quotient[14:0], !difference[16]};
+    end
+    if (op == OP_DIV) begin
+      if (step == 5'd16) hold <= 1'b0;
+      if (step == 5'd18) begin
+        step <= '0;
+        {high, low} <= pair;
+        flags <= '{n: 1'b0, z: source == '0, v: 1'b1, c: source == '0};
+        if (fits) begin
+          high <= quotient;
+          low <= pair[31] ? -rest_quotient[31:16] : rest_quotient[31:16];
+          flags <= '{n: quotient[15], z: quotient == '0, v: 1'b0, c: 1'b0};
+        end
+      end
+    end else if (step == 5'd2) begin
+      step <= '0;
+      if (op == OP_MUL) begin
+        {high, low} <= product;
+        flags <= '{n: product[31], z: product == '0, v: 1'b0,
+            c: product[31:15] != '0 && product[31:15] != '1};
+      end else begin
+        {high, low} <= left_q ? shifted[31:0] : shifted[32:1];
+        flags.n <= left_q ? shifted[31] : shifted[32];
+        flags.z <= (left_q ? shifted[31:16] : shifted[32:17]) == '0 &&
+            (op == OP_ASH || (left_q ? shifted[15:0] : shifted[16:1]) == '0);
+        flags.v <= changed_q;
+        flags.c <= left_q ? shifted[32] : op == OP_ASH ? shifted[16] : shifted[0];
+      end
+    end
+    if (take_low || take_high && op == OP_ASH) busy <= 1'b0;
+    if (clear) begin
+      {busy, hold} <= '0;
+      step <= '0;
+    end
+  end
+endmodule

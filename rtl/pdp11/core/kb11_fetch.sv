@@ -181,11 +181,12 @@ module kb11_fetch
   function automatic logic [1:0] length(input logic [15:0] w);
     logic two;
     two = w[14:12] != 3'd0 && w[14:12] != 3'd7;
-    // The second operand of two; EIS and XOR; the instructions 0003 to 0067, JSR and JMP.
+    // The second operand of two; EIS and XOR; the instructions 0003 to 0067, JSR, JMP and
+    // those of the previous mode.
     length = 2'd1 + 2'(two && more(w[11:6])) + 2'(more(w[5:0]) &&
         (two || w[15:12] == 4'd7 && w[11:9] <= 3'd4 ||
          w[14:9] == 6'o05 || w[14:8] == 7'o14 || w[15:6] == 10'o0003 || w[15:6] == 10'o0001 ||
-         w[15:6] == 10'o0067 || w[15:9] == 7'o004));
+         w[15:6] == 10'o0067 || w[14:6] == 9'o065 || w[14:6] == 9'o066 || w[15:9] == 7'o004));
   endfunction
 
   // ------------------------------------------------------------------- a line for the cache

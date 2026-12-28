@@ -9,7 +9,6 @@
 mod front;
 mod insn;
 mod pipe;
-mod workload;
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -20,8 +19,8 @@ use kb11_machine::{Machine, Unibus};
 
 use front::{CACHES, Front, Kind, PREDICTORS};
 use insn::{Access, Alone, Divider, Flow, Insn, Unit};
+use kb11_perf::workload::Workload;
 use pipe::{Config, Order, Pipe, Places};
-use workload::Workload;
 
 /// The models get a part of the instructions: SAMPLE of each PERIOD, after the first
 /// START. The first WARM of a sample are not in the result. The caches and the

@@ -2,6 +2,10 @@
 // in this order: the pointer of the source, the source, the pointer of the destination, and
 // the operation. `phase` is the first one that is not done.
 //
+// MUL, DIV, ASH and ASHC have other places after the source: the register pair, the start,
+// and one or two words of the result. A trap has the two words of the vector and the two
+// pushes. The pushes need the new PS, so they wait for the vector.
+//
 // `stop` is for the instructions that the PS does: all that this file does not know, and the
 // uses of the PC as a register that no compiler makes.
 module kb11_decode
@@ -10,12 +14,23 @@ module kb11_decode
     input  logic [15:0] word[3],
     input  logic [15:0] pc,
     input  logic [15:0] next,    // the address after the instruction
-    input  logic        set,     // the register set and the mode of the PS
-    input  logic [1:0]  mode,
-    input  logic [1:0]  phase,
-    output logic [1:0]  next_phase,
+    input  status_t     status,
+    input  flags_t      flags,   // for a trap: then no instruction is in the core
+    input  logic        relocate,
+    input  logic [2:0]  spaces,  // MMR3: a D space for the kernel, the supervisor, the user
+    input  logic [15:0] new_ps,  // of a trap, from the phase 2 on
+    input  logic [2:0]  phase,
+    output logic [2:0]  next_phase,
+    output logic        trap,    // the phase 2 needs `new_ps`
+    output logic [15:0] store_data,  // the word of a store with FROM_IMM
     output place_t      place
 );
+  logic set;
+  logic [1:0] mode;
+  logic [2:0] map;
+  assign {set, mode} = {status.set, status.mode};
+  assign map = pages_of(mode, 1'b1, relocate, spaces);
+
   typedef struct packed {
     logic        mem;
     logic        pointer;  // the address of the operand comes from the memory
@@ -32,13 +47,15 @@ module kb11_decode
   // `after` is the PC when the instruction uses the operand.
   function automatic operand_t operand(input logic [5:0] spec, input logic [15:0] number,
                                        input logic [15:0] after, input logic is_byte,
-                                       input logic s, input logic [1:0] ps_mode);
+                                       input logic s, input logic [1:0] ps_mode,
+                                       input logic [2:0] pages);
     logic [2:0] m, r;
-    logic signed [2:0] step;
+    logic signed [3:0] step;
     operand = '0;
     {m, r} = spec;
-    step = is_byte && r < 3'd6 ? 3'sd1 : 3'sd2;
+    step = is_byte && r < 3'd6 ? 4'sd1 : 4'sd2;
     operand.at.base = name_of(r, s, ps_mode);
+    operand.at.map = pages;
     if (r == 3'd7) begin
       unique case (m)
         3'd0: {operand.constant, operand.value} = {1'b1, after};
@@ -52,17 +69,36 @@ module kb11_decode
       operand.mem = m != 3'd0;
       operand.pointer = m == 3'd3 || m == 3'd5 || m == 3'd7;
       operand.at.based = 1'b1;
-      operand.at.on_stack = r == 3'd6 && (m == 3'd1 || m == 3'd2 || m == 3'd4);
+      operand.at.on_stack = ps_mode == 2'd0 && r == 3'd6 && (m == 3'd1 || m == 3'd2 || m == 3'd4);
       unique case (m)
         3'd2: {operand.at.change, operand.at.step} = {1'b1, step};
-        3'd3: {operand.at.change, operand.at.step} = {1'b1, 3'sd2};
+        3'd3: {operand.at.change, operand.at.step} = {1'b1, 4'sd2};
         3'd4: {operand.at.change, operand.at.step, operand.at.number} = {1'b1, -step, 16'(-step)};
-        3'd5: {operand.at.change, operand.at.step, operand.at.number} = {1'b1, -3'sd2, -16'd2};
+        3'd5: {operand.at.change, operand.at.step, operand.at.number} = {1'b1, -4'sd2, -16'd2};
         3'd6, 3'd7: operand.at.number = number;
         default: ;
       endcase
     end
   endfunction
+
+  // MFPI and MFPD are MOV X,-(SP), and MTPI and MTPD are MOV (SP)+,X, with X in the pages of
+  // the previous mode. For X = SP, it is the SP of that mode.
+  logic is_mfp, is_mtp, is_eis;
+  logic [5:0] s_spec, d_spec;
+  logic [2:0] map_x;
+  logic [1:0] s_mode, d_mode;
+  always_comb begin
+    is_mfp = w[14:6] == 9'o065;
+    is_mtp = w[14:6] == 9'o066;
+    is_eis = w[15:11] == 5'b01110;
+    s_spec = is_mfp || is_eis ? w[5:0] : is_mtp ? 6'o26 : w[11:6];
+    d_spec = is_mfp ? 6'o46 : w[5:0];
+    // MFPI of a user from the user reads the D space.
+    map_x = pages_of(status.previous, w[15] || is_mfp && {mode, status.previous} == 4'b1111,
+                     relocate, spaces);
+    s_mode = is_mfp && w[5:0] == 6'o06 ? status.previous : mode;
+    d_mode = is_mtp && w[5:0] == 6'o06 ? status.previous : mode;
+  end
 
   logic [15:0] w;
   logic two, one, is_byte, has_s, reads_d, writes_d, reads_c, reads_nzv, sets_c;
@@ -70,7 +106,7 @@ module kb11_decode
   op_e op;
   operand_t s, d;
   logic fused;  // the load of the source is in the last place
-  logic [3:0] need;
+  logic [6:0] need;
   assign w = word[0];
 
   // The operation of the instructions with one or two operands.
@@ -80,7 +116,14 @@ module kb11_decode
     is_byte = w[15];
     has_s = two;
     op = OP_MOV;
-    if (two) begin
+    if (is_mfp || is_mtp) begin
+      one = 1'b1;
+      has_s = 1'b1;
+      is_byte = 1'b0;
+    end else if (is_eis) begin
+      has_s = 1'b1;
+      is_byte = 1'b0;
+    end else if (two) begin
       unique case (w[14:12])
         3'd1: op = OP_MOV;
         3'd2: op = OP_CMP;
@@ -129,23 +172,51 @@ module kb11_decode
     sets_c = !(op inside {OP_MOV, OP_BIT, OP_BIC, OP_BIS, OP_XOR, OP_INC, OP_DEC, OP_SXT});
   end
 
-  logic s_extra;
-  assign s_extra = has_s && (w[11:10] == 2'b11 || w[8:6] == 3'd7 && w[11:10] == 2'b01);
+  logic s_extra, d_extra;
+  function automatic logic extra(input logic [5:0] spec);
+    extra = spec[5:4] == 2'b11 || spec[2:0] == 3'd7 && spec[5:4] == 2'b01;
+  endfunction
+  assign s_extra = two && extra(w[11:6]);
+  assign d_extra = extra(w[5:0]);
   logic d_load;
   // The source is a register, and the pointer of the destination changes this register: the
   // source has the value before that.
   logic copy;
-  name_t source;
+  logic long;  // DIV and ASHC: they have three operands
+  name_t source, pair_high, pair_low;
   always_comb begin
-    s = operand(w[11:6], word[1], pc + (w[11:9] == 3'd0 ? 16'd2 : 16'd4), is_byte, set, mode);
-    d = operand(w[5:0], s_extra ? word[2] : word[1], next, is_byte, set, mode);
-    d_load = d.mem && reads_d;
-    fused = has_s && s.mem && !d_load && !d.pointer;
-    source = name_of(w[8:6], set, mode);
+    s = operand(s_spec, word[1], pc + (s_spec[5:3] == 3'd0 ? 16'd2 : 16'd4), is_byte, set, s_mode, map);
+    d = operand(d_spec, s_extra ? word[2] : word[1], next, is_byte, set, d_mode, map);
+    // BIT (PC),@X(R5): a compiler uses the word of the X as the number too.
+    if (s_spec == 6'o17 && two && d_extra) begin
+      s = '0;
+      {s.constant, s.value} = {1'b1, word[1]};
+    end
+    if (is_mfp && (w[2:0] == 3'd7 && !(w[5:4] == 2'b11 || w[5:3] == 3'd3))) s.bad = 1'b1;
+    if (is_mtp && (w[2:0] == 3'd7 && !(w[5:4] == 2'b11 || w[5:3] == 3'd3))) d.bad = 1'b1;
+    if (is_mtp) d.at.on_stack = 1'b0;
+    d_load = d.mem && reads_d && !is_eis;
+    long = is_eis && w[9];
+    fused = has_s && s.mem && (is_eis ? !long : !d_load && !d.pointer);
+    source = name_of(s_spec[2:0], set, s_mode);
+    pair_high = name_of(w[8:6], set, mode);
+    pair_low = name_of({w[8:7], 1'b1}, set, mode);
+    if (op == OP_XOR) source = pair_high;
     copy = (has_s && !s.mem && !s.constant || op == OP_XOR) && d.pointer && d.at.change &&
-        d.at.base == source;
-    need = {1'b1, d.mem && d.pointer, has_s && s.mem && !fused || copy, has_s && s.mem && s.pointer};
-    if (!known) need = 4'b1000;
+        d.at.base == source && !is_eis;
+    need = {3'b000, known, d.mem && d.pointer, has_s && s.mem && !fused || copy, has_s && s.mem && s.pointer};
+    if (is_eis) begin
+      need[2] = 1'b0;
+      need[3] = long;
+      need[4] = 1'b1;
+      // MUL with an odd register keeps the low word only, and ASH has one word.
+      need[5] = !(w[10:9] == 2'b00 && w[6]);
+      need[6] = w[10:9] != 2'b10;
+    end else if (is_trap || is_return) begin
+      need = {3'b000, is_trap, is_trap, 2'b11};
+    end else if (!known) begin
+      need = 7'b0001000;
+    end
   end
 
   // JMP, JSR, RTS, SOB and the branches.
@@ -158,32 +229,82 @@ module kb11_decode
   assign is_branch = w[14:11] == 4'd0 && (w[15] || w[10:8] != 3'd0);
   assign is_flags = w[15:5] == 11'b0000_0000_101;
   assign direct = w[2:0] == 3'd7 && (w[5:3] == 3'd3 || w[5:3] == 3'd6);
+  // EMT, TRAP, BPT and IOT; RTI and RTT; SPL.
+  logic is_trap, is_return, is_spl;
+  logic [15:0] vector;
+  status_t new_status;
+  logic [2:0] new_map;
+  logic new_bad;  // the PS does a trap with the T bit or with the mode that does not exist
+  assign is_trap = w[15:9] == 7'o104 || w == 16'o3 || w == 16'o4;
+  assign is_return = w == 16'o2 || w == 16'o6;
+  assign is_spl = w[15:3] == 13'o00023;
+  assign vector = w[15] ? (w[8] ? 16'o34 : 16'o30) : w[2] ? 16'o20 : 16'o14;
+  assign new_status = status_of(new_ps);
+  assign new_map = pages_of(new_status.mode, 1'b1, relocate, spaces);
+  assign new_bad = new_status.trace || new_status.mode == 2'd2;
+  assign trap = is_trap;
+
+  // An address at the SP.
+  function automatic address_t at_stack(input logic [1:0] m, input logic [2:0] pages,
+                                        input logic signed [3:0] number, input logic signed [3:0] step);
+    at_stack = '0;
+    at_stack.based = 1'b1;
+    at_stack.base = name_of(3'd6, 1'b0, m);
+    at_stack.number = 16'(number);
+    at_stack.change = step != '0;
+    at_stack.step = step;
+    at_stack.on_stack = m == 2'd0;
+    at_stack.map = pages;
+  endfunction
+  function automatic address_t at_name(input name_t n, input logic [2:0] pages);
+    at_name = '0;
+    at_name.based = 1'b1;
+    at_name.base = n;
+    at_name.map = pages;
+  endfunction
 
   always_comb begin
-    logic [1:0] now;
-    now = phase;
-    for (int k = 3; k >= 0; k--) if (need[k] && 2'(k) >= phase) now = 2'(k);
-    next_phase = now + 2'd1;
+    logic [2:0] now;
+    now = 3'd3;
+    for (int k = 6; k >= 0; k--) if (need[k] && 3'(k) >= phase) now = 3'(k);
+    next_phase = now + 3'd1;
     place = '0;
-    place.last = now == 2'd3;
+    place.last = (need >> now) == 7'd1;
+    store_data = next;
     place.is_byte = is_byte;
     place.op = op;
     place.target = next + {{7{w[7]}}, w[7:0], 1'b0};
-    unique case (now)
-      2'd0: begin
+    if (is_trap || is_return) begin
+      place.is_byte = 1'b0;
+      if (now < 3'd2) begin
+        place.load = 1'b1;
+        {place.new_ps, place.new_pc} = {now[0], !now[0]};
+        if (is_return) begin
+          place.load_at = at_stack(mode, map, now[0] ? 4'sd2 : 4'sd0, now[0] ? 4'sd4 : 4'sd0);
+        end else begin
+          place.load_at.number = {vector[15:2], now[0], 1'b0};
+          place.load_at.map = pages_of(2'd0, 1'b1, relocate, spaces);
+        end
+      end else begin
+        // The pushes: the PS, then the PC. The SP changes once.
+        place.store = !new_bad;
+        place.data = FROM_IMM;
+        place.store_at = at_stack(new_status.mode, new_map, now[0] ? -4'sd4 : -4'sd2,
+                                  now[0] ? -4'sd4 : 4'sd0);
+        if (!now[0]) store_data = status_word(status, flags);
+        place.stop = new_bad;
+      end
+      if (place.last) place.special = is_trap ? DO_TRAP : DO_RETURN;
+    end else unique case (now)
+      3'd0: begin
         place.load = 1'b1;
         place.load_at = s.at;
         place.write = 1'b1;
         place.write_name = N_T0;
       end
-      2'd1: begin
+      3'd1: begin
         place.load = 1'b1;
-        place.load_at = s.at;
-        if (s.pointer) begin
-          place.load_at = '0;
-          place.load_at.based = 1'b1;
-          place.load_at.base = N_T0;
-        end
+        place.load_at = s.pointer ? at_name(N_T0, map) : s.at;
         place.load_at.is_byte = is_byte;
         place.write = 1'b1;
         place.write_name = N_T0;
@@ -196,11 +317,33 @@ module kb11_decode
           place.a_name = source;
         end
       end
-      2'd2: begin
+      3'd2: begin
         place.load = 1'b1;
         place.load_at = d.at;
         place.write = 1'b1;
         place.write_name = N_T1;
+      end
+      3'd4, 3'd5, 3'd6: begin
+        place.alu = 1'b1;
+        if (now == 3'd4) begin
+          place.eis = !long;
+          place.op = w[10] ? (w[9] ? OP_ASHC : OP_ASH) : w[9] ? OP_DIV : OP_MUL;
+          place.load = fused;
+          place.load_at = s.pointer ? at_name(N_T0, map) : s.at;
+          place.a = fused ? FROM_LOAD : s.constant ? FROM_IMM : FROM_NAME;
+          place.a_name = s.mem ? N_T0 : source;
+          place.imm = s.value;
+          // The start of DIV and ASHC comes after the pair.
+          place.b = FROM_NAME;
+          place.b_name = long ? N_T1 : pair_high;
+        end else begin
+          // The first word of the result has the flags.
+          place.op = now == 3'd5 ? OP_HIGH : OP_LOW;
+          place.write = 1'b1;
+          place.write_name = now == 3'd5 ? pair_high : pair_low;
+          place.write_nzv = now == 3'd5 || !need[5];
+          place.write_c = place.write_nzv;
+        end
       end
       default: begin
         if (known) begin
@@ -209,20 +352,13 @@ module kb11_decode
           // The address of the last operand.
           place.load = d_load || fused;
           place.load_at = fused ? s.at : d.at;
-          if (fused ? s.pointer : d.pointer) begin
-            place.load_at = '0;
-            place.load_at.based = 1'b1;
-            place.load_at.base = fused ? N_T0 : N_T1;
-          end
+          if (fused ? s.pointer : d.pointer) place.load_at = at_name(fused ? N_T0 : N_T1, map);
+          if (is_mfp) place.load_at.map = map_x;
           place.load_at.is_byte = is_byte;
           place.store = d.mem && writes_d;
           place.rmw = d_load && writes_d;
-          place.store_at = d.at;
-          if (d.pointer) begin
-            place.store_at = '0;
-            place.store_at.based = 1'b1;
-            place.store_at.base = N_T1;
-          end
+          place.store_at = d.pointer ? at_name(N_T1, map) : d.at;
+          if (is_mtp) place.store_at.map = map_x;
           place.store_at.is_byte = is_byte;
           // The operation. A MOV from the memory and a TST of the memory have none: the
           // load gives N and Z.
@@ -248,6 +384,21 @@ module kb11_decode
           place.write_name = d.at.base;
           place.write_nzv = 1'b1;
           place.write_c = sets_c;
+        end else if (is_eis) begin
+          // The pair for DIV and ASHC.
+          place.eis = 1'b1;
+          place.alu = 1'b1;
+          place.op = OP_PAIR;
+          place.a = FROM_NAME;
+          place.a_name = pair_high;
+          place.b = FROM_NAME;
+          place.b_name = pair_low;
+          place.write = 1'b1;
+          place.write_name = N_T1;
+        end else if (is_spl) begin
+          // No effect outside of the kernel mode.
+          place.special = mode == 2'd0 ? DO_LEVEL : DO_NOTHING;
+          place.target = w;
         end else if (is_jmp || is_jsr) begin
           place.stop = d.bad || !d.mem || w[5:3] == 3'd2 && !direct || w[5:3] == 3'd4 ||
               w[2:0] == 3'd7 && w[5:3] == 3'd2 ||
@@ -264,12 +415,7 @@ module kb11_decode
           place.imm = d.pointer ? 16'd0 : d.at.number;
           if (is_jsr) begin
             place.store = 1'b1;
-            place.store_at.based = 1'b1;
-            place.store_at.base = name_of(3'd6, set, mode);
-            place.store_at.number = -16'd2;
-            place.store_at.change = 1'b1;
-            place.store_at.step = -3'sd2;
-            place.store_at.on_stack = 1'b1;
+            place.store_at = at_stack(mode, map, -4'sd2, -4'sd2);
             place.data = FROM_IMM;
             if (w[8:6] != 3'd7) begin
               place.data = FROM_NAME;
@@ -291,10 +437,7 @@ module kb11_decode
           place.a = w[2:0] == 3'd7 ? FROM_LOAD : FROM_NAME;
           place.a_name = name_of(w[2:0], set, mode);
           place.load = 1'b1;
-          place.load_at.based = 1'b1;
-          place.load_at.base = name_of(3'd6, set, mode);
-          place.load_at.change = 1'b1;
-          place.load_at.step = 3'sd2;
+          place.load_at = at_stack(mode, map, 4'sd0, 4'sd2);
           place.write_load = w[2:0] != 3'd7;
           place.write_name = place.a_name;
         end else if (is_sob) begin
@@ -330,12 +473,12 @@ module kb11_decode
         end
         if (place.stop) begin
           {place.load, place.store, place.alu, place.write, place.write_load} = '0;
-          {place.write_nzv, place.write_c, place.flow} = '0;
+          {place.write_nzv, place.write_c, place.flow, place.special} = '0;
         end
       end
     endcase
     // An instruction for the PS has only one place.
-    if (known && (has_s && s.bad || d.bad)) begin
+    if (known && (has_s && s.bad || d.bad) || is_eis && (s.bad || w[8:7] == 2'b11)) begin
       place = '0;
       place.stop = 1'b1;
       place.last = 1'b1;

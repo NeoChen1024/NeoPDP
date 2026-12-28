@@ -8,6 +8,9 @@ module kb11_alu
     input  logic [15:0] b,        // the destination
     input  logic [15:0] imm,
     input  flags_t      old,
+    input  logic [15:0] eis_high,
+    input  logic [15:0] eis_low,
+    input  flags_t      eis_flags,
     output logic [15:0] result,
     output flags_t      flags,
     output logic        taken
@@ -55,6 +58,8 @@ module kb11_alu
       OP_ASL: value = {b[14:0], 1'b0};
       OP_SWAB: value = {b[7:0], b[15:8]};
       OP_SXT: value = {16{old.n}};
+      OP_HIGH: value = eis_high;
+      OP_LOW: value = eis_low;
       default: value = sum[15:0];
     endcase
     result = is_byte && op != OP_MOV ? {b[15:8], value[7:0]} : value;
@@ -76,6 +81,7 @@ module kb11_alu
         flags.c = is_byte ? b[7] : b[15];
         flags.v = sign ^ flags.c;
       end
+      OP_HIGH, OP_LOW: flags = eis_flags;
       OP_FLAGS: flags = imm[4] ? old | imm[3:0] : old & ~imm[3:0];
       default: ;
     endcase

@@ -9,6 +9,11 @@ fn strange(spec: u16, written: bool) -> bool {
     spec & 7 == 7 && (matches!(mode, 1 | 4 | 5) || written && matches!(mode, 0 | 2))
 }
 
+/// The same for an operand in the pages of the previous mode.
+fn strange_previous(spec: u16) -> bool {
+    spec & 7 == 7 && matches!(spec >> 3 & 7, 0 | 1 | 2 | 4 | 5)
+}
+
 /// A number in the instruction, or the PC.
 fn constant(spec: u16) -> bool {
     matches!(spec & 0o77, 0o07 | 0o27)
@@ -17,6 +22,11 @@ fn constant(spec: u16) -> bool {
 pub fn is_for_the_ps(word: u16) -> bool {
     let (s, d) = (word >> 6 & 0o77, word & 0o77);
     let (register, mode) = (word >> 6 & 7, d >> 3);
+    let s = match (s, mode, d & 7) {
+        // BIT (PC),@X(R5): the X is also the number.
+        (0o17, 6 | 7, _) | (0o17, 2 | 3, 7) => 0o27,
+        _ => s,
+    };
     match decode(word) {
         Op::Mov | Op::Movb | Op::Bic | Op::Bicb | Op::Bis | Op::Bisb | Op::Add | Op::Sub => {
             strange(s, false) || strange(d, true)
@@ -44,6 +54,9 @@ pub fn is_for_the_ps(word: u16) -> bool {
             let link = word >= 0o004000 && register != 7;
             matches!(mode, 0 | 2 | 4) || strange(d, false) || link && (register == 6 || !direct)
         }
+        Op::Mul | Op::Div | Op::Ash | Op::Ashc => strange(d, false) || register >= 6,
+        Op::Mfpi | Op::Mfpd | Op::Mtpi | Op::Mtpd => strange_previous(d),
+        Op::Spl | Op::Emt | Op::Trap | Op::Bpt | Op::Iot | Op::Rti | Op::Rtt => false,
         _ => true,
     }
 }

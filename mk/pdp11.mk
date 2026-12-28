@@ -2,7 +2,7 @@
 
 ##@ NeoKB11 (KB11_XXDP=, KB11_RT11=, KB11_UNIX= or local.mk)
 
-.PHONY: perf-pdp11 diag-pdp11 rt11-boot unix-boot bsd-install bsd-boot bsd-net bsd-net-slip bsd-net-deuna
+.PHONY: perf-pdp11 perf-core-pdp11 diag-pdp11 rt11-boot unix-boot bsd-install bsd-boot bsd-net bsd-net-slip bsd-net-deuna
 diag-pdp11: need-KB11_XXDP ## The DEC diagnostics, from XXDP+
 	cd emu && KB11_XXDP=$(abspath $(KB11_XXDP)) $(TEST) -p kb11-machine --test diag -- --nocapture
 
@@ -69,3 +69,14 @@ perf-pdp11-unix perf-pdp11-bsd: perf-pdp11-%: kb11-perf
 	cat $(PERF_DISK_$*) >$(OUT)/perf-pdp11/$*/system.dsk
 	$(NICE) $(BIN)/kb11-perf tests/pdp11/$(PERF_SCRIPT_$*) $(OUT)/perf-pdp11/$* >$(OUT)/perf-pdp11/$*/report.txt; \
 	    rc=$$?; cat $(OUT)/perf-pdp11/$*/report.txt; exit $$rc
+
+# The core itself on samples of the same workloads, each instruction against the emulator.
+CORE_PARTS ?= 5
+perf-core-pdp11: perf-core-pdp11-unix perf-core-pdp11-bsd ## The same on the Verilator model of the core
+.PHONY: perf-core-pdp11-unix perf-core-pdp11-bsd
+perf-core-pdp11-unix: need-KB11_UNIX
+perf-core-pdp11-bsd: $(BSD)/system.dsk
+perf-core-pdp11-unix perf-core-pdp11-bsd: perf-core-pdp11-%: $(TB_KB11) kb11-cosim
+	$(NICE) sh tests/pdp11/core-samples.sh $(BIN)/kb11-cosim $(TB_KB11) tests/pdp11/$(PERF_SCRIPT_$*) \
+	    $(PERF_DISK_$*) $(OUT)/perf-core-pdp11/$* $(CORE_PARTS) >$(OUT)/perf-core-pdp11-$*.txt
+	head -n 25 $(OUT)/perf-core-pdp11-$*.txt

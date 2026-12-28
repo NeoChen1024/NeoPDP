@@ -14,7 +14,7 @@ CORE_PL_RTL = rtl/pdp10/gen/regmap_pkg.sv rtl/pdp10/gen/panel_pkg.sv rtl/pdp10/c
 # panel_pkg.sv of a machine.
 PANEL_RTL = $(addprefix rtl/common/panel/, panel_video.sv panel_tmds.sv panel_dvi.sv)
 # The core of the PDP-11 (docs/pdp11/core.md).
-KB11_RTL = $(addprefix rtl/pdp11/core/, kb11_pkg.sv kb11_decode.sv kb11_alu.sv kb11_queue.sv kb11_fetch.sv \
+KB11_RTL = $(addprefix rtl/pdp11/core/, kb11_pkg.sv kb11_decode.sv kb11_alu.sv kb11_queue.sv kb11_eis.sv kb11_fetch.sv \
              kb11_core.sv)
 
 .PHONY: check-rtl

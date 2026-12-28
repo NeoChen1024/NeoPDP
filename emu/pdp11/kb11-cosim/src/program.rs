@@ -138,7 +138,7 @@ impl Writer<'_> {
         let mut extra = Vec::new();
         let first = self.pc() + 2;
         let r = self.rng.below(6) as u16;
-        match self.rng.below(40) {
+        match self.rng.below(48) {
             0..=13 => {
                 let op = self
                     .rng
@@ -210,10 +210,56 @@ impl Writer<'_> {
                 self.put(0o012737, &[word, at]);
             }
             39 if self.mix.other => {
+                let word = self
+                    .rng
+                    .pick(&[0o007000, 0o000100, 0o075000, 0o170000, 0o000005]);
+                self.put(word, &[]);
+            }
+            // A division near the limits of its result.
+            40 => {
+                let divisor = self.number() as i16;
+                let near = [0, -1, divisor, divisor / 2, -divisor, -(divisor / 2), 1];
+                let high = self.rng.pick(&near).wrapping_sub(self.rng.below(2) as i16);
+                let low = self.number();
+                self.put(0o012700 | r, &[high as u16]);
+                self.put(0o012700 | r | 1, &[low]);
+                self.put(0o071027 | r << 6, &[divisor as u16]);
+            }
+            // The index word is also the number.
+            41 if self.rng.one_in(3) => {
+                let at = self.data();
+                let word = self.rng.pick(&[0o031737, 0o021737, 0o051737]);
+                self.put(word, &[at]);
+            }
+            41 | 42 => {
+                let op = self.rng.pick(&[0o070, 0o071, 0o072, 0o073, 0o073]);
+                let d = self.operand(&mut extra, first, false);
+                self.put(op << 9 | r << 6 | d, &extra);
+            }
+            43 | 44 => {
+                let op = self.rng.pick(&[0o0065, 0o0066, 0o1065, 0o1066]);
+                let d = self.operand(&mut extra, first, true);
+                self.put(op << 6 | d, &extra);
+            }
+            45 => {
                 let word = self.rng.pick(&[
-                    0o070001, 0o071002, 0o072003, 0o073001, 0o104400, 0o104000, 0o000004, 0o000002,
-                    0o000230, 0o106500, 0o106600, 0o006500, 0o000300, 0o007000,
+                    0o104400, 0o104000, 0o000004, 0o000003, 0o000230, 0o000235, 0o000237,
                 ]);
+                self.put(word, &[]);
+            }
+            // A new PS and a new PC, and then a return.
+            46 => {
+                let mut ps = self.rng.next() as u16 & 0o4357;
+                if self.mix.modes {
+                    ps |= self
+                        .rng
+                        .pick(&[0, 0o30000, 0o40000, 0o150000, 0o170000, 0o170000]);
+                    ps |= self.rng.pick(&[0, 0, 0, 0, 0, 0, 0o20, 0o100000]);
+                }
+                self.put(0o012746, &[ps]);
+                self.jumps.push(self.words.len());
+                self.put(0o012746, &[0]);
+                let word = self.rng.pick(&[0o000002, 0o000006]);
                 self.put(word, &[]);
             }
             _ => {

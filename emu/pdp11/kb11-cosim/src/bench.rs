@@ -3,16 +3,13 @@
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
-use crate::machine::MEMORY;
-
 pub type R<T> = Result<T, String>;
 
 /// The state after an instruction.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Record {
     pub pc: u16,
-    /// N, Z, V and C, as in the PS.
-    pub flags: u16,
+    pub ps: u16,
     /// As `Cpu::all_registers`.
     pub registers: [u16; 16],
 }
@@ -38,15 +35,17 @@ pub struct Run {
 
 /// The numbers of the state (the port `set_at` of the core).
 pub const REGISTERS: u32 = 0;
-pub const FLAGS: u32 = 16;
+pub const PS: u32 = 16;
 pub const PC: u32 = 17;
-pub const MODE: u32 = 18;
-pub const MAP: u32 = 19;
+/// Bit 0 of MMR0, and the bits of MMR3.
+pub const MMR: u32 = 18;
 pub const MEMORY_TOP: u32 = 20;
 pub const STACK: u32 = 21;
 pub const WRITTEN: u32 = 32;
 pub const PAGES: u32 = 64;
 const STATES: usize = 128;
+/// The words of the memory of the testbench, at the start all 0.
+const WORDS: usize = 1 << 21;
 
 pub struct Bench {
     child: Child,
@@ -56,7 +55,7 @@ pub struct Bench {
     /// The state that the core has, as far as it is known.
     known: [Option<u32>; STATES],
     /// The memory of the testbench.
-    memory: Vec<Option<u16>>,
+    memory: Vec<u16>,
 }
 
 fn text(e: std::io::Error) -> String {
@@ -84,7 +83,7 @@ impl Bench {
             output: BufReader::new(output),
             line: String::new(),
             known: [None; STATES],
-            memory: vec![None; MEMORY as usize / 2],
+            memory: vec![0; WORDS],
         })
     }
 
@@ -100,12 +99,25 @@ impl Bench {
         }
     }
 
-    /// Writes a word of the memory, if it is another one.
-    pub fn write(&mut self, address: u32, word: u16) -> R<()> {
-        if self.memory[address as usize / 2].replace(word) == Some(word) {
-            return Ok(());
+    /// Makes the memory the same as `words`.
+    pub fn sync(&mut self, words: &[u16]) -> R<()> {
+        const BLOCK: usize = 1024;
+        for (n, block) in words.chunks(BLOCK).enumerate() {
+            let old = &mut self.memory[n * BLOCK..][..block.len()];
+            if old == block {
+                continue;
+            }
+            for (k, (old, &word)) in old.iter_mut().zip(block).enumerate() {
+                if *old != word {
+                    *old = word;
+                    let address = 2 * (n * BLOCK + k);
+                    self.input
+                        .write_fmt(format_args!("m {address:x} {word:x}\n"))
+                        .map_err(text)?;
+                }
+            }
         }
-        self.send(format_args!("m {address:x} {word:x}\n"))
+        Ok(())
     }
 
     /// Writes a part of the state, if the core has another value.
@@ -142,7 +154,7 @@ impl Bench {
                 "r" => {
                     let mut record = Record {
                         pc: next()? as u16,
-                        flags: next()? as u16,
+                        ps: next()? as u16,
                         ..Record::default()
                     };
                     for r in &mut record.registers {
@@ -165,8 +177,11 @@ impl Bench {
                 _ => return Err(format!("the testbench: {:?}", self.line)),
             }
         }
-        for &(address, ..) in &run.stores {
-            self.memory[address as usize / 2] = None;
+        for (address, word, bytes) in &mut run.stores {
+            let mask = [0, 0o377, 0o177400, 0o177777][usize::from(*bytes)];
+            *word &= mask;
+            let old = &mut self.memory[*address as usize / 2];
+            *old = *old & !mask | *word;
         }
         // The instructions changed these.
         self.known[..=PC as usize].fill(None);

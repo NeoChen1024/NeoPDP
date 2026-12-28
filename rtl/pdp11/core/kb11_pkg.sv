@@ -30,9 +30,38 @@ package kb11_pkg;
     num_t num;
   } wake_t;
 
+  // The upper bits of the number of a page: a mode, and its D space. The mode 2 does not exist:
+  // its first pages are in use without the memory management, and the others permit nothing.
+  function automatic logic [2:0] pages_of(input logic [1:0] m, input logic data, input logic on,
+                                          input logic [2:0] spaces);
+    logic own;
+    unique case (m)
+      2'd0: own = spaces[2];
+      2'd1: own = spaces[1];
+      2'd3: own = spaces[0];
+      default: own = 1'b1;
+    endcase
+    pages_of = on ? {m, (data || m == 2'd2) && own} : 3'b100;
+  endfunction
+
   typedef struct packed {logic n, z, v, c;} flags_t;
 
-  typedef enum logic [4:0] {
+  // The processor status word, without the flags and the bits that do not exist.
+  typedef struct packed {
+    logic [1:0] mode;
+    logic [1:0] previous;
+    logic       set;
+    logic [2:0] level;
+    logic       trace;
+  } status_t;
+  function automatic logic [15:0] status_word(input status_t s, input flags_t f);
+    status_word = {s.mode, s.previous, s.set, 3'd0, s.level, s.trace, f};
+  endfunction
+  function automatic status_t status_of(input logic [15:0] w);
+    status_of = '{w[15:14], w[13:12], w[11], w[7:5], w[4]};
+  endfunction
+
+  typedef enum logic [5:0] {
     OP_MOV,
     OP_CMP,
     OP_BIT,
@@ -58,7 +87,16 @@ package kb11_pkg;
     OP_FLAGS,   // CCC and SCC: `imm` has the instruction
     OP_SOB,     // A - 1, and a branch
     OP_BRANCH,  // `imm` has the condition
-    OP_JUMP     // to A + `imm`
+    OP_JUMP,    // to A + `imm`
+    // MUL, DIV, ASH and ASHC (kb11_eis.sv): the register pair, the start with the source in
+    // A, and the two words of the result.
+    OP_PAIR,
+    OP_MUL,
+    OP_DIV,
+    OP_ASH,
+    OP_ASHC,
+    OP_HIGH,
+    OP_LOW
   } op_e;
 
   typedef enum logic [1:0] {
@@ -74,10 +112,19 @@ package kb11_pkg;
     name_t              base;
     logic [15:0]        number;
     logic               change;
-    logic signed [2:0]  step;
+    logic signed [3:0]  step;
     logic               is_byte;
     logic               on_stack;  // a write here needs the check of the stack limit
+    logic [2:0]         map;       // the upper bits of the number of the page
   } address_t;
+
+  // What the end of an instruction does to the state of the processor.
+  typedef enum logic [1:0] {
+    DO_NOTHING,
+    DO_LEVEL,  // SPL: `imm` has the level
+    DO_TRAP,   // the PS and the PC come from the two marked loads
+    DO_RETURN  // the same, for RTI and RTT
+  } special_e;
 
   typedef enum logic [1:0] {
     FLOW_NONE,
@@ -110,6 +157,10 @@ package kb11_pkg;
     logic        write_nzv, write_c;
     flow_e       flow;
     logic [15:0] target;
+    special_e    special;
+    logic        new_pc;       // the load gives the PC or the PS of a trap or a return
+    logic        new_ps;
+    logic        eis;          // the first part of MUL, DIV, ASH or ASHC in kb11_eis.sv
   } place_t;
 
   // A page, ready for use: the base in units of 64 bytes, and what the page permits. The PS

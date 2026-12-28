@@ -22,9 +22,9 @@ module kb11_core
 ) (
     input  logic        clk,
     input  logic        reset,
-    // The state, while the core is stopped: 0 to 15 the registers, 16 the flags, 17 the PC,
-    // 18 the mode and the set, 19 the map, 20 the size of the memory, 21 the stack limit,
-    // 32 and 33 the pages with a write, 64 to 127 the pages.
+    // The state, while the core is stopped: 0 to 15 the registers, 16 the PS, 17 the PC,
+    // 18 the bits of MMR0 and MMR3 that the core needs, 20 the size of the memory, 21 the
+    // stack limit, 32 and 33 the pages with a write, 64 to 127 the pages.
     input  logic        set_valid,
     input  logic [6:0]  set_at,
     input  logic [31:0] set_data,
@@ -53,7 +53,7 @@ module kb11_core
     // After the end of each instruction: the registers and the PC.
     output logic        record,
     output logic [15:0][15:0] record_registers,
-    output flags_t      record_flags,
+    output logic [15:0] record_ps,
     output logic [15:0] record_pc
 );
   localparam int TOP = 4 + SET_BITS;  // the highest bit of an address that selects a set
@@ -63,14 +63,11 @@ module kb11_core
   logic [15:0] registers[16];
   flags_t flags;
   logic [15:0] pc;
-  logic [1:0] mode;
-  logic set_of_ps;
-  // The upper bits of the number of a page: the mode (2 without the memory management) and
-  // the D space.
-  logic [2:0] map_i, map_d;
+  status_t status;
+  logic relocate;  // MMR0 bit 0
+  logic [2:0] spaces;  // MMR3 bits 2 to 0: a D space for the kernel, the supervisor, the user
   logic wide;  // addresses of 22 bits, else 18
   logic [15:0] memory_top;
-  logic stack_check;
   logic [15:0] stack_limit;  // the first address that needs no trap
   logic [63:0] written;
   (* ram_style = "distributed" *) page_t pages[64];
@@ -130,7 +127,7 @@ module kb11_core
       .halt(state != S_RUN),
       .busy(f_busy),
       .idle(front_idle),
-      .map(map_i),
+      .map(pages_of(status.mode, 1'b0, relocate, spaces)),
       .wide(wide),
       .page_at(f_page_at),
       .page(f_page),
@@ -167,19 +164,29 @@ module kb11_core
   // ----------------------------------------------------------------------- K: the places
   logic k_valid, k_error, r_valid, r_ready, r_fire;
   logic [15:0] k_word[3], k_pc, k_follow, k_guess;
-  logic [1:0] k_counter, k_phase, k_next_phase;
+  logic [1:0] k_counter;
+  logic [2:0] k_phase, k_next_phase;
   place_t k_place, k_decoded;
-  logic k_done;
-  assign k_done = k_valid && r_ready && k_place.last;
+  logic k_done, k_go, k_trap, k_end;
+  logic [15:0] k_store_data;
+  // The pushes of a trap need the new PS, and also the old flags: all before them is done.
+  assign k_go = k_valid && r_ready && !(k_trap && k_phase == 3'd2 && !(
+      !r_valid && safe == tail && head == safe_end && !c_valid));
+  assign k_done = k_go && k_place.last;
   assign f_take = !k_valid || k_done;
   kb11_decode decode (
       .word(k_word),
       .pc(k_pc),
       .next(k_follow),
-      .set(set_of_ps),
-      .mode(mode),
+      .status(status),
+      .flags(flags),
+      .relocate(relocate),
+      .spaces(spaces),
+      .new_ps(new_ps),
       .phase(k_phase),
       .next_phase(k_next_phase),
+      .trap(k_trap),
+      .store_data(k_store_data),
       .place(k_decoded)
   );
   always_comb begin
@@ -191,7 +198,7 @@ module kb11_core
   end
 
   place_t r_place;
-  logic [15:0] r_follow, r_guess;
+  logic [15:0] r_follow, r_guess, r_store_data;
   logic [1:0] r_counter;
   assign r_ready = !r_valid || r_fire;
   always_ff @(posedge clk) begin
@@ -204,18 +211,21 @@ module kb11_core
       k_guess <= f_guess;
       k_counter <= f_counter;
       k_phase <= '0;
-    end else if (k_valid && r_ready) begin
+    end else if (k_go) begin
       k_phase <= k_next_phase;
     end
+    // After a trap or a return, the core starts at the new PC.
+    if (k_end || k_done && k_place.special inside {DO_TRAP, DO_RETURN}) {k_end, k_valid} <= 2'b10;
     if (r_ready) begin
-      r_valid <= k_valid;
+      r_valid <= k_go;
+      r_store_data <= k_store_data;
       r_place <= k_place;
       r_follow <= k_follow;
       r_guess <= k_guess;
       r_counter <= k_counter;
     end
-    if (go || state != S_RUN) {k_valid, r_valid} <= '0;
-    if (reset) {k_valid, r_valid} <= '0;
+    if (go || state != S_RUN) {k_valid, k_end, r_valid} <= '0;
+    if (reset) {k_valid, k_end, r_valid} <= '0;
   end
 
   // -------------------------------------------------------------------------- R: the tags
@@ -231,6 +241,8 @@ module kb11_core
     logic        write_nzv, write_c;
     logic [1:0]  flag_bank;
     logic        store;
+    special_e    special;
+    logic [2:0]  level;
     logic        flow, condition, taken, fresh;
     logic [1:0]  counter;
     logic [15:0] follow;
@@ -243,7 +255,7 @@ module kb11_core
   } branch_t;
   (* ram_style = "distributed" *) ended_t ended[WINDOW];
   (* ram_style = "distributed" *) branch_t branches[WINDOW];
-  logic [WINDOW-1:0] last_of, bad, code_of, wait_alu, wait_load, wait_address, wait_data;
+  logic [WINDOW-1:0] last_of, bad, code_of, trap_of, return_of, wait_alu, wait_load, wait_address, wait_data;
   logic [WINDOW-1:0] busy[BANKS];
 
   tag_t rat[NAMES];
@@ -315,12 +327,14 @@ module kb11_core
       default:        r_next = r_guess;
     endcase
     r_other = r_taken ? r_follow : r_place.target;
-    r_late = r_place.last && !r_place.stop && r_next != r_guess;
+    r_late = r_place.last && !r_place.stop && r_next != r_guess &&
+        !(r_place.special inside {DO_TRAP, DO_RETURN});
   end
 
   logic q_valid, q_fire;
   assign r_fire = r_valid && state == S_RUN && !go && !wrong_valid && !flush &&
-      !window_full && !(r_place.store && s_valid[s_tail]) && r_flags_ok && (!q_valid || q_fire);
+      !window_full && !(r_place.store && s_valid[s_tail]) && r_flags_ok && (!q_valid || q_fire) &&
+      !(r_place.eis && eis_busy);
 
   // ------------------------------------------------------------------------- Q: the queues
   place_t q_place;
@@ -405,6 +419,8 @@ module kb11_core
           write_c: r_place.write_c,
           flag_bank: r_place.alu ? r_alu.bank[1:0] : 2'(B_LOAD),
           store: r_place.store,
+          special: r_place.special,
+          level: r_place.target[2:0],
           flow: r_place.flow != FLOW_NONE,
           condition: r_place.flow == FLOW_CONDITION,
           taken: r_taken,
@@ -437,6 +453,75 @@ module kb11_core
     if (flush || reset) for (int n = 0; n < NAMES; n++) rat[n] <= '{1'b1, 3'd0, 6'(n)};
   end
 
+  // The new PC and PS of a trap or of a return, when their loads are done.
+  logic [15:0] new_pc, new_ps;
+  num_t new_pc_num, new_ps_num;
+  logic new_pc_waits, new_ps_waits;
+  status_t returned, new_status;  // the PS after a return, and after either
+  always_ff @(posedge clk) begin
+    if (write_q[B_LOAD].valid) begin
+      if (new_pc_waits && write_q[B_LOAD].num == new_pc_num) begin
+        new_pc <= result_q[B_LOAD];
+        new_pc_waits <= 1'b0;
+      end
+      if (new_ps_waits && write_q[B_LOAD].num == new_ps_num) begin
+        new_ps <= result_q[B_LOAD];
+        new_ps_waits <= 1'b0;
+      end
+    end
+    if (r_fire && r_place.new_pc) {new_pc_waits, new_pc_num} <= {1'b1, tail};
+    if (r_fire && r_place.new_ps) {new_ps_waits, new_ps_num} <= {1'b1, tail};
+    if (flush || reset) {new_pc_waits, new_ps_waits} <= '0;
+  end
+  always_comb begin
+    returned = status_of(new_ps);
+    // Outside of the kernel mode, RTI cannot change the level or give more rights.
+    if (status.mode != 2'd0) begin
+      returned.mode |= status.mode;
+      returned.previous |= status.previous;
+      returned.set |= status.set;
+      returned.level = status.level;
+    end
+    new_status = returned;
+    if (c_ended.special == DO_TRAP) begin
+      new_status = status_of(new_ps);
+      new_status.previous = status.mode;
+    end
+  end
+
+  // MUL, DIV, ASH and ASHC.
+  logic eis_busy, eis_hold, eis_lane;
+  logic [15:0] eis_high, eis_low;
+  flags_t eis_flags;
+  logic [1:0] eis_pair, eis_start, eis_take_high, eis_take_low;
+  always_comb begin
+    for (int g = 0; g < 2; g++) begin
+      eis_pair[g] = x_ok[g] && x_part[g].op == OP_PAIR;
+      eis_start[g] = x_ok[g] && x_part[g].op inside {OP_MUL, OP_DIV, OP_ASH, OP_ASHC};
+      eis_take_high[g] = x_ok[g] && x_part[g].op == OP_HIGH;
+      eis_take_low[g] = x_ok[g] && x_part[g].op == OP_LOW;
+    end
+    eis_lane = eis_start[1];
+  end
+  kb11_eis eis (
+      .clk(clk),
+      .clear(flush || reset),
+      .claim(r_fire && r_place.eis),
+      .busy(eis_busy),
+      .hold(eis_hold),
+      .put_pair(eis_pair != '0),
+      .new_pair(eis_pair[1] ? {x_a[1], x_b[1]} : {x_a[0], x_b[0]}),
+      .start(eis_start != '0),
+      .start_op(x_part[eis_lane].op),
+      .start_source(x_a[eis_lane]),
+      .start_register(x_b[eis_lane]),
+      .take_high(eis_take_high != '0),
+      .take_low(eis_take_low != '0),
+      .high(eis_high),
+      .low(eis_low),
+      .flags(eis_flags)
+  );
+
   // ------------------------------------------------------------------- I and G: the ALUs
   typedef struct packed {
     num_t        num;
@@ -451,9 +536,10 @@ module kb11_core
     num_t              num;
     logic              based;
     logic [15:0]       number;
-    logic signed [2:0] step;
+    logic signed [3:0] step;
     logic              is_byte;
     logic              on_stack;
+    logic [2:0]        map;
     logic              rmw;
     logic [2:0]        store;
   } address_part_t;
@@ -520,7 +606,7 @@ module kb11_core
         .put_ready(put_ready),
         .put_data(put_part),
         .put_at(put_at),
-        .hold('0),
+        .hold(eis_hold ? takes : '0),
         .start(start),
         .start_at(start_at),
         .start_tag(start_tag),
@@ -530,7 +616,10 @@ module kb11_core
         .done_good(x_good[g]),
         .done_again(1'b0)
     );
-    wire unused_put_at = &{1'b0, put_at};
+    // The parts that wait for the result of kb11_eis.sv.
+    logic [ALUQ-1:0] takes;
+    always_ff @(posedge clk)
+      for (int k = 0; k < ALUQ; k++) if (put_at[k]) takes[k] <= q_place.op inside {OP_HIGH, OP_LOW};
     always_ff @(posedge clk) begin
       wake[g] <= '{start && !flush, start_part.num};
       g_valid[g] <= start && !flush && !reset;
@@ -563,6 +652,9 @@ module kb11_core
         .b(x_b[g]),
         .imm(x_part[g].imm),
         .old(x_old[g]),
+        .eis_high(eis_high),
+        .eis_low(eis_low),
+        .eis_flags(eis_flags),
         .result(x_result[g]),
         .flags(x_new[g]),
         .taken(x_taken[g])
@@ -619,6 +711,7 @@ module kb11_core
       q_place.load_at.step,
       q_place.load_at.is_byte,
       q_place.load_at.on_stack && q_place.rmw,
+      q_place.load_at.map,
       q_place.rmw,
       q_store
   };
@@ -629,6 +722,7 @@ module kb11_core
       q_place.store_at.step,
       q_place.store_at.is_byte,
       q_place.store_at.on_stack,
+      q_place.store_at.map,
       1'b0,
       q_store
   };
@@ -739,8 +833,8 @@ module kb11_core
   page_t load_page, store_page;
   assign load_va = xa_load_base + xa_load.number;
   assign store_va = xa_store_base + xa_store.number;
-  assign load_page = pages[{map_d, load_va[15:13]}];
-  assign store_page = pages[{map_d, store_va[15:13]}];
+  assign load_page = pages[{xa_load.map, load_va[15:13]}];
+  assign store_page = pages[{xa_store.map, store_va[15:13]}];
   function automatic logic [21:0] physical(input logic [15:0] base, input logic [12:0] va, input logic w);
     physical = {base, 6'd0} + 22'(va);
     if (!w) physical[21:18] = '0;
@@ -757,7 +851,7 @@ module kb11_core
                                         input logic on_stack);
     access_error = !is_byte && va[0] || page_error(p, va[12:6], r, w) || pa[21:6] >= memory_top ||
         !wide && pa[17:13] == '1 ||
-        on_stack && stack_check && (va < stack_limit || va >= 16'o177776);
+        on_stack && (va < stack_limit || va >= 16'o177776);
   endfunction
 
   // ---------------------------------------------------------- M: the data cache, the stores
@@ -965,12 +1059,12 @@ module kb11_core
     if (xa_store_valid && xa_store_good) begin
       s_address[xa_store.store] <= 1'b1;
       s_pa[xa_store.store] <= store_pa;
-      s_page[xa_store.store] <= {map_d, store_va[15:13]};
+      s_page[xa_store.store] <= {xa_store.map, store_va[15:13]};
     end
     if (xa_load_valid && xa_load_good && xa_load.rmw) begin
       s_address[xa_load.store] <= 1'b1;
       s_pa[xa_load.store] <= load_pa;
-      s_page[xa_load.store] <= {map_d, load_va[15:13]};
+      s_page[xa_load.store] <= {xa_load.map, load_va[15:13]};
     end
     if (xd_valid && xd_good) begin
       s_has_data[xd_part.store] <= 1'b1;
@@ -987,7 +1081,7 @@ module kb11_core
       s_ended[s_tail] <= 1'b0;
       s_address[s_tail] <= 1'b0;
       s_has_data[s_tail] <= r_place.data == FROM_IMM;
-      s_data[s_tail] <= r_follow;
+      s_data[s_tail] <= r_store_data;
       s_byte[s_tail] <= r_place.is_byte;
       s_num[s_tail] <= tail;
       s_older[s_tail] <= s_valid & ~s_freed;
@@ -1145,14 +1239,18 @@ module kb11_core
     num_t num;
   } done_t;
   done_t done_alu[2], done_load, done_data;
-  logic fence, fence_code, code_seen, safe_here, safe_go, at_limit;
+  logic fence, fence_code, fence_go, code_seen, safe_here, safe_go, at_limit;
   logic [31:0] safe_count;
-  logic c_flush, c_code, c_flushes;
+  logic c_flush, c_code, c_go, c_flushes;
   logic [4:0] s_at;
   assign s_at = safe[4:0];
   assign safe_here = safe != tail;
   assign at_limit = safe == safe_end && safe_count == limit;
-  assign safe_go = state == S_RUN && safe_here && !fence && !bad[s_at] && !wait_alu[s_at] &&
+  // The software does a return to a program with the T bit, or to the mode that does not exist.
+  logic wrong_return;
+  assign wrong_return = return_of[s_at] && !wait_load[s_at] &&
+      (returned.trace || returned.mode == 2'd2);
+  assign safe_go = state == S_RUN && safe_here && !fence && !bad[s_at] && !wrong_return && !wait_alu[s_at] &&
       !wait_load[s_at] && !wait_address[s_at] && !wait_data[s_at] && !at_limit;
   logic ends;  // the place at `head` ends
   ended_t h_ended;
@@ -1176,7 +1274,7 @@ module kb11_core
   flags_t c_flags;
   logic c_wrong;
   assign h_load = c_bank2[head];
-  assign c_next = c_wrong ? wrong_pc : c_ended.next;
+  assign c_next = c_wrong ? wrong_pc : c_ended.special inside {DO_TRAP, DO_RETURN} ? new_pc : c_ended.next;
   assign flush = c_flush || state == S_ENDS;
 
   always_ff @(posedge clk) begin
@@ -1196,6 +1294,8 @@ module kb11_core
       last_of[tail[4:0]] <= r_place.last;
       bad[tail[4:0]] <= r_place.stop;
       code_of[tail[4:0]] <= 1'b0;
+      trap_of[tail[4:0]] <= r_place.special == DO_TRAP;
+      return_of[tail[4:0]] <= r_place.special == DO_RETURN;
       wait_alu[tail[4:0]] <= r_place.alu;
       wait_load[tail[4:0]] <= r_place.load;
       wait_address[tail[4:0]] <= r_place.store;
@@ -1210,6 +1310,7 @@ module kb11_core
         safe_count <= safe_count + 32'd1;
         code_seen <= 1'b0;
         if (code_seen || code_of[s_at]) {fence, fence_code} <= '1;
+        if (trap_of[s_at] || return_of[s_at]) {fence, fence_go} <= '1;
         if (wrong_valid && wrong_num == safe) fence <= 1'b1;
       end
     end
@@ -1227,6 +1328,7 @@ module kb11_core
     c_wrong <= wrong_valid && wrong_num == head;
     c_flush <= c_flushes;
     c_code <= c_flushes && fence_code;
+    c_go <= c_flushes && fence_go;
 
     record <= c_valid && c_ended.last;
     if (c_valid) begin
@@ -1235,6 +1337,11 @@ module kb11_core
       if (c_ended.write) registers[c_ended.write_name[3:0]] <= c_write;
       if (c_ended.write_nzv) {flags.n, flags.z, flags.v} <= {c_flags.n, c_flags.z, c_flags.v};
       if (c_ended.write_c) flags.c <= c_flags.c;
+      if (c_ended.special == DO_LEVEL) status.level <= c_ended.level;
+      if (c_ended.special inside {DO_TRAP, DO_RETURN}) begin
+        status <= new_status;
+        flags <= new_ps[3:0];
+      end
       if (c_ended.last) begin
         pc <= c_next;
         count <= count + 32'd1;
@@ -1242,7 +1349,7 @@ module kb11_core
     end
 
     // After a store into the code: the store first, then the fetch.
-    go_q <= c_flush && c_code;
+    go_q <= c_flush && (c_code || c_go);
     if (c_flush && c_code) code_wait <= 1'b1;
     else if (!go_q && s_valid == '0 && drain == D_NO) code_wait <= 1'b0;
 
@@ -1250,7 +1357,7 @@ module kb11_core
       head <= tail;
       safe <= tail;
       safe_end <= tail;
-      {fence, fence_code, code_seen} <= '0;
+      {fence, fence_code, fence_go, code_seen} <= '0;
     end
 
     unique case (state)
@@ -1265,7 +1372,8 @@ module kb11_core
         end
       end
       S_RUN:
-      if (head == safe_end && !c_valid && !fence && safe_here && bad[s_at] && !at_limit) begin
+      if (head == safe_end && !c_valid && !fence && safe_here && (bad[s_at] || wrong_return) &&
+          !at_limit) begin
         state <= S_ENDS;
         cause <= STOP_INSTRUCTION;
       end else if (head == safe_end && !c_valid && !fence && at_limit) begin
@@ -1281,18 +1389,21 @@ module kb11_core
     if (set_valid) begin
       if (set_at < 7'd16) registers[set_at[3:0]] <= set_data[15:0];
       unique case (set_at)
-        7'd16: flags <= set_data[3:0];
+        7'd16: begin
+          flags <= set_data[3:0];
+          status <= status_of(set_data[15:0]);
+        end
         7'd17: pc <= set_data[15:0];
-        7'd18: {mode, set_of_ps} <= set_data[2:0];
-        7'd19: {wide, map_d, map_i} <= set_data[6:0];
+        7'd18: {wide, relocate, spaces} <= set_data[4:0];
         7'd20: memory_top <= set_data[15:0];
-        7'd21: {stack_check, stack_limit} <= set_data[16:0];
+        7'd21: stack_limit <= set_data[15:0];
         default: ;
       endcase
     end
     if (reset) begin
       {head, safe, safe_end} <= '0;
-      {fence, fence_code, code_seen, c_valid, c_flush, c_code, go_q, code_wait, record} <= '0;
+      {fence, fence_code, fence_go, code_seen} <= '0;
+      {c_valid, c_flush, c_code, c_go, go_q, code_wait, record} <= '0;
       state <= S_STOPPED;
       stopped <= 1'b0;
       cause <= STOP_NONE;
@@ -1319,7 +1430,7 @@ module kb11_core
   always_comb begin
     get_data = 32'(registers[get_at[3:0]]);
     unique case (get_at)
-      6'd16: get_data = 32'(flags);
+      6'd16: get_data = 32'(status_word(status, flags));
       6'd17: get_data = 32'(pc);
       6'd32: get_data = written[31:0];
       6'd33: get_data = written[63:32];
@@ -1327,7 +1438,7 @@ module kb11_core
     endcase
   end
   always_comb for (int k = 0; k < 16; k++) record_registers[k] = registers[k];
-  assign record_flags = flags;
+  assign record_ps = status_word(status, flags);
   assign record_pc = pc;
 
   wire unused_ok = &{1'b0, f_words, f_pc[0], data_put_at, address_put_at, i_read_at};

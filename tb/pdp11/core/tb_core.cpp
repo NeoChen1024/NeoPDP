@@ -1,4 +1,4 @@
-// The testbench of the PDP-11 core (rtl/pdp11/core/kb11_core.sv) with a memory of 256 KiB.
+// The testbench of the PDP-11 core (rtl/pdp11/core/kb11_core.sv) with a memory of 4 MiB.
 // emu/pdp11/kb11-cosim runs it as a child process, gives it the programs, and compares its
 // records with kb11-core-soft.
 //
@@ -9,7 +9,7 @@
 //   g N MAX SLOW  run N instructions, or up to a stop. The times of the memory are those of
 //                 the board, or random if SLOW is 1. The answer is one line for each
 //                 instruction that ended:
-//                   r PC FLAGS REGISTER...   (16 registers)
+//                   r PC PS REGISTER...   (16 registers)
 //                 one for each write of the memory:
 //                   w ADDR WORD BYTES
 //                 and then "e CAUSE CLOCKS COUNT": CAUSE is 1 for an instruction that the
@@ -30,11 +30,12 @@
 
 namespace {
 
-constexpr uint32_t WORDS = 1u << 17;
+constexpr uint32_t WORDS = 1u << 21;
 
 class Bench {
 public:
     explicit Bench(uint64_t seed) : mem_(WORDS), rng_(seed) { reset(); }
+    ~Bench() { top_->final(); }
 
     void reset() {
         // The model starts with random inputs.
@@ -47,6 +48,8 @@ public:
 
     void write(uint32_t address, uint16_t word) {
         mem_.at(address / 2 % WORDS) = word;
+        if (address >> 5 == forgotten_) return;
+        forgotten_ = address >> 5;
         top_->forget = 1;
         top_->forget_at = address >> 5;
         clock();
@@ -69,6 +72,7 @@ public:
 
     void run(uint32_t limit, uint64_t max, bool slow) {
         slow_ = slow;
+        forgotten_ = ~0u;
         records_ = true;
         until_stopped();
         top_->limit = limit;
@@ -147,7 +151,7 @@ private:
         if (beat_ < 0) beat_ = 0;
         now_++;
         if (top_->record && records_) {
-            printf("r %x %x", top_->record_pc, top_->record_flags);
+            printf("r %x %x", top_->record_pc, top_->record_ps);
             for (int k = 0; k < 16; k++)
                 printf(" %x", uint16_t(top_->record_registers[k / 2] >> (16 * (k % 2))));
             printf("\n");
@@ -159,7 +163,7 @@ private:
     std::unique_ptr<Vkb11_core> top_ = std::make_unique<Vkb11_core>();
     std::deque<Write> writes_;
     uint64_t now_ = 0, ready_ = 0, last_ = 0;
-    uint32_t line_ = 0;
+    uint32_t line_ = 0, forgotten_ = ~0u;
     int beat_ = 4;
     bool slow_ = false, records_ = false;
 };

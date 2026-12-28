@@ -1,8 +1,8 @@
 # The PDP-11 core in the PL
 
-State (2026-12-28): the first part of step 3a is built ("What is built"). "Points decided" is
-decided, and "The timing experiment" is done. The other sections are proposed, and the step that
-builds a part can change it. "Open points" lists what is not decided.
+State (2026-12-28): step 3a is in work ("What is built"). "Points decided" is decided, and "The
+timing experiment" is done. The other sections are proposed, and the step that builds a part can
+change it.
 
 The core is a PDP-11/70 of its own design. It starts two instructions in each clock, out of
 order, and ends them in order. Its reference is `kb11-core-soft`. The numbers of its speed are
@@ -28,6 +28,10 @@ Design decisions of 2026-12-28:
    and MMR2.
 7. A load does not pass a store with an unknown address. This can come in a later step. Reason:
    it gives 7 % and 3 % in the model, and it needs a second kind of repair.
+8. The registers of the devices get a memory in the logic ("The registers of the devices").
+   Reason: if each access waits for the PS, 2.11BSD has half of the speed. The part is made for
+   both machines, but only the PDP-11 core uses it now. The KS10 core can get it when it works
+   well here; that is a new decision.
 
 ## Words
 
@@ -71,19 +75,30 @@ their final size: two ALUs, the five queues, the caches and the window.
 | `kb11_core.sv` | R, Q, G, X, M and C, the data cache, the stores |
 | `kb11_queue.sv` | I: a queue |
 | `kb11_alu.sv` | The operations |
+| `kb11_eis.sv` | MUL, DIV, ASH and ASHC |
 
-**The instructions.** The logic does the instructions with one and two operands, XOR, the
-branches, SOB, JMP, JSR, RTS and the changes of the flags. It does them in all three modes, with
-the memory management of 18 and 22 bits. The core stops before each other instruction, and the
-PS does it:
+**The instructions.** The logic does all instructions other than those of this list. It does
+them in all three modes, with the memory management of 18 and 22 bits. The core stops before an
+instruction of the list, and the PS does it:
 
-- MUL, DIV, ASH, ASHC, MARK, SPL, MFPI, MTPI and the floating point;
-- HALT, WAIT, RESET, RTI, RTT and the traps;
+- the floating point, MARK, HALT, WAIT and RESET;
 - an instruction with an error, or with an access that is not to the memory;
+- a trap or a return to a PS with the T bit;
 - the uses of the PC that no compiler makes, for example `ADD R0,PC` and `MOV R0,(PC)+`;
 - JSR with an indirect address and a link register other than the PC.
 
 At a stop, the registers are those before the instruction, and all stores are in the memory.
+
+**MUL, DIV, ASH and ASHC** have their own unit (`kb11_eis.sv`) for one instruction at a time. The
+ALUs give it the operands and take its result, so it needs no register bank. An ALU can use the
+result 3 clocks after the start of the unit, and that of DIV 19 clocks after it.
+
+**The previous mode.** MFPI and MTPI are `MOV X,-(SP)` and `MOV (SP)+,X`, with X in other pages.
+Each address in a queue has the number of its pages.
+
+**Traps and returns.** EMT, TRAP, BPT and IOT load the vector, wait for it, and then push the PS
+and the PC. RTI and RTT load the PC and the PS. At the end of the instruction, the PS changes, and
+the front end starts at the new PC.
 
 **After a wrong branch**, the front end starts at once. The window goes away when the branch
 ends, and until then no new instruction gets a tag. So the core needs no copies of the table of
@@ -99,7 +114,12 @@ ended on `kb11-core-soft`, and compares the registers, the flags, the PC, the st
 order, and the pages with a write. For each stop, it checks that the core needs the PS. Half of
 the runs have caches of 256 bytes. `make mutate MODULE=kb11_core` tests the test.
 
-**The clock.** **[measured]** 2026-12-28, Vivado 2025.2.1, the core alone, one build: the setup
+**Real code.** `make perf-core-pdp11` runs samples of the two workloads of the performance model
+on the core, with the same comparison. It prints the instructions for each clock and the
+reasons of the stops.
+
+**The clock.** The synthesis is older than the unit for MUL, DIV, ASH and ASHC and the traps.
+**[measured]** 2026-12-28, Vivado 2025.2.1, the core alone, one build: the setup
 slack at 10 ns is −0.03 ns. The core uses 14200 LUTs, 9400 registers, 17 RAMB36 and 13 RAMB18.
 Of the longest path, 73 % is the delay of the wires.
 
@@ -145,6 +165,23 @@ the last link of R5 ([`perf-model.md`](perf-model.md), "The instructions").
 starts when it is the oldest instruction, and the later instructions wait for it. The kernels
 do 9 to 13 accesses to the PS and the memory management for each 1000 instructions. So these
 registers are in the logic, and an access has 3 clocks as its target.
+
+**The registers of the devices.** The model takes 10 clocks for an access. If each access waits
+for the PS, the time is that of the KS10 core, 3.0 µs or 300 clocks
+([`../pdp10/core.md`](../pdp10/core.md), "Step P6"). Then 2.11BSD gets 0.49 instructions for
+each clock and not 0.95, and Unix V5 gets 0.78 and not 0.97. Most of the accesses are to the
+DL11 and to the disk controller ([`perf-model.md`](perf-model.md), "The registers of the
+devices"). So the logic has a memory for these registers:
+
+- `spec/` says for each register if a read or a write of it has an effect. A read of the
+  receive buffer of the DZ11 has one, and so does a write of the GO bit of a disk.
+- A read without an effect takes the word from the memory.
+- A write without an effect goes into the memory and into a queue for the PS. The processor
+  does not wait.
+- An access with an effect waits for the PS. So does a read, if the queue has a write to the
+  same device.
+- The PS changes the memory only while the core is stopped or waits. So a record and its
+  replay stay exact.
 
 **Traps and interrupts.** An instruction changes the state of the machine only in C. An
 interrupt comes between two instructions in C. TRAP, EMT and the interrupts are in the logic.
@@ -227,25 +264,3 @@ Without the guess of the hit, the core has only 2 % more than a core in order on
 | 4a | The registers of the PS, the caches with the DDR memory, `neokb11` with the core | RT-11, Unix V5 and 2.11BSD on the Verilator model, then on the board |
 | 4b | The floating point in the logic | `EFPA` and `EFPB`, random programs |
 | 4c | The front panel of the 11/70 on HDMI | The picture against that of `front-panel` |
-
-## Open points
-
-1. **Where the registers of the devices are.** The model takes 10 clocks for an access. If each
-   access waits for the PS, the time is that of the KS10 core, 3.0 µs or 300 clocks
-   ([`../pdp10/core.md`](../pdp10/core.md), "Step P6"). Then 2.11BSD gets 0.49 instructions for
-   each clock and not 0.95, and Unix V5 gets 0.78 and not 0.97. Most of the accesses are to the
-   DL11 and to the disk controller ([`perf-model.md`](perf-model.md), "The registers of the
-   devices"). The proposal is a common part for both machines, with a memory in the logic:
-   - `spec/` says for each register if a read or a write of it has an effect. A read of the
-     receive buffer of the DZ11 has one, and so does a write of the GO bit of a disk.
-   - A read without an effect takes the word from the memory.
-   - A write without an effect goes into the memory and into a queue for the PS. The processor
-     does not wait.
-   - An access with an effect waits for the PS. So does a read, if the queue has a write to the
-     same device.
-   - The PS changes the memory only while the core is stopped or waits. So a record and its
-     replay stay exact.
-
-   The PDP-11 core gets it first. The KS10 core can use it later: 54 % of its I/O instructions
-   are reads of the disk controller and of the DZ11, which are common parts already. That would
-   change point 19 of [`../pdp10/core.md`](../pdp10/core.md), "Points decided".

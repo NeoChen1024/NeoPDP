@@ -28,7 +28,7 @@ pub trait Bus {
     /// Unibus, or not.
     fn unibus_map(&mut self, _on: bool) {}
     /// The instruction did something that its accesses do not show: it used a register of the
-    /// processor or of the memory management, or it ended with a trap.
+    /// processor or of the memory management, or it ended with an error.
     fn special(&mut self) {}
 }
 
@@ -596,7 +596,9 @@ impl Cpu {
 
     /// Ends the instruction that caused `abort`.
     pub(crate) fn abort(&mut self, bus: &mut impl Bus, abort: Abort) {
-        bus.special();
+        if !matches!(abort, Abort::Trap(_)) {
+            bus.special();
+        }
         match abort {
             Abort::Trap(vector) => self.trap(bus, vector, false),
             Abort::Bus => self.trap(bus, VECTOR_ERROR, true),
@@ -627,11 +629,12 @@ impl Cpu {
             }
             // An error on another stack than that of the kernel is a new trap, with
             // the first PS and PC (TM, page II-6-5, "PS restore").
-            vector = match saved {
-                Ok(()) => return,
-                Err(Abort::Memory) if !self.kernel() => VECTOR_MEMORY,
-                Err(_) if !self.kernel() => VECTOR_ERROR,
-                Err(_) => return self.fatal_stack_error(bus, old_ps, old_pc),
+            let Err(error) = saved else { return };
+            bus.special();
+            vector = match error {
+                Abort::Memory if !self.kernel() => VECTOR_MEMORY,
+                _ if !self.kernel() => VECTOR_ERROR,
+                _ => return self.fatal_stack_error(bus, old_ps, old_pc),
             };
             record = true;
         }

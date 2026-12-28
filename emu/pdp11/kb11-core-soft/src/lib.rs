@@ -14,6 +14,6 @@ mod fpp;
 pub mod instructions;
 mod mmu;
 
-pub use cpu::{Bus, Cpu, IO_PAGE, State};
+pub use cpu::{Bus, CoreState, Cpu, IO_PAGE, State};
 pub use fpp::Fpp;
 pub use mmu::Mapping;

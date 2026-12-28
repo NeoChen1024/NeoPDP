@@ -49,6 +49,18 @@ bsd-boot: $(BSD)/system.dsk neokb11 ## 2.11BSD from an RP06: a compiler, a new R
 	$(call sessions,$(BSD)/system.dsk,$(OUT)/211bsd,$(addprefix tests/pdp11/211bsd/,session.script tape.script))
 	$(call tape,$(OUT)/211bsd,211bsd)
 
+# The same sessions on the emulator and on the Verilator model of the core with its driver
+# (docs/pdp11/core.md, "The core and the PS"): the output, the disks and the last state must be
+# the same. Some minutes, and an hour for 2.11BSD.
+.PHONY: rt11-boot-pl unix-boot-pl bsd-boot-pl
+pl-sessions = SECOND='--cpu pl --pl-model $(abspath $(TB_KB11_PL))' $(sessions)
+rt11-boot-pl: need-KB11_RT11 neokb11 $(TB_KB11_PL) ## RT-11 on the core in the PL, as a model
+	$(call pl-sessions,$(KB11_RT11),$(OUT)/rt11-pl,$(addprefix tests/pdp11/rt11/,dungeon.script files.script tape.script))
+unix-boot-pl: need-KB11_UNIX neokb11 $(TB_KB11_PL) ## Unix V5 on the core in the PL, as a model
+	$(call pl-sessions,$(KB11_UNIX),$(OUT)/unix-v5-pl,$(addprefix tests/pdp11/unix-v5/,session.script tape.script))
+bsd-boot-pl: $(BSD)/system.dsk neokb11 $(TB_KB11_PL) ## 2.11BSD on the core in the PL, as a model
+	$(call pl-sessions,$(BSD)/system.dsk,$(OUT)/211bsd-pl,tests/pdp11/211bsd/session.script)
+
 bsd-net: bsd-net-slip bsd-net-deuna ## TCP/IP between 2.11BSD and programs of this computer: SLIP and DEUNA
 
 bsd-net-slip bsd-net-deuna: bsd-net-%: $(BSD)/net.dsk neokb11

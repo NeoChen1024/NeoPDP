@@ -130,8 +130,8 @@ pub struct Watched<'a, B> {
     /// It used a register of the memory management. This has no trap, also if the page has one,
     /// but the core leaves each access to such a page to the PS.
     unit: bool,
-    /// Registers of pages changed.
-    pub pages: bool,
+    /// The pages whose registers a program wrote, a bit for each, in the order of the core.
+    pub pages: u64,
     /// The last address of the I/O page.
     pub device: Option<u32>,
     /// The instructions of the core have no interrupt between them, if it tells none.
@@ -156,7 +156,12 @@ impl<B: Words> Watched<'_, B> {
         self.unit |= is_page_register(address) || matches!(address & !1, MMR0..=MMR2 | MMR3);
         if address & !1 == PS || is_page_register(address) {
             if kind == Kind::Write && is_page_register(address) {
-                self.pages = true;
+                let modes = PAGES.iter().zip([0, 16, 32, 48]);
+                for (first, mode) in modes.filter_map(|(p, n)| Some(((*p)?, n))) {
+                    if (first..first + 0o100).contains(&address) {
+                        self.pages |= 1 << (mode + (address - first) / 2 % 16);
+                    }
+                }
                 self.page_byte |= bytes != 3;
             }
             return;
@@ -265,7 +270,7 @@ impl<'a, B: Words> Machine<'a, B> {
                 error: false,
                 page_byte: false,
                 unit: false,
-                pages: false,
+                pages: 0,
                 device: None,
                 quiet: true,
                 vector: None,
@@ -286,9 +291,8 @@ impl<'a, B: Words> Machine<'a, B> {
     }
 
     /// If the core can go on from here. The rest is work of the PS.
-    pub fn core_can(&mut self) -> bool {
-        let ps = self.cpu.ps();
-        !self.cpu.waits() && ps & 0o20 == 0 && ps >> 14 != 2 && self.register(MMR0) & 0o400 == 0
+    pub fn core_can(&self) -> bool {
+        self.cpu.core_can()
     }
 
     /// The descriptor of page `n`, in the order of the core.
@@ -313,6 +317,12 @@ impl<'a, B: Words> Machine<'a, B> {
         (self.memory.quiet, self.memory.vector) = (false, None);
         self.step();
         self.memory.quiet = true;
+    }
+
+    /// An interrupt must come before the next instruction.
+    pub fn interrupt_is_due(&self) -> bool {
+        let priority = (self.cpu.ps() >> 5 & 7) as u8;
+        self.memory.bus.request() > priority && !self.cpu.core_state().hold
     }
 
     /// Takes one interrupt, and gives its vector.
@@ -392,14 +402,19 @@ impl<'a, B: Words> Machine<'a, B> {
 
     /// Gives the state to the core.
     pub fn give(&mut self, bench: &mut Bench) -> R<()> {
+        bench.clear_new_pages()?;
         let written = self.written();
         bench.set(bench::WRITTEN, written as u32)?;
         bench.set(bench::WRITTEN + 1, (written >> 32) as u32)?;
-        for (k, r) in (bench::REGISTERS..).zip(self.cpu.all_registers()) {
-            bench.set(k, r.into())?;
+        let two = |low: u16, high: u16| u32::from(high) << 16 | u32::from(low);
+        let all = self.cpu.all_registers();
+        for (k, r) in (bench::REGISTERS..).zip(all.as_chunks::<2>().0) {
+            bench.set(k, two(r[0], r[1]))?;
         }
-        bench.set(bench::PS, self.cpu.ps().into())?;
-        bench.set(bench::PC, self.cpu.registers()[7].into())?;
+        bench.set(
+            bench::PS_AND_PC,
+            two(self.cpu.ps(), self.cpu.registers()[7]),
+        )?;
         for n in 0..64 {
             let page = self.page(n);
             bench.set(bench::PAGES + n, page)?;
@@ -417,10 +432,9 @@ impl<'a, B: Words> Machine<'a, B> {
                 | u32::from(mapping != Mapping::Bits16) << 3
                 | spaces,
         )?;
-        bench.set(bench::MEMORY_TOP, self.memory.bus.words().len() as u32 / 32)?;
+        let top = self.memory.bus.words().len() as u32 / 32;
         let limit = self.register(STACK_LIMIT).saturating_add(0o400);
-        bench.set(bench::STACK, limit.into())?;
-        Ok(())
+        bench.set(bench::LIMITS, u32::from(limit) << 16 | top)
     }
 }
 

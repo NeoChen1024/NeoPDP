@@ -464,6 +464,17 @@ impl Rh11 {
         self.drives[unit].as_mut()
     }
 
+    /// If a read and a write of a register have no effect on another one now. A register of a
+    /// drive needs the drive, and a write needs one that is not busy.
+    pub fn quiet(&self, offset: u32) -> (bool, bool) {
+        let controller = matches!(offset, r::WC | r::BA | r::CS2 | r::AS | r::BAE | r::CS3);
+        let drive = self.drives[self.unit()].as_ref();
+        (
+            controller || drive.is_some(),
+            controller || drive.is_some_and(|d| !d.busy()),
+        )
+    }
+
     /// `offset` is less than [`Model::size`].
     pub fn read(&mut self, offset: u32, now: u64) -> u16 {
         match offset {

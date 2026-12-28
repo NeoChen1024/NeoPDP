@@ -46,6 +46,8 @@ pub struct Config {
 #[serde(deny_unknown_fields)]
 pub struct MachineCfg {
     pub memory_kib: Option<usize>,
+    /// The processor: "soft" or "pl" (`--cpu`).
+    pub cpu: Option<crate::processor::Kind>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -84,6 +86,7 @@ mod tests {
         let c: Config = toml::from_str(&text[start..end]).unwrap();
         c.check().unwrap();
         assert_eq!(c.machine.memory_kib, Some(1024));
+        assert_eq!(c.machine.cpu, Some(crate::processor::Kind::Soft));
         assert_eq!(c.disk["0"].image, PathBuf::from("rk0.dsk"));
         assert_eq!(c.boot.unwrap().unit, 0);
         assert!(c.dz11.is_some());

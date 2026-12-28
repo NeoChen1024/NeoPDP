@@ -18,6 +18,7 @@ members = [
     "pdp10/neoks10",
     "pdp10/neoks10-panel",
     "pdp11/kb11-core-soft",
+    "pdp11/kb11-core-pl",
     "pdp11/kb11-machine",
     "pdp11/kb11-panel",
     "pdp11/kb11-perf",

@@ -43,12 +43,13 @@ pub trait Machine: Sized + Send + 'static {
     const PANEL: &'static Layout;
     /// The characters that open the operator console. The guest does not get them.
     const ESCAPES: &'static [u8];
-    /// The instructions between two looks at the requests.
-    const BATCH: u64;
     /// The output is quiet after this count without a character.
     const QUIET: u64;
 
     // ---- Time ----------------------------------------------------------------------
+
+    /// The instructions between two looks at the requests.
+    fn batch(&self) -> u64;
 
     /// The count that a record stamps its inputs with: the instructions, and the idle time
     /// in the same units.

@@ -1,11 +1,14 @@
-// The testbench of the core with its registers (rtl/pdp10/core/pdp10_pl.sv). The PS
-// program runs it as a child process (emu/common/plio/src/sim.rs has the protocol) and
-// drives it as the board.
+// The testbench of a core with its registers (rtl/pdp10/core/pdp10_pl.sv,
+// rtl/pdp11/core/kb11_pl.sv). The PS program runs it as a child process
+// (emu/common/plio/src/sim.rs has the protocol) and drives it as the board. The model has
+// the name Vpl (`verilator --prefix`), BEATS are the words of a line, and regmap.h is that of the
+// machine.
 //
 //   tb_pl MEMORY [SEED]
 //
 // The file MEMORY is the memory of the PS from the byte address BASE on. The PS
-// program has a mapping of the same file.
+// program has a mapping of the same file. If the environment has PL_RANDOM, the times of the
+// memory are random. With PL_ERRORS, some reads also have an error.
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -16,7 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 
-#include "Vpdp10_pl.h"
+#include "Vpl.h"
 #include "axi_memory.h"
 #include "regmap.h"
 #include "verilated.h"
@@ -26,6 +29,8 @@ namespace {
 class Bench {
 public:
     Bench(uint64_t* mem, uint32_t words, uint64_t seed) : port_(mem, words, CORE_HP_BASE, seed) {
+        const bool errors = std::getenv("PL_ERRORS");
+        if (errors || std::getenv("PL_RANDOM")) port_.chances(100, 160, errors);
         top_.rst = 1;
         for (int k = 0; k < 4; k++) clock();
         top_.rst = 0;
@@ -98,8 +103,8 @@ private:
         top_.eval();
     }
 
-    AxiMemory port_;
-    Vpdp10_pl top_;
+    AxiMemory<BEATS> port_;
+    Vpl top_;
 };
 
 }  // namespace

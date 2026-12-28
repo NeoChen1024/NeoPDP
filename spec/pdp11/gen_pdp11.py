@@ -106,7 +106,14 @@ def render_devices(text: str, common: dict) -> str:
         raise SpecError(e) from e
     for dev in data["device"]:
         out += gen_unibus.render_device(dev, dev["base"])
-    return "\n".join(out)
+    quiet = [(dev, r) for dev in data["device"] for r in dev["registers"] if "quiet" in r]
+    bit = {True: "true", False: "false"}
+    out += ["/// The registers with accesses that have no effect: the address, a read has none, a write",
+            "/// has none, and a write sets all bits. `Unibus::cell` has the conditions.",
+            f"pub const QUIET: [(u32, bool, bool, bool); {len(quiet)}] = ["]
+    out += [f"    ({dev['name']}::{r['name']}, {bit['r' in r['quiet']]}, {bit['w' in r['quiet']]}, {bit[r.get('plain', False)]}),"
+            for dev, r in quiet]
+    return "\n".join(out + ["];", ""])
 
 
 def main(argv=None) -> int:

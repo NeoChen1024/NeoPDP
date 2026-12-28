@@ -12,6 +12,13 @@
 # of 1976, "RH70" the RH70 Option Description of February 1977 (CSS-MO-F-5.2-27),
 # "RP05/06" the RP05/RP06 Maintenance Manual, EK-RP056-MM-01, "RP07" the RP07 Service
 # Manual, ER-ORP07-SV, and "DEUNA" the DEUNA User's Guide, EK-DEUNA-UG-001.
+#
+# `quiet` names the accesses for which a processor in the PL need not wait: they change
+# nothing but the register itself (docs/pdp11/core.md, "The registers of the devices").
+#   r   the word of a read changes only with a write or with an event of the device
+#   w   a write changes only this register
+# `plain`: a write sets all 16 bits, and a read gives them back. The device can take these
+# marks away for a time, for example while it is busy.
 
 [[device]]
 name = "dz11"
@@ -78,28 +85,28 @@ name = "rh11"
 title = "RH11 or RH70 Massbus controller with RP06 or RP07 disk drives"
 source = "PH, pages 4-387 to 4-402; RH70, chapters 3 and 4; RP05/06, chapter 2"
 registers = [
-  { name = "CS1", offset = 0o0, title = "Control and status 1" },
-  { name = "WC", offset = 0o2, title = "Word count" },
-  { name = "BA", offset = 0o4, title = "Unibus address" },
-  { name = "DA", offset = 0o6, title = "Desired address (track, sector)" },
-  { name = "CS2", offset = 0o10, title = "Control and status 2" },
-  { name = "DS", offset = 0o12, title = "Drive status" },
-  { name = "ER1", offset = 0o14, title = "Error 1" },
-  { name = "AS", offset = 0o16, title = "Attention summary" },
+  { name = "CS1", offset = 0o0, title = "Control and status 1", quiet = "r" },
+  { name = "WC", offset = 0o2, title = "Word count", quiet = "rw", plain = true },
+  { name = "BA", offset = 0o4, title = "Unibus address", quiet = "rw" },
+  { name = "DA", offset = 0o6, title = "Desired address (track, sector)", quiet = "rw", plain = true },
+  { name = "CS2", offset = 0o10, title = "Control and status 2", quiet = "r" },
+  { name = "DS", offset = 0o12, title = "Drive status", quiet = "r" },
+  { name = "ER1", offset = 0o14, title = "Error 1", quiet = "r" },
+  { name = "AS", offset = 0o16, title = "Attention summary", quiet = "r" },
   { name = "LA", offset = 0o20, title = "Look ahead" },
   { name = "DB", offset = 0o22, title = "Data buffer" },
   { name = "MR", offset = 0o24, title = "Maintenance" },
-  { name = "DT", offset = 0o26, title = "Drive type" },
+  { name = "DT", offset = 0o26, title = "Drive type", quiet = "r" },
   { name = "SN", offset = 0o30, title = "Serial number" },
-  { name = "OF", offset = 0o32, title = "Offset" },
-  { name = "DC", offset = 0o34, title = "Desired cylinder" },
-  { name = "CC", offset = 0o36, title = "Current cylinder" },
-  { name = "ER2", offset = 0o40, title = "Error 2" },
-  { name = "ER3", offset = 0o42, title = "Error 3" },
+  { name = "OF", offset = 0o32, title = "Offset", quiet = "rw", plain = true },
+  { name = "DC", offset = 0o34, title = "Desired cylinder", quiet = "rw", plain = true },
+  { name = "CC", offset = 0o36, title = "Current cylinder", quiet = "r" },
+  { name = "ER2", offset = 0o40, title = "Error 2", quiet = "r" },
+  { name = "ER3", offset = 0o42, title = "Error 3", quiet = "r" },
   { name = "EC1", offset = 0o44, title = "ECC position" },
   { name = "EC2", offset = 0o46, title = "ECC pattern" },
-  { name = "BAE", offset = 0o50, title = "RH70: bus address extension" },
-  { name = "CS3", offset = 0o52, title = "RH70: control and status 3" },
+  { name = "BAE", offset = 0o50, title = "RH70: bus address extension", quiet = "r" },
+  { name = "CS3", offset = 0o52, title = "RH70: control and status 3", quiet = "r" },
 ]
 
 [[device.fields]]
@@ -272,10 +279,10 @@ name = "deuna"
 title = "DEUNA Ethernet interface"
 source = "DEUNA, 4.3"
 registers = [
-  { name = "PCSR0", offset = 0o0, title = "Port control and status 0: interrupts and commands" },
-  { name = "PCSR1", offset = 0o2, title = "Port control and status 1: the state (R)" },
-  { name = "PCSR2", offset = 0o4, title = "The address of the port control block, low bits" },
-  { name = "PCSR3", offset = 0o6, title = "The address of the port control block, high bits" },
+  { name = "PCSR0", offset = 0o0, title = "Port control and status 0: interrupts and commands", quiet = "r" },
+  { name = "PCSR1", offset = 0o2, title = "Port control and status 1: the state (R)", quiet = "r" },
+  { name = "PCSR2", offset = 0o4, title = "The address of the port control block, low bits", quiet = "rw" },
+  { name = "PCSR3", offset = 0o6, title = "The address of the port control block, high bits", quiet = "rw" },
 ]
 
 [[device.fields]]

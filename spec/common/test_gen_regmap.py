@@ -1,4 +1,4 @@
-"""Tests of spec/pdp10/gen_regmap.py. Run: python3 -m unittest discover -s spec"""
+"""Tests of spec/common/gen_regmap.py. Run: python3 -m unittest discover -s spec"""
 
 import sys
 import unittest
@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gen_regmap as g  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent.parent
+MACHINES = [("pdp10", "ks10-core-pl"), ("pdp11", "kb11-core-pl")]
 
 # A small valid map. The tests change one item of it.
 BASE = """
@@ -71,14 +72,16 @@ class Valid(unittest.TestCase):
         self.assertEqual(mode["fields"][1]["access"], "ro")
 
     def test_repository_map(self):
-        g.load((ROOT / g.SOURCE).read_text(encoding="utf-8"))
+        for machine, _ in MACHINES:
+            g.load((ROOT / g.source(machine)).read_text(encoding="utf-8"))
 
     def test_repository_outputs_are_current(self):
-        blocks = g.load((ROOT / g.SOURCE).read_text(encoding="utf-8"))
-        for rel, text in g.outputs(blocks).items():
-            with self.subTest(file=rel):
-                self.assertEqual((ROOT / rel).read_text(encoding="utf-8"), text,
-                                 f"{rel} is not current: run `make gen`")
+        for machine, driver in MACHINES:
+            blocks = g.load((ROOT / g.source(machine)).read_text(encoding="utf-8"))
+            for rel, text in g.outputs(blocks, machine, driver).items():
+                with self.subTest(file=rel):
+                    self.assertEqual((ROOT / rel).read_text(encoding="utf-8"), text,
+                                     f"{rel} is not current: run `make gen`")
 
 
 class Rejected(unittest.TestCase):
@@ -190,7 +193,7 @@ class Output(unittest.TestCase):
         self.blocks = g.load(BASE)
 
     def test_sv(self):
-        sv = g.render_sv(self.blocks)
+        sv = g.render_sv(self.blocks, "pdp10")
         for line in (
             "package t_regmap_pkg;",
             "  localparam [31:0] ID_VALUE = 32'h00001234;",
@@ -209,7 +212,7 @@ class Output(unittest.TestCase):
             self.assertIn(line + "\n", sv)
 
     def test_rust(self):
-        rs = g.render_rust(self.blocks)
+        rs = g.render_rust(self.blocks, "pdp10")
         for text in (
             "pub mod t {\n    use plio::{Field, Mem, Reg};\n",
             "    pub const MODE: Reg = Reg {\n        offset: 0x004,\n        reset: 0x0000_0021,\n    };\n",
@@ -221,7 +224,7 @@ class Output(unittest.TestCase):
             self.assertIn(text, rs)
 
     def test_c(self):
-        h = g.render_c(self.blocks)
+        h = g.render_c(self.blocks, "pdp10")
         for line in (
             "#define T_ID_VALUE 0x00001234u",
             "#define T_HP_BASE 0x10000000u",
@@ -236,7 +239,7 @@ class Output(unittest.TestCase):
             self.assertIn(line + "\n", h)
 
     def test_md(self):
-        md = g.render_md(self.blocks)
+        md = g.render_md(self.blocks, "pdp10")
         self.assertIn("| 0x004 | MODE | rw | 0x00000021 | Mode. |\n", md)
         self.assertIn("| 2:0 | OP | rw | Op. Values: A = 0, B = 1. |\n", md)
         self.assertIn("| 5:4 | X | ro | X. |\n", md)
@@ -250,13 +253,13 @@ class Main(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()), \
                 contextlib.redirect_stderr(io.StringIO()):
             root = Path(d)
-            (root / g.SOURCE).parent.mkdir(parents=True)
-            (root / g.SOURCE).write_text(BASE, encoding="utf-8")
-            self.assertEqual(g.main(["--root", d, "--check"]), 1)
-            self.assertEqual(g.main(["--root", d]), 0)
-            self.assertEqual(g.main(["--root", d, "--check"]), 0)
-            (root / g.OUT_MD).write_text("changed\n", encoding="utf-8")
-            self.assertEqual(g.main(["--root", d, "--check"]), 1)
+            (root / g.source("pdp10")).parent.mkdir(parents=True)
+            (root / g.source("pdp10")).write_text(BASE, encoding="utf-8")
+            self.assertEqual(g.main(["--root", d, "--check", "pdp10", "x"]), 1)
+            self.assertEqual(g.main(["--root", d, "pdp10", "x"]), 0)
+            self.assertEqual(g.main(["--root", d, "--check", "pdp10", "x"]), 0)
+            (root / "docs/pdp10/regmap.md").write_text("changed\n", encoding="utf-8")
+            self.assertEqual(g.main(["--root", d, "--check", "pdp10", "x"]), 1)
 
 
 if __name__ == "__main__":

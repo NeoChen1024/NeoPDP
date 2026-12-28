@@ -14,9 +14,10 @@
 //                   r COUNT INTERRUPT PC PS REGISTER...   (16 registers)
 //                 one for each write of the memory:
 //                   w ADDR WORD BYTES
-//                 and then "e CAUSE CLOCKS COUNT": CAUSE is 1 for an instruction that the
-//                 PS does, 2 for the limit, 3 for an interrupt that the PS does, and 9 if the
-//                 core did not stop in MAX clocks. After 9, the core has a reset.
+//                 and then "e CAUSE CLOCKS COUNT SPL": CAUSE is 1 for an instruction that
+//                 the PS does, 2 for the limit, 3 for an interrupt that the PS does, and 9 if
+//                 the core did not stop in MAX clocks. After 9, the core has a reset. SPL is 1
+//                 after the instruction SPL.
 //                 If the core needs a register, there is a line
 //                   d KIND ADDR WORD BYTES
 //                 KIND is 0 for a read, 1 for a write, and 2 for the vector of an interrupt.
@@ -99,9 +100,9 @@ public:
         clock();
         records_ = false;
         if (top_->stopped) {
-            printf("e %x %llx %x\n", top_->cause, (unsigned long long)clocks, top_->count);
+            printf("e %x %llx %x %x\n", top_->cause, (unsigned long long)clocks, top_->count, top_->after_spl);
         } else {
-            printf("e 9 %llx %x\n", (unsigned long long)clocks, top_->count);
+            printf("e 9 %llx %x 0\n", (unsigned long long)clocks, top_->count);
             reset();
         }
         fflush(stdout);

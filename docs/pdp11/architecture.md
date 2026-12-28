@@ -58,6 +58,8 @@ lists the options. The guest writes to the images; `--ro` protects them.
   them their images, in the format of SIMH. `boot tape` starts the system from the second
   record of a tape, as a DEC boot ROM does; the first record is a label **[emulator]** (SIMH
   87eb7d5e, `pdp11_tm.c`).
+- `--cpu pl` takes the core in the PL of the board in place of `kb11-core-soft`
+  ([`core.md`](core.md)). The devices are the same.
 - The memory has 1 MiB. `--memory` selects 8 KiB to 3840 KiB, the maximum of an
   11/70.
 
@@ -65,6 +67,7 @@ lists the options. The guest writes to the images; `--ro` protects them.
 |---|---|
 | `kb11-core-soft` | The processor with the memory management and the floating point processor. The memory and the devices are behind a trait |
 | `kb11-machine` | The memory with the Unibus map, the DL11 and a second one, the KW11-L, the RK11 and the TM11. The common crate `unibus-devices` has the DZ11, the RH70 with its disks, the DEUNA, and the image of a tape |
+| `kb11-core-pl` | The driver of the core in the PL ([`core.md`](core.md), "The core and the PS") |
 | `kb11-panel` | The table of the lamps |
 | `neokb11`, `neokb11-panel` | The program and the window |
 
@@ -419,7 +422,7 @@ program). The titles come from the XXDP+ diagnostic index
 
 | 11. Done | The DEUNA, in `emu/common/unibus-devices`, with a gateway to the NAT | 2.11BSD builds a kernel with the driver of the DEUNA, and has the same connections as on the line **[measured]** (2026-12-27). There is no diagnostic of the DEUNA on the local XXDP+ images |
 
-Later work: a core in the PL. [`core.md`](core.md) has its design and its steps, and
+The core in the PL is separate work. [`core.md`](core.md) has its design and its steps, and
 [`perf-model.md`](perf-model.md) the estimates of its speed.
 
 Steps 6 and 7 come late on purpose: an interface with one user is a guess. The

@@ -1,0 +1,124 @@
+//! The machine with its processor: `kb11-core-soft`, or the core in the PL
+//! (docs/pdp11/core.md, "The core and the PS"). The devices are the same.
+
+use std::ops::{Deref, DerefMut};
+use std::path::PathBuf;
+
+use kb11_machine::{Machine, State, Time};
+use serde::Deserialize;
+
+/// The processor of a run (`[machine] cpu`, `run --cpu`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    #[default]
+    Soft,
+    /// The core in the PL.
+    Pl,
+}
+
+impl Kind {
+    pub fn parse(s: &str) -> Result<Kind, String> {
+        match s {
+            "soft" => Ok(Kind::Soft),
+            "pl" => Ok(Kind::Pl),
+            _ => Err(format!("cpu \"{s}\": soft or pl expected")),
+        }
+    }
+}
+
+/// Where the processor is.
+#[derive(Clone, Debug, Default)]
+pub struct Choice {
+    pub kind: Kind,
+    /// The Verilator model in place of the board, for [`Kind::Pl`].
+    pub model: Option<PathBuf>,
+}
+
+pub enum Processor {
+    Soft(Box<Machine>),
+    Pl(Box<kb11_core_pl::Machine>),
+}
+
+impl Processor {
+    /// A machine with `memory` bytes of memory.
+    pub fn new(choice: &Choice, memory: usize) -> Result<Self, String> {
+        let m = Machine::new(memory);
+        Ok(match (choice.kind, &choice.model) {
+            (Kind::Soft, _) => Self::Soft(Box::new(m)),
+            (Kind::Pl, None) => Self::Pl(Box::new(kb11_core_pl::Machine::on_board(m)?)),
+            (Kind::Pl, Some(p)) => Self::Pl(Box::new(kb11_core_pl::Machine::on_model(m, p)?)),
+        })
+    }
+
+    pub fn step(&mut self) -> Result<State, String> {
+        match self {
+            Self::Soft(m) => Ok(m.step(m.time() + 1)),
+            Self::Pl(m) => m.step(),
+        }
+    }
+
+    #[inline]
+    pub fn step_idle(&mut self, until: Time) -> Result<(State, Time), String> {
+        match self {
+            Self::Soft(m) => Ok(m.step_idle(until)),
+            Self::Pl(m) => m.step_idle(until),
+        }
+    }
+
+    /// The state changes from outside of a step, or something reads the processor.
+    pub fn wake(&mut self) {
+        match self {
+            Self::Soft(m) => m.wake(),
+            Self::Pl(m) => m.wake(),
+        }
+    }
+
+    /// The instructions between two looks at the requests: about 1 ms.
+    pub fn batch(&self) -> u64 {
+        match self {
+            Self::Soft(_) => 1000,
+            Self::Pl(_) => 50_000,
+        }
+    }
+
+    /// What the core in the PL did, for `--stats`.
+    pub fn pl_stats(&mut self) -> Option<String> {
+        let Self::Pl(m) = self else {
+            return None;
+        };
+        let (clocks, waits) = m.clocks();
+        let c = m.counts;
+        let rate = |clocks: u64| c.logic as f64 / clocks.max(1) as f64;
+        Some(format!(
+            "{} instructions in the logic, {:.3} for each clock, {:.3} without the waits for the PS; \
+             {} accesses that waited and {} that did not, {} instructions on the PS, {} starts",
+            c.logic,
+            rate(clocks),
+            rate(clocks - waits),
+            c.accesses,
+            c.posted,
+            c.alone,
+            c.starts,
+        ))
+    }
+}
+
+impl Deref for Processor {
+    type Target = Machine;
+    fn deref(&self) -> &Machine {
+        match self {
+            Self::Soft(m) => m,
+            Self::Pl(m) => m,
+        }
+    }
+}
+
+impl DerefMut for Processor {
+    fn deref_mut(&mut self) -> &mut Machine {
+        match self {
+            Self::Soft(m) => m,
+            Self::Pl(m) => m,
+        }
+    }
+}

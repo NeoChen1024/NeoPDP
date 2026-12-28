@@ -80,7 +80,7 @@ pub fn compare<B: Words>(
 ) -> R<Stop> {
     m.give(bench)?;
     m.memory.stores.clear();
-    m.memory.pages = false;
+    m.memory.pages = 0;
     let level = m.memory.bus.request();
     bench.run(limit, 2000 + 600 * u64::from(limit), times, level)?;
     let mut stores = Vec::new();
@@ -89,13 +89,20 @@ pub fn compare<B: Words>(
     // and the number of the stores before it.
     let mut ahead: Option<(Option<u16>, usize)> = None;
     let mut before = state(m);
-    let (cause, clocks) = loop {
+    let (cause, clocks, spl) = loop {
         match bench.next()? {
             Event::Store(store) => stores.push(store),
             Event::Request(request) => {
                 if ahead.is_none() {
                     before = state(m);
                     let stores = m.memory.stores.len();
+                    if m.interrupt_is_due() != (request.kind == Kind::Vector) {
+                        return Err(format!(
+                            "the core asks for {request}, and an interrupt is due: {}; {}",
+                            m.interrupt_is_due(),
+                            context(m, last)
+                        ));
+                    }
                     if request.kind == Kind::Vector {
                         let vector = m.interrupt();
                         m.memory.accesses.push_front((request, vector));
@@ -152,6 +159,12 @@ pub fn compare<B: Words>(
                     } else {
                         before = state(m);
                         pc = before.pc;
+                        if m.interrupt_is_due() {
+                            return Err(format!(
+                                "the core did not take an interrupt; {}",
+                                context(m, last)
+                            ));
+                        }
                         m.step();
                         if interrupt || !m.memory.accesses.is_empty() {
                             return Err(format!(
@@ -166,7 +179,7 @@ pub fn compare<B: Words>(
                         last.pop_front();
                     }
                     last.push_back((before, expected, words(m, pc), interrupt));
-                    n += 1;
+                    n += u64::from(!interrupt);
                 }
                 let expected = state(m);
                 if record != expected {
@@ -177,7 +190,7 @@ pub fn compare<B: Words>(
                     ));
                 }
             }
-            Event::End(cause, clocks) => break (cause, clocks),
+            Event::End(cause, clocks, spl) => break (cause, clocks, spl),
         }
     };
     counts.clocks += clocks;
@@ -188,7 +201,7 @@ pub fn compare<B: Words>(
             context(m, last)
         ));
     }
-    if m.memory.pages {
+    if m.memory.pages != 0 {
         bench.pages_changed();
     }
     if let Some((_, stores)) = ahead {
@@ -219,7 +232,17 @@ pub fn compare<B: Words>(
                 context(m, last)
             ));
         }
-        let pages = if m.memory.pages { 64 } else { 0 };
+        let new = u64::from(bench.get(bench::NEW_PAGES + 1)?) << 32
+            | u64::from(bench.get(bench::NEW_PAGES)?);
+        // The PS needs to know that the last instruction was SPL. It is not a stop.
+        let expected = m.memory.pages;
+        if new != expected || m.cpu.core_state().hold != spl {
+            return Err(format!(
+                "the new pages are {new:016x}, and must be {expected:016x}; the last one was SPL: {spl}; {}",
+                context(m, last)
+            ));
+        }
+        let pages = if new != 0 { 64 } else { 0 };
         for page in 0..pages {
             let (new, expected) = (
                 bench.get(bench::PAGES + page)? & !(0o100 << 16),

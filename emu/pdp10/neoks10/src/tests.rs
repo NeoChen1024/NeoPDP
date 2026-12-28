@@ -684,7 +684,7 @@ fn an_answer_waits_for_quiet_output() {
     // the one before it.
     e.command(call("cty send z"), 0, tx.clone());
     assert!(e.m.soft().console.input.is_empty());
-    // The batch ends where the output can be quiet, not BATCH later.
+    // The batch ends where the output can be quiet, not at the end of `Machine::batch`.
     e.m.soft().count = QUIET / 2;
     assert_eq!(e.batch_end(), QUIET);
     e.m.soft().count = QUIET - 1;

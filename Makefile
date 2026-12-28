@@ -43,7 +43,8 @@ help: ## List the targets
 # submodule are compared with the tables in both cases.
 define generators
 	$(PYTHON) spec/common/gen_unibus.py $(1)
-	$(PYTHON) spec/pdp10/gen_regmap.py $(1)
+	$(PYTHON) spec/common/gen_regmap.py $(1) pdp10 ks10-core-pl
+	$(PYTHON) spec/common/gen_regmap.py $(1) pdp11 kb11-core-pl
 	$(PYTHON) spec/pdp10/gen_instructions.py $(1) --its $(ITS_TREE)
 	$(PYTHON) spec/pdp10/gen_devices.py $(1) --its $(ITS_TREE)
 	$(PYTHON) spec/pdp10/gen_microcode.py $(1) --its $(ITS_TREE)

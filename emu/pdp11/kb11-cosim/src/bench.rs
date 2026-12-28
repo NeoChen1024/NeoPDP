@@ -64,18 +64,19 @@ pub enum Event {
     Store(Store),
     /// The core waits for [`Bench::answer`].
     Request(Request),
-    End(Cause, u64),
+    /// The clocks, and if the last instruction was SPL.
+    End(Cause, u64, bool),
 }
 
 /// The numbers of the state (the port `set_at` of the core).
 pub const REGISTERS: u32 = 0;
-pub const PS: u32 = 16;
-pub const PC: u32 = 17;
+pub const PS_AND_PC: u32 = 8;
 /// Bit 0 of MMR0, and the bits of MMR3.
-pub const MMR: u32 = 18;
-pub const MEMORY_TOP: u32 = 20;
-pub const STACK: u32 = 21;
-pub const WRITTEN: u32 = 32;
+pub const MMR: u32 = 9;
+/// The size of the memory, and the stack limit.
+pub const LIMITS: u32 = 10;
+pub const NEW_PAGES: u32 = 12;
+pub const WRITTEN: u32 = 14;
 pub const PAGES: u32 = 64;
 const STATES: usize = 128;
 /// The words of the memory of the testbench, at the start all 0.
@@ -172,6 +173,10 @@ impl Bench {
         self.send(format_args!("s {at:x} {value:x}\n"))
     }
 
+    pub fn clear_new_pages(&mut self) -> R<()> {
+        self.send(format_args!("s {NEW_PAGES:x} 0\n"))
+    }
+
     /// The program in the core changed registers of pages.
     pub fn pages_changed(&mut self) {
         self.known[PAGES as usize..][..64].fill(None);
@@ -244,14 +249,14 @@ impl Bench {
                     3 => Cause::Interrupt,
                     _ => Cause::Time,
                 };
-                let clocks = next()?;
+                let (clocks, _, spl) = (next()?, next()?, next()? != 0);
                 // The instructions changed these.
-                self.known[..=PC as usize].fill(None);
+                self.known[..=PS_AND_PC as usize].fill(None);
                 self.known[WRITTEN as usize..][..2].fill(None);
                 if cause == Cause::Time {
                     self.known.fill(None);
                 }
-                Event::End(cause, clocks)
+                Event::End(cause, clocks, spl)
             }
             _ => return Err(format!("the testbench: {:?}", self.line)),
         })

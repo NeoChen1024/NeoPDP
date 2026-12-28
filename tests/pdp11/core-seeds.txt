@@ -16,3 +16,6 @@ small 506 40 40
 # This one found no error. It is the only test of a store to an instruction that is in the core, if
 # another line already took the place of its line in the instruction cache (`gone`, kb11_fetch.sv).
 small 1115 306 306
+# SPL, one more instruction, and then an interrupt that waited: the core also did the instructions
+# after that one, which had already left the front end.
+large 3 147 147

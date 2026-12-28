@@ -5,7 +5,7 @@ use unibus_devices::deuna::{Address, Deuna};
 use unibus_devices::dz11::Dz11;
 use unibus_devices::rh11::{Model, Rh11, Words};
 
-use crate::devregs::{deuna, dl11, dl11_line, dz11, kw11l, memory, rh11, rk11, tm11};
+use crate::devregs::{QUIET, deuna, dl11, dl11_line, dz11, kw11l, memory, rh11, rk11, tm11};
 use crate::memory::UnibusMemory;
 use crate::{Dl11, INSTRUCTION, Kw11l, Memory, Rk11, Time, Tm11};
 
@@ -13,6 +13,40 @@ use crate::{Dl11, INSTRUCTION, Kw11l, Memory, Rk11, Time, Tm11};
 const UNIBUS: u32 = 0o17_000_000;
 /// The units of the time in one second.
 const ONE_SECOND: Time = 1_000_000_000 / INSTRUCTION.as_nanos() as Time;
+
+/// A register, as a processor in the PL sees it: what an access does without the device
+/// (docs/pdp11/core.md, "The registers of the devices").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cell {
+    /// The word of a read, if the read has no effect. It stays until something changes the
+    /// device ([`Unibus::take_changed`]).
+    pub word: Option<u16>,
+    /// A write changes only this register, so the device can get it later.
+    pub posts: bool,
+    /// A write sets all bits, and a read gives them back.
+    pub plain: bool,
+}
+
+/// The devices that can have changed, for [`Unibus::take_changed`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Changed {
+    #[default]
+    None,
+    /// Those with registers in this block of 64 bytes.
+    Block(u32),
+    All,
+}
+
+impl Changed {
+    /// If the register at `address` can have another word.
+    pub fn has(self, address: u32) -> bool {
+        match self {
+            Self::None => false,
+            Self::Block(b) => b == address >> 6,
+            Self::All => true,
+        }
+    }
+}
 
 /// One access of the processor to the bus.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -47,6 +81,8 @@ pub struct Unibus {
     cache_maintenance: u16,
     /// The last access of the processor, for the front panel.
     last: Cycle,
+    /// The devices that can have changed: by an event, or by an access to a register.
+    changed: Changed,
 }
 
 impl Unibus {
@@ -67,6 +103,7 @@ impl Unibus {
             cache_control: 0,
             cache_maintenance: 0,
             last: Cycle::default(),
+            changed: Changed::All,
         };
         bus.plan();
         bus
@@ -79,6 +116,7 @@ impl Unibus {
     /// Types characters on the console terminal.
     pub fn type_text(&mut self, text: &[u8]) {
         self.console.type_text(text, self.now);
+        self.touch(dl11::RCSR);
         self.plan();
     }
 
@@ -90,6 +128,7 @@ impl Unibus {
     /// Puts a DEUNA with the address `address` into the machine.
     pub fn add_ethernet(&mut self, address: Address) {
         self.ethernet = Some(Deuna::new(address, ONE_SECOND));
+        self.touch(deuna::PCSR0);
         self.plan();
     }
 
@@ -97,6 +136,7 @@ impl Unibus {
     pub fn ethernet_input(&mut self, frame: Vec<u8>) {
         if let Some(d) = &mut self.ethernet {
             d.arrive(frame, self.now);
+            self.touch(deuna::PCSR0);
             self.plan();
         }
     }
@@ -117,21 +157,74 @@ impl Unibus {
         self.next.saturating_sub(1)
     }
 
+    /// The last time before the next event, for a processor that does many instructions at
+    /// once: none of them needs an event before this time.
+    pub fn quiet(&self) -> Time {
+        self.quiet_until()
+    }
+
+    /// Sets the time, which is not after [`Unibus::quiet`].
+    pub fn set_time(&mut self, now: Time) {
+        debug_assert!(now <= self.quiet_until());
+        self.now = now;
+    }
+
+    /// The devices that changed since the last call. Then [`Unibus::cell`] can give another
+    /// word for their registers.
+    pub fn take_changed(&mut self) -> Changed {
+        std::mem::take(&mut self.changed)
+    }
+
+    /// The device with the register at `address` can have changed.
+    fn touch(&mut self, address: u32) {
+        self.changed = match self.changed {
+            Changed::None => Changed::Block(address >> 6),
+            c if c.has(address) => c,
+            _ => Changed::All,
+        };
+    }
+
+    /// What a processor can do with entry `n` of [`QUIET`] without the devices.
+    pub fn cell(&mut self, n: usize) -> Cell {
+        let (address, read, write, plain) = QUIET[n];
+        // The conditions of the devices, for a read and for a write.
+        let (reads, writes) = match address {
+            dl11::RCSR..=dl11::XBUF => (self.console.is_quiet(), false),
+            rk11::RKDS..=rk11::RKDB => (true, self.disk.is_ready()),
+            rh11::CS1..=rh11::CS3 => self.massbus.quiet(address - rh11::CS1),
+            deuna::PCSR0..=deuna::PCSR3 => [self.ethernet.is_some(); 2].into(),
+            _ => (true, true),
+        };
+        let word = match address {
+            _ if !(read && reads) => None,
+            // Without the plan for the next event.
+            dl11::RCSR..=dl11::XBUF => Some(self.console.read(address, self.now)),
+            _ => self.read_register(address),
+        };
+        Cell {
+            word,
+            posts: write && writes,
+            plain: plain && write && writes,
+        }
+    }
+
     /// A word of the memory, and not of the I/O page.
     pub(crate) fn memory_word(&mut self, address: u32) -> Option<u16> {
         if address >= IO_PAGE {
             return None;
         }
-        self.word(address).copied()
+        self.word(address)
     }
 
     pub(crate) fn wake(&mut self) {
+        self.changed = Changed::All;
         self.next = self.now;
     }
 
     /// A tick of the line clock from outside.
     pub(crate) fn line_tick(&mut self) {
         self.clock.tick();
+        self.touch(kw11l::LKS);
         self.request = self.requests();
     }
 
@@ -162,6 +255,7 @@ impl Unibus {
             d.event(self.now, &mut UnibusMemory(&mut self.memory));
         }
         self.multiplexer.event(self.now);
+        self.changed = Changed::All;
         self.plan();
     }
 
@@ -212,11 +306,15 @@ impl Unibus {
     /// A word of the memory. The top addresses go to the Unibus, and its map gives
     /// them back to the memory (Handbook, page 6-1).
     #[inline]
-    fn word(&mut self, address: u32) -> Option<&mut u16> {
+    fn word(&self, address: u32) -> Option<u16> {
+        self.memory.read(self.physical(address)?)
+    }
+
+    fn physical(&self, address: u32) -> Option<u32> {
         if address >= UNIBUS {
-            self.memory.at_unibus(address)
+            self.memory.unibus_address(address)
         } else {
-            self.memory.at(address)
+            Some(address)
         }
     }
 
@@ -257,10 +355,11 @@ impl Unibus {
 
     fn write_masked(&mut self, address: u32, word: u16, mask: u16) -> Option<()> {
         let answer = if address >= IO_PAGE {
+            self.touch(address);
             self.write_register(address, word, mask)
         } else {
-            self.word(address)
-                .map(|old| *old = *old & !mask | word & mask)
+            let physical = self.physical(address);
+            physical.and_then(|a| self.memory.write(a, word, mask))
         };
         self.last = Cycle {
             address,
@@ -274,10 +373,11 @@ impl Unibus {
     fn read_unibus(&mut self, address: u32) -> Option<u16> {
         let answer = if address >= IO_PAGE {
             let word = self.read_register(address);
+            self.touch(address);
             self.request = self.requests();
             word
         } else {
-            self.word(address).copied()
+            self.word(address)
         };
         self.last = Cycle {
             address,
@@ -313,7 +413,7 @@ impl Bus for Unibus {
     #[inline]
     fn read(&mut self, address: u32) -> Option<u16> {
         // The memory ends below the addresses of the Unibus.
-        if let Some(&mut data) = self.memory.at(address) {
+        if let Some(data) = self.memory.read(address) {
             self.last = Cycle {
                 address,
                 data,
@@ -368,6 +468,10 @@ impl Bus for Unibus {
                 _ => self.console.acknowledge(),
             },
         };
+        // An acknowledge can clear bits of the disks, the tapes and the DEUNA.
+        if u16::from(level) == rh11::LEVEL {
+            self.changed = Changed::All;
+        }
         self.request = self.requests();
         vector
     }
@@ -385,6 +489,7 @@ impl Bus for Unibus {
             d.reset(self.now);
         }
         self.multiplexer.reset();
+        self.changed = Changed::All;
         self.plan();
     }
 

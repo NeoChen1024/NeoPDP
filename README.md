@@ -5,7 +5,7 @@ DEC's PDP computers, built again from scratch, as fast as I can make them go. Th
 | | What | Runs | State |
 |---|---|---|---|
 | **NeoKS10** | A KS10-compatible PDP-10 | [ITS](https://github.com/PDP-10/its), the Incompatible Timesharing System | In an FPGA, and as an emulator on a PC |
-| **NeoKB11** | A PDP-11/70 | RT-11, Unix V5 and 2.11BSD | Emulator only, and still young |
+| **NeoKB11** | A PDP-11/70 | RT-11, Unix V5 and 2.11BSD | In an FPGA too, but still young, and as an emulator on a PC |
 
 NeoKS10 lives on a [PYNQ-Z2](https://github.com/NeoChen1024/PYNQ-Z2) board: a pipelined processor of my own design in the
 programmable logic, and a Rust program on the ARM cores next to it that plays the rest of the machine (disks, tapes,
@@ -19,7 +19,8 @@ compiles MUDDLE, and rebuilds itself from source.
 
 No board? The same Rust program is also a complete PDP-10 emulator that runs on a Linux PC.
 
-NeoKB11 is software only for now, but it already has the right face:
+NeoKB11 has an out-of-order core that starts two instructions in each clock, which no real PDP-11 ever did. Its lamps are
+only on the desktop for now, but it already has the right face:
 
 ![The front panel of the PDP-11/70 while RT-11 assembles FORTH](docs/pdp11/images/front-panel.png)
 
@@ -41,7 +42,9 @@ NeoKB11 is software only for now, but it already has the right face:
   which can compile its own kernel and boot that too. 2.11BSD installs itself from its original
   distribution tape onto an RP06, the way you would have done it back then.
   It also has TCP/IP, over an emulated Ethernet card, or over a serial line like it's 1988.
-  It has its own front panel.
+  It has its own front panel. `--cpu pl` runs all of this on the core in the FPGA.
+* The PDP-11 core ([docs](docs/pdp11/core.md)): two instructions in each clock, out of order, with a window of 32, at
+  100 MHz. Floating point still goes to the ARM side.
 * Tools for when things go wrong: record and replay of a complete run, checkpoints, breakpoints, scripts, and a control
   socket ([docs](docs/pdp10/emulator.md#operator-console)).
 * [`archive/`](archive): things that ended. The big one is my [first core](archive/ucode-core/README.md), which ran the
@@ -147,6 +150,8 @@ I don't trust a processor just because it boots, so there is a lot of machinery 
 * The FPGA core runs in Verilator next to the emulator, which checks each instruction: random programs, the DEC
   diagnostics that need no paging, and a boot of ITS with a login and an assembly.
 * A run on the board can be recorded and replayed on a PC. The final state, the output and the disk must be the same.
+* The PDP-11 core gets the same treatment: random programs with disk transfers and interrupts, the DEC diagnostics, and whole
+  sessions of RT-11, Unix V5 and 2.11BSD that must end in the same state as in the emulator, bit for bit.
 * The PDP-11 runs the DEC diagnostics of the 11/70 processor and its memory management, and random programs against SIMH.
   After the same work with files, its RT-11 disk is the same as the one from SIMH, and so are the checksums of a Unix
   kernel that Unix V5 builds on it.
@@ -158,7 +163,7 @@ Not everything is perfect: some of the DEC device diagnostics still find faults 
 
 ## Rough numbers
 
-All of NeoKS10:
+NeoKS10:
 
 * On the board, at 100 MHz: about 35 MIPS in a MacLisp floating point loop. An instruction takes 2 to 3 clocks,
   depending on the work.
@@ -172,6 +177,14 @@ All of NeoKS10:
 * Boot to login: about 5 seconds on the board, if it does not wait for the real time (`--pace fast`).
 * ITS rebuilds itself from source in 33 minutes on the board, and in 22 minutes on the PC.
 * The core and the front panel take about 12,000 LUTs, 48 block RAMs and 18 DSP blocks of the Zynq-7020.
+
+NeoKB11, on the board at 100 MHz:
+
+* 45 MIPS in a session of Unix V5, and 36 MIPS while it compiles its own kernel, which takes 4 seconds.
+* 20 MIPS in a session of 2.11BSD that compiles `ls` and copies files. That one waits for its floating point, which the ARM
+  side does for now.
+* The Rust interpreter on the ARM core of the same board gets 1.1 to 1.7 MIPS.
+* Being out of order isn't free: about 25,000 LUTs, twice the PDP-10 with its front panel.
 
 ## Docs and roadmap
 

@@ -286,12 +286,12 @@ impl Tm11 {
         }
         for byte in data {
             let address = self.bus_address();
-            let Some(word) = memory.at_unibus(address) else {
+            let shift = 8 * (address & 1);
+            let word = u16::from(byte) << shift;
+            if memory.write_unibus(address, word, 0o377 << shift).is_none() {
                 self.errors |= mts::NXM;
                 return;
-            };
-            let shift = 8 * (address & 1);
-            *word = *word & !(0o377 << shift) | u16::from(byte) << shift;
+            }
             self.count_byte();
         }
     }
@@ -300,11 +300,11 @@ impl Tm11 {
         let mut data = Vec::new();
         for _ in 0..0x1_0000 - usize::from(self.count) {
             let address = self.bus_address();
-            let Some(word) = memory.at_unibus(address) else {
+            let Some(word) = memory.read_unibus(address) else {
                 self.errors |= mts::NXM;
                 break;
             };
-            data.push((*word >> (8 * (address & 1))) as u8);
+            data.push((word >> (8 * (address & 1))) as u8);
             self.count_byte();
         }
         let selected = self.selected();

@@ -231,6 +231,14 @@ impl RegWindow {
         self.map.read32(off)
     }
 
+    /// Read the register at byte offset `off`, a multiple of 8, and the next one, with one
+    /// access. They must not have an effect of a read.
+    pub fn read_two(&self, off: usize) -> [u32; 2] {
+        let two = self.map.read64(off).to_ne_bytes();
+        let [a, b] = [0, 4].map(|k| [two[k], two[k + 1], two[k + 2], two[k + 3]]);
+        [u32::from_ne_bytes(a), u32::from_ne_bytes(b)]
+    }
+
     /// Write the register at byte offset `off`.
     pub fn write(&self, off: usize, value: u32) {
         self.map.write32(off, value)

@@ -116,6 +116,7 @@ A path is relative to the directory of the file. All sections are optional.
 ```toml
 [machine]
 memory_kib = 1024            # 8 to 3840
+cpu = "soft"                 # or "pl", the core in the PL (docs/pdp11/core.md)
 
 [disk.0]                     # units 0 to 7
 type = "rk05"                # or rp06, rp07; without it, the size of the image decides

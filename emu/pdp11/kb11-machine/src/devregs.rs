@@ -388,3 +388,40 @@ pub mod deuna {
     /// The vector.
     pub const VECTOR: u16 = 0o120;
 }
+
+/// The registers with accesses that have no effect: the address, a read has none, a write
+/// has none, and a write sets all bits. `Unibus::cell` has the conditions.
+pub const QUIET: [(u32, bool, bool, bool); 32] = [
+    (dl11::RCSR, true, false, false),
+    (dl11::XCSR, true, false, false),
+    (kw11l::LKS, true, false, false),
+    (rk11::RKER, true, false, false),
+    (rk11::RKCS, true, false, false),
+    (rk11::RKWC, true, true, true),
+    (rk11::RKBA, true, true, false),
+    (rk11::RKDA, true, true, true),
+    (tm11::MTS, true, false, false),
+    (tm11::MTC, true, false, false),
+    (tm11::MTBRC, true, true, true),
+    (tm11::MTCMA, true, true, false),
+    (rh11::CS1, true, false, false),
+    (rh11::WC, true, true, true),
+    (rh11::BA, true, true, false),
+    (rh11::DA, true, true, true),
+    (rh11::CS2, true, false, false),
+    (rh11::DS, true, false, false),
+    (rh11::ER1, true, false, false),
+    (rh11::AS, true, false, false),
+    (rh11::DT, true, false, false),
+    (rh11::OF, true, true, true),
+    (rh11::DC, true, true, true),
+    (rh11::CC, true, false, false),
+    (rh11::ER2, true, false, false),
+    (rh11::ER3, true, false, false),
+    (rh11::BAE, true, false, false),
+    (rh11::CS3, true, false, false),
+    (deuna::PCSR0, true, false, false),
+    (deuna::PCSR1, true, false, false),
+    (deuna::PCSR2, true, true, false),
+    (deuna::PCSR3, true, true, false),
+];

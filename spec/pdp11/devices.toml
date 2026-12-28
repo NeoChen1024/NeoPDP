@@ -10,7 +10,7 @@
 # the number of bits (default 1). Addresses, offsets and constants are octal.
 # A device with `common = true` has its registers in spec/common/unibus.toml.
 # "PH" is the PDP-11 Peripherals Handbook of 1976, "Handbook" the PDP-11/70
-# Processor Handbook of 1977-78.
+# Processor Handbook of 1977-78. spec/common/unibus.toml describes `quiet` and `plain`.
 
 [[device]]
 name = "dl11"
@@ -18,9 +18,9 @@ title = "DL11: the console terminal"
 source = "PH, pages 4-136 to 4-141"
 base = 0o17777560
 registers = [
-  { name = "RCSR", offset = 0o0, title = "Receiver status" },
+  { name = "RCSR", offset = 0o0, title = "Receiver status", quiet = "r" },
   { name = "RBUF", offset = 0o2, title = "Receiver data" },
-  { name = "XCSR", offset = 0o4, title = "Transmitter status" },
+  { name = "XCSR", offset = 0o4, title = "Transmitter status", quiet = "r" },
   { name = "XBUF", offset = 0o6, title = "Transmitter data" },
 ]
 constants = [
@@ -68,7 +68,7 @@ title = "KW11-L: the line clock"
 source = "PH, page 4-332"
 base = 0o17777546
 registers = [
-  { name = "LKS", offset = 0o0, title = "Clock status" },
+  { name = "LKS", offset = 0o0, title = "Clock status", quiet = "r" },
 ]
 constants = [
   { name = "LEVEL", value = 0o6, title = "The level of the interrupt request" },
@@ -89,11 +89,11 @@ source = "PH, pages 4-435 to 4-443"
 base = 0o17777400
 registers = [
   { name = "RKDS", offset = 0o0, title = "Drive status (R)" },
-  { name = "RKER", offset = 0o2, title = "Error (R)" },
-  { name = "RKCS", offset = 0o4, title = "Control status" },
-  { name = "RKWC", offset = 0o6, title = "Word count, as the two's complement" },
-  { name = "RKBA", offset = 0o10, title = "Bus address" },
-  { name = "RKDA", offset = 0o12, title = "Disk address" },
+  { name = "RKER", offset = 0o2, title = "Error (R)", quiet = "r" },
+  { name = "RKCS", offset = 0o4, title = "Control status", quiet = "r" },
+  { name = "RKWC", offset = 0o6, title = "Word count, as the two's complement", quiet = "rw", plain = true },
+  { name = "RKBA", offset = 0o10, title = "Bus address", quiet = "rw" },
+  { name = "RKDA", offset = 0o12, title = "Disk address", quiet = "rw", plain = true },
   { name = "RKDB", offset = 0o16, title = "Data buffer (R)" },
 ]
 constants = [
@@ -192,10 +192,10 @@ title = "TM11: the controller of the TU10 magnetic tapes"
 source = "PH, pages 4-505 to 4-513"
 base = 0o17772520
 registers = [
-  { name = "MTS", offset = 0o0, title = "Status (R)" },
-  { name = "MTC", offset = 0o2, title = "Command" },
-  { name = "MTBRC", offset = 0o4, title = "Byte record counter, as the two's complement" },
-  { name = "MTCMA", offset = 0o6, title = "Current memory address" },
+  { name = "MTS", offset = 0o0, title = "Status (R)", quiet = "r" },
+  { name = "MTC", offset = 0o2, title = "Command", quiet = "r" },
+  { name = "MTBRC", offset = 0o4, title = "Byte record counter, as the two's complement", quiet = "rw", plain = true },
+  { name = "MTCMA", offset = 0o6, title = "Current memory address", quiet = "rw" },
   { name = "MTD", offset = 0o10, title = "Data buffer" },
   { name = "MTRD", offset = 0o12, title = "TU10 read lines" },
 ]

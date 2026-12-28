@@ -87,6 +87,8 @@ module kb11_fetch
     input  logic        data_valid,
     input  logic [63:0] data
 );
+  logic copies, copy_now;
+  logic clearing;
   localparam int TOP = 4 + SET_BITS;  // the highest bit of an address that selects a set
 
   // -------------------------------------------------------------- the start of a fetch
@@ -292,7 +294,6 @@ module kb11_fetch
   logic fill_wanted;  // the front end waits for this line, and did not start again
   logic fill_spoiled;  // a store changed the line
   // The words go from `line` to the cache.
-  logic copies, copy_now;
   logic [1:0] copy_word;
   logic fill_started;  // `in_line` is for this line
   assign waits = fill == FILL_WAIT && fill_started && !in_line;
@@ -305,7 +306,6 @@ module kb11_fetch
   assign fill_end = copy_now && copy_word == 2'd3;
 
   // The clear of the tags after a reset.
-  logic clearing;
   logic [SET_BITS-1:0] clear_at;
 
   // The tags have a second port: a store looks for its line, and the writes.

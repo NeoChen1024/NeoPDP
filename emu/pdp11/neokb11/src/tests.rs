@@ -21,7 +21,7 @@ fn engine(record: Option<PathBuf>, replay: Option<PathBuf>) -> Engine {
         record,
         replay,
     };
-    Engine::new(Kb11::new(), options).unwrap()
+    Engine::new(Kb11::new(Default::default()).unwrap(), options).unwrap()
 }
 
 // With `--pace normal`, the program gets 60 ticks for each second of the host. The ticks of
@@ -35,7 +35,7 @@ fn the_clock_of_the_host() {
             record: None,
             replay: None,
         };
-        let mut e = Engine::new(Kb11::new(), options).unwrap();
+        let mut e = Engine::new(Kb11::new(Default::default()).unwrap(), options).unwrap();
         // The memory stays without a clock of its own if its size changes.
         e.own_input(Own::Memory { kib: 256 }).unwrap();
         // The clock starts with the processor.
@@ -171,7 +171,7 @@ fn input_that_waits_is_not_quiet() {
     assert_eq!(quiet(&e), Some(100));
     e.input(Input::Cty(b"x".to_vec())).unwrap();
     for _ in 0..5000 {
-        e.m.machine.step(5000);
+        kb11_machine::Machine::step(&mut e.m.machine, 5000);
     }
     assert_eq!(quiet(&e), None);
     // The program reads the character: TST @#177562

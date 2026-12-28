@@ -19,6 +19,8 @@ const PAUSE: std::ops::RangeInclusive<Time> = 4 * LOOP..=512 * LOOP;
 /// The state of the look for a loop.
 #[derive(Default)]
 pub(crate) struct Idle {
+    /// The longest pause, if it is not that of [`PAUSE`].
+    longest: Option<Time>,
     /// The time of the next look.
     next: Time,
     pause: Time,
@@ -97,6 +99,27 @@ impl Bus for Watch<'_> {
 }
 
 impl Machine {
+    /// Sets the longest pause between two looks, for a processor that is much faster than a
+    /// look.
+    pub fn set_look_pause(&mut self, longest: Time) {
+        self.idle.longest = Some(longest);
+    }
+
+    /// Forgets the last look: something changed from outside of the program.
+    pub(crate) fn look_soon(&mut self) {
+        self.idle = Idle {
+            longest: self.idle.longest,
+            ..Idle::default()
+        };
+    }
+
+    /// The next [`Machine::step_idle`] looks for a loop, if the processor runs: no event can
+    /// come before the end of the look.
+    pub fn look_is_due(&self, until: Time) -> bool {
+        let now = self.time();
+        now >= self.idle.next && self.bus.quiet_until().min(until) >= now + LOOP
+    }
+
     /// As [`Machine::step`], or many instructions: one look for a loop, and its passes at
     /// once. It does not go past the time `until`. The second value is the time in which the
     /// program only waited.
@@ -105,8 +128,7 @@ impl Machine {
         let before = self.time();
         match self.cpu.state() {
             State::Run if before < self.idle.next => (self.step(until), 0),
-            // An event during the look could change the devices.
-            State::Run if self.bus.quiet_until().min(until) >= before + LOOP => self.look(until),
+            State::Run if self.look_is_due(until) => self.look(until),
             State::Run => (self.step(until), 0),
             _ => {
                 let state = self.step(until);
@@ -139,18 +161,15 @@ impl Machine {
             let rest = self.bus.quiet_until().min(until) - self.time();
             let skipped = rest / pass * pass;
             self.bus.now += skipped;
-            self.idle = Idle {
-                found: true,
-                ..Idle::default()
-            };
+            self.look_soon();
+            self.idle.found = true;
             return (state, skipped);
         }
-        let pause = (2 * self.idle.pause).clamp(*PAUSE.start(), *PAUSE.end());
-        self.idle = Idle {
-            next: self.time() + pause,
-            pause,
-            ..Idle::default()
-        };
+        let longest = self.idle.longest.unwrap_or(*PAUSE.end());
+        let pause = (2 * self.idle.pause).clamp(*PAUSE.start(), longest);
+        self.look_soon();
+        self.idle.next = self.time() + pause;
+        self.idle.pause = pause;
         (self.cpu.state(), 0)
     }
 

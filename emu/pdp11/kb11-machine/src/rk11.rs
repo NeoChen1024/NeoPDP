@@ -240,6 +240,11 @@ impl Rk11 {
         Some(())
     }
 
+    /// No function is in progress, so a write to a register changes it.
+    pub(crate) fn is_ready(&self) -> bool {
+        self.cs & rkcs::RDY != 0
+    }
+
     pub(crate) fn request(&self) -> bool {
         self.request
     }
@@ -389,12 +394,18 @@ impl Rk11 {
         let mut result = Ok(());
         for word in &mut words[..count] {
             if function != function::READ_CHECK {
-                let place = memory.at_unibus(self.address()).ok_or(rker::NXM)?;
-                match function {
-                    function::READ => *place = *word,
-                    function::WRITE => *word = *place,
-                    _ if *place != *word => result = Err(rker::WCE),
-                    _ => {}
+                let address = self.address();
+                if function == function::READ {
+                    memory
+                        .write_unibus(address, *word, 0o177777)
+                        .ok_or(rker::NXM)?;
+                } else {
+                    let place = memory.read_unibus(address).ok_or(rker::NXM)?;
+                    if function == function::WRITE {
+                        *word = place;
+                    } else if place != *word {
+                        result = Err(rker::WCE);
+                    }
                 }
                 self.next_address();
             }

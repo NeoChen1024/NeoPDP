@@ -27,6 +27,7 @@ module kb11_decode
     output logic [15:0] store_data,  // the word of a store with FROM_IMM
     output place_t      place
 );
+  logic [15:0] w;
   logic set;
   logic [1:0] mode;
   logic [2:0] map;
@@ -103,7 +104,6 @@ module kb11_decode
     d_mode = is_mtp && w[5:0] == 6'o06 ? status.previous : mode;
   end
 
-  logic [15:0] w;
   logic two, one, is_byte, has_s, reads_d, writes_d, reads_c, reads_nzv, sets_c;
   logic known;
   op_e op;

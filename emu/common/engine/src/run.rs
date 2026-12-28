@@ -495,7 +495,7 @@ impl<M: Machine> Engine<M> {
     /// The count at which a batch must stop.
     pub fn batch_end(&self) -> u64 {
         let count = self.m.count();
-        let mut end = count.saturating_add(M::BATCH);
+        let mut end = count.saturating_add(self.m.batch());
         if let Some(r) = &self.script {
             match (&r.wait, r.s.steps.front()) {
                 (Some((_, until, _)), _) => end = end.min(*until),
@@ -648,7 +648,7 @@ impl<M: Machine> Engine<M> {
             // rate of the time base.
             // If the ticks are behind the wall clock, a batch is 1 ms
             // of instructions. A machine without a rate takes the host time at each
-            // instruction, and its batch has BATCH instructions.
+            // instruction, and its batch has `Machine::batch` instructions.
             self.wall_ticks();
             if let Some(per_ms) = self.m.rate() {
                 let mut left = self.next_tick().saturating_duration_since(Instant::now());
@@ -671,7 +671,8 @@ impl<M: Machine> Engine<M> {
             // The sample after the batch is at a random place: a guest can have a loop
             // whose length divides the batch. The place does not change what the guest
             // does.
-            end = end.min(self.m.count() + M::BATCH - self.feed.random(M::BATCH));
+            let batch = self.m.batch();
+            end = end.min(self.m.count() + batch - self.feed.random(batch));
         }
         let watch = self.script.as_ref().is_some_and(|r| r.wait.is_some());
         while self.m.count() < end {

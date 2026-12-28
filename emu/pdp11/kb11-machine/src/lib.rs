@@ -31,10 +31,10 @@ use unibus_devices::rh11::Words;
 pub use dl11::Dl11;
 pub use kb11_core_soft::{Cpu, Fpp, Mapping, State};
 pub use kw11l::{Kw11l, LINE};
-pub use memory::Memory;
+pub use memory::{Memory, Region};
 pub use rk11::{DRIVES, Rk11};
 pub use tm11::Tm11;
-pub use unibus::{Cycle, Unibus};
+pub use unibus::{Cell, Changed, Cycle, Unibus};
 
 /// The time that each instruction takes. This is a choice and not a
 /// measurement of a KB11 (docs/pdp11/architecture.md, "Time").
@@ -106,7 +106,7 @@ impl Machine {
     pub fn start(&mut self, pc: u16) {
         kb11_core_soft::Bus::reset(&mut self.bus);
         self.bus.memory.set_map(false);
-        let memory = self.bus.memory.words().len() * 2;
+        let memory = self.bus.memory.bytes();
         let old = std::mem::replace(&mut self.cpu, Cpu::new(memory as u32));
         self.cpu.switches = old.switches;
         self.cpu.start(pc, 0);
@@ -186,7 +186,8 @@ impl Machine {
             .read_block(drive, 0, &mut block)
             .map_err(|e| format!("disk {drive}: {e}"))?;
         self.start(0);
-        self.bus.memory.words_mut()[..256].copy_from_slice(&block);
+        let bytes: Vec<u8> = block.iter().flat_map(|w| w.to_le_bytes()).collect();
+        unibus_devices::Memory::store(&mut self.bus.memory, 0, 2, &bytes, block.len());
         self.cpu.set_register(0, drive as u16);
         self.cpu.set_register(1, devregs::rk11::RKCS as u16);
         Ok(())
@@ -234,7 +235,7 @@ impl Machine {
     /// next step.
     pub fn wake(&mut self) {
         self.bus.wake();
-        self.idle = idle::Idle::default();
+        self.look_soon();
     }
 
     /// The line clock gets its ticks from [`Machine::line_tick`], and not from the time of
@@ -251,7 +252,7 @@ impl Machine {
             return false;
         }
         self.bus.line_tick();
-        self.idle = idle::Idle::default();
+        self.look_soon();
         true
     }
 

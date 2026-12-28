@@ -1,12 +1,13 @@
 //! Access to the PL of the board.
 //!
 //! This crate has no knowledge of a design. Its driver has the register map, from
-//! `spec/pdp10/regmap.toml` through `make gen`, with the types [`Reg`], [`Field`] and [`Mem`].
+//! `spec/<machine>/regmap.toml` through `make gen`, with the types [`Reg`], [`Field`] and [`Mem`].
 //!
 //! - [`mmio`]: the memory mappings. It is the only module with `unsafe` code.
 //! - [`board`]: the board interface on Linux (UIO device, reserved region,
 //!   checks before the first register read).
 //! - [`afi`]: the 32-bit mode of the HP ports.
+//! - [`place`]: the board or the Verilator model of a design, with its memory.
 //! - [`Regs`]: the access to a register window, on the board
 //!   ([`board::RegWindow`]) or on the Verilator model of a design
 //!   ([`sim::PipeRegs`]).
@@ -15,6 +16,7 @@ pub mod afi;
 pub mod board;
 #[allow(unsafe_code)]
 pub mod mmio;
+pub mod place;
 pub mod sim;
 
 /// The 32-bit registers of a register window. A driver of a design takes
@@ -54,6 +56,23 @@ impl Regs for board::RegWindow {
     }
     fn write32(&mut self, off: usize, value: u32) {
         self.write(off, value)
+    }
+    /// Two registers with one access are nearly as fast as one.
+    fn read_many(&mut self, off: usize, out: &mut [u32]) {
+        let first = usize::from(!off.is_multiple_of(8)).min(out.len());
+        let (one, rest) = out.split_at_mut(first);
+        let (pairs, last) = rest.as_chunks_mut::<2>();
+        if let [o] = one {
+            *o = self.read(off);
+        }
+        let mut at = off + 4 * first;
+        for two in pairs {
+            *two = self.read_two(at);
+            at += 8;
+        }
+        if let [o] = last {
+            *o = self.read(at);
+        }
     }
 }
 

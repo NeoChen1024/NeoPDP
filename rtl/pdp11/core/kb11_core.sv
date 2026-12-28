@@ -23,20 +23,28 @@ module kb11_core
 ) (
     input  logic        clk,
     input  logic        reset,
-    // The state, while the core is stopped: 0 to 15 the registers, 16 the PS, 17 the PC,
-    // 18 the bits of MMR0 and MMR3 that the core needs, 20 the size of the memory, 21 the
-    // stack limit, 32 and 33 the pages with a write, 64 to 127 the pages (PDR, PAR). The PS
-    // can also write them while an access to a register waits for it.
+    // The state, while the core is stopped. The second word is in the high half:
+    //   0 to 7      two registers: R0 to R5 of each set, then the SP of the modes 0 to 3
+    //   8           the PS and the PC. After a write, the last instruction was not SPL
+    //   9           bits 2 to 0 of MMR3, the relocation, the addresses of 22 bits (write only)
+    //   10          the size of the memory in 64 bytes, the first address of the stack that needs
+    //               no trap (write only)
+    //   12, 13      the pages whose registers the program wrote. A write of 12 clears both
+    //   14, 15      the pages with a write
+    //   64 to 127   the PAR and the PDR of a page
+    // The PS can also write them while an access to a register waits for it.
     input  logic        set_valid,
     input  logic [6:0]  set_at,
     input  logic [31:0] set_data,
     input  logic [6:0]  get_at,
     output logic [31:0] get_data,
     input  logic        run,
-    input  logic [31:0] limit,       // the number of instructions
+    input  logic [31:0] limit,       // the number of instructions. An interrupt is not one
     output logic        stopped,
     output stop_e       cause,
     output logic [31:0] count,
+    output logic        after_spl,   // after a stop: the last instruction was SPL
+    output logic        changed,     // after a stop: the words 12 and 13 are not 0
     // An access to a register that the core does not have, or the vector of an interrupt.
     // `reg_at` is in the I/O page. After an error, the core stops before the instruction.
     output logic        reg_valid,
@@ -85,6 +93,8 @@ module kb11_core
   logic [15:0] memory_top;
   logic [15:0] stack_limit;  // the first address that needs no trap
   logic [63:0] written, accessed;  // W and A of the pages
+  logic [63:0] new_pages;  // the program wrote their registers
+  assign changed = new_pages != '0;
   (* ram_style = "distributed" *) logic [15:0] page_base[64];
   (* ram_style = "distributed" *) rule_t page_rule[64];
 
@@ -108,6 +118,33 @@ module kb11_core
   wake_t wake[BANKS], write_x[BANKS], write_q[BANKS];
   logic [15:0] result[BANKS], result_q[BANKS];
   flags_t x_flags[2], x_flags_q[2];
+
+  // A stage uses these before the part of the file that makes them.
+  logic eis_busy, eis_hold, eis_lane;
+  logic x_taken[2], x_wrong[2], x_ok[2];
+  logic m_error, m_unknown, m_hit0, m_hit1, m_ok, m_miss, m_any, m_forward;
+  logic m_many;
+  logic [STORES-1:0] m_same, m_covers;
+  logic [STORES-1:0] s_covered, s_keeps, xa_covered;
+  logic check_q;
+  ring_t check_at;
+  ring_t s_end_next;
+  logic [1:0] c_store;
+  logic i_busy;
+  logic miss_alive, miss_answer;
+  logic [LOADQ-1:0] miss_from;
+  logic [4:1] miss_want;
+  num_t miss_num;
+  typedef enum logic [1:0] {REG_NO, REG_HERE, REG_AWAY} reg_e;
+  reg_e reg_state;
+  logic [LOADQ-1:0] wait_reg, reg_from;
+  logic [12:0] reg_load_at[LOADQ];
+  num_t reg_load_num[LOADQ];
+  logic reg_ends, reg_bad, reg_quiet, reg_oldest, reg_store, reg_did, reg_changed, page_write, reg_waits;
+  num_t reg_num;
+  logic [5:0] reg_page;
+  logic [15:0] reg_word, page_pdr;
+  logic [4:0] s_at, s_at1;
 
   num_t head, tail, safe, safe_end;
   logic window_empty;
@@ -264,7 +301,7 @@ module kb11_core
   // The pushes of a trap need the new PS, and also the old flags: all before them is done.
   // If an interrupt waits, no new instruction leaves this stage. When the core is empty, the
   // interrupt comes. After SPL, one more instruction comes first.
-  logic k_interrupt, k_waits, k_empty, k_take, interrupt_waits, after_spl;
+  logic k_interrupt, k_waits, k_empty, k_take, interrupt_waits;
   logic [15:0] vector;
   logic [1:0] k_one;  // the instruction has one place that is not done
   function automatic logic is_last(input need_t n);
@@ -275,7 +312,14 @@ module kb11_core
   assign k_at = !k_valid[0];
   assign k_last = k_one[k_at];
   assign k_empty = state == S_RUN && window_empty && c_valid == '0 && r_valid == '0 && !go && !flush && !fence;
-  assign k_waits = interrupt_waits && !k_interrupt && !k_begun && !(k_empty && after_spl);
+  // The instructions behind an SPL that lets an interrupt come leave this stage before its end.
+  // So this stage knows it: one instruction, and then none until the core is empty.
+  typedef enum logic [1:0] {SPL_NO, SPL_ONE, SPL_STOP} spl_e;
+  spl_e k_spl;
+  logic [1:0] k_opens;  // the instruction is such an SPL
+  always_comb for (int i = 0; i < 2; i++)
+    k_opens[i] = k_word[i][0][15:3] == 13'o00023 && status.mode == 2'd0 && request > k_word[i][0][2:0];
+  assign k_waits = (interrupt_waits && !(k_empty && after_spl) || k_spl == SPL_STOP) && !k_interrupt && !k_begun;
   assign k_take = k_empty && !k_begun && !k_interrupt && !after_spl && !at_limit && request > status.level;
   assign k_go = k_valid != '0 && r_ready && !k_waits && !(k_waits_ps[k_at] && !(
       r_valid == '0 && safe == tail && head == safe_end && c_valid == '0));
@@ -283,7 +327,8 @@ module kb11_core
   // and BLOS need all flags from one place: the first instruction must be CMP or TST.
   logic k_flags;
   assign k_flags = k_word[1][0][15:9] == 7'o101 && k_word[0][0][14:12] != 3'd2 && k_word[0][0][14:6] != 9'o057;
-  assign k_pair = !k_at && k_last && k_valid[1] && !k_ends[0] && !interrupt_waits && !k_need[1][4] && !k_flags;
+  assign k_pair = !k_at && k_last && k_valid[1] && !k_ends[0] && !interrupt_waits && !k_need[1][4] && !k_flags &&
+      k_spl == SPL_NO;
   assign k_stop = k_go && k_last && k_ends[k_at];
   assign k_done = k_go && (k_at ? k_last : k_last && (!k_valid[1] || k_pair && k_one[1]));
   // An instruction that comes together with an interrupt goes away: the front end starts again.
@@ -385,6 +430,13 @@ module kb11_core
       vector <= reg_answer;
     end
     interrupt_waits <= request > status.level;
+    if (k_go && k_last) begin
+      if (k_opens[k_at]) k_spl <= k_pair && k_one[1] ? SPL_STOP : SPL_ONE;
+      else if (k_pair && k_one[1] && k_opens[1]) k_spl <= SPL_ONE;
+      else if (k_spl == SPL_ONE) k_spl <= SPL_STOP;
+    end
+    // `interrupt_waits` has the new level one clock after the end of the SPL.
+    if (k_spl == SPL_STOP && k_empty || go || state != S_RUN || reset) k_spl <= SPL_NO;
     // After a trap or a return, the core starts at the new PC.
     if (k_end || k_stop) {k_end, k_valid} <= 3'b100;
     if (r_valid == '0 || r_fire) begin
@@ -735,7 +787,6 @@ module kb11_core
   end
 
   // MUL, DIV, ASH and ASHC.
-  logic eis_busy, eis_hold, eis_lane;
   logic [15:0] eis_high, eis_low;
   flags_t eis_flags;
   logic [1:0] eis_pair, eis_start, eis_take_high, eis_take_low;
@@ -817,7 +868,6 @@ module kb11_core
   branch_t x_branch[2];
   logic [15:0] x_result[2];
   flags_t x_new[2];
-  logic x_taken[2], x_wrong[2], x_ok[2];
   logic [15:0] x_target[2];
 
   for (genvar g = 0; g < 2; g++) begin : g_alu
@@ -1172,9 +1222,6 @@ module kb11_core
   logic [15:0] answer;
   always_ff @(posedge clk) m_answer <= answer_ready && answer_num == xa_load.num;
   assign m_register = in_registers(m_pa);
-  logic m_error, m_unknown, m_hit0, m_hit1, m_ok, m_miss, m_any, m_forward;
-  logic m_many;
-  logic [STORES-1:0] m_same, m_covers;
   // The low half of the result, if it is a byte.
   function automatic logic [15:0] loaded(input logic [15:0] w, input logic is_byte, input logic high);
     logic [7:0] b;
@@ -1387,7 +1434,6 @@ module kb11_core
   // A store looks for its line in the instruction cache, in order. If it is there, the
   // instructions after the store start again. At the same time, the store gets the stores before
   // it that have the same address: a load after both does not need these (`s_covered`).
-  logic [STORES-1:0] s_covered, s_keeps, xa_covered;
   ring_t s_covered_by[STORES];
   logic [21:1] check_pa;
   always_comb
@@ -1410,9 +1456,6 @@ module kb11_core
     end
     if (reset) s_covered <= '0;
   end
-  logic check_q;
-  ring_t check_at;
-  ring_t s_end_next;
   logic check_now;
   // If the ring is full, the place after the last store has the oldest one, which had its look.
   logic [STORES-1:0] s_checked;
@@ -1423,7 +1466,6 @@ module kb11_core
   always_ff @(posedge clk)
     for (int k = 0; k < STORES; k++) s_in_line[k] <= s_valid[k] && s_address[k] && s_pa[k][21:5] == i_read_at;
   assign look_at = s_pa[s_check][21:5];
-  logic [1:0] c_store;
   assign c_store = {c_valid[1] && c_ended[1].store, c_valid[0] && c_ended[0].store};
   assign s_end_next = s_end + ring_t'(c_store[0]) + ring_t'(c_store[1]);
   always_ff @(posedge clk) begin
@@ -1650,7 +1692,9 @@ module kb11_core
       end
     endcase
     if (flush) miss_alive <= 1'b0;
-    if (set_valid && set_at[6:1] == 6'd16) written[32*set_at[0]+:32] <= set_data;
+    if (set_valid && set_at[6:1] == 6'd7) written[32*set_at[0]+:32] <= set_data;
+    if (page_write) new_pages[reg_page] <= 1'b1;
+    if (set_valid && set_at == 7'd12) new_pages <= '0;
     if (reset) begin
       drain <= D_NO;
       miss <= M_NO;
@@ -1660,13 +1704,8 @@ module kb11_core
       wait_reg <= '0;
     end
   end
-  logic i_busy;
   assign i_busy = i_read;
   // The word that the load of the miss waits for.
-  logic miss_alive, miss_answer;
-  logic [LOADQ-1:0] miss_from;
-  logic [4:1] miss_want;
-  num_t miss_num;
   assign miss_answer = miss == M_DATA && data_valid && miss_word == miss_want[4:3] && miss_alive && !flush;
 
   // ---------------------------------------------------------------------- the registers
@@ -1676,15 +1715,6 @@ module kb11_core
   // A load waits in its queue, and gets the word as an answer. A store happens before the end
   // of its instruction. Then all instructions after it start again, because it can change
   // the pages, the mode, the flags or the memory.
-  typedef enum logic [1:0] {REG_NO, REG_HERE, REG_AWAY} reg_e;
-  reg_e reg_state;
-  logic [LOADQ-1:0] wait_reg, reg_from;
-  logic [12:0] reg_load_at[LOADQ];
-  num_t reg_load_num[LOADQ];
-  logic reg_ends, reg_bad, reg_quiet, reg_oldest, reg_store, reg_did, reg_changed, page_write, reg_waits;
-  num_t reg_num;
-  logic [5:0] reg_page;
-  logic [15:0] reg_word, page_pdr;
   logic reg_is_page, reg_is_ps;
   status_t ps_status;
   flags_t ps_flags;
@@ -1782,7 +1812,6 @@ module kb11_core
   logic [1:0] safe_go, complete;
   logic [31:0] safe_count;
   logic c_flush, c_code, c_go, c_flushes, ps_did;
-  logic [4:0] s_at, s_at1;
   assign s_at = safe[4:0];
   assign s_at1 = s_at + 5'd1;
   assign safe_here = safe != tail;
@@ -1908,7 +1937,7 @@ module kb11_core
       code_seen <= safe_code;
       if (last_of[s_at]) begin
         safe_end <= safe + 6'd1;
-        safe_count <= safe_count + 32'd1;
+        safe_count <= safe_count + 32'(!k_interrupt);
         code_seen <= 1'b0;
         if (safe_code) {fence, fence_code} <= '1;
         if (safe_new) {fence, fence_go} <= '1;
@@ -1922,7 +1951,7 @@ module kb11_core
       code_seen <= code;
       if (last_of[s_at1]) begin
         safe_end <= safe + 6'd2;
-        safe_count <= safe_count + 32'd1 + 32'(last_of[s_at]);
+        safe_count <= safe_count + 32'(!k_interrupt) + 32'(last_of[s_at]);
         code_seen <= 1'b0;
         if (code) {fence, fence_code} <= '1;
         if (wrong_valid && wrong_num == safe + 6'd1) fence <= 1'b1;
@@ -1948,7 +1977,7 @@ module kb11_core
 
     record <= 2'(c_last[0]) + 2'(c_last[1]);
     record_interrupt <= k_interrupt;
-    count <= count + 32'(c_last[0]) + 32'(c_last[1]);
+    count <= count + 32'(c_last[0] && !k_interrupt) + 32'(c_last[1] && !k_interrupt);
     for (int i = 0; i < 2; i++) if (c_valid[i]) begin
       if (c_ended[i].load_change) registers[c_ended[i].load_base[3:0]] <= c_load_base[i];
       if (c_ended[i].store_change) registers[c_ended[i].store_base[3:0]] <= c_store_base[i];
@@ -1989,7 +2018,6 @@ module kb11_core
           cause <= STOP_NONE;
           safe_count <= '0;
           count <= '0;
-          after_spl <= 1'b0;
         end
       end
       S_RUN:
@@ -2011,16 +2039,16 @@ module kb11_core
     if (clear_at == '1) clearing <= 1'b0;
 
     if (set_valid) begin
-      if (set_at < 7'd16) registers[set_at[3:0]] <= set_data[15:0];
+      if (set_at < 7'd8) {registers[{set_at[2:0], 1'b1}], registers[{set_at[2:0], 1'b0}]} <= set_data;
       unique case (set_at)
-        7'd16: begin
+        7'd8: begin
           flags <= set_data[3:0];
           status <= status_of(set_data[15:0]);
+          pc <= set_data[31:16];
+          after_spl <= 1'b0;
         end
-        7'd17: pc <= set_data[15:0];
-        7'd18: {wide, relocate, spaces} <= set_data[4:0];
-        7'd20: memory_top <= set_data[15:0];
-        7'd21: stack_limit <= set_data[15:0];
+        7'd9: {wide, relocate, spaces} <= set_data[4:0];
+        7'd10: {stack_limit, memory_top} <= set_data;
         default: ;
       endcase
     end
@@ -2052,15 +2080,17 @@ module kb11_core
   end
 
   always_comb begin
-    get_data = get_at[6] ? {page_pdr, page_base[reg_page]} : 32'(registers[get_at[3:0]]);
-    unique case (get_at)
-      7'd16: get_data = 32'(status_word(status, flags));
-      7'd17: get_data = 32'(pc);
-      7'd22: get_data = 32'(vector);
-      7'd32: get_data = written[31:0];
-      7'd33: get_data = written[63:32];
-      default: ;
-    endcase
+    get_data = {registers[{get_at[2:0], 1'b1}], registers[{get_at[2:0], 1'b0}]};
+    if (get_at[6]) get_data = {page_pdr, page_base[reg_page]};
+    else if (get_at[3])
+      unique case (get_at[2:0])
+        3'd0: get_data = {pc, status_word(status, flags)};
+        3'd4: get_data = new_pages[31:0];
+        3'd5: get_data = new_pages[63:32];
+        3'd6: get_data = written[31:0];
+        3'd7: get_data = written[63:32];
+        default: ;
+      endcase
   end
   always_comb for (int k = 0; k < 16; k++) record_registers[k] = registers[k];
   assign record_ps = status_word(status, flags);

@@ -105,8 +105,11 @@ impl engine::Machine for Ks10 {
     const TABLE: &'static Table<Cmd> = &TABLE;
     const PANEL: &'static Layout = &LAYOUT;
     const ESCAPES: &'static [u8] = &[ESCAPE, CONSOLE_ESCAPE];
-    const BATCH: u64 = 10_000;
     const QUIET: u64 = QUIET;
+
+    fn batch(&self) -> u64 {
+        10_000
+    }
 
     fn count(&self) -> u64 {
         self.cpu.count()

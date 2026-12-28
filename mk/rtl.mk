@@ -16,6 +16,9 @@ PANEL_RTL = $(addprefix rtl/common/panel/, panel_video.sv panel_tmds.sv panel_dv
 # The core of the PDP-11 (docs/pdp11/core.md).
 KB11_RTL = $(addprefix rtl/pdp11/core/, kb11_pkg.sv kb11_decode.sv kb11_alu.sv kb11_queue.sv kb11_eis.sv kb11_fetch.sv \
              kb11_core.sv)
+# Its registers and its memory, for the PS.
+KB11_PL_RTL = rtl/pdp11/gen/regmap_pkg.sv rtl/common/unibus/unibus_cells.sv \
+              $(addprefix rtl/pdp11/core/, kb11_mem.sv kb11_regs.sv kb11_pl.sv)
 
 .PHONY: check-rtl
 check-rtl:
@@ -26,6 +29,8 @@ check-rtl:
 	    $(PANEL_RTL) rtl/common/panel/panel_hdmi.sv rtl/pdp10/core/pdp10_top.sv
 	$(VERILATOR) --lint-only -Wall -Wno-UNUSEDSIGNAL --top-module core_path rtl/pdp11/core-path/core_path.sv
 	$(VERILATOR) --lint-only -Wall -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM --top-module kb11_core $(KB11_RTL)
+	$(VERILATOR) --lint-only -Wall -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-PINMISSING -Wno-PINCONNECTEMPTY --top-module kb11_top \
+	    tb/pdp10/core/lint_stubs.sv $(KB11_RTL) $(KB11_PL_RTL) rtl/pdp11/core/kb11_top.sv
 
 # A Verilator model. $(1) is the program, $(2) its sources, $(3) other files that it
 # depends on, $(4) the options.
@@ -43,15 +48,17 @@ TB_PDP10       = $(BUILD_DIR)/tb/core/tb_core
 TB_PDP10_SMALL = $(BUILD_DIR)/tb/core/tb_small
 TB_PDP10_FORM1 = $(BUILD_DIR)/tb/core/tb_form1
 TB_CORE_SOURCES = $(CORE_RTL) tb/pdp10/core/tb_core.cpp
-TB_CORE_HEADERS = tb/pdp10/core/axi_memory.h
-TB_CORE_OPTIONS = -Wno-UNUSEDSIGNAL --assert -CFLAGS -I$(CURDIR)/tb/pdp10/core
+TB_CORE_HEADERS = tb/common/pl/axi_memory.h
+TB_CORE_OPTIONS = -Wno-UNUSEDSIGNAL --assert -CFLAGS -I$(CURDIR)/tb/common/pl
+# The options of tb_pl.cpp: $(1) is the module, $(2) the machine, $(3) the words of 64 bits in a line.
+tb_pl = --top-module $(1) --prefix Vpl -O3 -CFLAGS -I$(CURDIR)/tb/$(2)/gen -CFLAGS -DBEATS=$(3)
 $(eval $(call verilate,$(TB_PDP10),$(TB_CORE_SOURCES),$(TB_CORE_HEADERS),$(TB_CORE_OPTIONS) --top-module pdp10_cpu))
 $(eval $(call verilate,$(TB_PDP10_SMALL),$(TB_CORE_SOURCES),$(TB_CORE_HEADERS),$(TB_CORE_OPTIONS) --top-module pdp10_cpu -GSET_BITS=2))
 $(eval $(call verilate,$(TB_PDP10_FORM1),$(TB_CORE_SOURCES),$(TB_CORE_HEADERS),$(TB_CORE_OPTIONS) --top-module pdp10_cpu -GSET_BITS=2 -GBYPASS=0 -GAHEAD=0))
 
 # The core with its registers, for the program of the PS.
 TB_PDP10_PL = $(BUILD_DIR)/tb/core/tb_pl
-$(eval $(call verilate,$(TB_PDP10_PL),$(CORE_RTL) $(CORE_PL_RTL) tb/pdp10/core/tb_pl.cpp,$(TB_CORE_HEADERS) tb/pdp10/gen/regmap.h,$(TB_CORE_OPTIONS) --top-module pdp10_pl -O3 -CFLAGS -I$(CURDIR)/tb/pdp10/gen))
+$(eval $(call verilate,$(TB_PDP10_PL),$(CORE_RTL) $(CORE_PL_RTL) tb/common/pl/tb_pl.cpp,$(TB_CORE_HEADERS) tb/pdp10/gen/regmap.h,$(TB_CORE_OPTIONS) $(call tb_pl,pdp10_pl,pdp10,8)))
 
 # The picture of a front panel. $(1) is the program, $(2) the generated files of the
 # machine. The second layout tests the parts that know no machine.
@@ -62,8 +69,8 @@ tb_panel = $(call verilate,$(1),$(2)/panel_pkg.sv $(TB_PANEL_SOURCES),$(2)/panel
 $(eval $(call tb_panel,$(TB_PANEL_PDP10),rtl/pdp10/gen))
 $(eval $(call tb_panel,$(TB_PANEL_PDP11),rtl/pdp11/gen))
 
-.PHONY: cosim cosim-core cosim-pl cosim-panel cosim-pdp11
-cosim: cosim-core cosim-pl cosim-panel cosim-pdp11 ## The logic in simulation, against the emulator
+.PHONY: cosim cosim-core cosim-pl cosim-panel cosim-pdp11 cosim-pl-pdp11
+cosim: cosim-core cosim-pl cosim-panel cosim-pdp11 cosim-pl-pdp11 ## The logic in simulation, against the emulator
 
 COSIM_SEEDS  ?= 1 2 3 4
 CORE_RECORDS ?= 300000
@@ -87,6 +94,9 @@ TB_KB11_SOURCES = $(KB11_RTL) tb/pdp11/core/tb_core.cpp
 TB_KB11_OPTIONS = -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM --assert --x-initial unique --x-assign unique --top-module kb11_core
 $(eval $(call verilate,$(TB_KB11),$(TB_KB11_SOURCES),,$(TB_KB11_OPTIONS)))
 $(eval $(call verilate,$(TB_KB11_SMALL),$(TB_KB11_SOURCES),,$(TB_KB11_OPTIONS) -GSET_BITS=2))
+# The core with its registers, for the program of the PS.
+TB_KB11_PL = $(BUILD_DIR)/tb/kb11/tb_pl
+$(eval $(call verilate,$(TB_KB11_PL),$(KB11_RTL) $(KB11_PL_RTL) tb/common/pl/tb_pl.cpp,$(TB_CORE_HEADERS) tb/pdp11/gen/regmap.h,$(TB_CORE_OPTIONS) -Wno-UNUSEDPARAM -Wno-PINCONNECTEMPTY $(call tb_pl,kb11_pl,pdp11,4)))
 cosim-pdp11: $(TB_KB11) $(TB_KB11_SMALL) kb11-cosim ## Random programs on the core of the PDP-11 (COSIM_SEEDS)
 	@pids=; for s in $(COSIM_SEEDS); do \
 	    $(NICE) $(BIN)/kb11-cosim $(TB_KB11) $$s & pids="$$pids $$!"; \
@@ -94,6 +104,11 @@ cosim-pdp11: $(TB_KB11) $(TB_KB11_SMALL) kb11-cosim ## Random programs on the co
 	done; \
 	$(NICE) tests/pdp11/core-seeds.sh $(BIN)/kb11-cosim $(TB_KB11) $(TB_KB11_SMALL) & pids="$$pids $$!"; \
 	fail=0; for p in $$pids; do wait $$p || fail=1; done; exit $$fail
+
+cosim-pl-pdp11: $(TB_KB11_PL) ## Random programs with devices, with the driver of the PS
+	cd emu && KB11_PL_MODEL=$(abspath $(TB_KB11_PL)) $(TEST) -q -p kb11-core-pl --test small
+	cd emu && PL_RANDOM=1 KB11_PL_MODEL=$(abspath $(TB_KB11_PL)) $(TEST) -q -p kb11-core-pl --test small
+	cd emu && PL_ERRORS=1 KB11_PL_MODEL=$(abspath $(TB_KB11_PL)) $(TEST) -q -p kb11-core-pl --test small
 
 # These programs take some minutes, so they are not a part of `cosim`.
 .PHONY: diag-core-pdp11
@@ -127,8 +142,13 @@ mutate: ks10-cosim kb11-cosim ## Mutants of a module of rtl/: MODULE=pdp10_mem [
 # Only the period of 10 ns gives a bitstream. Another period is a measurement. Set
 # VIVADO if vivado is not in PATH.
 PERIODS ?= 10
-.PHONY: synth
+.PHONY: synth synth-pdp11
 synth: ## Vivado: the core for each of PERIODS in ns, in build/fpga/core-<period>/
 	@for p in $(PERIODS); do \
 	    PERIOD=$$p OUT=$(OUT)/fpga/core-$$p sh fpga/pdp10/core/build.sh || exit 1; \
+	done
+
+synth-pdp11: ## The same for the core of the PDP-11, in build/fpga/kb11-<period>/
+	@for p in $(PERIODS); do \
+	    PERIOD=$$p OUT=$(OUT)/fpga/kb11-$$p sh fpga/pdp11/core/build.sh || exit 1; \
 	done

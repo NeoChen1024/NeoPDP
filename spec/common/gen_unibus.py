@@ -73,6 +73,10 @@ def validate(data: dict) -> None:
                 if (place + k) in places:
                     raise DeviceError(f"{where}: overlaps another register")
                 places.add(place + k)
+            if r.get("quiet", "r") not in ("r", "w", "rw"):
+                raise DeviceError(f"{where}: 'quiet' is r, w or rw")
+            if "plain" in r and r.get("quiet") != "rw":
+                raise DeviceError(f"{where}: 'plain' needs quiet = rw")
             regs[rn] = r
         for group in dev.get("fields", []):
             rn = group.get("register")

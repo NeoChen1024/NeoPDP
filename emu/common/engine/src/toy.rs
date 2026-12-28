@@ -143,8 +143,11 @@ impl Machine for Toy {
     const TABLE: &'static Table<Cmd> = &TABLE;
     const PANEL: &'static Layout = &LAYOUT;
     const ESCAPES: &'static [u8] = &[0o35];
-    const BATCH: u64 = 1000;
     const QUIET: u64 = 500;
+
+    fn batch(&self) -> u64 {
+        1000
+    }
 
     fn count(&self) -> u64 {
         self.count

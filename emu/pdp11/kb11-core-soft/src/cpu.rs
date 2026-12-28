@@ -95,6 +95,17 @@ const VECTOR_MEMORY: u16 = 0o250;
 /// The traps of one step, at most.
 const MAX_TRAPS: u32 = 16;
 
+/// The state that the core in the PL has in the place of [`Cpu`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CoreState {
+    /// As [`Cpu::all_registers`].
+    pub registers: [u16; 16],
+    pub ps: u16,
+    pub pc: u16,
+    /// The last instruction was SPL: one more comes before an interrupt.
+    pub hold: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cpu {
     /// The registers of the current set, and the stack pointer of the current mode.
@@ -261,6 +272,65 @@ impl Cpu {
             None if internal && let Some(word) = self.read_internal(address) => Some(word),
             None => bus.read(address),
         }
+    }
+
+    // ---- The core in the PL ---------------------------------------------------------
+
+    /// If the core can go on from here (docs/pdp11/core.md, "What is built"): no trap waits,
+    /// and the PS and the memory management have no mode that it does not know.
+    pub fn core_can(&self) -> bool {
+        !self.waits() && self.ps & PS_T == 0 && self.mode() != 2 && !self.mmu.maintenance()
+    }
+
+    /// The state that the core changes, without the pages.
+    pub fn core_state(&self) -> CoreState {
+        CoreState {
+            registers: self.all_registers(),
+            ps: self.ps,
+            pc: self.r[PC],
+            hold: self.hold,
+        }
+    }
+
+    pub fn set_core_state(&mut self, s: &CoreState) {
+        self.sets[0].copy_from_slice(&s.registers[..6]);
+        self.sets[1].copy_from_slice(&s.registers[6..12]);
+        self.stacks.copy_from_slice(&s.registers[12..]);
+        self.ps = s.ps;
+        self.r[..6].copy_from_slice(&self.sets[usize::from(s.ps & PS_SET != 0)]);
+        self.r[SP] = self.stacks[self.mode()];
+        self.r[PC] = s.pc;
+        self.hold = s.hold;
+    }
+
+    /// The page address and the page descriptor of each page: 8 for each space of each mode.
+    pub fn pages(&self) -> &[(u16, u16); 64] {
+        self.mmu.pages()
+    }
+
+    pub fn set_page(&mut self, page: usize, value: (u16, u16)) {
+        self.mmu.set_page(page, value);
+    }
+
+    /// The bits 2 to 0 of MMR3: the modes with a D space.
+    pub fn data_spaces(&self) -> u16 {
+        self.mmu.data_spaces()
+    }
+
+    /// The physical address of the next instruction, if the last ones used the same page.
+    pub fn next_address(&self) -> Option<u32> {
+        self.mmu.peek(self.r[PC], self.ps)
+    }
+
+    /// The Stack Limit register.
+    pub fn stack_limit(&self) -> u16 {
+        self.stack_limit
+    }
+
+    /// As [`Cpu::step`], after an interrupt whose vector the core has got already.
+    pub fn step_after_interrupt(&mut self, bus: &mut impl Bus, vector: u16) -> State {
+        self.trap(bus, vector, true);
+        self.step(bus)
     }
 
     // ---- The processor status word -------------------------------------------------

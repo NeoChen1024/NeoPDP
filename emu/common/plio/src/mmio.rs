@@ -80,6 +80,27 @@ impl Mapping {
         );
     }
 
+    /// Read the 16-bit word at byte offset `off`. Panics if `off` is outside
+    /// the mapping or not a multiple of 2.
+    pub fn read16(&self, off: usize) -> u16 {
+        self.check(off, 2);
+        // SAFETY: check() keeps the access inside the mapping and aligned.
+        unsafe { self.ptr.as_ptr().add(off).cast::<u16>().read_volatile() }
+    }
+
+    /// Write the 16-bit word at byte offset `off`. Panics as [`Self::read16`].
+    pub fn write16(&self, off: usize, value: u16) {
+        self.check(off, 2);
+        // SAFETY: check() keeps the access inside the mapping and aligned.
+        unsafe {
+            self.ptr
+                .as_ptr()
+                .add(off)
+                .cast::<u16>()
+                .write_volatile(value)
+        }
+    }
+
     /// Read the 32-bit word at byte offset `off`. Panics if `off` is outside
     /// the mapping or not a multiple of 4.
     pub fn read32(&self, off: usize) -> u32 {
@@ -192,6 +213,9 @@ mod tests {
         m.write32(0, 0x1234_5678);
         m.write32(4092, 0xDEAD_BEEF);
         assert_eq!(m.read32(0), 0x1234_5678);
+        assert_eq!(m.read32(4092), 0xDEAD_BEEF);
+        m.write16(4090, 0xA5C3);
+        assert_eq!(m.read16(4090), 0xA5C3);
         assert_eq!(m.read32(4092), 0xDEAD_BEEF);
         drop(m);
         let data = std::fs::read(&path).unwrap();

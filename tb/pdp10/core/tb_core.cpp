@@ -232,7 +232,7 @@ private:
     }
 
     std::vector<uint64_t> mem_;
-    AxiMemory port_;
+    AxiMemory<8> port_;
     std::mt19937_64& rng_;
     std::vector<uint32_t> changed_;
     unsigned pr_ = 0, pw_ = 0;

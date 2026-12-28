@@ -103,6 +103,11 @@ impl Dl11 {
         self.clear_done();
     }
 
+    /// The status registers do not depend on the time: no character is on its way.
+    pub(crate) fn is_quiet(&self) -> bool {
+        !self.maintenance && self.input.is_empty()
+    }
+
     /// A character is on the line to the receiver.
     fn active(&self, now: Time) -> bool {
         if self.maintenance {

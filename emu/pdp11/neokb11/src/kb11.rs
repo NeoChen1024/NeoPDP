@@ -12,13 +12,14 @@ use engine::nat::{self, Nat, Network};
 use engine::terminal::ESCAPE;
 use engine::{Dz11, Kind, Reply};
 use front_panel::Layout;
-use kb11_machine::{Cycle, DiskType, INSTRUCTION, LINE, MEMORY_MAX, Machine, State};
+use kb11_machine::{Cycle, DiskType, INSTRUCTION, LINE, MEMORY_MAX, State};
 use kb11_panel::table::LAYOUT;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::cmd::{Cmd, TABLE};
 use crate::panel::{Console, sample};
+use crate::processor::{Choice, Processor};
 use crate::slip::{self, Decoder, Slip};
 
 pub type Engine = engine::Engine<Kb11>;
@@ -71,7 +72,9 @@ pub enum Own {
 
 /// The machine with the rotary switches of its front panel.
 pub struct Kb11 {
-    pub machine: Machine,
+    pub machine: Processor,
+    /// Its processor, for a machine with another memory.
+    choice: Choice,
     pub console: Console,
     /// `--pace normal`: the line clock follows the clock of the host.
     clock: Option<LineClock>,
@@ -102,14 +105,15 @@ impl LineClock {
 }
 
 impl Kb11 {
-    pub fn new() -> Kb11 {
-        Kb11 {
-            machine: Machine::new(kb11_machine::MEMORY),
+    pub fn new(choice: Choice) -> Result<Kb11, String> {
+        Ok(Kb11 {
+            machine: Processor::new(&choice, kb11_machine::MEMORY)?,
+            choice,
             console: Console::default(),
             clock: None,
             slip: None,
             ethernet: None,
-        }
+        })
     }
 
     /// Connect the second DL11 to the sockets of the host. A replay has no connection:
@@ -225,8 +229,11 @@ impl engine::Machine for Kb11 {
     const TABLE: &'static Table<Cmd> = &TABLE;
     const PANEL: &'static Layout = &LAYOUT;
     const ESCAPES: &'static [u8] = &[ESCAPE];
-    const BATCH: u64 = 1000;
     const QUIET: u64 = 200_000;
+
+    fn batch(&self) -> u64 {
+        self.machine.batch()
+    }
 
     fn count(&self) -> u64 {
         self.machine.time()
@@ -240,13 +247,13 @@ impl engine::Machine for Kb11 {
         if self.machine.cpu.state() == State::Halt {
             self.machine.cpu.resume();
         }
-        let state = self.machine.step(self.machine.time() + 1);
+        let state = self.machine.step()?;
         self.stop(state)
     }
 
     #[inline]
     fn step_idle(&mut self, limit: u64) -> Result<u64, String> {
-        let (state, idle) = self.machine.step_idle(limit);
+        let (state, idle) = self.machine.step_idle(limit)?;
         self.stop(state).map(|()| idle)
     }
 
@@ -421,7 +428,9 @@ impl engine::Machine for Kb11 {
                     let most = MEMORY_MAX / 1024;
                     return Err(format!("memory of {kib} KiB: 8 to {most} expected"));
                 }
-                e.m.machine = Machine::new(kib * 1024);
+                // Only one program can have the PL, so the old machine goes away first.
+                e.m.machine = Processor::new(&Choice::default(), kb11_machine::MEMORY)?;
+                e.m.machine = Processor::new(&e.m.choice, kib * 1024)?;
                 if e.m.clock.is_some() {
                     e.m.machine.set_outside_clock();
                 }
@@ -533,12 +542,14 @@ impl engine::Machine for Kb11 {
 
     /// The hash of the memory and of the registers, which a replay must give too.
     fn report(&mut self) -> Vec<String> {
+        self.machine.wake();
         let m = &self.machine;
         let words = m.cpu.registers().into_iter().chain([m.cpu.ps()]);
-        let words = words.chain(m.bus.memory.words().iter().copied());
-        let bytes: Vec<u8> = words.flat_map(u16::to_le_bytes).collect();
+        let mut bytes: Vec<u8> = words.flat_map(u16::to_le_bytes).collect();
+        bytes.extend(m.bus.memory.copy());
         let hash = engine::sha256(&bytes);
-        vec![format!("state {} at {}", &hash[..16], m.time())]
+        let state = format!("state {} at {}", &hash[..16], m.time());
+        [state].into_iter().chain(self.machine.pl_stats()).collect()
     }
 
     fn lamps(e: &mut Engine, now: Instant) {

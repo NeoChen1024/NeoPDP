@@ -193,6 +193,23 @@ impl Mmu {
         self.mmr3 & UNIBUS_MAP != 0
     }
 
+    pub(crate) fn maintenance(&self) -> bool {
+        self.mmr0 & MAINTENANCE != 0
+    }
+
+    pub(crate) fn data_spaces(&self) -> u16 {
+        self.mmr3 & 7
+    }
+
+    pub(crate) fn pages(&self) -> &[(u16, u16); 64] {
+        &self.pages
+    }
+
+    pub(crate) fn set_page(&mut self, page: usize, value: (u16, u16)) {
+        self.pages[page] = value;
+        self.windows.close(page);
+    }
+
     /// The last reference was to a D space.
     pub(crate) fn last_was_data(&self) -> bool {
         self.last & 0o10 != 0
@@ -254,6 +271,16 @@ impl Mmu {
             return Some(window.base + u32::from(offset));
         }
         self.relocate(address, space, write, ps)
+    }
+
+    /// The physical address of an instruction, if a reference to it has no effect now.
+    pub(crate) fn peek(&self, address: u16, ps: u16) -> Option<u32> {
+        if self.mmr0 & (ENABLE | MAINTENANCE) == 0 {
+            return Some(fixed(address));
+        }
+        let window = self.windows.0[0][self.page(address, Space::I, ps)];
+        let offset = address % PAGE;
+        (offset.wrapping_sub(window.start) < window.size).then(|| window.base + u32::from(offset))
     }
 
     /// The index in `pages`.

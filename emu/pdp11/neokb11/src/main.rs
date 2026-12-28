@@ -4,6 +4,7 @@ mod cmd;
 mod config;
 mod kb11;
 mod panel;
+mod processor;
 mod slip;
 #[cfg(test)]
 mod tests;
@@ -18,6 +19,7 @@ use engine::{Kind, Options, control};
 use cmd::TABLE;
 use config::Config;
 use kb11::{Engine, Input, Kb11, Own};
+use processor::Choice;
 
 const USAGE: &str = "\
 usage: neokb11 [OPTION...] DISK...
@@ -33,6 +35,9 @@ guest writes to the images. `run` takes the images from CONFIG
 
   --ro              do not write to the images
   --memory KIB      the memory, 8 to 3840 (default 1024)
+  --cpu CPU         the processor: soft, the emulator (default), or pl, the core in the
+                    PL of the PYNQ-Z2. A record is good for both
+  --pl-model FILE   the Verilator model of the core in place of the board
   --pace PACE       normal: as fast as possible, and the line clock follows the
                     clock of the host; realtime: a million instructions a second;
                     fast: as fast as possible, with a clock that is too fast.
@@ -60,6 +65,8 @@ struct RunArgs {
     run: RunOptions,
     read_only: bool,
     memory: Option<usize>,
+    cpu: Option<processor::Kind>,
+    pl_model: Option<PathBuf>,
 }
 
 /// `config`: the argument is a configuration file and not a disk.
@@ -72,6 +79,14 @@ fn run_args(args: &[String], config: bool) -> Result<RunArgs, String> {
         }
         match a.as_str() {
             "--ro" => r.read_only = true,
+            "--cpu" => {
+                let name = it.next().map_or("", String::as_str);
+                r.cpu = Some(processor::Kind::parse(name)?);
+            }
+            "--pl-model" => {
+                let file = it.next().ok_or("--pl-model needs a file")?;
+                r.pl_model = Some(file.into());
+            }
             "--memory" => {
                 let kib = it.next().and_then(|v| v.parse().ok());
                 r.memory = Some(kib.ok_or("--memory needs a number of KiB")?);
@@ -101,7 +116,11 @@ fn run(a: RunArgs) -> Result<i32, String> {
         record: a.run.record.clone(),
         replay: a.run.replay.clone(),
     };
-    let mut e = Engine::new(Kb11::new(), options)?;
+    let choice = Choice {
+        kind: a.cpu.or(cfg.machine.cpu).unwrap_or_default(),
+        model: a.pl_model,
+    };
+    let mut e = Engine::new(Kb11::new(choice)?, options)?;
     // The configuration is an input too: a replay has it in its record.
     if !e.replaying() {
         if let Some(kib) = a.memory.or(cfg.machine.memory_kib) {

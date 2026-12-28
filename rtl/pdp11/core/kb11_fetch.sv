@@ -62,6 +62,7 @@ module kb11_fetch
     output logic [15:0] follow[2],  // the address after it
     output logic [15:0] guess[2],   // the next address of the front end
     output logic [1:0]  counter[2],
+    output logic [1:0]  likely,       // the guess for a branch with a condition
     output path_t       path[2],    // before the instruction
     output logic [1:0]  error,      // the PS finds out why
     input  logic        take,
@@ -73,6 +74,8 @@ module kb11_fetch
     input  logic        learn_new,   // the table of targets did not have it
     input  logic [1:0]  learn_counter,
     input  logic [15:0] learn_target,
+    input  logic        learn_wrong,
+    input  logic [TRAIL-1:0] learn_trail,
     input  logic [11:0] learn_path,  // `older` of the block
     input  logic        learn_indirect,
     input  link_e       learn_link,
@@ -153,8 +156,12 @@ module kb11_fetch
   logic f_taken, f_hit0, f_hit1, f_error, f_moved, f_cross;
   logic [21:0] f_check;
   logic stall;
-  assign page_at[1] = {map, f_pc[15:13]};
-  assign f_check = physical(page[1], f_pc[12:0], wide);
+  // In the clock of a new start, the block here goes away. The page of the return address is then
+  // necessary, for the push of a call.
+  logic [15:0] check_pc;
+  assign check_pc = go ? go_return : f_pc;
+  assign page_at[1] = {map, check_pc[15:13]};
+  assign f_check = physical(page[1], check_pc[12:0], wide);
   assign f_moved = f_check[21:6] != f_pa[21:6];
   assign f_error = f_pc[0] || page_error(page[1], f_pc[12:6], 1'b1, 1'b0) ||
       f_check[21:6] >= memory_top || !wide && f_check[17:13] == '1;
@@ -165,9 +172,13 @@ module kb11_fetch
   goal_t f_goal[2], f_go;
   logic [1:0] f_at;
   path_t f_path;
+  // From the table of targets to the address of the next read is one clock. So the comparison of the tag has
+  // small groups, without a carry chain.
+  logic [2:0] f_same[2];
   always_comb begin
     for (int w = 0; w < 2; w++) begin
-      f_take[w] = !plain && f_target[w].valid && f_target[w].tag == f_pa[21:13] &&
+      for (int g = 0; g < 3; g++) f_same[w][g] = f_target[w].tag[3*g+:3] == f_pa[13+3*g+:3];
+      f_take[w] = !plain && f_target[w].valid && f_same[w] == '1 &&
           f_target[w].at >= f_pc[2:1] &&
           (f_target[w].kind != KIND_CONDITION || f_counter[f_target[w].at][1]);
       unique case (f_target[w].kind)
@@ -205,23 +216,21 @@ module kb11_fetch
   logic [21:0] next_pa;
   logic [14:3] next_index;  // of the tables with the path
   assign start = (go ? go_now : wait_go && !stall) && !hold && !copies;
+  // A new start and the next block in order are known early. After a new start, no block is in stage F, so the
+  // branches there do not count.
+  logic [15:0] other_pc;
+  logic [21:0] other_pa;
+  logic [14:3] other_index;
+  logic [1:0] next_use;
   always_comb begin
-    next_valid = 1'b0;
-    next_pc = {f_pc[15:3] + 13'd1, 3'd0};
-    next_pa = {f_pa[21:3] + 19'd1, 3'd0};
-    next_index = next_pa[14:3] ^ f_path.older;
-    for (int w = 0; w < 2; w++) begin
-      if (f_use[w]) begin
-        next_pc = f_goal[w].va;
-        next_pa = {f_goal[w].page, f_goal[w].va[5:0]};
-        next_index = {f_goal[w].page[14:6], f_goal[w].va[5:3]} ^ f_path.path;
-      end
-    end
-    if (start) begin
-      next_pc = go_q;
-      next_pa = go_pa;
-      next_index = go_pa[14:3] ^ (go_now ? go_path.older : f_path.older);
-    end
+    other_pc = start ? go_q : {f_pc[15:3] + 13'd1, 3'd0};
+    other_pa = start ? go_pa : {f_pa[21:3] + 19'd1, 3'd0};
+    other_index = other_pa[14:3] ^ (go_now ? go_path.older : f_path.older);
+    for (int w = 0; w < 2; w++) next_use[w] = f_use[w] && !start;
+    next_pc = next_use[0] ? f_goal[0].va : next_use[1] ? f_goal[1].va : other_pc;
+    next_pa = next_use[0] ? {f_goal[0].page, f_goal[0].va[5:0]} : next_use[1] ? {f_goal[1].page, f_goal[1].va[5:0]} : other_pa;
+    next_index = next_use[0] ? {f_goal[0].page[14:6], f_goal[0].va[5:3]} ^ f_path.path :
+        next_use[1] ? {f_goal[1].page[14:6], f_goal[1].va[5:3]} ^ f_path.path : other_index;
     next_valid = start || f_valid && !f_cross;
   end
 
@@ -231,6 +240,7 @@ module kb11_fetch
   logic [15:0] b_pc, b_target;
   logic [21:0] b_pa;
   logic [1:0] b_at, b_counter[4];
+  logic [3:0] b_likely;
   path_t b_path;
   assign b_ready = b_valid && !b_moved && (b_hit || b_error);
   assign b_good = b_ready && room;
@@ -254,6 +264,7 @@ module kb11_fetch
     logic [3:0]  block;    // the place of its path
     logic        taken;    // the front end goes to a target after this word
     logic [1:0]  counter;
+    logic        likely;
     logic [1:0]  words;    // of an instruction that starts here
     need_t       need;     // and its places
     logic        one;
@@ -408,6 +419,8 @@ module kb11_fetch
     logic [15:0] pc;
     logic [15:0] target;
     logic [11:0] path;
+    logic        wrong;
+    logic [TRAIL-1:0] trail;
     logic        indirect;
     link_e       link;
   } learn_t;
@@ -475,7 +488,7 @@ module kb11_fetch
   end
   always_ff @(posedge clk) begin
     l1 <= '{learn, learn_condition, learn_taken, learn_new, learn_counter, learn_pc, learn_target,
-            learn_path, learn_indirect, learn_link};
+            learn_path, learn_wrong, learn_trail, learn_indirect, learn_link};
     l2 <= l1;
     l2_pa <= physical(page[2], l1.pc[12:0], wide);
     l2_page <= l1_goal[21:6];
@@ -488,6 +501,100 @@ module kb11_fetch
     if (l2.valid && l2_new.kind == KIND_INDIRECT)
       indirect[l2_pa[12:3]^l2.path[9:0]] <= {l2_page, l2.target};
     if (reset) {l1.valid, l2.valid} <= '0;
+  end
+
+  // Counters for longer paths, with a tag. The one with the longest path wins, and the counters without
+  // a tag are for the rest. An entry is for one place in a block. Stage F reads them, and the guess goes
+  // with the instruction: if the front end went another way, the stage R starts it again.
+  localparam int TABLES = 2, TAGGED_BITS = 11, TAG = 7;
+  localparam int LENGTH[TABLES] = '{16, 64};
+  typedef struct packed {
+    logic [TAG-1:0] tag;
+    logic [1:0] at;
+    logic [2:0] counter;
+    logic [1:0] use_it;  // how often it was better than the shorter ones
+  } tagged_t;
+  function automatic logic [TAGGED_BITS-1:0] tagged_at(input logic [21:3] pa, input logic [TRAIL-1:0] trail, input int bits);
+    tagged_at = pa[TAGGED_BITS+2:3];
+    for (int k = 0; k < bits; k++) tagged_at[k%TAGGED_BITS] ^= trail[k];
+  endfunction
+  function automatic logic [TAG-1:0] tag_of(input logic [21:3] pa, input logic [TRAIL-1:0] trail, input int bits);
+    tag_of = pa[6+:TAG] ^ TAG'(pa[21:6+TAG]);
+    for (int k = 0; k < bits; k++) tag_of[k%TAG] ^= trail[k];
+    for (int k = 0; k < bits; k++) tag_of[k%(TAG-1)+1] ^= trail[k];
+  endfunction
+  tagged_t b_tagged[TABLES], l3_tagged[TABLES], l3_next[TABLES];
+  logic [TAG-1:0] b_tag[TABLES], l3_tag[TABLES];
+  logic [TABLES-1:0] l3_hit, l3_write;
+  logic l3_learn, l3_wrong, l3_taken, l3_base;
+  logic [1:0] l3_place;
+  logic [TAGGED_BITS-1:0] l3_index[TABLES];
+  for (genvar g = 0; g < TABLES; g++) begin : g_tagged
+    (* ram_style = "block" *) logic [$bits(tagged_t)-1:0] ram[1<<TAGGED_BITS];
+    logic [TAGGED_BITS-1:0] index;
+    assign index = l3_write[g] ? l3_index[g] : tagged_at(l2_pa[21:3], l2.trail, LENGTH[g]);
+    always_ff @(posedge clk) if (!stall) b_tagged[g] <= ram[tagged_at(f_pa[21:3], f_path.trail, LENGTH[g])];
+    always_ff @(posedge clk)
+      if (l3_write[g]) ram[index] <= l3_next[g];
+      else l3_tagged[g] <= ram[index];
+    always_ff @(posedge clk) begin
+      if (!stall) b_tag[g] <= tag_of(f_pa[21:3], f_path.trail, LENGTH[g]);
+      l3_tag[g] <= tag_of(l2_pa[21:3], l2.trail, LENGTH[g]);
+      l3_index[g] <= tagged_at(l2_pa[21:3], l2.trail, LENGTH[g]);
+    end
+  end
+  always_comb begin
+    for (int k = 0; k < 4; k++) b_likely[k] = b_counter[k][1];
+    for (int g = 0; g < TABLES; g++) if (b_tagged[g].tag == b_tag[g]) b_likely[b_tagged[g].at] = b_tagged[g].counter[2];
+  end
+  // A branch that ends: the counter with the longest path learns. After a wrong guess, the branch also gets
+  // an entry with a longer path, in place of one that is of no use. A branch that comes during a write
+  // does not learn.
+  always_comb begin
+    logic other, own, found;
+    other = l3_base;
+    own = l3_base;
+    l3_write = '0;
+    l3_next = l3_tagged;
+    for (int g = 0; g < TABLES; g++) begin
+      l3_hit[g] = l3_tagged[g].tag == l3_tag[g] && l3_tagged[g].at == l3_place;
+      if (l3_hit[g]) begin
+        other = own;
+        own = l3_tagged[g].counter[2];
+      end
+    end
+    found = 1'b0;
+    for (int g = 0; g < TABLES; g++) begin
+      logic last;
+      last = l3_hit[g] && (l3_hit >> (g + 1)) == '0;
+      if (last) begin
+        if (l3_taken && l3_tagged[g].counter != 3'd7) l3_next[g].counter = l3_tagged[g].counter + 3'd1;
+        if (!l3_taken && l3_tagged[g].counter != 3'd0) l3_next[g].counter = l3_tagged[g].counter - 3'd1;
+        if (own != other) begin
+          if (own == l3_taken && l3_tagged[g].use_it != 2'd3) l3_next[g].use_it = l3_tagged[g].use_it + 2'd1;
+          if (own != l3_taken && l3_tagged[g].use_it != 2'd0) l3_next[g].use_it = l3_tagged[g].use_it - 2'd1;
+        end
+        l3_write[g] = l3_learn && l3_next[g] != l3_tagged[g];
+      end
+    end
+    for (int g = 0; g < TABLES; g++)
+      if (l3_wrong && (l3_hit >> g) == '0 && !found && l3_tagged[g].use_it == '0) begin
+        found = 1'b1;
+        l3_next[g] = '{l3_tag[g], l3_place, l3_taken ? 3'd4 : 3'd3, 2'd0};
+        l3_write[g] = l3_learn;
+      end
+    for (int g = 0; g < TABLES; g++)
+      if (l3_wrong && (l3_hit >> g) == '0 && !found) begin
+        l3_next[g].use_it = l3_tagged[g].use_it - 2'd1;
+        l3_write[g] = l3_learn;
+      end
+  end
+  always_ff @(posedge clk) begin
+    l3_learn <= l2.valid && l2.condition && l3_write == '0 && !reset;
+    l3_wrong <= l2.wrong;
+    l3_taken <= l2.taken;
+    l3_base <= l2.counter[1];
+    l3_place <= l2.pc[2:1];
   end
 
   // --------------------------------------------------------- the instructions in the buffer
@@ -518,6 +625,7 @@ module kb11_fetch
       goal_at += 2'(ends[i]);
       if (i == 0) pc[1] = guess[0];
       counter[i] = first[from[i]].counter;
+      likely[i] = first[from[i]].likely;
       need[i] = first[from[i]].need;
       one[i] = first[from[i]].one;
       path[i] = paths[first[from[i+1]-3'd1].block];
@@ -549,7 +657,7 @@ module kb11_fetch
   goal_t pushed;
   assign push_pc = go ? go_push && !go_push_r5 : f_valid && !stall && f_push_pc;
   assign push_r5 = go ? go_push && go_push_r5 : f_valid && !stall && f_push_r5;
-  assign pushed = go ? '{'0, go_return} : f_return;
+  assign pushed = go ? '{f_check[21:6], go_return} : f_return;
   always_ff @(posedge clk) if (push_pc) stack_pc[go ? go_path.top_pc : f_path.top_pc+3'd1] <= pushed;
   always_ff @(posedge clk) if (push_r5) stack_r5[go ? go_path.top_r5 : f_path.top_r5+3'd1] <= pushed;
 
@@ -650,6 +758,7 @@ module kb11_fetch
               block: block,
               taken: b_taken && 3'(k) == b_count - 3'd1,
               counter: b_counter[b_pc[2:1]+2'(k)],
+              likely: b_likely[b_pc[2:1]+2'(k)],
               words: length(b_from[k]),
               need: b_need[k],
               one: (b_need[k] & (b_need[k] - 7'd1)) == '0,

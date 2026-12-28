@@ -115,6 +115,9 @@ module kb11_core
   // ------------------------------------------------------------- the signals between stages
   logic flush;       // everything in the window goes away
   logic redirect_q, late_q;
+  logic late_next;  // a branch that is not in the table of targets starts the front end again
+  logic [1:0] r_go;
+  logic [15:0] r_next[2];
   logic x_any, x_first;  // a wrong branch in X; the second ALU has the older one
   logic [15:0] x_target[2];
   logic [15:0] redirect_pc, late_pc;
@@ -157,7 +160,8 @@ module kb11_core
   logic [STORES-1:0] s_page_waits;  // a store that writes, or can write, a register of a page
   logic [STORES-1:0] s_ps_waits;    // a store to the PS at a fixed address
   num_t reg_num;
-  logic [5:0] reg_page;
+  logic [5:0] reg_page, page_clear_at;
+  logic page_clear;
   logic [15:0] reg_word, page_pdr;
   logic [4:0] s_at, s_at1;
   logic fp_full, fp_empty, fp_done, fp_fail, fp_commit;
@@ -191,6 +195,7 @@ module kb11_core
     logic [15:0] follow;
     logic [15:0] next;
     logic [11:0] path;
+    logic [TRAIL-1:0] trail;
     logic        indirect;
     link_e       link;
   } ended_t;  // what the end of a place needs
@@ -204,7 +209,7 @@ module kb11_core
 
   // --------------------------------------------------------------------------- the front end
   logic f_take, f_busy, go, go_q;
-  logic [1:0] f_valid, f_error, f_counter[2];
+  logic [1:0] f_valid, f_error, f_counter[2], f_likely;
   logic [15:0] f_word[2][3], f_pc[2], f_follow[2], f_guess[2], go_pc;
   need_t f_need[2];
   logic [1:0] f_one;
@@ -241,8 +246,8 @@ module kb11_core
       .reset(reset),
       .go(go),
       .go_pc(go_pc),
-      .early(x_any && !flush),
-      .early_pc(x_target[x_first]),
+      .early(x_any && !flush || late_next),
+      .early_pc(x_any ? x_target[x_first] : r_next[r_go[1]]),
       .go_path(go_path),
       .go_push(go_push),
       .go_push_r5(go_link == LINK_PUSH_R5),
@@ -270,6 +275,7 @@ module kb11_core
       .follow(f_follow),
       .guess(f_guess),
       .counter(f_counter),
+      .likely(f_likely),
       .path(f_path),
       .error(f_error),
       .take(f_take),
@@ -281,6 +287,8 @@ module kb11_core
       .learn_counter(learn_counter),
       .learn_target(learn_target),
       .learn_path(c_ended[c_flow].path),
+      .learn_trail(c_ended[c_flow].trail),
+      .learn_wrong(c_wrong[c_flow]),
       .learn_indirect(c_ended[c_flow].indirect),
       .learn_link(c_ended[c_flow].link),
       .ended_path(ended_path),
@@ -313,7 +321,7 @@ module kb11_core
   logic [1:0] k_valid, k_error, r_valid, k_ends, k_waits_ps;
   logic r_ready, r_fire;
   logic [15:0] k_word[2][3], k_pc[2], k_follow[2], k_guess[2], k_store_data[2];
-  logic [1:0] k_counter[2];
+  logic [1:0] k_counter[2], k_likely;
   need_t k_need[2];
   place_t k_place[2];
   path_t k_path[2];
@@ -411,6 +419,7 @@ module kb11_core
     logic [1:0]  counter;
     path_t       path;
     logic        names_ps;
+    logic        likely;  // the guess for a branch with a condition
   } step_t;
   step_t k_step[2], r_step[2], spare[2];
   assign k_ps_ahead = r_valid[0] && r_step[0].names_ps || r_valid[1] && r_step[1].names_ps ||
@@ -424,7 +433,8 @@ module kb11_core
     for (int i = 0; i < 2; i++) begin
       logic from;
       from = i == 1 || k_at;
-      k_step[i] = '{k_place[from], k_store_data[from], k_follow[from], k_guess[from], k_counter[from], k_path[from], k_names_ps[from]};
+      k_step[i] = '{k_place[from], k_store_data[from], k_follow[from], k_guess[from], k_counter[from], k_path[from],
+                    k_names_ps[from], k_likely[from]};
       r_place[i] = r_step[i].place;
       r_store_data[i] = r_step[i].store_data;
       r_follow[i] = r_step[i].follow;
@@ -443,6 +453,7 @@ module kb11_core
       k_follow <= f_follow;
       k_guess <= f_guess;
       k_counter <= f_counter;
+      k_likely <= f_likely;
       k_path <= f_path;
       k_begun <= 1'b0;
       for (int i = 0; i < 2; i++) begin
@@ -526,14 +537,14 @@ module kb11_core
 
   tag_t rat[NAMES];
   logic lane;  // the next ALU
-  logic [1:0] r_go, r_lane;  // the places that leave R, and their ALUs
+  logic [1:0] r_lane;  // the places that leave R, and their ALUs
   num_t r_num[2];
   tag_t r_alu[2], r_load[2], r_load_base[2], r_store_base[2], r_write[2];
   tag_t r_a[2], r_b[2], r_c[2], r_at_load[2], r_at_store[2], r_data[2];
   logic [1:0] r_taken, r_late;
   logic r_flags_ok;
   logic window_room, ring_room;
-  logic [15:0] r_next[2], r_other[2];
+  logic [15:0] r_other[2];
   ended_t r_ended[2];
   branch_t r_branch[2];
   ring_t r_store[2];
@@ -616,7 +627,7 @@ module kb11_core
       endcase
 
       // The next address: the front end has a guess, and here a direct target is known.
-      r_taken[i] = p.flow == FLOW_CONDITION && r_counter[i][1];
+      r_taken[i] = p.flow == FLOW_CONDITION && r_step[i].likely;
       unique case (p.flow)
         FLOW_NONE:      r_next[i] = r_follow[i];
         FLOW_DIRECT:    r_next[i] = p.target;
@@ -648,6 +659,7 @@ module kb11_core
           follow: r_follow[i],
           next: r_next[i],
           path: r_path[i].older,
+          trail: r_path[i].trail,
           indirect: p.flow == FLOW_JUMP,
           link: p.link
       };
@@ -663,6 +675,7 @@ module kb11_core
       ring_room && r_flags_ok && (q_valid == '0 || q_fire) &&
       !(r_place[0].eis && eis_busy) && !(r_place[0].fp && fp_full);
   assign r_go = {r_fire && r_valid[1] && !r_late[0], r_fire};
+  assign late_next = r_fire && r_late[r_go[1]] && !redirect_q && !flush;
 
   // ------------------------------------------------------------------------- Q: the queues
   place_t q_place[2];
@@ -1168,7 +1181,7 @@ module kb11_core
   logic [STORES-1:0] load_older[LOADQ], load_unknown[LOADQ];
   // A load that needs the word of a store waits for it: up to the clock after the start of the
   // part with the word, or up to the end of the store if this has only one byte of it.
-  logic [STORES-1:0] load_store[LOADQ], store_given, store_comes;
+  logic [STORES-1:0] load_store[LOADQ], store_given;
   logic load_whole[LOADQ];
   address_part_t q_load_part[2], q_store_part[2], load_part, store_part, ga_load, ga_store, xa_load, xa_store;
   logic load_start, store_start, ga_load_valid, ga_store_valid, xa_load_valid, xa_store_valid;
@@ -1292,6 +1305,18 @@ module kb11_core
 
   logic [15:0] xa_load_base, xa_store_base;
   logic [STORES-1:0] xa_older, m_older;
+  // The stores before the load that can have its address: the relocation does not change the bits 5 to 0.
+  // This includes a store that gets its address in the same clock.
+  logic [STORES-1:0] xa_near, m_near;
+  // The words on their way into the stores: read (gd), and one clock before the store has it (xd). A load can
+  // take the second one.
+  data_part_t gd_part, xd_part;
+  logic gd_valid, xd_valid, xd_good, m_xd;
+  logic [15:0] xd_word;
+  logic [STORES-1:0] m_words;  // the stores with a word
+  assign m_words = s_has_data | (xd_valid && xd_good ? STORES'(1) << xd_part.store : '0);
+  logic [63:0] miss_line[4];  // a line that comes from the memory
+  logic [STORES/4-1:0] m_group;
   always_ff @(posedge clk) begin
     // The change of a base is ready one clock after the start. The data of a load are ready
     // two clocks after it, if the load has a hit: this is a guess.
@@ -1334,8 +1359,8 @@ module kb11_core
       end
       load_store[k] <= load_store[k] & ~s_freed & ~(load_whole[k] ? store_given : '0);
       if (m_valid && m_good && !m_error && m_any && !m_forward && m_at[k]) begin
-        load_store[k] <= m_many ? '0 : m_same & ~s_freed & ~((m_same & s_has_data) == '0 ? store_comes : '0);
-        load_whole[k] <= (m_same & s_has_data) == '0;
+        load_store[k] <= m_many ? '0 : m_same & ~s_freed & ~((m_same & m_words) == '0 ? store_given : '0);
+        load_whole[k] <= (m_same & m_words) == '0;
       end
       if (load_new[k]) load_store[k] <= '0;
     end
@@ -1354,6 +1379,10 @@ module kb11_core
     if (!w) physical[21:18] = '0;
   endfunction
   assign load_pa = physical(load_page.base, load_va[12:0], wide);
+  always_comb
+    for (int k = 0; k < STORES; k++)
+      xa_near[k] = s_address[k] ? s_pa[k][5:1] == load_va[5:1] :
+          xa_store_valid && xa_store_good && xa_store.store == ring_t'(k) && store_va[5:1] == load_va[5:1];
   assign store_pa = physical(store_page.base, store_va[12:0], wide);
   assign result[B_LOAD_BASE] = xa_load_base + 16'(xa_load.step);
   assign result[B_STORE_BASE] = xa_store_base + 16'(xa_store.step);
@@ -1400,6 +1429,7 @@ module kb11_core
     m_pa <= load_pa;
     m_va <= load_va;
     m_older <= xa_older & ~s_freed & ~xa_covered;
+    m_near <= xa_near & xa_older & ~s_freed & ~xa_covered;
   end
 
   // A word that comes to the load `answer_num` from the memory or from a register.
@@ -1417,6 +1447,7 @@ module kb11_core
     loaded = is_byte ? {{8{b[7]}}, b} : w;
   endfunction
   logic fill_now;  // a line is ready
+  logic m_line;  // the address is in this line
   assign m_error = access_error(m_page, m_va, m_pa, 1'b1, m_load.rmw, m_load.is_byte, m_load.on_stack, m_load.memory);
   assign m_hit0 = m_tag0 == {1'b1, m_pa[21:TOP+1]};
   assign m_hit1 = m_tag1 == {1'b1, m_pa[21:TOP+1]};
@@ -1425,27 +1456,33 @@ module kb11_core
     // `s_address`, the core knows if a store is such a write.
     m_unknown = (m_older & s_valid & (~s_address | s_page_waits | (ms_valid ? STORES'(1) << ms_store.store : '0))) != '0;
     for (int k = 0; k < STORES; k++) begin
-      m_same[k] = m_older[k] && s_valid[k] && s_address[k] && s_pa[k][21:1] == m_pa[21:1];
-      m_covers[k] = s_has_data[k] && (!s_byte[k] || m_load.is_byte && s_pa[k][0] == m_pa[0]);
+      m_same[k] = m_near[k] && s_pa[k][21:6] == m_pa[21:6];
+      m_covers[k] = m_words[k] && (!s_byte[k] || m_load.is_byte && s_pa[k][0] == m_pa[0]);
     end
+    m_xd = xd_valid && (m_same & (STORES'(1) << xd_part.store)) != '0;
     // `m_older` does not have a store with a younger one to the same address, so there is one match
     // at most. If the check of the younger one is not done yet, the load starts again.
     m_any = m_same != '0;
     m_many = 1'b0;
-    for (int k = 1; k < STORES; k++) m_many |= m_same[k] && (m_same & ((STORES'(1) << k) - 1'b1)) != '0;
+    for (int g = 0; g < STORES / 4; g++) begin
+      m_group[g] = m_same[4*g+:4] != '0;
+      m_many |= (m_same[4*g+:4] & (m_same[4*g+:4] - 4'd1)) != '0;
+    end
+    m_many |= (m_group & (m_group - 1'b1)) != '0;
     m_forward = m_any && (m_same & ~m_covers) == '0 && !m_many;
     // A line at an address with 22 bits can have the address of a register with 18 bits.
     m_ok = m_valid && m_good && !m_error && !m_unknown &&
-        (m_any ? m_forward && !m_register : m_answer || (m_hit0 || m_hit1) && !m_register);
-    m_miss = m_valid && m_good && !m_error && !m_unknown && !m_any && !m_answer && !m_hit0 && !m_hit1 &&
+        (m_any ? m_forward && !m_register : m_answer || (m_hit0 || m_hit1 || m_line) && !m_register);
+    m_miss = m_valid && m_good && !m_error && !m_unknown && !m_any && !m_answer && !m_hit0 && !m_hit1 && !m_line &&
         !m_register;
     // An error also ends the load: the instruction then stops the core.
     // Before that, the address of a load after a store with an unknown address is a guess: the store can
     // change the page.
     m_done = m_ok || m_good && m_error && !m_unknown;
-    result[B_LOAD] = loaded(m_answer ? answer : m_hit1 ? m_word1 : m_word0, m_load.is_byte, m_pa[0]) & {16{!m_any}};
+    result[B_LOAD] = loaded(m_answer ? answer : m_line ? miss_line[m_pa[4:3]][16*m_pa[2:1]+:16] : m_hit1 ? m_word1 : m_word0, m_load.is_byte, m_pa[0]) & {16{!m_any}};
     for (int k = 0; k < STORES; k++)
-      result[B_LOAD] |= loaded(s_data[k], m_load.is_byte, m_pa[0]) & {16{m_same[k]}};
+      result[B_LOAD] |= loaded(s_data[k], m_load.is_byte, m_pa[0]) & {16{m_same[k] && s_has_data[k]}};
+    result[B_LOAD] |= loaded(xd_word, m_load.is_byte, m_pa[0]) & {16{m_xd}};
     write_x[B_LOAD] = '{m_ok, m_load.num};
   end
 
@@ -1464,13 +1501,12 @@ module kb11_core
   end
 
   // ------------------------------------------------------------------ the data of a store
-  data_part_t q_data_part[2], data_part, gd_part, xd_part;
+  data_part_t q_data_part[2], data_part;
   tag_t q_data_tag[2][1], data_tag[1];
   logic [0:0] q_data_ready[2];
   logic [1:0] data_put;
-  logic data_start, gd_valid, xd_valid, xd_good;
+  logic data_start;
   logic [DATAQ-1:0] data_at, gd_at, xd_at, data_put_at[2];
-  logic [15:0] xd_word;
   always_comb
     for (int p = 0; p < 2; p++) begin
       logic i;
@@ -1505,9 +1541,8 @@ module kb11_core
       .done_good(xd_good),
       .done_again(1'b0)
   );
-  // The words that are on their way to the stores.
+  // In the next clock, a load can take this word from `xd_word`.
   assign store_given = gd_valid ? STORES'(1) << gd_part.store : '0;
-  assign store_comes = store_given | (xd_valid ? STORES'(1) << xd_part.store : '0);
   always_ff @(posedge clk) begin
     gd_valid <= data_start && !flush && !reset;
     gd_at <= data_at;
@@ -1516,7 +1551,7 @@ module kb11_core
     xd_valid <= gd_valid && !flush && !reset;
     xd_at <= gd_at;
     xd_part <= gd_part;
-    xd_word <= g_word[6];
+    xd_word <= s_byte[gd_part.store] ? {2{g_word[6][7:0]}} : g_word[6];
     xd_good <= g_good[6];
   end
 
@@ -1677,7 +1712,7 @@ module kb11_core
     end
     if (xd_valid && xd_good) begin
       s_has_data[xd_part.store] <= 1'b1;
-      s_data[xd_part.store] <= s_byte[xd_part.store] ? {2{xd_word[7:0]}} : xd_word;
+      s_data[xd_part.store] <= xd_word;
     end
     check_q <= check_now && !flush && !reset;
     check_at <= s_check;
@@ -1734,7 +1769,6 @@ module kb11_core
   logic miss_way;
   logic [1:0] miss_word;
   logic [3:0] miss_write;
-  logic [63:0] miss_line[4];
   (* ram_style = "distributed" *) logic last_way[1<<SET_BITS];
   line_t d_tag0, d_tag1;
   logic drain_start;
@@ -1746,7 +1780,10 @@ module kb11_core
   assign m_read_at = miss_at;
   assign read = m_read || i_read;
   assign read_at = m_read ? m_read_at : i_read_at;
-  assign fill_now = miss == M_END;
+  // The loads can take the words of a complete line before these are in the cache. Those of another line
+  // look again at the end, when the next miss can start.
+  assign fill_now = miss == M_WRITE && miss_write == '0 || miss == M_END;
+  assign m_line = miss inside {M_WRITE, M_END} && miss_at == m_pa[21:5];
   // While a line comes, the stores to other lines go on. Its words need the port of the cache.
   // A miss and a line for the instructions wait until the stores before them are in the memory, and
   // stop those after them. But both also wait for the end of an access to a register and for the
@@ -1830,7 +1867,10 @@ module kb11_core
     if (drain_done || drain_free) s_drain <= s_after;
     if (reg_ends && reg_write && !reg_bad && !is_page_register(reg_at) && !is_mmr(reg_at)) written[s_page[s_end]] <= 1'b1;
     // A write to one of the two registers of a page clears A and W.
-    if (page_write) {written[reg_page], accessed[reg_page]} <= '0;
+    // One clock after the write of the page, because of the time. No store to the page ends before this.
+    page_clear <= page_write;
+    page_clear_at <= reg_page;
+    if (page_clear) {written[page_clear_at], accessed[page_clear_at]} <= '0;
     if (set_valid && set_at[6]) accessed[set_at[5:0]] <= set_data[23];
 
     for (int k = 0; k < LOADQ; k++) begin
@@ -2362,5 +2402,11 @@ module kb11_core
   assign record_ps = status_word(status, flags);
   assign record_pc = pc;
 
+  // The comparison in two parts gives the same as that of the complete addresses.
+  always_ff @(posedge clk)
+    if (m_valid && m_good && !flush)
+      for (int k = 0; k < STORES; k++)
+        assert (m_same[k] == (m_older[k] && s_valid[k] && s_address[k] && s_pa[k][21:1] == m_pa[21:1]))
+        else $error("the address of store %0d", k);
   wire unused_ok = &{1'b0, data_put_at[0], data_put_at[1], address_put_at[0], address_put_at[1], i_read_at};
 endmodule

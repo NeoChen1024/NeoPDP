@@ -208,9 +208,11 @@ package kb11_pkg;
   // The path to an instruction: the targets of the last taken branches (`path`), the same
   // without the last branch (`older`), and the tops of the two stacks. The next address of
   // a wrong guess starts from the state before the branch.
+  localparam int TRAIL = 64;
   typedef struct packed {
     logic [11:0] path;
     logic [11:0] older;
+    logic [TRAIL-1:0] trail;  // 2 bits of the target of each taken branch, for the tagged counters
     logic [2:0]  top_pc;
     logic [2:0]  top_r5;
   } path_t;
@@ -223,6 +225,7 @@ package kb11_pkg;
     if (taken) begin
       path_after.older = p.path;
       path_after.path = path_on(p.path, target);
+      path_after.trail = {p.trail[TRAIL-3:0], target[2:1] ^ target[4:3]};
       unique case (link)
         LINK_PUSH_PC: path_after.top_pc = p.top_pc + 3'd1;
         LINK_PUSH_R5: path_after.top_r5 = p.top_r5 + 3'd1;

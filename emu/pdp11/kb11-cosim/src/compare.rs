@@ -124,6 +124,7 @@ pub fn compare<B: Words>(
                 }
                 let clears = request.kind == Kind::Write
                     && ahead.is_some_and(|a| a.0.is_some_and(only_writes));
+                m.memory.skip_own(Some(&request));
                 let accesses = &mut m.memory.accesses;
                 if clears {
                     accesses.pop_front_if(|a| a.0.kind == Kind::Read && a.1.is_some());
@@ -159,6 +160,7 @@ pub fn compare<B: Words>(
                     let pc;
                     if let Some((word, _)) = ahead.take() {
                         pc = before.pc;
+                        m.memory.skip_own(None);
                         if interrupt != word.is_none() || !m.memory.accesses.is_empty() {
                             return Err(format!(
                                 "the core did not ask for {}; {}",
@@ -176,6 +178,7 @@ pub fn compare<B: Words>(
                             ));
                         }
                         m.step();
+                        m.memory.skip_own(None);
                         if interrupt || !m.memory.accesses.is_empty() {
                             return Err(format!(
                                 "the core did an interrupt, or it did not ask for {}; {}",

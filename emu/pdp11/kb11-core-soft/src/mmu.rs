@@ -197,6 +197,10 @@ impl Mmu {
         self.mmr0 & MAINTENANCE != 0
     }
 
+    pub(crate) fn status(&self) -> u16 {
+        self.mmr0
+    }
+
     pub(crate) fn data_spaces(&self) -> u16 {
         self.mmr3 & 7
     }

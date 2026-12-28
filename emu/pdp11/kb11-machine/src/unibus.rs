@@ -27,24 +27,53 @@ pub struct Cell {
     pub plain: bool,
 }
 
-/// The devices that can have changed, for [`Unibus::take_changed`].
+/// The entries of [`QUIET`] whose cell can be another one, a bit for each.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Changed {
-    #[default]
-    None,
-    /// Those with registers in this block of 64 bytes.
-    Block(u32),
-    All,
-}
+pub struct Changed(u64);
 
 impl Changed {
-    /// If the register at `address` can have another word.
-    pub fn has(self, address: u32) -> bool {
-        match self {
-            Self::None => false,
-            Self::Block(b) => b == address >> 6,
-            Self::All => true,
+    const NONE: Self = Self(0);
+    const ALL: Self = Self(u64::MAX >> (64 - QUIET.len()));
+
+    /// The entry with the register at `address`.
+    const fn one(address: u32) -> Self {
+        let mut n = 0;
+        while n < QUIET.len() {
+            if QUIET[n].0 == address & !1 {
+                return Self(1 << n);
+            }
+            n += 1;
         }
+        Self::NONE
+    }
+
+    /// The entries of each block of 64 bytes of the I/O page. A device has its registers in one.
+    const BLOCKS: [Self; 128] = {
+        let mut blocks = [Self::NONE; 128];
+        let mut n = 0;
+        while n < QUIET.len() {
+            blocks[(QUIET[n].0 - IO_PAGE) as usize / 64].0 |= 1 << n;
+            n += 1;
+        }
+        blocks
+    };
+
+    fn add(&mut self, other: Self) {
+        self.0 |= other.0;
+    }
+
+    pub fn has(self, n: usize) -> bool {
+        self.0 >> n & 1 != 0
+    }
+}
+
+/// The numbers of the entries.
+impl Iterator for Changed {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> {
+        let n = self.0.trailing_zeros();
+        self.0 &= self.0.wrapping_sub(1);
+        (n < 64).then_some(n as usize)
     }
 }
 
@@ -103,7 +132,7 @@ impl Unibus {
             cache_control: 0,
             cache_maintenance: 0,
             last: Cycle::default(),
-            changed: Changed::All,
+            changed: Changed::ALL,
         };
         bus.plan();
         bus
@@ -177,11 +206,32 @@ impl Unibus {
 
     /// The device with the register at `address` can have changed.
     fn touch(&mut self, address: u32) {
-        self.changed = match self.changed {
-            Changed::None => Changed::Block(address >> 6),
-            c if c.has(address) => c,
-            _ => Changed::All,
-        };
+        self.changed
+            .add(Changed::BLOCKS[(address - IO_PAGE) as usize / 64]);
+    }
+
+    /// Before a write to the register at `address`: what it can change.
+    fn touch_for_write(&mut self, address: u32, bits: u16) {
+        const CS1: Changed = Changed::one(rh11::CS1);
+        const CS2: Changed = Changed::one(rh11::CS2);
+        const DS: Changed = Changed::one(rh11::DS);
+        match address {
+            // MXF is an error, and sets TRE.
+            rh11::CS2 if self.massbus.keeps_unit(bits) => {
+                self.changed.add(CS1);
+                self.changed.add(CS2);
+            }
+            rh11::AS => {
+                self.changed.add(CS1);
+                self.changed.add(DS);
+                self.changed.add(const { Changed::one(rh11::AS) });
+            }
+            rh11::BAE => {
+                self.changed.add(CS1);
+                self.changed.add(const { Changed::one(rh11::BAE) });
+            }
+            _ => self.touch(address),
+        }
     }
 
     /// What a processor can do with entry `n` of [`QUIET`] without the devices.
@@ -217,7 +267,7 @@ impl Unibus {
     }
 
     pub(crate) fn wake(&mut self) {
-        self.changed = Changed::All;
+        self.changed = Changed::ALL;
         self.next = self.now;
     }
 
@@ -243,6 +293,19 @@ impl Unibus {
 
     #[cold]
     fn events(&mut self) {
+        let ethernet = self.ethernet.as_ref().map_or(Time::MAX, Deuna::next);
+        for (next, register) in [
+            (self.console.next(), dl11::RCSR),
+            (self.clock.next(), kw11l::LKS),
+            (self.disk.next(), rk11::RKDS),
+            (self.massbus.next(), rh11::CS1),
+            (self.tape.next(), tm11::MTS),
+            (ethernet, deuna::PCSR0),
+        ] {
+            if next <= self.now {
+                self.touch(register);
+            }
+        }
         self.console.event(self.now);
         if let Some(line) = &mut self.serial {
             line.event(self.now);
@@ -255,7 +318,6 @@ impl Unibus {
             d.event(self.now, &mut UnibusMemory(&mut self.memory));
         }
         self.multiplexer.event(self.now);
-        self.changed = Changed::All;
         self.plan();
     }
 
@@ -355,7 +417,7 @@ impl Unibus {
 
     fn write_masked(&mut self, address: u32, word: u16, mask: u16) -> Option<()> {
         let answer = if address >= IO_PAGE {
-            self.touch(address);
+            self.touch_for_write(address, word & mask);
             self.write_register(address, word, mask)
         } else {
             let physical = self.physical(address);
@@ -373,7 +435,16 @@ impl Unibus {
     fn read_unibus(&mut self, address: u32) -> Option<u16> {
         let answer = if address >= IO_PAGE {
             let word = self.read_register(address);
-            self.touch(address);
+            // A read of this controller changes only the data buffer, or gives the error of a drive
+            // that is not there.
+            let quiet = match address {
+                rh11::DB => false,
+                rh11::CS1..=rh11::CS3 => self.massbus.quiet(address - rh11::CS1).0,
+                _ => false,
+            };
+            if !quiet {
+                self.touch(address);
+            }
             self.request = self.requests();
             word
         } else {
@@ -443,13 +514,23 @@ impl Bus for Unibus {
         let vector = match u16::from(level) {
             kw11l::LEVEL => self.clock.acknowledge(),
             // On level 5, the disks and then the tapes are nearer to the processor.
-            rk11::LEVEL if self.disk.request() => self.disk.acknowledge(),
+            // An acknowledge can clear bits of these devices.
+            rk11::LEVEL if self.disk.request() => {
+                self.touch(rk11::RKDS);
+                self.disk.acknowledge()
+            }
             rh11::LEVEL if self.massbus.irq => {
+                self.changed.add(const { Changed::one(rh11::CS1) });
+                self.changed.add(const { Changed::one(rh11::CS3) });
                 self.massbus.acknowledge();
                 rh11::VECTOR
             }
-            tm11::LEVEL if self.tape.request() => self.tape.acknowledge(),
+            tm11::LEVEL if self.tape.request() => {
+                self.touch(tm11::MTS);
+                self.tape.acknowledge()
+            }
             deuna::LEVEL if self.ethernet.as_ref().is_some_and(|d| d.irq) => {
+                self.touch(deuna::PCSR0);
                 if let Some(d) = &mut self.ethernet {
                     d.acknowledge();
                 }
@@ -468,10 +549,6 @@ impl Bus for Unibus {
                 _ => self.console.acknowledge(),
             },
         };
-        // An acknowledge can clear bits of the disks, the tapes and the DEUNA.
-        if u16::from(level) == rh11::LEVEL {
-            self.changed = Changed::All;
-        }
         self.request = self.requests();
         vector
     }
@@ -489,7 +566,7 @@ impl Bus for Unibus {
             d.reset(self.now);
         }
         self.multiplexer.reset();
-        self.changed = Changed::All;
+        self.changed = Changed::ALL;
         self.plan();
     }
 

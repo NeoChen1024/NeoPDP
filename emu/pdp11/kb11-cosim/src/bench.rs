@@ -74,8 +74,13 @@ pub enum Event {
 /// The numbers of the state (the port `set_at` of the core).
 pub const REGISTERS: u32 = 0;
 pub const PS_AND_PC: u32 = 8;
-/// Bit 0 of MMR0, and the bits of MMR3.
+/// Bits 0 and 9 of MMR0, the mark of [`plain`], and the bits of MMR3.
 pub const MMR: u32 = 9;
+
+/// MMR0 has no abort, no trap and no maintenance mode. Then the core gives MMR0 to MMR2 itself.
+pub fn plain(mmr0: u16) -> bool {
+    mmr0 & 0o170400 == 0
+}
 /// The size of the memory, and the stack limit.
 pub const LIMITS: u32 = 10;
 pub const NEW_PAGES: u32 = 12;
@@ -95,6 +100,9 @@ pub enum Times {
     Random,
     /// The writes are very slow, so that the stores fill all places of the core.
     SlowWrites,
+    /// The memory of the board, and the time of its processor for an access to a register. The
+    /// instructions after the access fill the core.
+    SlowAnswers,
 }
 
 pub struct Bench {
@@ -302,6 +310,8 @@ impl Drop for Bench {
             .input
             .write_all(b"q\n")
             .and_then(|()| self.input.flush());
+        // After an error, it can still wait for a reader of the rest of its output.
+        let _ = std::io::copy(&mut self.output, &mut std::io::sink());
         let _ = self.child.wait();
     }
 }

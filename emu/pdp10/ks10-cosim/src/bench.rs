@@ -278,6 +278,8 @@ impl Drop for Bench {
     fn drop(&mut self) {
         let _ = writeln!(self.input, "q");
         let _ = self.input.flush();
+        // After an error, it can still wait for a reader of the rest of its output.
+        let _ = std::io::copy(&mut self.output, &mut std::io::sink());
         let _ = self.child.wait();
     }
 }

@@ -6,7 +6,7 @@ use kb11_core_soft::{Bus, Cpu, IO_PAGE, Mapping};
 use kb11_machine::Unibus;
 
 use crate::bench::{self, Bench, Kind, R, Request, Store};
-use crate::program::{PROGRAM, Random};
+use crate::program::{self, PROGRAM, Random};
 use crate::stops::{is_for_the_ps, only_memory};
 
 /// The bytes of the memory of a random program.
@@ -142,6 +142,23 @@ pub struct Watched<'a, B> {
 /// The processor of a page register: the core has the PS and these.
 fn is_page_register(address: u32) -> bool {
     matches!(address >> 6, 0o177_722 | 0o177_723 | 0o177_776)
+}
+
+impl<B> Watched<'_, B> {
+    /// The core gives MMR0 to MMR2 to most instructions itself. If the core asks for `next` or for
+    /// nothing, the reads of them that come before it are right, because the record of the
+    /// instruction has their words.
+    pub fn skip_own(&mut self, next: Option<&Request>) {
+        let own = |a: &(Request, Option<u16>)| {
+            let mmr = (MMR0 as u16 & 0o17776)..=(MMR2 as u16 & 0o17776);
+            a.0.kind == Kind::Read && mmr.contains(&a.0.address)
+        };
+        let asks =
+            |a: &(Request, _)| next.is_some_and(|n| n.address == a.0.address && n.kind == a.0.kind);
+        while self.accesses.front().is_some_and(|a| own(a) && !asks(a)) {
+            self.accesses.pop_front();
+        }
+    }
 }
 
 impl<B: Words> Watched<'_, B> {
@@ -366,6 +383,14 @@ impl<'a, B: Words> Machine<'a, B> {
         {
             return true;
         }
+        // A push of the floating point on the kernel stack with a word at 177776. The core looks at
+        // each word for the red zone, and the processor only at the first one.
+        if word.is_some_and(|w| w >= 0o170000 && matches!(w & 0o77, 0o16 | 0o26 | 0o46))
+            && self.cpu.ps() >> 14 == 0
+            && self.cpu.registers()[6].wrapping_add(8) < 16
+        {
+            return true;
+        }
         // LDFPS that turns the maintenance mode on.
         if word.is_some_and(|w| w & !0o77 == 0o170100) && self.cpu.fpp.status & 0o20 != 0 {
             return true;
@@ -442,10 +467,13 @@ impl<'a, B: Words> Machine<'a, B> {
     pub fn give_relocation(&mut self, bench: &mut Bench) -> R<()> {
         let mapping = self.cpu.mapping();
         let spaces = u32::from(self.register(MMR3) & 7);
+        let mmr0 = self.register(MMR0);
         bench.set(
             bench::MMR,
             u32::from(mapping == Mapping::Bits22) << 4
                 | u32::from(mapping != Mapping::Bits16) << 3
+                | u32::from(mmr0 >> 9 & 1) << 5
+                | u32::from(bench::plain(mmr0)) << 6
                 | spaces,
         )?;
         let top = self.memory.bus.words().len() as u32 / 32;
@@ -473,6 +501,14 @@ impl Machine<'_, Small> {
                 if program[n - 1] & 0o177770 == 0o012700 {
                     copy[n] = program[n].wrapping_add(2 * k as u16);
                 }
+            }
+            let bases = &mut copy[usize::from(program::BASES / 2)..];
+            for (n, base) in bases[..usize::from(2 * program::COPIES)]
+                .iter_mut()
+                .enumerate()
+            {
+                let page = n as u32 / u32::from(program::COPIES);
+                *base = ((copies[n % copies.len()] + 0o20000 * page) / 64) as u16;
             }
             // Their vectors have other flags in the PS.
             for ps in copy[..0o200].iter_mut().skip(1).step_by(2) {

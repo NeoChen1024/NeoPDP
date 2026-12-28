@@ -19,3 +19,19 @@ small 1115 306 306
 # SPL, one more instruction, and then an interrupt that waited: the core also did the instructions
 # after that one, which had already left the front end.
 large 3 147 147
+# No error of the core: STCFD onto the kernel stack with its second word at 177776. The core left it
+# to the PS, and the comparison did not permit this.
+large 1101f 289 289
+# The window was full, and the oldest place waited for a register of a device. The number of its base
+# was 64 places before the next free one, which took the mark of its word away: the core stopped.
+large 225 239 239
+large 226 367 367
+# A load took a device for its address, before the core knew the address of an older store that changed
+# its page.
+large 228 112 112
+# SPL let an interrupt come, and then the front end started again: the core did more than one instruction
+# before the interrupt. The programs before the last one make the entries of the table of targets.
+large 224 0 109
+# No error of the core. It is the only test of two stores to the PS in the window: the end of the
+# first one must not take the mark of the flags for the second one away.
+large 231 273 273

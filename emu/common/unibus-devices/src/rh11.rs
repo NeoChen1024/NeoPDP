@@ -475,6 +475,11 @@ impl Rh11 {
         )
     }
 
+    /// If a write of `bits` to CS2 selects the same drive again, and does nothing else.
+    pub fn keeps_unit(&self, bits: u16) -> bool {
+        bits & cs2::CLR == 0 && (bits ^ self.cs2) & cs2::UNIT == 0
+    }
+
     /// `offset` is less than [`Model::size`].
     pub fn read(&mut self, offset: u32, now: u64) -> u16 {
         match offset {

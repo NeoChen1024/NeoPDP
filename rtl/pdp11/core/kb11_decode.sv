@@ -199,6 +199,9 @@ module kb11_decode
   assign sum_last = word[2] + next;
   always_comb begin
     s = operand(s_spec, word[1], after_first, sum_first, is_byte, set, s_mode, map);
+    // MOV, CMP, BIT, BIC, BIS, ADD and SUB with the source @#X or X.
+    s.at.first = w[14:12] inside {[3'd1 : 3'd6]} && s_spec inside {6'o37, 6'o67};
+    s.at.absolute = s_spec == 6'o37;
     d = operand(d_spec, s_extra ? word[2] : word[1], next, s_extra ? sum_last : sum_only, is_byte, set, d_mode, map);
     // BIT (PC),@X(R5): a compiler uses the word of the X as the number too.
     if (s_spec == 6'o17 && two && d_extra) begin
@@ -557,7 +560,8 @@ module kb11_decode
           place.imm = {12'd0, w[15], w[10:8]};
           // BHI and BLOS need C and Z, BCC and BCS need C.
           place.needs_c = w[15] && w[10:9] != 2'b00 && w[10:9] != 2'b10;
-          place.needs_nzv = !(w[15] && w[10:9] == 2'b11);
+          // BR needs no flag. A mark here would start the places after a write of the PS again.
+          place.needs_nzv = place.alu && !(w[15] && w[10:9] == 2'b11);
         end else if (is_flags) begin
           place.op = OP_FLAGS;
           place.is_byte = 1'b0;
@@ -575,6 +579,7 @@ module kb11_decode
         end
       end
     endcase
+    place.previous = is_mfp || is_mtp;
     // An instruction for the PS has only one place.
     if (known && (has_s && s.bad || d.bad) || is_eis && (s.bad || w[8:7] == 2'b11)) begin
       place = '0;

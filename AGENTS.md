@@ -242,7 +242,7 @@ and `make bsd-install` makes the disks from it. The other targets do this if it 
   Verilator model of the core with its registers. `cosim-panel` compares the picture
   of `rtl/common/panel/` with that of `emu/common/front-panel`, for two layouts. `cosim-pdp11`
   compares the core of the PDP-11 with `kb11-core-soft` on random programs, with floating point from the
-  seed 100 on, and on those of
+  seed 100 on and the work of a system from the seed 200 on, and on those of
   `tests/pdp11/core-seeds.txt`, which found an error before. `cosim-pl-pdp11` runs random programs
   with devices with the driver of the PS on the Verilator model of the PDP-11 core with its
   registers.

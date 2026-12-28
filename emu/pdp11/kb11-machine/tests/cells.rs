@@ -78,12 +78,9 @@ fn a_quiet_access_changes_nothing_else() {
         let before = cells(&mut m);
         // The machine tells which devices changed.
         let changed = m.bus.take_changed();
-        for ((old, new), quiet) in seen.iter().zip(&before).zip(QUIET) {
-            let address = quiet.0;
-            assert!(
-                changed.has(address) || old == new,
-                "{address:o}: {old:?} {new:?}"
-            );
+        for (n, (old, new)) in seen.iter().zip(&before).enumerate() {
+            let address = QUIET[n].0;
+            assert!(changed.has(n) || old == new, "{address:o}: {old:?} {new:?}");
         }
         let room = m.bus.quiet().saturating_sub(m.time()).min(10_000);
         m.bus.set_time(m.time() + next(room + 1));

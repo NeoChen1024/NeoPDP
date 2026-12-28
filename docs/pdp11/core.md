@@ -130,9 +130,24 @@ level lets a request come.
 
 **The registers of the I/O page.** An access to them starts when it is the oldest work of the
 core. A load waits in its queue and gets the word as an answer. A store happens before the end of
-its instruction, and then all instructions after it start again.
+its instruction. Only a store that can change the work after it makes the instructions after it start
+again.
 
+| Store | The instructions after it start again if |
+|---|---|
+| The PS | The mode or the set of registers changes, an interrupt can come now, or an instruction used a flag from before the store |
+| A PAR or a PDR | The front end read words of this page, or a store has an address in this page |
+| MMR0 | The relocation goes on or off |
+| Each access that the PS (the processor of the board) does | The PS changed the memory or the state of the core, or the level of the requests went up |
+
+- MFPI and MTPI wait in K for the stores to the PS before them, because of the previous mode.
+- The loads, and the stores to an address in a register, wait for the stores to a PAR or a PDR before
+  them.
+- If the address of a store to the PS is not in the instruction, all instructions after it start again.
 - The PS, the PAR and the PDR of all pages are in the logic.
+- If MMR0 has no abort and no trap, MOV and the like get MMR0, MMR1 and MMR2 from the logic: MMR2 is the
+  PC. This is the use of a system at each trap. The logic also makes a write of MMR0 that changes only
+  the bits 0 and 9, and the PS learns of it later.
 - For another register, and for the vector of an interrupt, the core asks the PS through one port
   (`reg_*`). While the core waits, the PS can change the memory and the registers of the
   relocation. If the PS answers with an error, the core stops before the instruction.
@@ -182,7 +197,7 @@ register on the PS:
 
 | | Unix V5 | 2.11BSD |
 |---|---|---|
-| Instructions for each clock | 0.661 | 0.579 |
+| Instructions for each clock | 0.709 | 0.660 |
 | The same core with one instruction in each clock (`WIDTH` = 1), without the floating point | 0.579 | 0.494 |
 | The performance model with the simplifications of the core, two instructions in each clock | 0.963 | 0.922 |
 | Stops in 1000 instructions | 0.03 | 0.20 |
@@ -206,7 +221,7 @@ the difference comes from them is open.
 strategies of the placement: the setup slack at 10 ns is 0.15 ns (`ExtraTimingOpt`) and 0.03 ns
 (`Explore`). The core uses 24300 LUTs, 10700 registers, 21 RAMB36 and 16 RAMB18. This was before the
 floating point. The complete design of `make synth-pdp11` with the floating point has a setup slack
-of 0.11 ns at 10 ns. It uses 27497 LUTs, 12162 registers, 23 RAMB36, 17 RAMB18 and 4 DSP blocks,
+of 0.098 ns at 10 ns. It uses 28428 LUTs, 12746 registers, 23 RAMB36, 17 RAMB18 and 4 DSP blocks,
 without a front panel.
 
 These rules keep the clock:
@@ -267,7 +282,7 @@ the Verilator model in place of the board. [`regmap.md`](regmap.md) has the regi
 - **An access to a register** waits for the PS, if it is not one of those below. The answer has the
   new level of the interrupts. If the access makes an earlier event, the PS makes the limit
   smaller.
-- **The registers of the processor** that the logic does not have, for example MMR0, get an error as
+- **The registers of the processor** that the logic does not have, for example MMR3, get an error as
   the answer. Then the core stops before the instruction, and `kb11-core-soft` does it. If the core
   had an answer for an access of this instruction before, `kb11-core-soft` gets the same answer.
 - **The state.** The PS reads the registers and the pages of the core only if `kb11-core-soft` must do
@@ -275,6 +290,8 @@ the Verilator model in place of the board. [`regmap.md`](regmap.md) has the regi
   the accumulators and the FPS only if this instruction can use them.
 - **The memory** is the start of the reserved region. A word has 2 bytes. After a transfer of a device
   or a store of the PS, the PS names the lines, and the core takes them out of its caches.
+- **A difference.** While the relocation is off, the bits 6 to 1 of MMR0 do not have the page of the last
+  reference with the relocation, as they do in `kb11-core-soft`.
 - **The idle loop.** The PS looks for a loop that only waits as `kb11-core-soft` does
   ([`architecture.md`](architecture.md), "Time"), but the pauses between two looks are longer.
 
@@ -307,11 +324,11 @@ the instructions of a complete run, with the work of the PS, for each second:
 
 | Script | `kb11-core-soft` on the board | The core in the PL | Instructions for each clock, without the waits for the PS |
 |---|---|---|---|
-| RT-11, `files` | 1.73 MIPS | 15.2 MIPS | 0.58 |
-| Unix V5, `session` | 1.20 MIPS | 44.5 MIPS | 0.79 |
-| Unix V5, `kernel` | 1.18 MIPS | 36.5 MIPS | 0.64 |
-| 2.11BSD, `tape` | 1.14 MIPS | 29.7 MIPS | 0.53 |
-| 2.11BSD, `session` | 1.13 MIPS | 28.0 MIPS | 0.61 |
+| RT-11, `files` | 1.73 MIPS | 15.2 MIPS | 0.59 |
+| Unix V5, `session` | 1.20 MIPS | 57.4 MIPS | 0.84 |
+| Unix V5, `kernel` | 1.18 MIPS | 45.7 MIPS | 0.68 |
+| 2.11BSD, `tape` | 1.14 MIPS | 40.3 MIPS | 0.61 |
+| 2.11BSD, `session` | 1.13 MIPS | 36.1 MIPS | 0.68 |
 
 A loop of a C program on 2.11BSD, with 3 million passes of additions, multiplications and one
 division in the double precision, takes 6.4 s on the core and 64.9 s on `kb11-core-soft` on the board.

@@ -53,6 +53,24 @@ fn io(address: u32) -> u16 {
 }
 
 /// The words of the memory from 0 on.
+/// MOV #word,@#address.
+fn put(code: &mut Vec<u16>, address: u32, word: u16) {
+    code.extend([0o012737, word, io(address)]);
+}
+
+/// The kernel pages for the same addresses, with the I/O page.
+fn identity(code: &mut Vec<u16>) {
+    for page in 0..8 {
+        let base = if page == 7 {
+            0o177600
+        } else {
+            page as u16 * 0o200
+        };
+        put(code, 0o17_772_340 + 2 * page, base);
+        put(code, 0o17_772_300 + 2 * page, 0o77406);
+    }
+}
+
 fn program(rng: &mut Random) -> Vec<u16> {
     let mut memory = vec![0; 0o100000 / 2];
     for word in &mut memory[usize::from(BUFFER) / 2..] {
@@ -87,20 +105,8 @@ fn program(rng: &mut Random) -> Vec<u16> {
     assert!(at <= MAIN);
 
     let mut code = vec![0o012706, 0o1776];
-    let put = |code: &mut Vec<u16>, address: u32, word: u16| {
-        code.extend([0o012737, word, io(address)]);
-    };
     if rng.one_in(2) {
-        // The identity, with the I/O page, for the kernel.
-        for page in 0..8 {
-            let base = if page == 7 {
-                0o177600
-            } else {
-                page as u16 * 0o200
-            };
-            put(&mut code, 0o17_772_340 + 2 * page, base);
-            put(&mut code, 0o17_772_300 + 2 * page, 0o77406);
-        }
+        identity(&mut code);
         put(&mut code, 0o17_772_516, rng.pick(&[0, 0o20]));
         put(&mut code, 0o17_777_572, 1);
     }
@@ -308,12 +314,16 @@ fn small() {
     let Some(model) = pair::model() else { return };
     let seeds = std::env::var("KB11_PL_SEEDS").unwrap_or("1 24".into());
     let seeds: Vec<u64> = seeds.split(' ').map(|n| n.parse().unwrap()).collect();
-    // The model gives an error for some reads of the memory: the driver must tell it.
+    // The model gives an error for one of about 1000 reads of the memory, so a program can have none.
+    // The driver must tell the first one.
     if std::env::var_os("PL_ERRORS").is_some() {
-        let e = run(&model, seeds[0]).expect_err("no error");
+        let e = (seeds[0]..=seeds[1]).find_map(|seed| run(&model, seed).err());
+        let e = e.expect("no error");
         assert!(e.contains("memory port"), "{e}");
         return;
     }
+    memory_management(&model);
+    flags_after_status(&model);
     let mut posted = 0;
     for seed in seeds[0]..=seeds[1] {
         match run(&model, seed) {
@@ -326,5 +336,110 @@ fn small() {
     assert!(
         programs < 10 || posted > 50 * programs,
         "{posted} writes did not wait"
+    );
+}
+
+/// What the systems do with MMR0 to MMR2 at each trap: the core does not wait for the PS, and it
+/// does not stop.
+fn memory_management(model: &std::ffi::OsString) {
+    const PASSES: u16 = 100;
+    let mut code = vec![0o012706, 0o1776];
+    identity(&mut code);
+    put(&mut code, 0o17_777_572, 1);
+    code.extend([0o012702, PASSES]);
+    // The instructions up to here: the SP, 16 registers of pages, MMR0, and the number of passes.
+    let first = 1 + 16 + 1 + 1;
+    let top = code.len();
+    code.extend([0o013737, 0o177572, SAVE]);
+    // The same as @#177574, relative to the PC.
+    let after = MAIN + 2 * (code.len() as u16 + 2);
+    code.extend([0o016737, 0o177574_u16.wrapping_sub(after), SAVE + 2]);
+    code.extend([0o013737, 0o177576, SAVE + 4, 0o013704, 0o177574]);
+    put(&mut code, 0o17_777_572, 0o1001);
+    code.extend([0o013703, 0o177572]);
+    put(&mut code, 0o17_777_572, 1);
+    code.push(0o077200 | (code.len() + 1 - top) as u16);
+    // The last word that the processor reads before MMR0 is in the next page.
+    const CROSS: u16 = 0o17776;
+    code.extend([0o000137, CROSS]);
+    // Page 2 is in the memory of page 1, and there the relocation goes off. The next instruction is
+    // the one at the same address of page 2 itself.
+    const OTHER: u16 = 0o30000;
+    let mut cross = vec![0o013705, 0o177572];
+    put(&mut cross, 0o17_772_344, OTHER >> 6);
+    cross.extend([0o000137, 0o40000]);
+    let mut other = Vec::new();
+    put(&mut other, 0o17_777_572, 0);
+    let here = other.len();
+    other.extend([0o005200, 0o005200, 0o005200, 0o000777]);
+    let mut p = Pair::new(model, || {
+        let mut m = kb11_machine::Machine::new(0o1_000_000);
+        m.bus.memory.words_mut()[usize::from(MAIN) / 2..][..code.len()].copy_from_slice(&code);
+        let words = m.bus.memory.words_mut();
+        words[usize::from(CROSS) / 2..][..cross.len()].copy_from_slice(&cross);
+        words[usize::from(OTHER) / 2..][..other.len()].copy_from_slice(&other);
+        words[0o40000 / 2 + here..][..4].copy_from_slice(&[0o005201, 0o005204, 0o005204, 0o000777]);
+        m
+    });
+    p.both(|m| m.start(MAIN));
+    let mut to = |time: u64| {
+        while p.pl.time() < time {
+            p.run(time - p.pl.time()).unwrap();
+            p.compare_memory().unwrap();
+        }
+        p.pl.counts
+    };
+    let before = to(first);
+    // The queue has room for 16 writes.
+    let some = to(first + 8 * 8);
+    assert_eq!([some.accesses, some.alone], [before.accesses, before.alone]);
+    assert_eq!(some.posted - before.posted, 2 * 8);
+    let passes = 8 * u64::from(PASSES);
+    // The driver looks one time if the loop only waits.
+    assert!(to(first + passes).alone <= before.alone + 1);
+    to(first + passes + 20);
+}
+
+/// A write of the PS, and then an instruction that needs C or N, from 0 to 23 instructions later. The
+/// flags of the MOV itself are others than those of the word.
+fn flags_after_status(model: &std::ffi::OsString) {
+    const PS: u32 = 0o17_777_776;
+    // The driver starts with a look for a loop that only waits, of 512 instructions on the PS.
+    let mut code = vec![0o012706, 0o1776, 0o012702, 1000, 0o077201];
+    code.extend([0o012737, 3, SAVE + 0o100]);
+    let top = MAIN + 2 * code.len() as u16;
+    for n in 0..24 {
+        for (word, user) in [(0o1, 0o005504), (0o10, 0o006705)] {
+            code.push(0o000257);
+            put(&mut code, PS, word);
+            code.extend(vec![0o000240; n]);
+            // ADC R4, or SXT R5; then the sum.
+            code.extend([user, 0o060503]);
+        }
+    }
+    // BIS @-(R3),-(R2), with the PS at -(R2): the pointer, the number and the write are three places.
+    for n in 0..8 {
+        code.extend([0o012737, SAVE + 2, SAVE, 0o012737, 0o13, SAVE + 2]);
+        code.extend([0o012703, SAVE + 2, 0o005002, 0o000257]);
+        code.extend(vec![0o000240; n]);
+        code.extend([0o055342, 0o013700, 0o177776, 0o060001, 0o005504]);
+    }
+    // The caches have the code from the second pass on.
+    code.extend([0o005337, SAVE + 0o100, 0o001402, 0o000137, top, 0o000777]);
+    let mut p = Pair::new(model, || {
+        let mut m = kb11_machine::Machine::new(0o1_000_000);
+        m.bus.memory.words_mut()[usize::from(MAIN) / 2..][..code.len()].copy_from_slice(&code);
+        m
+    });
+    p.both(|m| m.start(MAIN));
+    let end = 1000 + 3 * 1100;
+    while p.pl.time() < end {
+        p.run(end - p.pl.time()).unwrap();
+    }
+    assert!(p.pl.counts.logic > 2000);
+    // The last instruction is a loop.
+    assert_eq!(
+        p.soft.cpu.registers()[7],
+        MAIN + 2 * (code.len() as u16 - 1)
     );
 }

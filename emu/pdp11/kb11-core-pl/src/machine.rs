@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use kb11_core_soft::{Bus, IO_PAGE};
 use kb11_machine::devregs::QUIET;
-use kb11_machine::{Changed, State, Time, Unibus};
+use kb11_machine::{State, Time, Unibus};
 use plio::Regs;
 use plio::mmio::barrier;
 use plio::place::{self, Place};
@@ -39,6 +39,10 @@ pub struct Counts {
 }
 
 const RESET: u16 = 5;
+/// MMR0. The core does the plain writes itself, and tells them later.
+const MMR0: u32 = 0o17_777_572;
+/// The bits of MMR0 for an abort, a trap and the maintenance mode: the core leaves them to the PS.
+pub const NOT_PLAIN: u16 = 0o170400;
 /// The switch register and the display register of the processor.
 const SWITCHES: u32 = 0o17_777_570;
 /// An access of the core that does not have an answer is an error after this time.
@@ -202,6 +206,7 @@ impl Machine {
         for n in 0..map::CELLS.depth {
             m.regs.write32(map::CELLS.offset + 4 * n, 0);
         }
+        m.write_cell(MMR0, CELL_POST);
         for n in FIXED {
             m.write_state(PAGES + n, state::fixed_page(n));
         }
@@ -269,7 +274,8 @@ impl Machine {
             if now != last {
                 (last, since) = (now, Some(Instant::now()));
             } else if model.is_some() || since.is_some_and(|s| s.elapsed() > PATIENCE) {
-                return Err(format!("the core does not go on; {}", self.trace()));
+                let trace = self.trace();
+                return Err(format!("the core does not go on, STATUS {s:08x}; {trace}"));
             }
         }
     }
@@ -368,23 +374,20 @@ impl Machine {
             let v = line << map::forget::LINE.lsb | count << map::forget::LINES.lsb;
             self.write(map::FORGET, v);
         }
-        let changed = self.m.bus.take_changed();
-        if changed != Changed::None {
-            for n in (0..QUIET.len()).filter(|&n| changed.has(QUIET[n].0)) {
-                let cell = self.m.bus.cell(n);
-                // Without `plain`, the word after a write is not that of the write. So a read
-                // waits for the PS, until the word is here again.
-                let new = match cell.word {
-                    Some(w) if !cell.posts || cell.plain => {
-                        let post = if cell.plain { CELL_POST } else { 0 };
-                        CELL_READ | post | u32::from(w)
-                    }
-                    _ if cell.posts => CELL_POST,
-                    _ => 0,
-                };
-                if std::mem::replace(&mut self.cells[n], new) != new {
-                    self.write_cell(QUIET[n].0, new);
+        for n in self.m.bus.take_changed() {
+            let cell = self.m.bus.cell(n);
+            // Without `plain`, the word after a write is not that of the write. So a read waits for
+            // the PS, until the word is here again.
+            let new = match cell.word {
+                Some(w) if !cell.posts || cell.plain => {
+                    let post = if cell.plain { CELL_POST } else { 0 };
+                    CELL_READ | post | u32::from(w)
                 }
+                _ if cell.posts => CELL_POST,
+                _ => 0,
+            };
+            if std::mem::replace(&mut self.cells[n], new) != new {
+                self.write_cell(QUIET[n].0, new);
             }
         }
         let switches = CELL_READ | u32::from(self.m.cpu.switches);
@@ -411,6 +414,10 @@ impl Machine {
             self.counts.posted += 1;
             let address = IO_PAGE + 2 * map::posted::PLACE.get(v);
             let word = map::posted::WORD.get(v) as u16;
+            if address == MMR0 {
+                self.write_mmr0(word);
+                continue;
+            }
             write(&mut self.m.bus, address, word, map::posted::BYTES.get(v));
             // A word with both marks is already right in the logic.
             if let Some(n) = QUIET.iter().position(|q| q.0 == address)
@@ -420,6 +427,13 @@ impl Machine {
                 self.cells[n] = self.cells[n] & !0xFFFF | u32::from(word);
             }
         }
+    }
+
+    /// The core made this plain write of MMR0, or does it with the answer.
+    fn write_mmr0(&mut self, word: u16) {
+        let kb11_machine::Machine { cpu, bus, .. } = &mut self.m;
+        cpu.access(bus, MMR0, Some(word));
+        self.registers[state::MMR] = state::registers(cpu, bus.memory.bytes())[state::MMR];
     }
 
     // ---- The run ---------------------------------------------------------------------
@@ -526,8 +540,9 @@ impl Machine {
             };
         }
         self.sync_processor();
-        // After an interrupt, the next instruction is another one.
-        if vector.is_some() || self.floating_is_next() {
+        // If the PS does the interrupt, the next instruction is another one.
+        let interrupt = map::status::STATE.get(s) == map::status::state::INTERRUPT;
+        if interrupt || self.floating_is_next() {
             self.sync_floating();
         }
         self.counts.alone += 1;
@@ -584,6 +599,10 @@ impl Machine {
                 let bytes = st::BYTES.get(s);
                 if address == SWITCHES && bytes == 3 {
                     self.m.cpu.display = word;
+                    Some(0)
+                } else if address == MMR0 && bytes == 3 && word & NOT_PLAIN == 0 {
+                    // The queue of the writes was full.
+                    self.write_mmr0(word);
                     Some(0)
                 } else {
                     write(&mut self.m.bus, address, word, bytes).map(|()| 0)

@@ -86,8 +86,9 @@ public:
 
     void run(uint32_t limit, uint64_t max, uint32_t slow, uint32_t level) {
         top_->request = level;
-        slow_ = slow != 0;
+        slow_ = slow == 1 || slow == 2;
         slow_writes_ = slow == 2;
+        slow_answers_ = slow == 3;
         forgotten_ = ~0u;
         records_ = true;
         floating_ = floating();
@@ -130,7 +131,7 @@ public:
                 top_->reg_answer = a;
                 top_->reg_error = b;
                 level_ = c;
-                asked_ = wait(REGISTER_CLOCKS);
+                asked_ = slow_answers_ ? int(rng_() % 800) : wait(REGISTER_CLOCKS);
                 break;
             case 'q': return false;
             default: fprintf(stderr, "tb_core: not a command: %s", line); return false;
@@ -244,7 +245,7 @@ private:
     uint64_t now_ = 0, ready_ = 0, last_ = 0;
     uint32_t line_ = 0, forgotten_ = ~0u;
     int beat_ = 4;
-    bool slow_ = false, slow_writes_ = false, records_ = false;
+    bool slow_ = false, slow_writes_ = false, slow_answers_ = false, records_ = false;
     Floating floating_{};
     int asked_ = -1;  // the clocks to the answer; -1: no access; -2: the commands for it
     uint32_t level_ = 0;

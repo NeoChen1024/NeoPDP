@@ -118,6 +118,9 @@ package kb11_pkg;
     logic               on_stack;  // a write here needs the check of the stack limit
     logic [2:0]         map;       // the upper bits of the number of the page
     logic               memory;    // the PS does an access to a register here
+    logic               first;     // a load: the address is a number, and nothing but the words of the
+                                   // instruction comes before it
+    logic               absolute;  // the mode is @#X: MMR1 has the change of the PC
   } address_t;
 
   // What the end of an instruction does to the state of the processor.
@@ -258,6 +261,7 @@ package kb11_pkg;
     special_e    special;
     logic        new_pc;       // the load gives the PC or the PS of a trap or a return
     logic        new_ps;
+    logic        previous;     // the place depends on the previous mode
     logic        eis;          // the first part of MUL, DIV, ASH or ASHC in kb11_eis.sv, or of
                                // a floating point instruction that uses the registers there
     logic        fp;           // the work of kb11_fpu.sv. `target` has the instruction
@@ -357,16 +361,20 @@ package kb11_pkg;
 
   // The registers in the I/O page that the logic has. The others are on the PS.
   localparam logic [12:0] PS_AT = 13'o17776;
+  localparam logic [12:0] MMR0_AT = 13'o17572, MMR1_AT = 13'o17574, MMR2_AT = 13'o17576;
   function automatic logic is_page_register(input logic [12:0] a);
     is_page_register = a[12:6] == 7'o122 || a[12:6] == 7'o123 || a[12:6] == 7'o176;
   endfunction
   function automatic logic [5:0] page_of_register(input logic [12:0] a);
     page_of_register = {a[12:6] == 7'o122 ? 2'd1 : a[12:6] == 7'o123 ? 2'd0 : 2'd3, a[4:1]};
   endfunction
+  // A fixed address in the last page, which has the registers in all systems.
+  function automatic logic is_fixed_register(input address_t a);
+    is_fixed_register = !a.based && a.number[15:13] == 3'd7;
+  endfunction
   // MMR0 to MMR3: an access to them does not set the W bit of its page.
   function automatic logic is_mmr(input logic [12:0] a);
-    is_mmr = a[12:1] == 12'(13'o17572 >> 1) || a[12:1] == 12'(13'o17574 >> 1) ||
-        a[12:1] == 12'(13'o17576 >> 1) || a[12:1] == 12'(13'o12516 >> 1);
+    is_mmr = a[12:1] inside {MMR0_AT[12:1], MMR1_AT[12:1], MMR2_AT[12:1]} || a[12:1] == 12'(13'o12516 >> 1);
   endfunction
 
   function automatic logic page_error(input page_t p, input logic [6:0] block,

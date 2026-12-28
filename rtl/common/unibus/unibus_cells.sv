@@ -14,6 +14,7 @@ module unibus_cells #(
     input  logic [$clog2(PLACES)-1:0] at,
     input  logic [15:0]               data,
     input  logic [1:0]                bytes,
+    input  logic                      ask,           // the PS must do this write, with any mark
     output logic                      done,          // for one clock
     output logic [15:0]               word,
     output logic                      asks,          // the PS must do the access
@@ -68,7 +69,7 @@ module unibus_cells #(
   logic [POST:0] count;
   logic full, posts_it;
   assign full = count[POST];
-  assign posts_it = state == LOOK && write && marks[1] && !full;
+  assign posts_it = state == LOOK && write && marks[1] && !full && !ask;
   assign changes = posts_it && marks[0];
   assign posted = count != '0;
   assign {posted_at, posted_word, posted_bytes} = posts[first];

@@ -47,6 +47,11 @@ const DATA_BYTES: u64 = 0o1000;
 const NUMBERS: u16 = 0o12000;
 const NUMBERS_COUNT: u64 = 64;
 
+/// The bases of the pages 0 and 1 of the program, for [`COPIES`] copies of it: the first ones are
+/// those of page 0.
+pub const BASES: u16 = 0o11700;
+pub const COPIES: u16 = 4;
+
 /// What a program has in large numbers.
 #[derive(Clone, Copy)]
 pub struct Mix {
@@ -62,6 +67,10 @@ pub struct Mix {
     pub stores: bool,
     /// The floating point.
     pub floating: bool,
+    /// What a system does with the PS and the memory management.
+    pub system: bool,
+    /// The pointers of `system` come from the memory, so that a store has its address late.
+    pub late: bool,
 }
 
 struct Writer<'a> {
@@ -264,6 +273,152 @@ impl Writer<'_> {
         self.put(op | d, &extra);
     }
 
+    /// A word for the PS.
+    fn status(&mut self) -> u16 {
+        let mode = match self.mix.modes && self.rng.one_in(3) {
+            true => self
+                .rng
+                .pick(&[0o10000, 0o30000, 0o140000, 0o170000, 0o4000]),
+            false => 0,
+        };
+        self.rng.next() as u16 & 0o357 | mode
+    }
+
+    /// A write of the PS, of MMR0 or of a register of a page, and then an instruction that uses what
+    /// the write can change.
+    fn system(&mut self) {
+        const PS: u16 = 0o177776;
+        let r = self.rng.below(6) as u16;
+        let page_registers = self.rng.pick(&[0o172300, 0o172300, 0o172200, 0o177600]);
+        let space = 0o20 * self.rng.below(2) as u16;
+        match self.rng.below(13) {
+            0..=3 => {
+                let w = self.status();
+                match self.rng.below(9) {
+                    0 | 1 => self.put(0o012737, &[w, PS]),
+                    2 => self.put(0o112737, &[w, PS]),
+                    3 => self.put(0o110037 | r << 6, &[PS]),
+                    4 => self.put(0o052737, &[w, PS]),
+                    5 => self.put(0o142737, &[w, PS]),
+                    6 => self.put(0o105037, &[PS]),
+                    7 => {
+                        self.put(0o012746, &[w]);
+                        self.put(0o012637, &[PS]);
+                    }
+                    _ => {
+                        self.put(0o012700 | r, &[PS]);
+                        let word = self.rng.pick(&[0o012710, 0o052710, 0o112710]);
+                        self.put(word | r, &[w]);
+                    }
+                }
+                // A MOV keeps C, and a DEC too.
+                if self.rng.one_in(3) {
+                    let word = self.rng.pick(&[0o010000, 0o005300]);
+                    self.put(word | r, &[]);
+                }
+                match self.rng.below(6) {
+                    // A branch over an INC.
+                    0 | 1 => {
+                        let code = self.rng.pick(&[
+                            0o001001, 0o001401, 0o002001, 0o003001, 0o100001, 0o100401, 0o101001,
+                            0o102001, 0o103001, 0o103401,
+                        ]);
+                        self.put(code, &[]);
+                        self.put(0o005200 | r, &[]);
+                    }
+                    2 => {
+                        let word = self.rng.pick(&[0o005500, 0o006100, 0o006700, 0o005600]);
+                        self.put(word | r, &[]);
+                    }
+                    3 => {
+                        let op = self.rng.pick(&[0o006506, 0o106506, 0o006606, 0o006500]);
+                        self.put(op, &[]);
+                    }
+                    4 => self.put(0o013700 | r, &[PS]),
+                    _ => {}
+                }
+            }
+            // The code comes from another copy, or its page has new rights.
+            4 | 5 => {
+                let page = self.rng.below(2) as u16;
+                let copy = self.rng.below(COPIES.into()) as u16;
+                let base = BASES + 2 * (copy + COPIES * page);
+                self.put(0o013737, &[base, page_registers + 0o40 + space + 2 * page]);
+            }
+            6 => {
+                let page = self.rng.below(2) as u16;
+                let word = self.rng.pick(&[0o77406, 0o77406, 0o54006, 0o77402]);
+                self.put(0o012737, &[word, page_registers + space + 2 * page]);
+            }
+            7 | 8 => {
+                let at = 0o177572 + 2 * self.rng.below(3) as u16;
+                match self.rng.below(6) {
+                    0 | 1 => self.put(0o013700 | r, &[at]),
+                    2 => {
+                        let after = self.pc() + 4;
+                        self.put(0o016700 | r, &[at.wrapping_sub(after)]);
+                    }
+                    3 => {
+                        let data = self.data();
+                        self.put(0o013737, &[at, data]);
+                    }
+                    4 => self.put(0o023700 | r, &[at]),
+                    _ => {
+                        self.put(0o012700 | r, &[at]);
+                        self.put(0o012001 | r << 6, &[]);
+                    }
+                }
+            }
+            9 => {
+                let word = self.rng.pick(&[1, 1, 0o1001, 0o1001, 0o1001, 0, 0o401]);
+                self.put(0o012737, &[word, 0o177572]);
+            }
+            // A pointer from a register of the device, about as many instructions as the core holds, an
+            // access through the pointer, and again as many: the pointer is as old as it can be.
+            12 => {
+                const DEVICE: u16 = 0o164010;
+                // The instructions go into the core in pairs. An ADD in the memory is not one of a pair,
+                // so that all numbers of places come.
+                let other = |w: &mut Self, n: u16| match w.rng.one_in(12) {
+                    true => {
+                        let (from, to) = (w.data(), w.data());
+                        w.put(0o063737, &[from, to]);
+                    }
+                    false => w.put(0o005200 | ((r + 1 + n % 5) % 6), &[]),
+                };
+                self.put(0o012737, &[DEVICE + 2, DEVICE]);
+                self.put(0o013700 | r, &[DEVICE]);
+                for n in 0..26 + self.rng.below(8) as u16 {
+                    other(self, n);
+                }
+                self.put(0o011000 | r << 6 | ((r + 1) % 6), &[]);
+                for n in 0..34 {
+                    other(self, n);
+                }
+            }
+            // The registers of some pages through a pointer, and an access to one of the pages.
+            _ => {
+                let page = 2 + self.rng.below(4) as u16;
+                let count = 1 + self.rng.below(2) as u16;
+                let pointer = page_registers + 0o40 + space + 2 * page;
+                if self.mix.late && self.rng.one_in(2) {
+                    let cell = self.data();
+                    self.put(0o012737, &[pointer, cell]);
+                    self.put(0o013700 | r, &[cell]);
+                } else {
+                    self.put(0o012700 | r, &[pointer]);
+                }
+                for _ in 0..count {
+                    let base = self.rng.below(0o1000) as u16;
+                    self.put(0o012720 | r, &[base]);
+                }
+                let at = page << 13 | self.rng.below(32) as u16 & !1;
+                let word = self.rng.pick(&[0o013701, 0o010137, 0o005237]);
+                self.put(word, &[at]);
+            }
+        }
+    }
+
     fn put(&mut self, word: u16, extra: &[u16]) {
         self.starts.push(self.pc());
         self.words.push(word);
@@ -273,6 +428,10 @@ impl Writer<'_> {
     fn instruction(&mut self) {
         if self.mix.floating && !self.rng.one_in(3) {
             self.floating();
+            return;
+        }
+        if self.mix.system && self.rng.one_in(4) {
+            self.system();
             return;
         }
         let mut extra = Vec::new();

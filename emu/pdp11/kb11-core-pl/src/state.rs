@@ -2,11 +2,13 @@
 
 use kb11_core_soft::{CoreState, Cpu, Mapping};
 
+use crate::machine::NOT_PLAIN;
+
 /// The words 0 to 10: the registers, the PS and the PC, the relocation, the limits.
 pub type Registers = [u32; 11];
 /// The PS and the PC.
 pub const PS_AND_PC: usize = 8;
-const MMR: usize = 9;
+pub const MMR: usize = 9;
 const LIMITS: usize = 10;
 pub const NEW_PAGES: usize = 12;
 pub const WRITTEN: usize = 14;
@@ -40,7 +42,11 @@ pub fn registers(cpu: &Cpu, bytes: usize) -> Registers {
     }
     w[PS_AND_PC] = two(s.ps, s.pc);
     let mapping = cpu.mapping();
-    w[MMR] = u32::from(mapping == Mapping::Bits22) << 4
+    let mmr0 = cpu.page_status();
+    // Without an abort, a trap and the maintenance mode in MMR0, the core does the accesses to it.
+    w[MMR] = u32::from(mmr0 & NOT_PLAIN == 0) << 6
+        | u32::from(mmr0 >> 9 & 1) << 5
+        | u32::from(mapping == Mapping::Bits22) << 4
         | u32::from(mapping != Mapping::Bits16) << 3
         | u32::from(cpu.data_spaces());
     // The first address of the stack above the yellow zone (Handbook, page 5-4).

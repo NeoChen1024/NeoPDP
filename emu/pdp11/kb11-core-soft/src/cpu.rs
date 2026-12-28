@@ -312,6 +312,11 @@ impl Cpu {
         self.mmu.set_page(page, value);
     }
 
+    /// MMR0, without the page of the last reference.
+    pub fn page_status(&self) -> u16 {
+        self.mmu.status()
+    }
+
     /// The bits 2 to 0 of MMR3: the modes with a D space.
     pub fn data_spaces(&self) -> u16 {
         self.mmu.data_spaces()

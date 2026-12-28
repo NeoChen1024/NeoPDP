@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 
 use kb11_core_soft::State;
-use kb11_machine::xxdp::{Operator, START, file, load, text_of};
+use kb11_machine::xxdp::{MicroBreak, Operator, START, file, load, text_of};
 use kb11_machine::{MEMORY, Machine as Whole};
 
 use crate::bench::{Bench, R, Times};
@@ -27,6 +27,7 @@ pub fn run(testbench: &str, image: &str, name: &str, end: &str, limit: Option<u6
     let (mut counts, mut last) = (Counts::default(), VecDeque::new());
     let mut operator = Operator::new(end, 1, &[]);
     let mut alone = 0;
+    let mut micro_break = MicroBreak::default();
     let mut ended = false;
     while !ended && counts.instructions + alone < limit.unwrap_or(LONGEST) {
         match whole.cpu.state() {
@@ -42,6 +43,14 @@ pub fn run(testbench: &str, image: &str, name: &str, end: &str, limit: Option<u6
             }
             State::Run => {}
         }
+        // The PS does LDFPS that turns the maintenance mode on. The core does not have the trap that
+        // can come after it.
+        if micro_break.is_armed() {
+            micro_break.step(&mut whole, |m| m.step(u64::MAX));
+            alone += 1;
+            ended = operator.look(&mut whole)?;
+            continue;
+        }
         let before = counts.instructions;
         let mut m = Machine::new(&mut whole.cpu, &mut whole.bus);
         if m.core_can() {
@@ -56,6 +65,9 @@ pub fn run(testbench: &str, image: &str, name: &str, end: &str, limit: Option<u6
             )
             .map_err(|e| format!("{name}: {e}"))?;
             alone += u64::from(matches!(stop, Stop::Alone(_)));
+            if let Stop::Alone(Some(word)) = stop {
+                micro_break.done(word, whole.cpu.fpp.status);
+            }
         } else {
             m.step_alone();
             alone += 1;

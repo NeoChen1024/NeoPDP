@@ -4,7 +4,7 @@
 //! `kb11-core-soft` does it, and the core gets the new state.
 //!
 //! Usage: `kb11-cosim TESTBENCH [SEED [PROGRAMS [INSTRUCTIONS [FIRST]]]]`, with the programs
-//! FIRST to PROGRAMS - 1, or
+//! FIRST to PROGRAMS - 1, which have floating point if SEED is 100 or more, or
 //! `kb11-cosim TESTBENCH real SCRIPT DIRECTORY [PART PARTS]` for the instructions of a
 //! workload (`real.rs`), or `kb11-cosim TESTBENCH diag IMAGE NAME END [LIMIT]` for a DEC
 //! diagnostic, up to the message END or for LIMIT instructions (`diag.rs`).
@@ -26,6 +26,9 @@ use compare::{Counts, compare, runs};
 use machine::{MEMORY, Machine, Small, Words};
 use program::{Mix, Random, STACK};
 
+/// The programs of these seeds have floating point.
+const FLOATING: u64 = 100;
+
 fn one_program(bench: &mut Bench, seed: u64, steps: u64, counts: &mut Counts) -> R<()> {
     let mut rng = Random::new(seed);
     let mix = Mix {
@@ -34,6 +37,8 @@ fn one_program(bench: &mut Bench, seed: u64, steps: u64, counts: &mut Counts) ->
         modes: rng.one_in(2),
         registers: rng.one_in(2),
         stores: seed.is_multiple_of(2),
+        // Without a number of `rng`, so that the programs of the other seeds stay the same.
+        floating: seed >= FLOATING * 1_000_000,
     };
     let relocated = rng.one_in(2);
     let times = match rng.one_in(3) {

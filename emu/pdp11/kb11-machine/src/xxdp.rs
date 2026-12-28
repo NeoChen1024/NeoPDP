@@ -84,6 +84,49 @@ pub fn load(words: &mut [u16], file: &[u8]) {
     }
 }
 
+/// The trap of the maintenance mode, which this processor does not have. With FMM on,
+/// the FP11-C stops an instruction when its microprogram gets to the address in the
+/// micro-break register (FP11-C Maintenance Manual, page 3-29). The floating point
+/// diagnostics use it to test data paths. Without the trap, they wait for it in a
+/// loop, or they lose their stack. Here the first instruction after an LDFPS that
+/// turns FMM on gets to the address.
+#[derive(Default)]
+pub struct MicroBreak {
+    armed: bool,
+}
+
+impl MicroBreak {
+    /// `step` does one instruction, without relocation.
+    pub fn step<T>(&mut self, m: &mut Machine, step: impl FnOnce(&mut Machine) -> T) -> T {
+        const SETI: u16 = 0o170002;
+        let (before, pc) = (m.cpu.fpp.clone(), m.cpu.registers()[7]);
+        let result = step(m);
+        let word = m.bus.memory.words()[usize::from(pc) / 2];
+        self.done(word, m.cpu.fpp.status);
+        if self.armed && (word >= 0o170400 || word == SETI) {
+            self.armed = false;
+            m.cpu.fpp = before;
+            m.cpu.fpp.status |= 0o100000;
+            (m.cpu.fpp.code, m.cpu.fpp.address, m.cpu.fpp.trap) = (0o16, pc, true);
+        }
+        result
+    }
+
+    /// The instruction `word` came to its end, and the FPS is `status`.
+    pub fn done(&mut self, word: u16, status: u16) {
+        const FMM: u16 = 0o20;
+        const LDFPS: u16 = 0o170100;
+        if word & !0o77 == LDFPS {
+            self.armed = status & FMM != 0;
+        }
+    }
+
+    /// The trap can come: each instruction needs [`MicroBreak::step`].
+    pub fn is_armed(&self) -> bool {
+        self.armed
+    }
+}
+
 /// No program that passes prints as much.
 const OUTPUT: usize = 20_000;
 /// The time without output after which a program waits for an answer.

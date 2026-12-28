@@ -43,6 +43,9 @@ const HANDLERS: u16 = 0o1000;
 pub const STACK: u16 = 0o7600;
 const DATA: u16 = 0o10000;
 const DATA_BYTES: u64 = 0o1000;
+/// The floating point numbers, of 8 bytes each.
+const NUMBERS: u16 = 0o12000;
+const NUMBERS_COUNT: u64 = 64;
 
 /// What a program has in large numbers.
 #[derive(Clone, Copy)]
@@ -57,6 +60,8 @@ pub struct Mix {
     pub registers: bool,
     /// Many stores one after the other.
     pub stores: bool,
+    /// The floating point.
+    pub floating: bool,
 }
 
 struct Writer<'a> {
@@ -166,6 +171,99 @@ impl Writer<'_> {
         }
     }
 
+    /// The operand of a floating point instruction.
+    fn floating_operand(&mut self, extra: &mut Vec<u16>, write: bool) -> u16 {
+        let number = if self.rng.one_in(8) {
+            // The operand goes over the end of a page of 130 blocks.
+            0o13100 - 2 * (1 + self.rng.below(3) as u16)
+        } else {
+            NUMBERS + 8 * self.rng.below(NUMBERS_COUNT) as u16
+        };
+        let r = self.rng.below(6) as u16;
+        match self.rng.below(16) {
+            0..=5 => r,
+            6 => 6 + u16::from(self.rng.one_in(4)),
+            7..=9 => {
+                extra.push(number);
+                0o37
+            }
+            10..=13 => {
+                self.put(0o012700 | r, &[number]);
+                let mode = self.rng.pick(&[0o10, 0o20, 0o20, 0o20, 0o40, 0o60]);
+                if mode == 0o60 {
+                    extra.push(self.rng.below(16) as u16 & !1);
+                }
+                mode | r
+            }
+            // Also through the stack.
+            14 => self.rng.pick(&[0o46, 0o26, 0o16, 0o46]),
+            _ => {
+                let first = self.pc() + 2;
+                self.operand(extra, first, write)
+            }
+        }
+    }
+
+    fn floating(&mut self) {
+        let mut extra = Vec::new();
+        let ac = (self.rng.below(4) as u16) << 6;
+        let (op, write) = match self.rng.below(40) {
+            0..=5 => (0o172400 | ac, false),
+            6..=9 => (0o174000 | ac, true),
+            10..=13 => (0o172000 | ac, false),
+            14..=17 => (0o173000 | ac, false),
+            18..=20 => (0o171000 | ac, false),
+            21 => (0o174400 | ac, false),
+            22 | 23 => (0o171400 | ac, false),
+            24 | 25 => (0o173400 | ac, false),
+            26 => (0o177400 | ac, false),
+            27 => (0o176000 | ac, true),
+            28 => (0o170400 + 0o100 * self.rng.below(4) as u16, true),
+            29 => (0o175000 | ac, true),
+            30 => (0o176400 | ac, false),
+            31 => (0o177000 | ac, false),
+            32 => (0o175400 | ac, true),
+            33 => (0o170200, true),
+            34 => {
+                // The traps are not on in most programs.
+                let traps = if self.rng.one_in(4) { 0o7400 } else { 0 };
+                let bits = self.rng.next() as u16;
+                self.put(0o170127, &[bits & (traps | 0o360)]);
+                return;
+            }
+            35 | 36 => {
+                let word = self
+                    .rng
+                    .pick(&[0o170001, 0o170002, 0o170011, 0o170011, 0o170012]);
+                self.put(word, &[]);
+                return;
+            }
+            // The flags of the last instruction, and a branch with them.
+            37 | 38 => {
+                self.put(0o170000, &[]);
+                let word = self
+                    .rng
+                    .pick(&[0o001000, 0o001400, 0o100000, 0o102000, 0o002000]);
+                self.branches.push(self.words.len());
+                self.put(word, &[]);
+                return;
+            }
+            // An instruction with a register of the processor and an exponent that is near.
+            _ => {
+                let exponent = self.rng.below(300) as u16;
+                self.put(0o176427 | ac, &[exponent.wrapping_sub(150)]);
+                return;
+            }
+        };
+        // A new number in the accumulator: the results alone are soon all alike.
+        if (0o171000..0o174000).contains(&op) && self.rng.one_in(2) {
+            let number = NUMBERS + 8 * self.rng.below(NUMBERS_COUNT) as u16;
+            self.put(0o172437 | ac, &[number]);
+        }
+        let d = self.floating_operand(&mut extra, write);
+        self.put(op | d, &extra);
+    }
+
     fn put(&mut self, word: u16, extra: &[u16]) {
         self.starts.push(self.pc());
         self.words.push(word);
@@ -173,6 +271,10 @@ impl Writer<'_> {
     }
 
     fn instruction(&mut self) {
+        if self.mix.floating && !self.rng.one_in(3) {
+            self.floating();
+            return;
+        }
         let mut extra = Vec::new();
         let first = self.pc() + 2;
         let r = self.rng.below(6) as u16;
@@ -353,6 +455,34 @@ impl Writer<'_> {
     }
 }
 
+/// A number in the format of the memory. Most numbers have near exponents, so that a sum needs all
+/// steps.
+fn floating_number(rng: &mut Random) -> u64 {
+    let exponent = match rng.below(16) {
+        0 => 0,
+        1 => 1 + rng.below(3),
+        2 => 253 + rng.below(3),
+        3 => rng.below(256),
+        4..=6 => 129 + rng.below(34),
+        7 | 8 => 100 + rng.below(80),
+        // The precisions of 24 and 56 bits below the others.
+        9 | 10 => rng.pick(&[128 - 25, 128 - 57]) - 2 + rng.below(6),
+        _ => 126 + rng.below(6),
+    };
+    const ONES: u64 = (1 << 55) - 1;
+    let any = rng.next() & ONES;
+    let fraction = match rng.below(8) {
+        0 => 0,
+        1 => ONES,
+        2 => ONES << 32 & ONES,
+        3 => 1 << rng.below(55),
+        4 => ONES ^ 1 << rng.below(55),
+        5 => any & !0xffff_ffff,
+        _ => any,
+    };
+    (rng.next() & 1) << 63 | exponent << 55 | fraction
+}
+
 /// The address of the first instruction, and the first words of the memory.
 pub fn memory(rng: &mut Random, mix: Mix, words: usize) -> (u16, Vec<u16>) {
     let mut memory = vec![0; words];
@@ -426,6 +556,16 @@ pub fn memory(rng: &mut Random, mix: Mix, words: usize) -> (u16, Vec<u16>) {
             _ => rng.next() as u16,
         };
         put(DATA + 2 * k, word);
+    }
+    for k in 0..if mix.floating {
+        NUMBERS_COUNT as u16
+    } else {
+        0
+    } {
+        let number = floating_number(rng);
+        for n in 0..4 {
+            put(NUMBERS + 8 * k + 2 * n, (number >> (48 - 16 * n)) as u16);
+        }
     }
     (code, memory)
 }

@@ -77,6 +77,8 @@ module kb11_pl
       .reset(rst_core),
       .record_interrupt(),
       .record_registers(),
+      .record_fps(),
+      .record_ac(),
       .*
   );
 endmodule

@@ -113,7 +113,7 @@ package kb11_pkg;
     name_t              base;
     logic [15:0]        number;
     logic               change;
-    logic signed [3:0]  step;
+    logic signed [4:0]  step;
     logic               is_byte;
     logic               on_stack;  // a write here needs the check of the stack limit
     logic [2:0]         map;       // the upper bits of the number of the page
@@ -141,6 +141,9 @@ package kb11_pkg;
   // words of the result. The front end finds this from the first word.
   typedef logic [6:0] need_t;
   localparam need_t ONE_PLACE = 7'b0001000, FOR_TRAP = 7'b0001111, FOR_RETURN = 7'b0000011;
+  // For a floating point instruction, the stage K finds the places (`fp_need`). No instruction leaves K
+  // together with one that has the place 4.
+  localparam need_t FP_NEED = 7'b0010000;
   function automatic need_t need_of(input logic [15:0] w);
     logic mfp, mtp, eis, two, one, s_mem, s_pointer, d_mem, d_pointer, d_load, fused, copy;
     logic [5:0] s, d;
@@ -166,7 +169,9 @@ package kb11_pkg;
     // The source is a register that the pointer of the destination changes.
     copy = (two && s[5:3] == 3'd0 || w[15:9] == 7'o074) && d[5:3] inside {3'd3, 3'd5} && d[2:0] != 3'd7 &&
         w[8:6] == d[2:0];
-    if (eis) begin
+    if (w[15:12] == 4'hf) begin
+      need_of = FP_NEED;
+    end else if (eis) begin
       need_of = '0;
       need_of[0] = s_pointer;
       // DIV and ASHC need the pair, and load the source before it.
@@ -253,8 +258,85 @@ package kb11_pkg;
     special_e    special;
     logic        new_pc;       // the load gives the PC or the PS of a trap or a return
     logic        new_ps;
-    logic        eis;          // the first part of MUL, DIV, ASH or ASHC in kb11_eis.sv
+    logic        eis;          // the first part of MUL, DIV, ASH or ASHC in kb11_eis.sv, or of
+                               // a floating point instruction that uses the registers there
+    logic        fp;           // the work of kb11_fpu.sv. `target` has the instruction
+    logic        fp_word;      // A is a word of its result: `imm` has the number of the word
+    logic        fp_double, fp_long;  // the modes of the instruction
+    logic        fp_loads;     // the operand is in this load and in the `fp_back` places before
+    logic [1:0]  fp_back;
+    logic [2:0]  fp_ahead;     // the places of the instruction after this one
+    logic        fp_pair;      // the operand is the register in kb11_eis.sv
+    logic        fp_constant;  // the operand is `imm`
+    logic        fp_claims;    // the instruction has kb11_eis.sv up to its end
   } place_t;
+
+  // An instruction in the queue of kb11_fpu.sv.
+  typedef struct packed {
+    num_t        num;
+    logic [11:0] word;
+    logic        loads;
+    logic [1:0]  back;
+    logic [2:0]  ahead;
+    logic        pair, constant, claims;
+    logic        waits;  // the place has no other work: it ends with that of kb11_fpu.sv
+    logic [15:0] imm;
+  } fp_part_t;
+
+  // The operand of a floating point instruction. The number of the words in the memory needs the
+  // modes of the FPS, so the stage K finds the places, and not the front end.
+  typedef struct packed {
+    logic       known;    // the logic has the instruction
+    logic       memory;
+    logic       pointer;  // the address of the operand comes from the memory
+    logic       store;
+    logic [2:0] words;    // in the memory
+    logic [3:0] step;     // of the register, in the modes 2 and 4
+    logic       pair;     // the source is a register of the processor
+    logic       constant;
+    logic       result;   // a register or the flags of the processor change
+  } fp_shape_t;
+  function automatic fp_shape_t fp_shape(input logic [15:0] w, input logic is_double, input logic is_long);
+    logic [3:0] f;
+    logic [1:0] g;
+    logic [2:0] m, r;
+    logic none, whole;
+    {f, g, m, r} = w[11:0];
+    fp_shape = '0;
+    none = f == 4'h0 && g == 2'd0;
+    whole = f inside {4'ha, 4'hb, 4'hd, 4'he} || f == 4'h0;
+    fp_shape.constant = w[5:0] == 6'o27 && !none;
+    fp_shape.memory = m != 3'd0 && !fp_shape.constant && !none;
+    fp_shape.pointer = fp_shape.memory && (r == 3'd7 ? m == 3'd7 : m inside {3'd3, 3'd5, 3'd7});
+    fp_shape.store = f inside {4'h8, 4'ha, 4'hb, 4'hc} || f == 4'h0 && g == 2'd2 || f == 4'h1 && g == 2'd0;
+    unique case (f)
+      4'h0, 4'ha, 4'hd: fp_shape.words = 3'd1;
+      4'hb, 4'he: fp_shape.words = is_long ? 3'd2 : 3'd1;
+      4'hc, 4'hf: fp_shape.words = is_double ? 3'd2 : 3'd4;
+      default: fp_shape.words = is_double ? 3'd4 : 3'd2;
+    endcase
+    fp_shape.step = {fp_shape.words, 1'b0};
+    // TSTF needs only the first word.
+    if (f == 4'h1 && g == 2'd1) fp_shape.words = 3'd1;
+    fp_shape.pair = whole && !none && !fp_shape.store && m == 3'd0;
+    fp_shape.result = none ? w[1:0] == 2'd0 : f == 4'ha || f == 4'hb || f == 4'h0 && fp_shape.store && m == 3'd0;
+    if (none) fp_shape.known = w[5:0] inside {6'o00, 6'o01, 6'o02, 6'o11, 6'o12};
+    else begin
+      fp_shape.known = !(f == 4'h0 && g == 2'd3) && !(f == 4'h1 && g[1] && m != 3'd0) &&
+          !(m == 3'd0 && (whole ? r == 3'd7 : r >= 3'd6)) &&
+          !(r == 3'd7 && m inside {3'd1, 3'd4, 3'd5}) && !(fp_shape.constant && fp_shape.store);
+    end
+  endfunction
+  // The places: 0 the pointer, 1 to 4 the words in the memory. Without an operand in the memory,
+  // 1 is a register of the processor and 5 the operation. 6 is the result for the processor.
+  function automatic need_t fp_need(input fp_shape_t s);
+    fp_need = 7'b0100000;
+    if (s.known) begin
+      fp_need[6] = s.result;
+      if (s.memory) fp_need[5:0] = {1'b0, s.words == 3'd4, s.words == 3'd4, s.words != 3'd1, 1'b1, s.pointer};
+      else fp_need[1] = s.pair;
+    end
+  endfunction
 
   // A page: the PAR, which is the base in units of 64 bytes, and the PDR without A and W.
   // A page with an access that causes a trap permits nothing here: the PS does it.

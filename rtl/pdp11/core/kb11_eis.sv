@@ -17,6 +17,13 @@ module kb11_eis
     input  op_e         start_op,
     input  logic [15:0] start_source,
     input  logic [15:0] start_register,
+    // kb11_fpu.sv uses these registers too: the pair for an operand, and `high` and the flags for a
+    // result. Its instruction ends with `fp_end`.
+    output logic [31:0] pair,
+    input  logic        fp_put,
+    input  logic [15:0] fp_word,
+    input  flags_t      fp_flags,
+    input  logic        fp_end,
     input  logic        high_comes,  // a part that takes `high` left R. That for `low` comes later
     input  logic        take_high,
     input  logic        take_low,
@@ -24,7 +31,7 @@ module kb11_eis
     output logic [15:0] low,
     output flags_t      flags
 );
-  logic [31:0] pair, value;
+  logic [31:0] value;
   logic [15:0] source;
   op_e op;
   logic [4:0] step;  // 0: nothing to do
@@ -129,6 +136,12 @@ module kb11_eis
       end
     end
     if (take_low && (take_high || !high_waits) || take_high && (op == OP_ASH || low_taken)) busy <= 1'b0;
+    if (fp_put) begin
+      {high, flags} <= {fp_word, fp_flags};
+      hold <= 1'b0;
+      op <= OP_MUL;  // `take_high` alone does not end it
+    end
+    if (fp_end) busy <= 1'b0;
     if (clear) begin
       {busy, hold} <= '0;
       step <= '0;

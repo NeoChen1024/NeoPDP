@@ -110,7 +110,7 @@ fn program(rng: &mut Random) -> Vec<u16> {
     while code.len() < 700 {
         let quiet = QUIET[rng.below(QUIET.len() as u64) as usize].0;
         let word = rng.word();
-        match rng.below(26) {
+        match rng.below(30) {
             0..=2 => code.extend([0o013737, io(quiet), SAVE + 4]),
             3 => code.extend([0o123737, io(quiet) + 1, SAVE + 4]),
             // A transfer uses these registers at its end, and must not go into the program.
@@ -188,12 +188,33 @@ fn program(rng: &mut Random) -> Vec<u16> {
                 put(&mut code, kw11l::LKS, 0o100);
                 code.extend([0o000230, 0o000001]);
             }
+            // Floating point with the modes, the traps and the numbers that come.
             21 => code.extend(rng.pick(&[
                 &[0o170011][..],
+                &[0o170001],
                 &[0o170000],
                 &[0o172427, 0o40200],
-                &[0o174037, SAVE + 8],
+                &[0o170127, 0o7700],
+                &[0o170127, 0o240],
+                &[0o170337, SAVE + 8],
+                &[0o175037, SAVE + 8],
             ])),
+            26..=28 => {
+                let op = rng.pick(&[
+                    0o172437, 0o172037, 0o173037, 0o171037, 0o174037, 0o174037, 0o171437, 0o177437,
+                    0o176037, 0o177037, 0o175437, 0o173437,
+                ]);
+                code.extend([op | (rng.below(4) as u16) << 6, rng.buffer()]);
+            }
+            // CLRF (R0)+ clears a part of the buffer.
+            29 => code.extend([
+                0o012700,
+                rng.buffer(),
+                0o012702,
+                1 + rng.below(30) as u16,
+                0o170420,
+                0o077202,
+            ]),
             // PIRQ, the display and the switches, MMR0, an address without an answer.
             22 => put(&mut code, 0o17_777_772, rng.pick(&[0, 0, 0o1000, 0o40000])),
             23 => {

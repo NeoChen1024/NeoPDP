@@ -44,7 +44,7 @@ only on the desktop for now, but it already has the right face:
   It also has TCP/IP, over an emulated Ethernet card, or over a serial line like it's 1988.
   It has its own front panel. `--cpu pl` runs all of this on the core in the FPGA.
 * The PDP-11 core ([docs](docs/pdp11/core.md)): two instructions in each clock, out of order, with a window of 32, at
-  100 MHz. Floating point still goes to the ARM side.
+  100 MHz, with floating point and EIS in hardware. The ARM side does the devices and the rare instructions.
 * Tools for when things go wrong: record and replay of a complete run, checkpoints, breakpoints, scripts, and a control
   socket ([docs](docs/pdp10/emulator.md#operator-console)).
 * [`archive/`](archive): things that ended. The big one is my [first core](archive/ucode-core/README.md), which ran the
@@ -180,11 +180,11 @@ NeoKS10:
 
 NeoKB11, on the board at 100 MHz:
 
-* 45 MIPS in a session of Unix V5, and 36 MIPS while it compiles its own kernel, which takes 4 seconds.
-* 20 MIPS in a session of 2.11BSD that compiles `ls` and copies files. That one waits for its floating point, which the ARM
-  side does for now.
+* 44 MIPS in a session of Unix V5, and 36 MIPS while it compiles its own kernel, which takes 4 seconds.
+* 28 MIPS in a session of 2.11BSD that compiles `ls` and copies files.
+* About 10 MIPS in a loop that is mostly double precision, 10 times the interpreter below.
 * The Rust interpreter on the ARM core of the same board gets 1.1 to 1.7 MIPS.
-* Being out of order isn't free: about 25,000 LUTs, twice the PDP-10 with its front panel.
+* Being out of order isn't free: about 27,000 LUTs, more than twice the PDP-10 with its front panel.
 
 ## Docs and roadmap
 

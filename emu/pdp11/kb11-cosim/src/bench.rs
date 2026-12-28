@@ -12,6 +12,9 @@ pub struct Record {
     pub ps: u16,
     /// As `Cpu::all_registers`.
     pub registers: [u16; 16],
+    /// The FPS and the accumulators.
+    pub fps: u16,
+    pub ac: [u64; 6],
 }
 
 /// A write of the memory: the address of the word, the word, and a bit for each of its bytes.
@@ -77,6 +80,9 @@ pub const MMR: u32 = 9;
 pub const LIMITS: u32 = 10;
 pub const NEW_PAGES: u32 = 12;
 pub const WRITTEN: u32 = 14;
+/// The halves of the accumulators, the low one first, then the FPS.
+pub const ACCUMULATORS: u32 = 16;
+pub const FPS: u32 = 28;
 pub const PAGES: u32 = 64;
 const STATES: usize = 128;
 /// The words of the memory of the testbench, at the start all 0.
@@ -100,6 +106,8 @@ pub struct Bench {
     known: [Option<u32>; STATES],
     /// The memory of the testbench.
     memory: Vec<u16>,
+    /// The FPS and the accumulators after the last instruction.
+    floating: (u16, [u64; 6]),
 }
 
 fn text(e: std::io::Error) -> String {
@@ -128,6 +136,7 @@ impl Bench {
             line: String::new(),
             known: [None; STATES],
             memory: vec![0; WORDS],
+            floating: (0, [0; 6]),
         })
     }
 
@@ -161,6 +170,17 @@ impl Bench {
                         .map_err(text)?;
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Writes the FPS and the accumulators.
+    pub fn set_floating(&mut self, fps: u16, ac: &[u64; 6]) -> R<()> {
+        self.floating = (fps, *ac);
+        self.set(FPS, fps.into())?;
+        for (k, &ac) in (ACCUMULATORS..).step_by(2).zip(ac) {
+            self.set(k, ac as u32)?;
+            self.set(k + 1, (ac >> 32) as u32)?;
         }
         Ok(())
     }
@@ -205,7 +225,16 @@ impl Bench {
     }
 
     pub fn next(&mut self) -> R<Event> {
-        let mut words = self.line()?.split(' ');
+        let mut line = self.line()?.to_string();
+        if let Some(numbers) = line.strip_prefix("f ") {
+            let mut words = numbers.split(' ');
+            self.floating.0 = number(words.next())? as u16;
+            for ac in &mut self.floating.1 {
+                *ac = number(words.next())?;
+            }
+            line = self.line()?.to_string();
+        }
+        let mut words = line.split(' ');
         let kind = words.next().unwrap_or("");
         let mut next = || number(words.next());
         Ok(match kind {
@@ -215,6 +244,8 @@ impl Bench {
                 let mut record = Record {
                     pc: next()? as u16,
                     ps: next()? as u16,
+                    fps: self.floating.0,
+                    ac: self.floating.1,
                     ..Record::default()
                 };
                 for r in &mut record.registers {
@@ -253,6 +284,7 @@ impl Bench {
                 // The instructions changed these.
                 self.known[..=PS_AND_PC as usize].fill(None);
                 self.known[WRITTEN as usize..][..2].fill(None);
+                self.known[ACCUMULATORS as usize..=FPS as usize].fill(None);
                 if cause == Cause::Time {
                     self.known.fill(None);
                 }

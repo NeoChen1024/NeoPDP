@@ -10,31 +10,8 @@
 use std::fs::File;
 use std::path::Path;
 
-use kb11_machine::xxdp::{Operator, START, file, load, text_of};
-use kb11_machine::{DiskType, DriveType, Fpp, MEMORY, Machine, State};
-
-/// The trap of the maintenance mode, which this processor does not have. With FMM on,
-/// the FP11-C stops an instruction when its microprogram gets to the address in the
-/// micro-break register (FP11-C Maintenance Manual, page 3-29). The floating point
-/// diagnostics use it to test data paths. Without the trap, they wait for it in a
-/// loop, or they lose their stack. Here the first instruction after an LDFPS that
-/// turns FMM on gets to the address.
-///
-/// `before` is the state before the instruction at `pc`.
-fn micro_break(m: &mut Machine, armed: &mut bool, before: Fpp, pc: u16) {
-    const FMM: u16 = 0o20;
-    const SETI: u16 = 0o170002;
-    const LDFPS: u16 = 0o170100;
-    let word = m.bus.memory.words()[usize::from(pc) / 2];
-    if word & !0o77 == LDFPS {
-        *armed = m.cpu.fpp.status & FMM != 0;
-    } else if *armed && (word >= 0o170400 || word == SETI) {
-        *armed = false;
-        m.cpu.fpp = before;
-        m.cpu.fpp.status |= 0o100000;
-        (m.cpu.fpp.code, m.cpu.fpp.address, m.cpu.fpp.trap) = (0o16, pc, true);
-    }
-}
+use kb11_machine::xxdp::{MicroBreak, Operator, START, file, load, text_of};
+use kb11_machine::{DiskType, DriveType, MEMORY, Machine, State};
 
 /// An empty RP06 on unit 0, for the diagnostic of the RH70.
 fn attach_scratch(m: &mut Machine, name: &str) {
@@ -64,11 +41,9 @@ fn run_with(
     m.cpu.switches = switches;
     m.cpu.start(START, 0o340);
     let mut operator = Operator::new(text, count, answers);
-    let mut armed = false;
+    let mut micro_break = MicroBreak::default();
     while m.time() < time {
-        let (fpp, pc) = (m.cpu.fpp.clone(), m.cpu.registers()[7]);
-        let state = m.step(time);
-        micro_break(&mut m, &mut armed, fpp, pc);
+        let state = micro_break.step(&mut m, |m| m.step(time));
         if state == State::Halt {
             let pc = m.cpu.registers()[7];
             return (

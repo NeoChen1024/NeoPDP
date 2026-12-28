@@ -15,7 +15,8 @@ architecture of your machine first.
 For NeoKS10, the emulator, the microcode-level model and the pipelined core in the
 PL (`docs/pdp10/core.md`) run ITS. An earlier core in the PL is in
 `archive/ucode-core/`. `docs/pdp10/architecture.md`, "Plan", gives the state of each step.
-For NeoKB11, there is an emulator that runs RT-11 and Unix V5.
+For NeoKB11, the emulator and the out-of-order core in the PL (`docs/pdp11/core.md`) run RT-11,
+Unix V5 and 2.11BSD.
 For the parts that do not exist yet, the layout and the commands in this
 file are a plan. When you create a directory or a command, use the name
 that is given here. If a different name is necessary, change this file in
@@ -240,7 +241,8 @@ and `make bsd-install` makes the disks from it. The other targets do this if it 
   `COSIM_SEEDS`). `cosim-pl` runs short programs with the driver of the PS on the
   Verilator model of the core with its registers. `cosim-panel` compares the picture
   of `rtl/common/panel/` with that of `emu/common/front-panel`, for two layouts. `cosim-pdp11`
-  compares the core of the PDP-11 with `kb11-core-soft` on random programs, and on those of
+  compares the core of the PDP-11 with `kb11-core-soft` on random programs, with floating point from the
+  seed 100 on, and on those of
   `tests/pdp11/core-seeds.txt`, which found an error before. `cosim-pl-pdp11` runs random programs
   with devices with the driver of the PS on the Verilator model of the PDP-11 core with its
   registers.

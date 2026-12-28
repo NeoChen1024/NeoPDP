@@ -70,7 +70,8 @@ PANEL_RTL = ["rtl/pdp10/gen/panel_pkg.sv", "rtl/common/panel/panel_video.sv", "r
              "rtl/common/panel/panel_lamps.sv", "tb/common/panel/panel_sim.sv"]
 COSIM = ROOT / "emu/target/release/ks10-cosim"
 COSIM_SEEDS = (1, 2, 3)
-KB11_RTL = [f"rtl/pdp11/core/kb11_{name}.sv" for name in ("pkg", "decode", "alu", "queue", "eis", "fetch", "core")]
+KB11_SEEDS = (1, 101, 2, 102, 3, 103)  # from 100 on with floating point
+KB11_RTL = [f"rtl/pdp11/core/kb11_{name}.sv" for name in ("pkg", "decode", "alu", "queue", "eis", "fpu", "fetch", "core")]
 KB11_PL_RTL = KB11_RTL + ["rtl/pdp11/gen/regmap_pkg.sv", "rtl/common/unibus/unibus_cells.sv"] + [
     f"rtl/pdp11/core/kb11_{name}.sv" for name in ("mem", "regs", "pl")]
 KB11_COSIM = ROOT / "emu/target/release/kb11-cosim"
@@ -209,7 +210,7 @@ def test_kb11_mutant(module, text, workdir):
                    "-std=c++17"] + KB11_RTL + ["tb/pdp11/core/tb_core.cpp"], tree, 600)
     if rc != 0:
         return "invalid: does not compile"
-    for s in COSIM_SEEDS:
+    for s in KB11_SEEDS:
         rc, out = run([str(KB11_COSIM), "./tb_core", str(s)], tree, 120)
         if rc != 0:
             return f"killed: cosim seed {s}: {out.strip()[:120]!r}" if rc is not None else "killed: cosim timeout"
@@ -265,7 +266,7 @@ def main(argv=None):
     elif part == "unibus" or args.module in ("kb11_mem", "kb11_regs"):
         tests = "emu/pdp11/kb11-core-pl/tests/small.rs; formal no"
     elif part == "kb11":
-        tests = f"cosim seeds {COSIM_SEEDS}, emu/pdp11/kb11-core-pl/tests/small.rs; formal no"
+        tests = f"cosim seeds {KB11_SEEDS}, emu/pdp11/kb11-core-pl/tests/small.rs; formal no"
     else:
         tests = f"cosim seeds {COSIM_SEEDS}; formal no"
     print(f"{args.module}: {len(cands)} possible mutants{where}, testing {len(chosen)} "

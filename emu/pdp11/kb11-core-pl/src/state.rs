@@ -10,6 +10,9 @@ const MMR: usize = 9;
 const LIMITS: usize = 10;
 pub const NEW_PAGES: usize = 12;
 pub const WRITTEN: usize = 14;
+/// The halves of the accumulators, the low one first, then the FPS.
+pub const FLOATING: usize = 16;
+pub type Floating = [u32; 13];
 pub const PAGES: usize = 64;
 
 /// The page address and the page descriptor.
@@ -44,6 +47,22 @@ pub fn registers(cpu: &Cpu, bytes: usize) -> Registers {
     let limit = cpu.stack_limit().saturating_add(0o400);
     w[LIMITS] = two((bytes / 64) as u16, limit);
     w
+}
+
+pub fn floating(cpu: &Cpu) -> Floating {
+    let mut w = [0; _];
+    for (w, ac) in w.as_chunks_mut::<2>().0.iter_mut().zip(cpu.fpp.ac) {
+        *w = [ac as u32, (ac >> 32) as u32];
+    }
+    w[12] = cpu.fpp.status.into();
+    w
+}
+
+pub fn put_floating(cpu: &mut Cpu, w: &Floating) {
+    for (ac, w) in cpu.fpp.ac.iter_mut().zip(w.as_chunks::<2>().0) {
+        *ac = u64::from(w[1]) << 32 | u64::from(w[0]);
+    }
+    cpu.fpp.status = w[12] as u16;
 }
 
 /// Page `n` of [`FIXED`]: the addresses do not change, and the last one is the I/O page.

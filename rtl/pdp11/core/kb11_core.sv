@@ -31,6 +31,8 @@ module kb11_core
     //               no trap (write only)
     //   12, 13      the pages whose registers the program wrote. A write of 12 clears both
     //   14, 15      the pages with a write
+    //   16 to 27    the halves of AC0 to AC5, the low one first
+    //   28          the FPS
     //   64 to 127   the PAR and the PDR of a page
     // The PS can also write them while an access to a register waits for it.
     input  logic        set_valid,
@@ -77,7 +79,9 @@ module kb11_core
     output logic        record_interrupt,
     output logic [15:0][15:0] record_registers,
     output logic [15:0] record_ps,
-    output logic [15:0] record_pc
+    output logic [15:0] record_pc,
+    output logic [15:0] record_fps,
+    output logic [5:0][63:0] record_ac
 );
   localparam int TOP = 4 + SET_BITS;  // the highest bit of an address that selects a set
   localparam int ALUQ = 6, LOADQ = 6, ADDRESSQ = 6, DATAQ = 6;
@@ -145,6 +149,11 @@ module kb11_core
   logic [5:0] reg_page;
   logic [15:0] reg_word, page_pdr;
   logic [4:0] s_at, s_at1;
+  logic fp_full, fp_empty, fp_done, fp_fail, fp_commit;
+  fp_part_t fp_part;
+  logic [15:0] fp_words[4], fps;
+  flags_t fp_flags;
+  logic [31:0] eis_register;
 
   num_t head, tail, safe, safe_end;
   logic window_empty;
@@ -303,6 +312,13 @@ module kb11_core
   // interrupt comes. After SPL, one more instruction comes first.
   logic k_interrupt, k_waits, k_empty, k_take, interrupt_waits;
   logic [15:0] vector;
+  // The places of a floating point instruction depend on the FPS. So this instruction waits here for
+  // one clock before its first place leaves (`k_fp`). This stage has its own copy of the modes. After
+  // a new start and after LDFPS, it gets them again when no instruction before can change them.
+  logic [1:0] k_fp;
+  logic k_double, k_long, k_modes_old;
+  need_t k_fp_need;
+  assign k_fp_need = fp_need(fp_shape(k_word[k_at][0], k_double, k_long));
   logic [1:0] k_one;  // the instruction has one place that is not done
   function automatic logic is_last(input need_t n);
     is_last = (n & (n - 7'd1)) == '0;
@@ -321,7 +337,7 @@ module kb11_core
     k_opens[i] = k_word[i][0][15:3] == 13'o00023 && status.mode == 2'd0 && request > k_word[i][0][2:0];
   assign k_waits = (interrupt_waits && !(k_empty && after_spl) || k_spl == SPL_STOP) && !k_interrupt && !k_begun;
   assign k_take = k_empty && !k_begun && !k_interrupt && !after_spl && !at_limit && request > status.level;
-  assign k_go = k_valid != '0 && r_ready && !k_waits && !(k_waits_ps[k_at] && !(
+  assign k_go = k_valid != '0 && r_ready && !k_waits && !k_fp[k_at] && !(k_waits_ps[k_at] && !(
       r_valid == '0 && safe == tail && head == safe_end && c_valid == '0));
   // MUL, DIV, ASH and ASHC wait for the one before them, so they begin as the first place. BHI
   // and BLOS need all flags from one place: the first instruction must be CMP or TST.
@@ -348,6 +364,8 @@ module kb11_core
         .vector_in(vector),
         .new_ps(new_ps),
         .need(k_need[i]),
+        .fp_double(k_double),
+        .fp_long(k_long),
         .waits(k_waits_ps[i]),
         .ends(no_next),
         .store_data(k_store_data[i]),
@@ -403,12 +421,19 @@ module kb11_core
       k_counter <= f_counter;
       k_path <= f_path;
       k_begun <= 1'b0;
+      for (int i = 0; i < 2; i++) k_fp[i] <= f_word[i][0][15:12] == 4'hf && !f_error[i];
+    end else if (k_fp[k_at] && !k_modes_old) begin
+      k_fp[k_at] <= 1'b0;
+      k_need[k_at] <= k_fp_need;
+      k_one[k_at] <= is_last(k_fp_need);
     end else if (k_go) begin
       k_begun <= !k_last || k_pair;
       if (k_last) k_valid[k_at] <= 1'b0;
       else begin
         k_need[k_at] <= k_after[k_at];
         k_one[k_at] <= is_last(k_after[k_at]);
+        // The address of the next word of a floating point operand.
+        if (k_word[k_at][0][15:12] == 4'hf && !k_need[k_at][0]) k_word[k_at][1] <= k_word[k_at][1] + 16'd2;
       end
       if (k_pair) begin
         k_need[1] <= k_after[1];
@@ -424,11 +449,23 @@ module kb11_core
       k_valid <= 2'b01;
       k_error <= '0;
       k_word[0][0] <= 16'o4;
+      k_fp <= '0;
       k_need[0] <= FOR_TRAP;
       k_one[0] <= 1'b0;
       k_follow[0] <= pc;
       vector <= reg_answer;
     end
+    if (k_modes_old && fp_empty && r_valid == '0 && spare_valid == '0 && !wrong_valid && !flush) begin
+      {k_double, k_long} <= fps[7:6];
+      k_modes_old <= 1'b0;
+    end
+    if (k_go && k_last && k_word[k_at][0][15:8] == 8'o360 && !k_error[k_at])
+      unique case (k_word[k_at][0][7:0])
+        8'o001, 8'o011: k_double <= k_word[k_at][0][3];
+        8'o002, 8'o012: k_long <= k_word[k_at][0][3];
+        default: if (k_word[k_at][0][7:6] == 2'd1) k_modes_old <= 1'b1;
+      endcase
+    if (go || reset) k_modes_old <= 1'b1;
     interrupt_waits <= request > status.level;
     if (k_go && k_last) begin
       if (k_opens[k_at]) k_spl <= k_pair && k_one[1] ? SPL_STOP : SPL_ONE;
@@ -594,7 +631,7 @@ module kb11_core
   logic [1:0] q_valid;
   assign r_fire = r_valid[0] && state == S_RUN && !go && !wrong_valid && !flush && window_room &&
       ring_room && r_flags_ok && (q_valid == '0 || q_fire) &&
-      !(r_place[0].eis && eis_busy);
+      !(r_place[0].eis && eis_busy) && !(r_place[0].fp && fp_full);
   assign r_go = {r_fire && r_valid[1] && !r_late[0], r_fire};
 
   // ------------------------------------------------------------------------- Q: the queues
@@ -811,12 +848,60 @@ module kb11_core
       .start_op(x_part[eis_lane].op),
       .start_source(x_a[eis_lane]),
       .start_register(x_b[eis_lane]),
+      .pair(eis_register),
+      .fp_put(fp_done && fp_part.claims),
+      .fp_word(fp_words[0]),
+      .fp_flags(fp_flags),
+      .fp_end(fp_commit && fp_part.claims),
       .high_comes(r_go[0] && r_place[0].alu && r_place[0].op == OP_HIGH || r_go[1] && r_place[1].alu && r_place[1].op == OP_HIGH),
       .take_high(eis_take_high != '0),
       .take_low(eis_take_low != '0),
       .high(eis_high),
       .low(eis_low),
       .flags(eis_flags)
+  );
+
+  // The floating point. An instruction comes from the first place of R only.
+  logic [31:0] fp_get;
+  logic [1:0] c_last_place;
+  num_t c_num[2];
+  always_ff @(posedge clk) c_num <= '{head, head + 6'd1};
+  assign c_last_place = {c_valid[1] && c_ended[1].last, c_valid[0] && c_ended[0].last};
+  kb11_fpu fpu (
+      .clk(clk),
+      .reset(reset),
+      .flush(flush),
+      .stopped(stopped),
+      .set_valid(set_valid && set_at[6:4] == 3'd1),
+      .set_at(set_at[3:0]),
+      .set_data(set_data),
+      .get_at(get_at[3:0]),
+      .get_data(fp_get),
+      .status(fps),
+      .kernel(status.mode == 2'd0),
+      .put(r_fire && r_place[0].fp && !r_place[0].stop),
+      .put_part('{r_num[0], r_place[0].target[11:0], r_place[0].fp_loads, r_place[0].fp_back, r_place[0].fp_ahead,
+          r_place[0].fp_pair, r_place[0].fp_constant, r_place[0].fp_claims, !r_place[0].alu, r_place[0].imm}),
+      .full(fp_full),
+      .empty(fp_empty),
+      .next_free(window_room),
+      .next(r_num),
+      .load(write_q[B_LOAD]),
+      .load_word(result_q[B_LOAD]),
+      .pair_claim(r_fire && r_place[0].eis),
+      .pair_put(eis_pair != '0),
+      .pair_word(eis_register[31:16]),
+      .done(fp_done),
+      .fail(fp_fail),
+      .part(fp_part),
+      .words(fp_words),
+      .flags(fp_flags),
+      .safe(safe),
+      .commit(fp_commit),
+      .ended(c_last_place),
+      .ended_num(c_num),
+      .record_status(record_fps),
+      .record_ac(record_ac)
   );
 
   // ------------------------------------------------------------------- I and G: the ALUs
@@ -827,13 +912,14 @@ module kb11_core
     logic [1:0]  imm_of;  // the operands that are the immediate number: B, A
     logic        c_done;
     logic [1:0]  flow;
+    logic        fp_word;
     logic [15:0] imm;
   } alu_part_t;
   typedef struct packed {
     num_t              num;
     logic              based;
     logic [15:0]       number;
-    logic signed [3:0] step;
+    logic signed [4:0] step;
     logic              is_byte;
     logic              on_stack;
     logic [2:0]        map;
@@ -886,6 +972,7 @@ module kb11_core
         imm_of: {q_place[i].b == FROM_IMM, q_place[i].a == FROM_IMM},
         c_done: q_c[i].done,
         flow: q_place[i].flow,
+        fp_word: q_place[i].fp_word,
         imm: q_place[i].imm
     };
     assign put_tag[0] = '{q_a[i], q_b[i], q_c[i]};
@@ -914,9 +1001,10 @@ module kb11_core
         .done_good(x_good[g]),
         .done_again(1'b0)
     );
-    // The parts that wait for the result of kb11_eis.sv.
+    // The parts that wait for the result of kb11_eis.sv or kb11_fpu.sv.
     always_ff @(posedge clk)
-      for (int k = 0; k < ALUQ; k++) if (put_at[0][k]) takes[k] <= q_place[i].op inside {OP_HIGH, OP_LOW};
+      for (int k = 0; k < ALUQ; k++)
+        if (put_at[0][k]) takes[k] <= q_place[i].op inside {OP_HIGH, OP_LOW} || q_place[i].fp_word;
     always_ff @(posedge clk) begin
       wake[g] <= '{start && !flush, start_part.num};
       g_valid[g] <= start && !flush && !reset;
@@ -1367,6 +1455,9 @@ module kb11_core
   end
   logic [BANKS-1:0] unit_valid;
   assign unit_valid = {xa_store_valid, xa_load_valid, m_valid, x_valid[1], x_valid[0]};
+  logic [15:0] g_number[2];
+  always_comb
+    for (int g = 0; g < 2; g++) g_number[g] = g_part[g].fp_word ? fp_words[g_part[g].imm[1:0]] : g_part[g].imm;
   logic [PORTS-1:0] g_imm_of;
   assign g_imm_of = {3'b000, g_part[1].imm_of, g_part[0].imm_of};
   for (genvar p = 0; p < PORTS; p++) begin : g_read
@@ -1388,7 +1479,7 @@ module kb11_core
     (* keep = "true" *) logic [15:0] rest;
     (* keep = "true" *) logic [1:0] from;
     always_comb begin
-      rest = g_imm_of[p] ? g_part[p/2%2].imm : registers[g_tag[p].num[3:0]] & {16{g_tag[p].done}};
+      rest = g_imm_of[p] ? g_number[p/2%2] : registers[g_tag[p].num[3:0]] & {16{g_tag[p].done}};
       g_good[p] = g_tag[p].done;
       for (int b = 0; b < BANKS; b++) begin
         if (b > B_LOAD) rest |= result[b] & {16{here[b]}};
@@ -1900,6 +1991,8 @@ module kb11_core
     done_load <= '{m_valid && m_done && !flush && !reset, m_load.num};
     done_data <= '{xd_valid && xd_good && !flush && !reset, xd_part.num};
     for (int g = 0; g < 2; g++) if (done_alu[g].valid) wait_alu[done_alu[g].num[4:0]] <= 1'b0;
+    if (fp_done && fp_part.waits) wait_alu[fp_part.num[4:0]] <= 1'b0;
+    if (fp_fail) bad[fp_part.num[4:0]] <= 1'b1;
     if (done_load.valid) wait_load[done_load.num[4:0]] <= 1'b0;
     if (done_data.valid) wait_data[done_data.num[4:0]] <= 1'b0;
     if (check_q) begin
@@ -1926,7 +2019,7 @@ module kb11_core
       register_of[r_num[i][4:0]] <= 1'b0;
       trap_of[r_num[i][4:0]] <= r_place[i].special == DO_TRAP;
       return_of[r_num[i][4:0]] <= r_place[i].special == DO_RETURN;
-      wait_alu[r_num[i][4:0]] <= r_place[i].alu;
+      wait_alu[r_num[i][4:0]] <= r_place[i].alu || r_place[i].fp;
       wait_load[r_num[i][4:0]] <= r_place[i].load;
       wait_address[r_num[i][4:0]] <= r_place[i].store;
       wait_data[r_num[i][4:0]] <= r_place[i].store && r_place[i].data != FROM_IMM;
@@ -2082,6 +2175,7 @@ module kb11_core
   always_comb begin
     get_data = {registers[{get_at[2:0], 1'b1}], registers[{get_at[2:0], 1'b0}]};
     if (get_at[6]) get_data = {page_pdr, page_base[reg_page]};
+    else if (get_at[4]) get_data = fp_get;
     else if (get_at[3])
       unique case (get_at[2:0])
         3'd0: get_data = {pc, status_word(status, flags)};

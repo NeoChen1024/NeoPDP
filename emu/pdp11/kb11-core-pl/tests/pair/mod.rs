@@ -96,7 +96,7 @@ fn view(m: &kb11_machine::Machine) -> String {
     let code = memory[end.saturating_sub(96)..end].as_chunks::<2>().0;
     let code: Vec<u16> = code.iter().map(|w| u16::from_le_bytes(*w)).collect();
     format!(
-        "{} {:?}, PC {:06o} PS {:06o} SPL {}\n{}\n{}\n{}\nbefore the PC: {}\nrequest {}, quiet to {}, {} characters",
+        "{} {:?}, PC {:06o} PS {:06o} SPL {}\n{}\n{}\n{}\nFPS {:06o} AC {:016x?} exception {:o} at {:06o}\nbefore the PC: {}\nrequest {}, quiet to {}, {} characters",
         m.time(),
         m.cpu.state(),
         s.pc,
@@ -105,6 +105,10 @@ fn view(m: &kb11_machine::Machine) -> String {
         octal(&s.registers),
         octal(&base),
         octal(&descriptor),
+        m.cpu.fpp.status,
+        m.cpu.fpp.ac,
+        m.cpu.fpp.code,
+        m.cpu.fpp.address,
         octal(&code),
         m.bus.request(),
         m.bus.quiet(),

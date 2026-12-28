@@ -23,6 +23,8 @@ fn state<B: Words>(m: &Machine<B>) -> Record {
         pc: m.cpu.registers()[7],
         ps: m.cpu.ps(),
         registers: m.cpu.all_registers(),
+        fps: m.cpu.fpp.status,
+        ac: m.cpu.fpp.ac,
     }
 }
 
@@ -40,6 +42,14 @@ fn changes(old: &Record, new: &Record) -> String {
     for (name, (a, b)) in NAMES.iter().zip(old.registers.iter().zip(&new.registers)) {
         if a != b {
             text += &format!(" {name} {b:06o}");
+        }
+    }
+    if old.fps != new.fps {
+        text += &format!(" FPS {:06o}", new.fps);
+    }
+    for (n, (a, b)) in old.ac.iter().zip(&new.ac).enumerate() {
+        if a != b {
+            text += &format!(" AC{n} {b:016x}");
         }
     }
     text

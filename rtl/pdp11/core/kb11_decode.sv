@@ -22,6 +22,8 @@ module kb11_decode
     input  logic [15:0] vector_in,
     input  logic [15:0] new_ps,  // of a trap, from its place 2 on
     input  need_t       need,
+    input  logic        fp_double,  // the modes of the FPS
+    input  logic        fp_long,
     output logic        waits,   // this place needs `new_ps`, and the end of all instructions before
     output logic        ends,    // a trap or a return: no instruction comes after it
     output logic [15:0] store_data,  // the word of a store with FROM_IMM
@@ -54,10 +56,10 @@ module kb11_decode
                                        input logic s, input logic [1:0] ps_mode,
                                        input logic [2:0] pages);
     logic [2:0] m, r;
-    logic signed [3:0] step;
+    logic signed [4:0] step;
     operand = '0;
     {m, r} = spec;
-    step = is_byte && r < 3'd6 ? 4'sd1 : 4'sd2;
+    step = is_byte && r < 3'd6 ? 5'sd1 : 5'sd2;
     operand.at.base = name_of(r, s, ps_mode);
     operand.at.map = pages;
     if (r == 3'd7) begin
@@ -76,9 +78,9 @@ module kb11_decode
       operand.at.on_stack = ps_mode == 2'd0 && r == 3'd6 && (m == 3'd1 || m == 3'd2 || m == 3'd4);
       unique case (m)
         3'd2: {operand.at.change, operand.at.step} = {1'b1, step};
-        3'd3: {operand.at.change, operand.at.step} = {1'b1, 4'sd2};
+        3'd3: {operand.at.change, operand.at.step} = {1'b1, 5'sd2};
         3'd4: {operand.at.change, operand.at.step, operand.at.number} = {1'b1, -step, 16'(-step)};
-        3'd5: {operand.at.change, operand.at.step, operand.at.number} = {1'b1, -4'sd2, -16'd2};
+        3'd5: {operand.at.change, operand.at.step, operand.at.number} = {1'b1, -5'sd2, -16'd2};
         3'd6, 3'd7: operand.at.number = number;
         default: ;
       endcase
@@ -245,7 +247,7 @@ module kb11_decode
 
   // An address at the SP.
   function automatic address_t at_stack(input logic [1:0] m, input logic [2:0] pages,
-                                        input logic signed [3:0] number, input logic signed [3:0] step);
+                                        input logic signed [3:0] number, input logic signed [4:0] step);
     at_stack = '0;
     at_stack.based = 1'b1;
     at_stack.base = name_of(3'd6, 1'b0, m);
@@ -262,23 +264,113 @@ module kb11_decode
     at_name.map = pages;
   endfunction
 
+  // The floating point.
+  logic is_fp;
+  fp_shape_t shape;
+  logic [3:0] fp_left;     // the words that are not done
+  logic [1:0] fp_at;       // the word of this place
+  logic fp_last;           // it is the last one
+  logic [2:0] fp_before;   // the words without this one
+  address_t fp_address;
+  assign is_fp = w[15:12] == 4'hf;
+  assign shape = fp_shape(w, fp_double, fp_long);
+  assign fp_left = need[4:1];
+  assign fp_before = shape.words - 3'd1;
+  assign fp_last = (fp_left & (fp_left - 4'd1)) == '0;
+  assign fp_at = fp_left[0] ? 2'd0 : fp_left[1] ? 2'd1 : fp_left[2] ? 2'd2 : 2'd3;
+  // The stage K adds 2 to the word after the instruction for each word of the operand.
+  always_comb begin
+    logic back;
+    back = d_spec[5:3] == 3'd4;
+    fp_address = d.at;
+    if (shape.pointer) begin
+      fp_address = at_name(N_T0, map);
+      fp_address.number = {13'd0, fp_at, 1'b0};
+    end else if (w[2:0] != 3'd7 && w[5:3] != 3'd6) begin
+      fp_address.number = (back ? -16'(shape.step) : 16'd0) + {13'd0, fp_at, 1'b0};
+      fp_address.change = fp_address.change && fp_last;
+      fp_address.step = back ? -5'({1'b0, shape.step}) : {1'b0, shape.step};
+    end
+    fp_address.is_byte = 1'b0;
+    fp_address.memory = 1'b1;
+  end
+
   always_comb begin
     logic [2:0] now;
     now = 3'd3;
     for (int k = 6; k >= 0; k--) if (need[k]) now = 3'(k);
     place = '0;
     place.last = (need & (need - 7'd1)) == '0;
-    store_data = next;
+    store_data = is_fp ? 16'd0 : next;
     place.is_byte = is_byte;
     place.op = op;
     place.target = next + {{7{w[7]}}, w[7:0], 1'b0};
-    if (is_trap || is_return) begin
+    if (is_fp) begin
+      place.is_byte = 1'b0;
+      place.op = OP_MOV;
+      place.target = w;
+      {place.fp_double, place.fp_long} = {fp_double, fp_long};
+      place.fp_pair = shape.pair;
+      place.fp_constant = shape.constant;
+      // CLRF gives its words at once, and has no result.
+      place.fp_claims = shape.pair || shape.result || shape.store && shape.memory && w[11:8] != 4'h1;
+      place.imm = word[1];
+      if (!shape.known) begin
+        place.stop = 1'b1;
+      end else if (now == 3'd0) begin
+        place.load = 1'b1;
+        place.load_at = d.at;
+        place.load_at.is_byte = 1'b0;
+        place.load_at.memory = 1'b1;
+        place.write = 1'b1;
+        place.write_name = N_T0;
+      end else if (now == 3'd6) begin
+        place.alu = 1'b1;
+        place.op = OP_HIGH;
+        place.write = w[11:6] != '0 && !shape.memory;
+        place.write_name = name_of(w[2:0], set, mode);
+        // STFPS does not change the flags.
+        place.write_nzv = w[11:6] != 6'o02;
+        place.write_c = place.write_nzv;
+      end else if (now == 3'd5) begin
+        place.fp = 1'b1;
+        place.eis = shape.result;
+        place.fp_ahead = {2'd0, shape.result};
+      end else if (shape.pair) begin
+        place.eis = 1'b1;
+        place.alu = 1'b1;
+        place.op = OP_PAIR;
+        place.a = FROM_NAME;
+        place.a_name = name_of(w[2:0], set, mode);
+      end else if (!shape.store) begin
+        place.load = 1'b1;
+        place.load_at = fp_address;
+        place.fp = fp_last;
+        place.fp_loads = 1'b1;
+        place.fp_back = fp_before[1:0];
+      end else begin
+        place.store = 1'b1;
+        place.store_at = fp_address;
+        if (place.fp_claims) begin
+          place.alu = 1'b1;
+          place.a = FROM_IMM;
+          place.fp_word = 1'b1;
+          place.imm = {14'd0, fp_at};
+          place.fp = fp_left[0];
+          place.eis = fp_left[0];
+          place.fp_ahead = fp_before + 3'(shape.result);
+        end else begin
+          place.data = FROM_IMM;
+          place.fp = fp_last;
+        end
+      end
+    end else if (is_trap || is_return) begin
       place.is_byte = 1'b0;
       if (now < 3'd2) begin
         place.load = 1'b1;
         {place.new_ps, place.new_pc} = {now[0], !now[0]};
         if (is_return) begin
-          place.load_at = at_stack(mode, map, now[0] ? 4'sd2 : 4'sd0, now[0] ? 4'sd4 : 4'sd0);
+          place.load_at = at_stack(mode, map, now[0] ? 4'sd2 : 4'sd0, now[0] ? 5'sd4 : 5'sd0);
         end else begin
           place.load_at.number = {vector[15:2], now[0], 1'b0};
           place.load_at.map = pages_of(2'd0, 1'b1, relocate, spaces);
@@ -288,7 +380,7 @@ module kb11_decode
         place.store = !new_bad;
         place.data = FROM_IMM;
         place.store_at = at_stack(new_status.mode, new_map, now[0] ? -4'sd4 : -4'sd2,
-                                  now[0] ? -4'sd4 : 4'sd0);
+                                  now[0] ? -5'sd4 : 5'sd0);
         place.store_at.memory = 1'b1;
         if (!now[0]) store_data = status_word(status, flags);
         place.stop = new_bad;
@@ -418,7 +510,7 @@ module kb11_decode
             if (w[8:6] == 3'd7) place.link = LINK_PUSH_PC;
             if (w[8:6] == 3'd5) place.link = LINK_PUSH_R5;
             place.store = 1'b1;
-            place.store_at = at_stack(mode, map, -4'sd2, -4'sd2);
+            place.store_at = at_stack(mode, map, -4'sd2, -5'sd2);
             place.store_at.memory = 1'b1;
             place.data = FROM_IMM;
             if (w[8:6] != 3'd7) begin
@@ -443,7 +535,7 @@ module kb11_decode
           place.a = w[2:0] == 3'd7 ? FROM_LOAD : FROM_NAME;
           place.a_name = name_of(w[2:0], set, mode);
           place.load = 1'b1;
-          place.load_at = at_stack(mode, map, 4'sd0, 4'sd2);
+          place.load_at = at_stack(mode, map, 4'sd0, 5'sd2);
           place.write_load = w[2:0] != 3'd7;
           place.write_name = place.a_name;
         end else if (is_sob) begin

@@ -12,6 +12,8 @@
 //                 slow, so that the stores fill all places of the core. LEVEL is that of the interrupts that
 //                 wait. The answer is one line for the instructions that ended in one clock:
 //                   r COUNT INTERRUPT PC PS REGISTER...   (16 registers)
+//                 before it, if the state of the floating point changed:
+//                   f FPS AC...   (6 accumulators)
 //                 one for each write of the memory:
 //                   w ADDR WORD BYTES
 //                 and then "e CAUSE CLOCKS COUNT SPL": CAUSE is 1 for an instruction that
@@ -26,6 +28,7 @@
 //                 the answer for the register, and the new level of the interrupts.
 //   t K           the answer is one line with the state K
 //   q             end
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -87,6 +90,7 @@ public:
         slow_writes_ = slow == 2;
         forgotten_ = ~0u;
         records_ = true;
+        floating_ = floating();
         until_stopped();
         top_->limit = limit;
         top_->run = 1;
@@ -144,6 +148,14 @@ private:
         uint8_t bytes;
         uint64_t due;
     };
+
+    // The FPS, then the halves of the accumulators, the low one first.
+    using Floating = std::array<uint32_t, 13>;
+    Floating floating() const {
+        Floating f{top_->record_fps};
+        for (int k = 0; k < 12; k++) f[k + 1] = top_->record_ac[k];
+        return f;
+    }
 
     void until_stopped() {
         for (int k = 0; k < 5000 && !top_->stopped; k++) clock();
@@ -212,6 +224,12 @@ private:
         if (beat_ < 0) beat_ = 0;
         now_++;
         if (top_->record && records_) {
+            if (const Floating f = floating(); f != floating_) {
+                floating_ = f;
+                printf("f %x", f[0]);
+                for (int k = 0; k < 6; k++) printf(" %llx", (unsigned long long)f[2 * k + 2] << 32 | f[2 * k + 1]);
+                printf("\n");
+            }
             printf("r %x %x %x %x", top_->record, top_->record_interrupt, top_->record_pc, top_->record_ps);
             for (int k = 0; k < 16; k++)
                 printf(" %x", uint16_t(top_->record_registers[k / 2] >> (16 * (k % 2))));
@@ -227,6 +245,7 @@ private:
     uint32_t line_ = 0, forgotten_ = ~0u;
     int beat_ = 4;
     bool slow_ = false, slow_writes_ = false, records_ = false;
+    Floating floating_{};
     int asked_ = -1;  // the clocks to the answer; -1: no access; -2: the commands for it
     uint32_t level_ = 0;
 };

@@ -257,6 +257,8 @@ pub struct Machine<'a, B> {
     copies: Vec<u32>,
     /// The last step used a page with a trap.
     trapped: bool,
+    /// Its instruction.
+    pc: u16,
 }
 
 impl<'a, B: Words> Machine<'a, B> {
@@ -277,6 +279,7 @@ impl<'a, B: Words> Machine<'a, B> {
             },
             copies: Vec::new(),
             trapped: false,
+            pc: 0,
         }
     }
 
@@ -308,6 +311,7 @@ impl<'a, B: Words> Machine<'a, B> {
         self.memory.unit = false;
         self.memory.device = None;
         self.cpu.trap_page();
+        self.pc = self.cpu.registers()[7];
         self.cpu.step(&mut self.memory);
         self.trapped = self.cpu.trap_page();
     }
@@ -355,6 +359,17 @@ impl<'a, B: Words> Machine<'a, B> {
     /// that waits, or an access to a register that the core does only to the memory.
     pub fn for_the_ps(&mut self, word: Option<u16>) -> bool {
         let memory = word.is_none_or(only_memory);
+        // An exception of the floating point, with the trap or without it.
+        if self.cpu.fpp.status & 0o100000 != 0
+            && self.cpu.fpp.address == self.pc
+            && word.is_some_and(|w| w >= 0o170000)
+        {
+            return true;
+        }
+        // LDFPS that turns the maintenance mode on.
+        if word.is_some_and(|w| w & !0o77 == 0o170100) && self.cpu.fpp.status & 0o20 != 0 {
+            return true;
+        }
         word.is_some_and(is_for_the_ps)
             || self.memory.error
             || self.memory.page_byte
@@ -415,6 +430,7 @@ impl<'a, B: Words> Machine<'a, B> {
             bench::PS_AND_PC,
             two(self.cpu.ps(), self.cpu.registers()[7]),
         )?;
+        bench.set_floating(self.cpu.fpp.status, &self.cpu.fpp.ac)?;
         for n in 0..64 {
             let page = self.page(n);
             bench.set(bench::PAGES + n, page)?;

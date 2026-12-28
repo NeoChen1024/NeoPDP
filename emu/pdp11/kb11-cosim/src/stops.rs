@@ -14,6 +14,11 @@ fn strange_previous(spec: u16) -> bool {
     spec & 7 == 7 && matches!(spec >> 3 & 7, 0 | 1 | 2 | 4 | 5)
 }
 
+/// The same for a floating point operand, or an accumulator that is not there.
+fn strange_floating(spec: u16) -> bool {
+    matches!(spec, 6 | 7) || spec & 7 == 7 && matches!(spec >> 3 & 7, 1 | 4 | 5)
+}
+
 /// A number in the instruction, or the PC.
 fn constant(spec: u16) -> bool {
     matches!(spec & 0o77, 0o07 | 0o27)
@@ -25,10 +30,11 @@ pub fn only_writes(word: u16) -> bool {
 }
 
 /// The core does some accesses of these instructions only to the memory: the pushes of EMT,
-/// TRAP, BPT, IOT and JSR, and the read of a pointer for MTPI and MTPD.
+/// TRAP, BPT, IOT and JSR, the read of a pointer for MTPI and MTPD, and all of the floating point.
 pub fn only_memory(word: u16) -> bool {
     match decode(word) {
         Op::Emt | Op::Trap | Op::Bpt | Op::Iot | Op::Jsr => true,
+        _ if word >= 0o170000 => true,
         Op::Mtpi | Op::Mtpd => matches!(word >> 3 & 7, 3 | 5 | 7),
         _ => false,
     }
@@ -72,6 +78,15 @@ pub fn is_for_the_ps(word: u16) -> bool {
         Op::Mul | Op::Div | Op::Ash | Op::Ashc => strange(d, false) || register >= 6,
         Op::Mfpi | Op::Mfpd | Op::Mtpi | Op::Mtpd => strange_previous(d),
         Op::Spl | Op::Emt | Op::Trap | Op::Bpt | Op::Iot | Op::Rti | Op::Rtt => false,
+        Op::Cfcc | Op::Setf | Op::Setd | Op::Seti | Op::Setl => false,
+        Op::Ldfps | Op::Ldexp | Op::Ldcif => strange(d, false) || d == 7,
+        Op::Stfps | Op::Stexp | Op::Stcfi => strange(d, true),
+        Op::Stf | Op::Stcfd | Op::Clrf => strange_floating(d) || d == 0o27,
+        Op::Absf | Op::Negf => mode != 0 || d >= 6,
+        Op::Ldf | Op::Addf | Op::Subf | Op::Mulf | Op::Divf | Op::Modf | Op::Cmpf | Op::Tstf => {
+            strange_floating(d)
+        }
+        Op::Ldcdf => strange_floating(d),
         _ => true,
     }
 }

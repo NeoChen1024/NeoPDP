@@ -17,7 +17,7 @@ use plio::place::{self, Place};
 
 use crate::place::{DESIGN, Mapped};
 use crate::regmap::core as map;
-use crate::state::{self, FIXED, NEW_PAGES, PAGES, PDR_W, PS_AND_PC, Page, WRITTEN};
+use crate::state::{self, FIXED, FLOATING, NEW_PAGES, PAGES, PDR_W, PS_AND_PC, Page, WRITTEN};
 
 /// An error of the core or of its model. The state of the machine is not complete.
 pub type Fault = String;
@@ -38,6 +38,7 @@ pub struct Counts {
     pub alone: u64,
 }
 
+const RESET: u16 = 5;
 /// The switch register and the display register of the processor.
 const SWITCHES: u32 = 0o17_777_570;
 /// An access of the core that does not have an answer is an error after this time.
@@ -58,12 +59,15 @@ const CELL_POST: u32 = 1 << 17;
 pub struct Machine {
     m: kb11_machine::Machine,
     regs: Box<dyn Regs + Send>,
-    /// The state that the core has, as far as the PS knows: the registers, and the pages with
-    /// their bit W.
+    /// The state that the core has, as far as the PS knows: the registers, the floating point, and
+    /// the pages with their bit W.
     registers: state::Registers,
+    floating: state::Floating,
     pages: [Page; 64],
-    /// The core has the state of the processor, and `m` an old one.
+    /// The core has the state of the processor, and `m` an old one. Most instructions that the
+    /// PS does need no floating point, so this part of the state stays longer in the core.
     away: bool,
+    floating_away: bool,
     /// The last value of STATUS after a stop.
     status: u32,
     /// The words of CELLS for [`QUIET`], and that for the switches.
@@ -181,8 +185,10 @@ impl Machine {
             m,
             regs,
             registers: [!0; _],
+            floating: [!0; _],
             pages: [(!0, !0); _],
             away: false,
+            floating_away: false,
             status: 0,
             cells: [0; _],
             switches: 0,
@@ -273,6 +279,18 @@ impl Machine {
     /// Gives `kb11-machine` the complete state. The caller can then read and change the
     /// machine.
     pub fn sync(&mut self) {
+        self.sync_processor();
+        self.sync_floating();
+    }
+
+    fn sync_floating(&mut self) {
+        if std::mem::take(&mut self.floating_away) {
+            self.floating = self.read_state(FLOATING);
+            state::put_floating(&mut self.m.cpu, &self.floating);
+        }
+    }
+
+    fn sync_processor(&mut self) {
         if !std::mem::take(&mut self.away) {
             return;
         }
@@ -318,6 +336,15 @@ impl Machine {
             if *self.m.cpu.pages() != self.pages {
                 self.push_pages();
             }
+        }
+        if !self.floating_away {
+            let new = state::floating(&self.m.cpu);
+            for (n, &word) in new.iter().enumerate() {
+                if word != self.floating[n] {
+                    self.write_state(FLOATING + n, word);
+                }
+            }
+            self.floating = new;
         }
         self.push_devices();
     }
@@ -411,6 +438,7 @@ impl Machine {
                 self.sync();
             }
             if !self.away && (!self.m.cpu.core_can() || self.m.look_is_due(until)) {
+                self.sync_floating();
                 let (state, time) = self.m.step_idle(until);
                 self.counts.alone += 1;
                 waited += time;
@@ -441,6 +469,7 @@ impl Machine {
         let until = self.m.time() + 1;
         if !self.away && !self.m.cpu.core_can() {
             self.counts.alone += 1;
+            self.sync_floating();
             return Ok(self.m.step(until));
         }
         self.go(until)?;
@@ -475,7 +504,7 @@ impl Machine {
             self.access(start, &mut limit, s, &mut vector);
         };
         self.status = s;
-        self.away = true;
+        (self.away, self.floating_away) = (true, true);
         let done = map::data::DONE.get(self.read(map::DATA));
         if let Some(f) = self.regs.fault() {
             return Err(f);
@@ -496,7 +525,11 @@ impl Machine {
                 false => Err(format!("a stop after {done} of {limit} instructions")),
             };
         }
-        self.sync();
+        self.sync_processor();
+        // After an interrupt, the next instruction is another one.
+        if vector.is_some() || self.floating_is_next() {
+            self.sync_floating();
+        }
         self.counts.alone += 1;
         if !begun {
             self.m.bus.advance(1);
@@ -514,20 +547,14 @@ impl Machine {
                 cpu.step(bus);
             }
         }
-        // Floating point instructions often come together. This takes less time than a start
-        // of the core for each one.
-        while self.m.time() < until && self.m.cpu.core_can() && self.floating_is_next() {
-            self.m.step(until);
-            self.counts.alone += 1;
-        }
         Ok(())
     }
 
-    /// The next instruction is one for the floating point processor.
+    /// The next instruction can use the state of the floating point. RESET clears the FPS.
     fn floating_is_next(&self) -> bool {
         let next = self.m.cpu.next_address();
         let word = next.and_then(|a| self.m.bus.memory.read(a));
-        word.is_some_and(|w| w >> 12 == 0o17)
+        word.is_none_or(|w| w >> 12 == 0o17 || w == RESET)
     }
 
     /// The access that waits. `start` is the time of the start of the core.

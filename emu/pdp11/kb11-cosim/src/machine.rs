@@ -1,17 +1,22 @@
 //! `kb11-core-soft` with a small memory, and its state as the core wants it.
 
+use std::collections::VecDeque;
+
 use kb11_core_soft::{Bus, Cpu, IO_PAGE, Mapping};
 use kb11_machine::Unibus;
 
-use crate::bench::{self, Bench, R, Store};
+use crate::bench::{self, Bench, Kind, R, Request, Store};
 use crate::program::{PROGRAM, Random};
-use crate::stops::is_for_the_ps;
+use crate::stops::{is_for_the_ps, only_memory};
 
 /// The bytes of the memory of a random program.
 pub const MEMORY: u32 = 0o1_000_000;
 
+const PS: u32 = 0o17_777_776;
 const STACK_LIMIT: u32 = 0o17_777_774;
 const MMR0: u32 = 0o17_777_572;
+/// Bit 12 of MMR0: an access to a page with a trap.
+const TRAP: u16 = 0o10000;
 const MMR3: u32 = 0o17_772_516;
 /// The first registers of the pages of each mode: the descriptors, then the addresses 40 later.
 const PAGES: [Option<u32>; 4] = [
@@ -26,39 +31,80 @@ pub trait Words: Bus {
     fn words(&self) -> &[u16];
 }
 
-/// The memory of a random program, without devices.
-pub struct Small(pub Vec<u16>);
+/// The first address of the registers of [`Small`].
+pub const DEVICE: u32 = 0o17_764_000;
+const DEVICES: usize = 16;
+
+/// The memory of a random program, and a device: register 0 counts its reads, a write to
+/// register 1 makes an interrupt, and register 15 does not answer. The others are memory.
+pub struct Small {
+    pub words: Vec<u16>,
+    registers: [u16; DEVICES],
+    /// The level and the vector.
+    pub request: Option<(u8, u16)>,
+}
+
+impl Small {
+    pub fn new(words: Vec<u16>) -> Self {
+        Self {
+            words,
+            registers: [0; DEVICES],
+            request: None,
+        }
+    }
+
+    fn device(address: u32) -> Option<usize> {
+        let n = address.checked_sub(DEVICE)? as usize / 2;
+        (n < DEVICES - 1).then_some(n)
+    }
+}
 
 impl Words for Small {
     fn words(&self) -> &[u16] {
-        &self.0
+        &self.words
     }
 }
 
 impl Bus for Small {
     fn read(&mut self, address: u32) -> Option<u16> {
-        self.0.get(address as usize / 2).copied()
+        if let Some(n) = Self::device(address) {
+            let word = self.registers[n];
+            if n == 0 {
+                self.registers[n] = word.wrapping_add(1);
+            }
+            return Some(word);
+        }
+        self.words.get(address as usize / 2).copied()
     }
 
     fn write(&mut self, address: u32, word: u16) -> Option<()> {
-        *self.0.get_mut(address as usize / 2)? = word;
+        if let Some(n) = Self::device(address) {
+            self.registers[n] = word;
+            if n == 1 {
+                self.request = Some((4 | (word >> 6 & 3) as u8, 4 * (word & 0o77)));
+            }
+            return Some(());
+        }
+        *self.words.get_mut(address as usize / 2)? = word;
         Some(())
     }
 
     fn write_byte(&mut self, address: u32, byte: u8) -> Option<()> {
-        let word = self.0.get_mut(address as usize / 2)?;
-        let mut bytes = word.to_le_bytes();
+        let old = match Self::device(address) {
+            Some(n) => self.registers[n],
+            None => *self.words.get(address as usize / 2)?,
+        };
+        let mut bytes = old.to_le_bytes();
         bytes[address as usize & 1] = byte;
-        *word = u16::from_le_bytes(bytes);
-        Some(())
+        self.write(address & !1, u16::from_le_bytes(bytes))
     }
 
     fn request(&self) -> u8 {
-        0
+        self.request.map_or(0, |r| r.0)
     }
 
     fn acknowledge(&mut self, _level: u8) -> u16 {
-        0
+        self.request.take().map_or(0, |r| r.1)
     }
 
     fn reset(&mut self) {}
@@ -74,54 +120,97 @@ impl Words for Unibus {
 pub struct Watched<'a, B> {
     pub bus: &'a mut B,
     pub stores: Vec<Store>,
-    /// There was an access to an address without memory or to a register, or a trap.
-    pub outside: bool,
+    /// The accesses of the last instruction to registers that the core does not have, with the
+    /// word that a read gives. The core must ask for the same ones.
+    pub accesses: VecDeque<(Request, Option<u16>)>,
+    /// The instruction ended with an error.
+    error: bool,
+    /// It wrote a byte of a register of a page. The core leaves this to the PS.
+    page_byte: bool,
+    /// Registers of pages changed.
+    pub pages: bool,
     /// The last address of the I/O page.
     pub device: Option<u32>,
-    /// The instructions that the core did have no interrupt between them.
-    pub quiet: bool,
+    /// The instructions of the core have no interrupt between them, if it tells none.
+    quiet: bool,
+    vector: Option<u16>,
+}
+
+/// The processor of a page register: the core has the PS and these.
+fn is_page_register(address: u32) -> bool {
+    matches!(address >> 6, 0o177_722 | 0o177_723 | 0o177_776)
 }
 
 impl<B: Words> Watched<'_, B> {
     /// Returns true for an address of the memory.
-    fn look(&mut self, address: u32) -> bool {
-        let inside = (address as usize) < 2 * self.bus.words().len();
-        self.outside |= !inside;
-        if address >= IO_PAGE {
-            self.device = Some(address);
+    fn look(&self, address: u32) -> bool {
+        (address as usize) < 2 * self.bus.words().len()
+    }
+
+    /// `address` can be odd for one byte.
+    fn log(&mut self, kind: Kind, address: u32, word: u16, bytes: u8, answer: Option<u16>) {
+        self.device = Some(address);
+        if address & !1 == PS || is_page_register(address) {
+            if kind == Kind::Write && is_page_register(address) {
+                self.pages = true;
+                self.page_byte |= bytes != 3;
+            }
+            return;
         }
-        inside
+        let request = Request {
+            kind,
+            address: address as u16 & 0o17776,
+            word,
+            bytes,
+        };
+        self.accesses.push_back((request, answer));
     }
 }
 
 impl<B: Words> Bus for Watched<'_, B> {
     fn read(&mut self, address: u32) -> Option<u16> {
-        self.look(address);
-        self.bus.read(address)
+        let answer = self.bus.read(address);
+        if address >= IO_PAGE {
+            self.log(Kind::Read, address, 0, 0, answer);
+        }
+        answer
     }
 
     fn write(&mut self, address: u32, word: u16) -> Option<()> {
+        let answer = self.bus.write(address, word);
         if self.look(address) {
             self.stores.push((address, word, 3));
+        } else if address >= IO_PAGE {
+            self.log(Kind::Write, address, word, 3, answer.map(|()| 0));
         }
-        self.bus.write(address, word)
+        answer
     }
 
     fn write_byte(&mut self, address: u32, byte: u8) -> Option<()> {
+        let answer = self.bus.write_byte(address, byte);
+        let odd = address & 1;
+        let word = u16::from(byte) << (8 * odd);
         if self.look(address) {
-            let odd = address & 1;
-            let word = u16::from(byte) << (8 * odd);
             self.stores.push((address & !1, word, 1 << odd));
+        } else if address >= IO_PAGE {
+            self.log(Kind::Write, address, word, 1 << odd, answer.map(|()| 0));
         }
-        self.bus.write_byte(address, byte)
+        answer
     }
 
     fn request(&self) -> u8 {
-        if self.quiet { 0 } else { self.bus.request() }
+        // One interrupt at a time.
+        if self.quiet || self.vector.is_some() {
+            0
+        } else {
+            self.bus.request()
+        }
     }
 
     fn acknowledge(&mut self, level: u8) -> u16 {
-        self.bus.acknowledge(level)
+        let vector = self.bus.acknowledge(level);
+        self.vector = Some(vector);
+        vector
     }
 
     fn reset(&mut self) {
@@ -132,8 +221,17 @@ impl<B: Words> Bus for Watched<'_, B> {
         self.bus.unibus_map(on);
     }
 
-    fn special(&mut self) {
-        self.outside = true;
+    fn internal_read(&mut self, address: u32, word: u16) {
+        self.log(Kind::Read, address, 0, 0, Some(word));
+    }
+
+    fn internal_write(&mut self, address: u32, word: u16, mask: u16) {
+        let bytes = u8::from(mask & 0o377 != 0) | u8::from(mask >> 8 != 0) << 1;
+        self.log(Kind::Write, address, word & mask, bytes, Some(0));
+    }
+
+    fn error(&mut self) {
+        self.error = true;
     }
 }
 
@@ -151,9 +249,13 @@ impl<'a, B: Words> Machine<'a, B> {
             memory: Watched {
                 bus,
                 stores: Vec::new(),
-                outside: false,
+                accesses: VecDeque::new(),
+                error: false,
+                page_byte: false,
+                pages: false,
                 device: None,
                 quiet: true,
+                vector: None,
             },
             copies: Vec::new(),
         }
@@ -181,26 +283,54 @@ impl<'a, B: Words> Machine<'a, B> {
         Some(self.register(first + 2 * (n & 0o17)))
     }
 
-    /// The next step does an instruction that the core left. Returns its word if there is a
-    /// reason: the core does not have it, or it has an error, a trap or an access to a register.
-    pub fn step_for_core(&mut self) -> Option<u16> {
-        let pc = self.cpu.registers()[7];
-        self.memory.outside = false;
+    /// Does one instruction, without an interrupt before it.
+    pub fn step(&mut self) {
+        self.memory.accesses.clear();
+        (self.memory.error, self.memory.page_byte) = (false, false);
         self.memory.device = None;
-        let at = (self.code_page(pc) + u32::from(pc & 0o17777)) as usize / 2;
-        let word = self.memory.bus.words().get(at).copied();
         // An access to a page with a trap sets bit 12.
         let status = self.register(MMR0);
-        if status & 0o10000 != 0 {
-            self.set_register(MMR0, status & !0o10000);
+        if status & TRAP != 0 {
+            self.set_register(MMR0, status & !TRAP);
         }
-        let status = status & 0o160000;
         self.cpu.step(&mut self.memory);
-        let reason = word.is_none_or(is_for_the_ps)
-            || self.memory.outside
+    }
+
+    /// Does the traps and interrupts that wait, and then one instruction.
+    pub fn step_alone(&mut self) {
+        (self.memory.quiet, self.memory.vector) = (false, None);
+        self.step();
+        self.memory.quiet = true;
+    }
+
+    /// Takes one interrupt, and gives its vector.
+    pub fn interrupt(&mut self) -> Option<u16> {
+        self.memory.accesses.clear();
+        (self.memory.error, self.memory.device) = (false, None);
+        (self.memory.quiet, self.memory.vector) = (false, None);
+        self.cpu.service(&mut self.memory);
+        self.memory.quiet = true;
+        self.memory.vector
+    }
+
+    /// The instruction at the PC.
+    pub fn word(&mut self) -> Option<u16> {
+        let pc = self.cpu.registers()[7];
+        let at = (self.code_page(pc) + u32::from(pc & 0o17777)) as usize / 2;
+        self.memory.bus.words().get(at).copied()
+    }
+
+    /// If the core had a reason to leave the last step to the PS. `word` is None for an
+    /// interrupt. The reason is an instruction that the core does not have, an error, a trap
+    /// that waits, or an access to a register that the core does only to the memory.
+    pub fn for_the_ps(&mut self, word: Option<u16>) -> bool {
+        let memory = word.is_none_or(only_memory);
+        word.is_some_and(is_for_the_ps)
+            || self.memory.error
+            || self.memory.page_byte
+            || memory && self.memory.device.is_some()
             || !self.core_can()
-            || self.register(MMR0) & 0o170000 != status;
-        reason.then_some(word.unwrap_or(0))
+            || self.register(MMR0) & TRAP != 0
     }
 
     /// The physical address of the page of an instruction, for a message.
@@ -220,6 +350,22 @@ impl<'a, B: Words> Machine<'a, B> {
             .fold(0, |all, n| all | 1 << n)
     }
 
+    /// The PDR and the PAR of page `n`, in the order of the core.
+    pub fn page(&mut self, n: u32) -> u32 {
+        let (rule, base) = match self.descriptor(n) {
+            Some(d) => {
+                let base = PAGES[n as usize >> 4].map_or(0, |p| p + 0o40 + 2 * (n & 0o17));
+                (d & !0o100, self.register(base))
+            }
+            // Nothing permits an access in the mode 2.
+            None if n & 8 != 0 => (0, 0),
+            None if n & 7 == 7 => (0o77406, 0o177600),
+            None => (0o77406, (n & 7) as u16 * 0o200),
+        };
+        u32::from(rule) << 16 | u32::from(base)
+    }
+
+    /// Gives the state to the core.
     pub fn give(&mut self, bench: &mut Bench) -> R<()> {
         let written = self.written();
         bench.set(bench::WRITTEN, written as u32)?;
@@ -229,6 +375,15 @@ impl<'a, B: Words> Machine<'a, B> {
         }
         bench.set(bench::PS, self.cpu.ps().into())?;
         bench.set(bench::PC, self.cpu.registers()[7].into())?;
+        for n in 0..64 {
+            let page = self.page(n);
+            bench.set(bench::PAGES + n, page)?;
+        }
+        self.give_relocation(bench)
+    }
+
+    /// The state that the registers on the PS change.
+    pub fn give_relocation(&mut self, bench: &mut Bench) -> R<()> {
         let mapping = self.cpu.mapping();
         let spaces = u32::from(self.register(MMR3) & 7);
         bench.set(
@@ -240,30 +395,6 @@ impl<'a, B: Words> Machine<'a, B> {
         bench.set(bench::MEMORY_TOP, self.memory.bus.words().len() as u32 / 32)?;
         let limit = self.register(STACK_LIMIT).saturating_add(0o400);
         bench.set(bench::STACK, limit.into())?;
-        for n in 0..64 {
-            let page = match self.descriptor(n) {
-                Some(d) => {
-                    let base = PAGES[n as usize >> 4].map_or(0, |p| p + 0o40 + 2 * (n & 0o17));
-                    let access = d & 7;
-                    u32::from(matches!(access, 2 | 5 | 6)) << 25
-                        | u32::from(access == 6) << 24
-                        | u32::from(d >> 3 & 1) << 23
-                        | u32::from(d >> 8 & 0o177) << 16
-                        | u32::from(self.register(base))
-                }
-                // Nothing permits an access in the mode 2.
-                None if n & 8 != 0 => 0,
-                None => {
-                    let base = if n & 7 == 7 {
-                        0o177600
-                    } else {
-                        (n & 7) * 0o200
-                    };
-                    3 << 24 | 0o177 << 16 | base
-                }
-            };
-            bench.set(bench::PAGES + n, page)?;
-        }
         Ok(())
     }
 }
@@ -273,13 +404,13 @@ impl Machine<'_, Small> {
     /// copies of it.
     pub fn relocate(&mut self, rng: &mut Random) {
         let bytes = u32::from(PROGRAM);
-        let program: Vec<u16> = self.memory.bus.0[..bytes as usize / 2].to_vec();
+        let program: Vec<u16> = self.memory.bus.words[..bytes as usize / 2].to_vec();
         let wide = rng.one_in(2);
         let copies: Vec<u32> = (0..1 + rng.below(3))
             .map(|k| bytes + 2 * bytes * k as u32 + 64 * rng.below(0o200) as u32)
             .collect();
         for (k, &at) in copies.iter().enumerate() {
-            let copy = &mut self.memory.bus.0[at as usize / 2..][..program.len()];
+            let copy = &mut self.memory.bus.words[at as usize / 2..][..program.len()];
             copy.copy_from_slice(&program);
             // The copies have other numbers in MOV #N,Rn, so that a fetch from the wrong
             // one gives another result.
@@ -301,6 +432,9 @@ impl Machine<'_, Small> {
                     let access =
                         [6, 6, 6, 6, 6, 6, 2, 0][rng.below(1 + 7 * u64::from(n % 8)) as usize];
                     ((copy + 0o20000 * (n % 8)) / 64, length << 8 | access)
+                } else if n % 8 == 7 && rng.one_in(2) {
+                    // The I/O page.
+                    (0o17_760_000 / 64, 0o77406)
                 } else {
                     let access = [6, 6, 6, 6, 2, 0, 4, 5, 1][rng.below(9) as usize];
                     let down = u16::from(rng.one_in(4)) << 3;

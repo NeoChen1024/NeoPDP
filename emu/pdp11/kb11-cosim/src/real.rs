@@ -3,16 +3,16 @@
 //! report has the instructions for each clock, and what the core left to the PS.
 
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 
+use kb11_core_soft::State;
 use kb11_core_soft::instructions::decode;
-use kb11_core_soft::{Bus, State};
 use kb11_machine::Machine as Whole;
 use kb11_perf::workload::Workload;
 
 use crate::bench::{Bench, R};
-use crate::compare::{Counts, compare};
+use crate::compare::{Counts, Stop, compare};
 use crate::machine::{Machine, Words};
 use crate::stops::is_for_the_ps;
 
@@ -46,7 +46,7 @@ fn sample(
     counts: &mut Counts,
     reasons: &mut Reasons,
 ) -> R<()> {
-    let mut last = Vec::new();
+    let mut last = VecDeque::new();
     let mut done = 0;
     let mut warm = true;
     let mut new = Counts::default();
@@ -61,12 +61,15 @@ fn sample(
         }
         let before = new.instructions;
         let mut m = Machine::new(&mut whole.cpu, &mut whole.bus);
-        let why = if m.core_can() && m.memory.bus.request() <= (m.cpu.ps() >> 5 & 7) as u8 {
-            bench.sync(m.memory.bus.words())?;
-            compare(bench, &mut m, RUN, false, &mut new, &mut last)?.map(|word| reason(word, &m))
+        let why = if m.core_can() {
+            bench.sync(m.memory.bus.words(), &[])?;
+            match compare(bench, &mut m, RUN, false, &mut new, &mut last)? {
+                Stop::Limit => None,
+                Stop::Alone(Some(word)) => Some(reason(word, &m)),
+                Stop::Alone(None) => Some("an interrupt".into()),
+            }
         } else {
-            m.memory.quiet = false;
-            m.cpu.step(&mut m.memory);
+            m.step_alone();
             Some("not for the core".into())
         };
         if let Some(why) = why {

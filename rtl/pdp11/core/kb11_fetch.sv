@@ -5,6 +5,12 @@
 // of targets has the virtual and the physical address of a target. The next clock compares
 // the physical one with the page register, because this register can change.
 //
+// The guesses. The table of targets has two branches for each 8 bytes. An entry says where the
+// next address comes from: the entry, one of the two stacks of return addresses, or the table
+// of the indirect jumps. The counters and this last table have the path as a part of their
+// address. The path of a block does not have the branch that goes to the block, if this was the
+// last one: the read of the tables starts in the clock that finds this branch.
+//
 // A line comes into the cache only while no instruction is in the core (`idle`). So the
 // cache has the line of each instruction in the core, and a store finds there if it changes
 // one of them.
@@ -18,7 +24,10 @@ module kb11_fetch
     // Start at an address. `plain`: without the table of targets.
     input  logic        go,
     input  logic [15:0] go_pc,
-    input  logic        go_plain,
+    input  path_t       go_path,
+    input  logic        go_push,    // the branch before it is a call that has `go_return`
+    input  logic        go_push_r5,
+    input  logic [15:0] go_return,
     input  logic        hold,       // no new start yet
     input  logic        halt,       // no fetch at all
     output logic        busy,       // the clear of the tags, or a line comes
@@ -37,6 +46,7 @@ module kb11_fetch
     output logic [15:0] follow,     // the address after it
     output logic [15:0] guess,      // the next address of the front end
     output logic [1:0]  counter,
+    output path_t       path,       // before the instruction
     output logic        error,      // the PS finds out why
     input  logic        take,
     // The branches that ended.
@@ -47,6 +57,10 @@ module kb11_fetch
     input  logic        learn_new,   // the table of targets did not have it
     input  logic [1:0]  learn_counter,
     input  logic [15:0] learn_target,
+    input  logic [11:0] learn_path,  // `older` of the block
+    input  logic        learn_indirect,
+    input  link_e       learn_link,
+    output path_t       ended_path,  // after the last branch that ended
     // A store looks for its line, and removes it.
     input  logic [21:5] look_at,
     output logic        look_hit,
@@ -75,17 +89,31 @@ module kb11_fetch
 
   // ------------------------------------------------------- the tables, by physical address
   typedef struct packed {
-    logic        valid;
-    logic        condition;
-    logic [1:0]  at;        // the last word of the branch
-    logic [8:0]  tag;
-    logic [15:0] target;
-    logic [21:6] page;      // the upper bits of its physical address
+    logic [21:6] page;  // the upper bits of its physical address
+    logic [15:0] va;
+  } goal_t;
+  typedef enum logic [2:0] {
+    KIND_ALWAYS,
+    KIND_CONDITION,
+    KIND_BACK_PC,
+    KIND_BACK_R5,
+    KIND_INDIRECT
+  } kind_e;
+  typedef struct packed {
+    logic       valid;
+    kind_e      kind;
+    logic       push_pc, push_r5;
+    logic [1:0] at;        // the last word of the branch
+    logic [8:0] tag;
+    goal_t      goal;
   } target_t;
   // An array of structures does not become a block RAM.
-  (* ram_style = "block" *) logic [$bits(target_t)-1:0] targets[1024];
+  (* ram_style = "block" *) logic [$bits(target_t)-1:0] targets0[1024], targets1[1024];
+  (* ram_style = "block" *) logic [$bits(goal_t)-1:0] indirect[1024];
+  (* ram_style = "distributed" *) goal_t stack_pc[8], stack_r5[8];
   (* ram_style = "block" *) logic [1:0] counters0[4096], counters1[4096], counters2[4096], counters3[4096];
-  target_t f_target;
+  target_t f_target[2];
+  goal_t f_indirect;
   logic [1:0] f_counter[4];
   (* ram_style = "block" *) logic [63:0] way0[4<<SET_BITS];
   (* ram_style = "block" *) logic [63:0] way1[4<<SET_BITS];
@@ -112,26 +140,67 @@ module kb11_fetch
       f_check[21:6] >= memory_top || !wide && f_check[17:13] == '1;
   assign f_hit0 = f_tag0 == {1'b1, f_pa[21:TOP+1]};
   assign f_hit1 = f_tag1 == {1'b1, f_pa[21:TOP+1]};
-  assign f_taken = !plain && f_target.valid && f_target.tag == f_pa[21:13] &&
-      f_target.at >= f_pc[2:1] && (!f_target.condition || f_counter[f_target.at][1]);
+  // The first taken branch of the two.
+  logic f_take[2], f_use[2];
+  goal_t f_goal[2], f_go;
+  logic [1:0] f_at;
+  path_t f_path;
+  always_comb begin
+    for (int w = 0; w < 2; w++) begin
+      f_take[w] = !plain && f_target[w].valid && f_target[w].tag == f_pa[21:13] &&
+          f_target[w].at >= f_pc[2:1] &&
+          (f_target[w].kind != KIND_CONDITION || f_counter[f_target[w].at][1]);
+      unique case (f_target[w].kind)
+        KIND_BACK_PC:  f_goal[w] = stack_pc[f_path.top_pc];
+        KIND_BACK_R5:  f_goal[w] = stack_r5[f_path.top_r5];
+        KIND_INDIRECT: f_goal[w] = f_indirect;
+        default:       f_goal[w] = f_target[w].goal;
+      endcase
+    end
+    f_use[1] = f_take[1] && (!f_take[0] || f_target[1].at < f_target[0].at);
+    f_use[0] = f_take[0] && !(f_take[1] && f_target[1].at < f_target[0].at);
+  end
+  assign f_taken = f_take[0] || f_take[1];
+  assign f_at = f_use[1] ? f_target[1].at : f_target[0].at;
+  assign f_go = f_use[1] ? f_goal[1] : f_goal[0];
   assign f_cross = f_pc[12:3] == '1 && !f_taken;
+  // The path after the block, and the return address of a call in it.
+  logic f_push_pc, f_push_r5;
+  link_e f_link;
+  goal_t f_return;
+  always_comb begin
+    target_t t;
+    t = f_use[1] ? f_target[1] : f_target[0];
+    f_push_pc = f_taken && t.push_pc;
+    f_push_r5 = f_taken && t.push_r5;
+    f_link = t.push_pc ? LINK_PUSH_PC : t.push_r5 ? LINK_PUSH_R5 : t.kind == KIND_BACK_PC ? LINK_POP_PC :
+        t.kind == KIND_BACK_R5 ? LINK_POP_R5 : LINK_NONE;
+    f_return = '{f_pa[21:6], {f_pc[15:3], t.at + 2'd1, 1'b0}};
+    if (t.at == 2'd3) f_return = '{page: 16'((f_pa[21:3] + 19'd1) >> 3), va: {f_pc[15:3] + 13'd1, 3'd0}};
+  end
 
   // The next read.
   logic start, next_valid;
   logic [15:0] next_pc;
   logic [21:0] next_pa;
+  logic [14:3] next_index;  // of the tables with the path
   assign start = wait_go && !hold && !stall;
   always_comb begin
     next_valid = 1'b0;
     next_pc = {f_pc[15:3] + 13'd1, 3'd0};
     next_pa = {f_pa[21:3] + 19'd1, 3'd0};
-    if (f_taken) begin
-      next_pc = f_target.target;
-      next_pa = {f_target.page, f_target.target[5:0]};
+    next_index = next_pa[14:3] ^ f_path.older;
+    for (int w = 0; w < 2; w++) begin
+      if (f_use[w]) begin
+        next_pc = f_goal[w].va;
+        next_pa = {f_goal[w].page, f_goal[w].va[5:0]};
+        next_index = {f_goal[w].page[14:6], f_goal[w].va[5:3]} ^ f_path.path;
+      end
     end
     if (start) begin
       next_pc = go_q;
       next_pa = go_pa;
+      next_index = go_pa[14:3] ^ f_path.older;
     end
     next_valid = start || f_valid && !f_cross;
   end
@@ -142,6 +211,7 @@ module kb11_fetch
   logic [15:0] b_pc, b_target;
   logic [21:0] b_pa;
   logic [1:0] b_at, b_counter[4];
+  path_t b_path;
   assign b_ready = b_valid && !b_moved && (b_hit || b_error);
   assign b_good = b_ready && room;
   assign stall = b_ready && !room;
@@ -159,6 +229,7 @@ module kb11_fetch
   // A buffer of 16 words, without gaps.
   typedef struct packed {
     logic        error;
+    logic [3:0]  block;    // the place of its path
     logic        taken;    // the front end goes to a target after this word
     logic [1:0]  counter;
     logic [1:0]  words;    // of an instruction that starts here
@@ -174,6 +245,10 @@ module kb11_fetch
   logic [1:0] goal_head, goal_tail;
   logic [2:0] goal_count;
   assign room = count <= 5'd12 && goal_count < 3'd4;
+  // The path before each block that has words in the buffer.
+  (* ram_style = "distributed" *) path_t paths[16];
+  logic [3:0] block;
+  path_t head_path;
 
   function automatic logic more(input logic [5:0] spec);
     more = spec[5:4] == 2'b11 || spec == 6'o27 || spec == 6'o37;
@@ -247,17 +322,21 @@ module kb11_fetch
       f_word1 <= way1[next_pa[TOP:3]];
       f_tag0 <= tags0[next_pa[TOP:5]];
       f_tag1 <= tags1[next_pa[TOP:5]];
-      f_target <= targets[next_pa[12:3]];
-      f_counter[0] <= counters0[next_pa[14:3]];
-      f_counter[1] <= counters1[next_pa[14:3]];
-      f_counter[2] <= counters2[next_pa[14:3]];
-      f_counter[3] <= counters3[next_pa[14:3]];
+      f_target[0] <= targets0[next_pa[12:3]];
+      f_target[1] <= targets1[next_pa[12:3]];
+      f_indirect <= indirect[next_index[12:3]];
+      f_counter[0] <= counters0[next_index];
+      f_counter[1] <= counters1[next_index];
+      f_counter[2] <= counters2[next_index];
+      f_counter[3] <= counters3[next_index];
     end
     if (fill == FILL_DATA && data_valid && !fill_way) way0[{fill_at[TOP:5], fill_word}] <= data;
     if (fill == FILL_DATA && data_valid && fill_way) way1[{fill_at[TOP:5], fill_word}] <= data;
   end
 
-  // The tables learn from the branches that end, in two clocks.
+  // The tables learn from the branches that end: the kind and the physical addresses (1), the
+  // counters and the indirect jumps (2), and then the table of targets, which must first know
+  // if it has the branch already (3).
   typedef struct packed {
     logic        valid;
     logic        condition;
@@ -266,10 +345,62 @@ module kb11_fetch
     logic [1:0]  counter;
     logic [15:0] pc;
     logic [15:0] target;
+    logic [11:0] path;
+    logic        indirect;
+    link_e       link;
   } learn_t;
   learn_t l1, l2;
   logic [21:0] l2_pa;
   logic [21:6] l2_page;
+  // The C compilers call `csv` with JSR R5 at the start of a function, and `csv` goes back with
+  // JMP (Rn) or JSR PC,(Rn). So an indirect jump to the last link of R5 is a return, and the
+  // link of this JSR is only a place on the stack.
+  (* ram_style = "distributed" *) logic [15:0] ended_r5[8];
+  logic l1_back;
+  link_e l1_link;
+  target_t l1_new, l2_new, l3_new, l3_old[2];
+  logic l3_valid, l3_has[2], l3_way;
+  logic [9:0] l3_at;
+  (* ram_style = "distributed" *) logic turn[1024];
+  always_comb begin
+    l1_back = l1.indirect && !(l1.link inside {LINK_POP_PC, LINK_POP_R5}) &&
+        l1.target == ended_r5[ended_path.top_r5];
+    l1_link = l1_back ? LINK_POP_R5 : l1.link;
+    l1_new = '0;
+    l1_new.valid = 1'b1;
+    l1_new.push_pc = l1_link == LINK_PUSH_PC;
+    l1_new.push_r5 = l1_link == LINK_PUSH_R5;
+    if (l1.condition) l1_new.kind = KIND_CONDITION;
+    else if (l1_link == LINK_POP_PC) l1_new.kind = KIND_BACK_PC;
+    else if (l1_link == LINK_POP_R5) l1_new.kind = KIND_BACK_R5;
+    else if (l1.indirect) l1_new.kind = KIND_INDIRECT;
+    l1_new.at = l1.pc[2:1];
+    for (int w = 0; w < 2; w++)
+      l3_has[w] = l3_old[w].valid && l3_old[w].tag == l3_new.tag && l3_old[w].at == l3_new.at;
+    l3_way = l3_has[1] || !l3_has[0] && turn[l3_at];
+  end
+  always_ff @(posedge clk) begin
+    if (l1.valid) begin
+      ended_path <= path_after(ended_path, l1.taken, l1.target, l1_link);
+      if (l1_link == LINK_PUSH_R5) ended_r5[ended_path.top_r5+3'd1] <= l1.pc + 16'd2;
+    end
+    if (reset) ended_path <= '0;
+    l2_new <= l1_new;
+    l3_valid <= l2.valid && l2.taken && l2.fresh && !l3_valid && !reset;
+    l3_new <= l2_new;
+    l3_new.tag <= l2_pa[21:13];
+    l3_new.goal <= '{l2_page, l2.target};
+    l3_at <= l2_pa[12:3];
+    if (l3_valid) turn[l3_at] <= !l3_way;
+  end
+  always_ff @(posedge clk)
+    if (l3_valid) begin
+      if (!l3_way) targets0[l3_at] <= l3_new;
+    end else l3_old[0] <= targets0[l2_pa[12:3]];
+  always_ff @(posedge clk)
+    if (l3_valid) begin
+      if (l3_way) targets1[l3_at] <= l3_new;
+    end else l3_old[1] <= targets1[l2_pa[12:3]];
   logic [1:0] l2_counter;
   logic [21:0] l1_goal;
   assign page_at[2] = {map, l1.pc[15:13]};
@@ -281,18 +412,19 @@ module kb11_fetch
     if (!l2.taken && l2.counter != 2'd0) l2_counter = l2.counter - 2'd1;
   end
   always_ff @(posedge clk) begin
-    l1 <= '{learn, learn_condition, learn_taken, learn_new, learn_counter, learn_pc, learn_target};
+    l1 <= '{learn, learn_condition, learn_taken, learn_new, learn_counter, learn_pc, learn_target,
+            learn_path, learn_indirect, learn_link};
     l2 <= l1;
     l2_pa <= physical(page[2], l1.pc[12:0], wide);
     l2_page <= l1_goal[21:6];
     if (l2.valid && l2.condition) begin
-      if (l2.pc[2:1] == 2'd0) counters0[l2_pa[14:3]] <= l2_counter;
-      if (l2.pc[2:1] == 2'd1) counters1[l2_pa[14:3]] <= l2_counter;
-      if (l2.pc[2:1] == 2'd2) counters2[l2_pa[14:3]] <= l2_counter;
-      if (l2.pc[2:1] == 2'd3) counters3[l2_pa[14:3]] <= l2_counter;
+      if (l2.pc[2:1] == 2'd0) counters0[l2_pa[14:3]^l2.path] <= l2_counter;
+      if (l2.pc[2:1] == 2'd1) counters1[l2_pa[14:3]^l2.path] <= l2_counter;
+      if (l2.pc[2:1] == 2'd2) counters2[l2_pa[14:3]^l2.path] <= l2_counter;
+      if (l2.pc[2:1] == 2'd3) counters3[l2_pa[14:3]^l2.path] <= l2_counter;
     end
-    if (l2.valid && l2.taken && l2.fresh)
-      targets[l2_pa[12:3]] <= {1'b1, l2.condition, l2.pc[2:1], l2_pa[21:13], l2.target, l2_page};
+    if (l2.valid && l2_new.kind == KIND_INDIRECT)
+      indirect[l2_pa[12:3]^l2.path[9:0]] <= {l2_page, l2.target};
     if (reset) {l1.valid, l2.valid} <= '0;
   end
 
@@ -313,6 +445,8 @@ module kb11_fetch
   assign follow = pc + 16'({have, 1'b0});
   assign guess = first[have-2'd1].taken ? goals[goal_head] : follow;
   assign counter = first[0].counter;
+  assign path = paths[first[have-2'd1].block];
+  assign head_path = paths[first[0].block];
   always_comb for (int k = 0; k < 3; k++) word[k] = first[k].word;
 
   // Before a new line comes, the buffer can have the first words of an instruction. They come
@@ -326,13 +460,13 @@ module kb11_fetch
     if (go || broken) begin
       wait_go <= 1'b1;
       go_q <= go ? go_pc : pc;
-      plain <= go ? go_plain : 1'b1;
+      plain <= !go;
     end else if (b_valid && b_moved) begin
       wait_go <= 1'b1;
       go_q <= b_pc;
     end else if (b_valid && !b_hit && !b_error) begin
-      // The line comes first.
-      wait_go <= 1'b0;
+      // The line comes first. If one for an old start still comes, look again.
+      wait_go <= fill == FILL_ASK || fill == FILL_DATA;
       go_q <= b_pc;
     end else if (fill_end) begin
       wait_go <= 1'b1;  // go_q has the address of the miss
@@ -353,14 +487,25 @@ module kb11_fetch
       b_error <= f_error;
       b_moved <= f_moved && !f_error;
       b_taken <= f_taken;
-      b_at <= f_target.at;
-      b_target <= f_target.target;
+      b_at <= f_at;
+      b_target <= f_go.va;
+      b_path <= f_path;
       b_pc <= f_pc;
       b_pa <= f_pa;
       b_counter <= f_counter;
     end
     if (flush || broken || halt) {f_valid, b_valid} <= '0;
     if (halt && !go) wait_go <= 1'b0;
+
+    // The path goes back with the fetch.
+    if (go) f_path <= go_path;
+    else if (broken || drop && count != '0) f_path <= head_path;
+    else if (b_valid && (b_moved || !b_hit && !b_error)) f_path <= b_path;
+    else if (f_valid && !stall) f_path <= path_after(f_path, f_taken, f_go.va, f_link);
+    if (go ? go_push && !go_push_r5 : f_valid && !stall && f_push_pc)
+      stack_pc[go ? go_path.top_pc : f_path.top_pc+3'd1] <= go ? '{'0, go_return} : f_return;
+    if (go ? go_push && go_push_r5 : f_valid && !stall && f_push_r5)
+      stack_r5[go ? go_path.top_r5 : f_path.top_r5+3'd1] <= go ? '{'0, go_return} : f_return;
 
     // The line of a miss. A new start ends the wait for it.
     unique case (fill)
@@ -390,10 +535,13 @@ module kb11_fetch
 
     // The buffer.
     if (b_good) begin
+      paths[block] <= b_path;
+      block <= block + 4'd1;
       for (int k = 0; k < 4; k++) begin
         if (3'(k) < b_count) begin
           buffer[tail+4'(k)] <= '{
               error: b_error,
+              block: block,
               taken: b_taken && 3'(k) == b_count - 3'd1,
               counter: b_counter[b_pc[2:1]+2'(k)],
               words: length(b_from[k]),
@@ -424,6 +572,8 @@ module kb11_fetch
     if (clear_at == '1) clearing <= 1'b0;
     if (reset) begin
       {wait_go, f_valid, b_valid, plain} <= '0;
+      f_path <= '0;
+      block <= '0;
       {head, tail, count, goal_head, goal_tail, goal_count} <= '0;
       fill <= FILL_NO;
       clearing <= 1'b1;

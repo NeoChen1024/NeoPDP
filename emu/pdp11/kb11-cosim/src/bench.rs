@@ -22,15 +22,49 @@ pub enum Cause {
     /// The PS does the instruction at the PC.
     Instruction,
     Limit,
+    /// The PS does the trap of the interrupt.
+    Interrupt,
     /// The core did not stop, and had a reset.
     Time,
 }
 
-pub struct Run {
-    pub records: Vec<Record>,
-    pub stores: Vec<Store>,
-    pub cause: Cause,
-    pub clocks: u64,
+/// An access to a register that the core does not have, or the vector of an interrupt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Read,
+    Write,
+    Vector,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Request {
+    pub kind: Kind,
+    /// The address of the word in the I/O page.
+    pub address: u16,
+    pub word: u16,
+    pub bytes: u8,
+}
+
+impl std::fmt::Display for Request {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let Self {
+            kind,
+            address,
+            word,
+            bytes,
+        } = self;
+        write!(f, "{kind:?} {address:o}: {word:06o} (bytes {bytes})")
+    }
+}
+
+/// What the testbench tells during a run.
+pub enum Event {
+    /// The end of an instruction, or of an interrupt.
+    Record(bool, Record),
+    Store(Store),
+    /// The core waits for [`Bench::answer`].
+    Request(Request),
+    End(Cause, u64),
 }
 
 /// The numbers of the state (the port `set_at` of the core).
@@ -91,7 +125,7 @@ impl Bench {
         self.input.write_fmt(line).map_err(text)
     }
 
-    fn answer(&mut self) -> R<&str> {
+    fn line(&mut self) -> R<&str> {
         self.line.clear();
         match self.output.read_line(&mut self.line).map_err(text)? {
             0 => Err("the testbench ended".into()),
@@ -99,8 +133,9 @@ impl Bench {
         }
     }
 
-    /// Makes the memory the same as `words`.
-    pub fn sync(&mut self, words: &[u16]) -> R<()> {
+    /// Makes the memory the same as `words`, without the words that the core itself is going to
+    /// write.
+    pub fn sync(&mut self, words: &[u16], except: &[Store]) -> R<()> {
         const BLOCK: usize = 1024;
         for (n, block) in words.chunks(BLOCK).enumerate() {
             let old = &mut self.memory[n * BLOCK..][..block.len()];
@@ -108,9 +143,9 @@ impl Bench {
                 continue;
             }
             for (k, (old, &word)) in old.iter_mut().zip(block).enumerate() {
-                if *old != word {
+                let address = 2 * (n * BLOCK + k);
+                if *old != word && !except.iter().any(|s| s.0 as usize == address) {
                     *old = word;
-                    let address = 2 * (n * BLOCK + k);
                     self.input
                         .write_fmt(format_args!("m {address:x} {word:x}\n"))
                         .map_err(text)?;
@@ -131,65 +166,80 @@ impl Bench {
     pub fn get(&mut self, at: u32) -> R<u32> {
         self.send(format_args!("t {at:x}\n"))?;
         self.input.flush().map_err(text)?;
-        number(Some(self.answer()?)).map(|n| n as u32)
+        let value = number(Some(self.line()?))? as u32;
+        self.known[at as usize] = Some(value);
+        Ok(value)
     }
 
-    pub fn run(&mut self, limit: u32, clocks: u64, slow: bool) -> R<Run> {
+    /// Starts a run. [`Bench::next`] gives what happens, up to the end.
+    pub fn run(&mut self, limit: u32, clocks: u64, slow: bool, level: u8) -> R<()> {
         self.send(format_args!(
-            "g {limit:x} {clocks:x} {:x}\n",
+            "g {limit:x} {clocks:x} {:x} {level:x}\n",
             u8::from(slow)
         ))?;
-        self.input.flush().map_err(text)?;
-        let mut run = Run {
-            records: Vec::new(),
-            stores: Vec::new(),
-            cause: Cause::Time,
-            clocks: 0,
-        };
-        loop {
-            let mut words = self.answer()?.split(' ');
-            let kind = words.next().unwrap_or("");
-            let mut next = || number(words.next());
-            match kind {
-                "r" => {
-                    let mut record = Record {
-                        pc: next()? as u16,
-                        ps: next()? as u16,
-                        ..Record::default()
-                    };
-                    for r in &mut record.registers {
-                        *r = next()? as u16;
-                    }
-                    run.records.push(record);
+        self.input.flush().map_err(text)
+    }
+
+    pub fn answer(&mut self, word: u16, error: bool, level: u8) -> R<()> {
+        self.send(format_args!("a {word:x} {:x} {level:x}\n", u8::from(error)))?;
+        self.input.flush().map_err(text)
+    }
+
+    pub fn next(&mut self) -> R<Event> {
+        let mut words = self.line()?.split(' ');
+        let kind = words.next().unwrap_or("");
+        let mut next = || number(words.next());
+        Ok(match kind {
+            "r" => {
+                let interrupt = next()? != 0;
+                let mut record = Record {
+                    pc: next()? as u16,
+                    ps: next()? as u16,
+                    ..Record::default()
+                };
+                for r in &mut record.registers {
+                    *r = next()? as u16;
                 }
-                "w" => run
-                    .stores
-                    .push((next()? as u32, next()? as u16, next()? as u8)),
-                "e" => {
-                    run.cause = match next()? {
-                        1 => Cause::Instruction,
-                        2 => Cause::Limit,
-                        _ => Cause::Time,
-                    };
-                    run.clocks = next()?;
-                    break;
-                }
-                _ => return Err(format!("the testbench: {:?}", self.line)),
+                Event::Record(interrupt, record)
             }
-        }
-        for (address, word, bytes) in &mut run.stores {
-            let mask = [0, 0o377, 0o177400, 0o177777][usize::from(*bytes)];
-            *word &= mask;
-            let old = &mut self.memory[*address as usize / 2];
-            *old = *old & !mask | *word;
-        }
-        // The instructions changed these.
-        self.known[..=PC as usize].fill(None);
-        self.known[WRITTEN as usize..][..2].fill(None);
-        if run.cause == Cause::Time {
-            self.known.fill(None);
-        }
-        Ok(run)
+            "w" => {
+                let (address, word, bytes) = (next()? as u32, next()? as u16, next()? as u8);
+                let mask = [0, 0o377, 0o177400, 0o177777][usize::from(bytes)];
+                let old = &mut self.memory[address as usize / 2];
+                *old = *old & !mask | word & mask;
+                Event::Store((address, word & mask, bytes))
+            }
+            "d" => {
+                let kind = match next()? {
+                    0 => Kind::Read,
+                    1 => Kind::Write,
+                    _ => Kind::Vector,
+                };
+                Event::Request(Request {
+                    kind,
+                    address: next()? as u16 & !1,
+                    word: next()? as u16,
+                    bytes: next()? as u8,
+                })
+            }
+            "e" => {
+                let cause = match next()? {
+                    1 => Cause::Instruction,
+                    2 => Cause::Limit,
+                    3 => Cause::Interrupt,
+                    _ => Cause::Time,
+                };
+                let clocks = next()?;
+                // The instructions changed these.
+                self.known[..=PC as usize].fill(None);
+                self.known[WRITTEN as usize..][..2].fill(None);
+                if cause == Cause::Time {
+                    self.known.fill(None);
+                }
+                Event::End(cause, clocks)
+            }
+            _ => return Err(format!("the testbench: {:?}", self.line)),
+        })
     }
 }
 

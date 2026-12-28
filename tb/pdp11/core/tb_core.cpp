@@ -6,15 +6,22 @@
 //
 //   m ADDR WORD   write a word of the memory; the caches lose its line
 //   s K WORD      write the state K (the port set_* of the core)
-//   g N MAX SLOW  run N instructions, or up to a stop. The times of the memory are those of
-//                 the board, or random if SLOW is 1. The answer is one line for each
-//                 instruction that ended:
-//                   r PC PS REGISTER...   (16 registers)
+//   g N MAX SLOW LEVEL
+//                 run N instructions, or up to a stop. The times of the memory are those of
+//                 the board, or random if SLOW is 1. LEVEL is that of the interrupts that
+//                 wait. The answer is one line for each instruction or interrupt that ended:
+//                   r INTERRUPT PC PS REGISTER...   (16 registers)
 //                 one for each write of the memory:
 //                   w ADDR WORD BYTES
 //                 and then "e CAUSE CLOCKS COUNT": CAUSE is 1 for an instruction that the
-//                 PS does, 2 for the limit, and 9 if the core did not stop in MAX clocks.
-//                 After 9, the core has a reset.
+//                 PS does, 2 for the limit, 3 for an interrupt that the PS does, and 9 if the
+//                 core did not stop in MAX clocks. After 9, the core has a reset.
+//                 If the core needs a register, there is a line
+//                   d KIND ADDR WORD BYTES
+//                 KIND is 0 for a read, 1 for a write, and 2 for the vector of an interrupt.
+//                 Then the testbench does the commands m and s, up to
+//   a WORD ERROR LEVEL
+//                 the answer for the register, and the new level of the interrupts.
 //   t K           the answer is one line with the state K
 //   q             end
 #include <cstdint>
@@ -39,7 +46,9 @@ public:
 
     void reset() {
         // The model starts with random inputs.
-        top_->run = top_->set_valid = top_->forget = 0;
+        top_->run = top_->set_valid = top_->forget = top_->reg_done = 0;
+        top_->request = 0;
+        asked_ = -1;
         top_->reset = 1;
         for (int k = 0; k < 4; k++) clock();
         top_->reset = 0;
@@ -70,7 +79,8 @@ public:
         return top_->get_data;
     }
 
-    void run(uint32_t limit, uint64_t max, bool slow) {
+    void run(uint32_t limit, uint64_t max, bool slow, uint32_t level) {
+        top_->request = level;
         slow_ = slow;
         forgotten_ = ~0u;
         records_ = true;
@@ -95,7 +105,36 @@ public:
         fflush(stdout);
     }
 
+    // One line of the input. Returns false at the end.
+    bool command() {
+        char line[128];
+        if (!fgets(line, sizeof line, stdin)) return false;
+        unsigned a = 0, b = 0, c = 0, d = 0;
+        sscanf(line + 1, "%x %x %x %x", &a, &b, &c, &d);
+        switch (line[0]) {
+            case 'm': write(a, uint16_t(b)); break;
+            case 's': set(a, b); break;
+            case 'g': run(a, b, c != 0, d); break;
+            case 't':
+                printf("%x\n", get(a));
+                fflush(stdout);
+                break;
+            case 'a':
+                top_->reg_answer = a;
+                top_->reg_error = b;
+                level_ = c;
+                asked_ = wait(REGISTER_CLOCKS);
+                break;
+            case 'q': return false;
+            default: fprintf(stderr, "tb_core: not a command: %s", line); return false;
+        }
+        return true;
+    }
+
 private:
+    // The time of an access to a register that the core does not have.
+    static constexpr int REGISTER_CLOCKS = 10;
+
     struct Write {
         uint32_t address;
         uint16_t word;
@@ -109,7 +148,26 @@ private:
 
     int wait(int board) { return slow_ ? int(rng_() % 40) : board; }
 
+    // The program that runs the testbench does the access. Meanwhile, the clock goes on for the
+    // commands.
+    void registers() {
+        if (top_->reg_valid && asked_ == -1) {
+            asked_ = -2;
+            forgotten_ = ~0u;
+            printf("d %x %x %x %x\n", top_->reg_vector ? 2 : top_->reg_write, top_->reg_at, top_->reg_data,
+                   top_->reg_bytes);
+            fflush(stdout);
+            // The program ends in the middle of a run if it found an error.
+            while (asked_ == -2)
+                if (!command()) exit(1);
+        }
+        if (asked_ == 0) top_->request = level_;
+        top_->reg_done = asked_ == 0;
+        if (asked_ >= 0) asked_--;
+    }
+
     void clock() {
+        if (asked_ != -2 && !top_->reset) registers();
         // The memory gives a line after some clocks. A write reaches it later, so that the
         // core must wait for `write_idle` before it reads the line again.
         while (!writes_.empty() && writes_.front().due <= now_) {
@@ -151,7 +209,7 @@ private:
         if (beat_ < 0) beat_ = 0;
         now_++;
         if (top_->record && records_) {
-            printf("r %x %x", top_->record_pc, top_->record_ps);
+            printf("r %x %x %x", top_->record_interrupt, top_->record_pc, top_->record_ps);
             for (int k = 0; k < 16; k++)
                 printf(" %x", uint16_t(top_->record_registers[k / 2] >> (16 * (k % 2))));
             printf("\n");
@@ -166,6 +224,8 @@ private:
     uint32_t line_ = 0, forgotten_ = ~0u;
     int beat_ = 4;
     bool slow_ = false, records_ = false;
+    int asked_ = -1;  // the clocks to the answer; -1: no access; -2: the commands for it
+    uint32_t level_ = 0;
 };
 
 }  // namespace
@@ -176,21 +236,6 @@ int main(int argc, char **argv) {
     Verilated::randReset(2);
     Verilated::randSeed(int(seed % 0x7fffffff) + 1);
     Bench bench(seed);
-    char line[128];
-    while (fgets(line, sizeof line, stdin)) {
-        unsigned a = 0, b = 0, c = 0;
-        sscanf(line + 1, "%x %x %x", &a, &b, &c);
-        switch (line[0]) {
-            case 'm': bench.write(a, uint16_t(b)); break;
-            case 's': bench.set(a, b); break;
-            case 'g': bench.run(a, b, c != 0); break;
-            case 't':
-                printf("%x\n", bench.get(a));
-                fflush(stdout);
-                break;
-            case 'q': return 0;
-            default: fprintf(stderr, "tb_core: not a command: %s", line); return 1;
-        }
-    }
+    while (bench.command()) {}
     return 0;
 }

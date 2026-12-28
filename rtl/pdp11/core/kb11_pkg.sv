@@ -116,6 +116,7 @@ package kb11_pkg;
     logic               is_byte;
     logic               on_stack;  // a write here needs the check of the stack limit
     logic [2:0]         map;       // the upper bits of the number of the page
+    logic               memory;    // the PS does an access to a register here
   } address_t;
 
   // What the end of an instruction does to the state of the processor.
@@ -132,6 +133,43 @@ package kb11_pkg;
     FLOW_CONDITION,  // to `target`, or not
     FLOW_JUMP        // the ALU finds the address
   } flow_e;
+
+  // JSR and RTS with the PC or R5 as the link register: a stack of return addresses for each.
+  typedef enum logic [2:0] {
+    LINK_NONE,
+    LINK_PUSH_PC,
+    LINK_PUSH_R5,
+    LINK_POP_PC,
+    LINK_POP_R5
+  } link_e;
+
+  // The path to an instruction: the targets of the last taken branches (`path`), the same
+  // without the last branch (`older`), and the tops of the two stacks. The next address of
+  // a wrong guess starts from the state before the branch.
+  typedef struct packed {
+    logic [11:0] path;
+    logic [11:0] older;
+    logic [2:0]  top_pc;
+    logic [2:0]  top_r5;
+  } path_t;
+  function automatic logic [11:0] path_on(input logic [11:0] path, input logic [15:0] target);
+    path_on = {path[9:0], 2'b00} ^ target[12:1];
+  endfunction
+  function automatic path_t path_after(input path_t p, input logic taken, input logic [15:0] target,
+                                       input link_e link);
+    path_after = p;
+    if (taken) begin
+      path_after.older = p.path;
+      path_after.path = path_on(p.path, target);
+      unique case (link)
+        LINK_PUSH_PC: path_after.top_pc = p.top_pc + 3'd1;
+        LINK_PUSH_R5: path_after.top_r5 = p.top_r5 + 3'd1;
+        LINK_POP_PC:  path_after.top_pc = p.top_pc - 3'd1;
+        LINK_POP_R5:  path_after.top_r5 = p.top_r5 - 3'd1;
+        default: ;
+      endcase
+    end
+  endfunction
 
   // One place of the window: at most one load, one operation and one store.
   typedef struct packed {
@@ -157,32 +195,55 @@ package kb11_pkg;
     logic        write_nzv, write_c;
     flow_e       flow;
     logic [15:0] target;
+    link_e       link;
     special_e    special;
     logic        new_pc;       // the load gives the PC or the PS of a trap or a return
     logic        new_ps;
     logic        eis;          // the first part of MUL, DIV, ASH or ASHC in kb11_eis.sv
   } place_t;
 
-  // A page, ready for use: the base in units of 64 bytes, and what the page permits. The PS
-  // calculates it from the PAR and the PDR.
+  // A page: the PAR, which is the base in units of 64 bytes, and the PDR without A and W.
+  // A page with an access that causes a trap permits nothing here: the PS does it.
   typedef struct packed {
-    logic        readable;
-    logic        writable;
-    logic        down;
-    logic [6:0]  length;
+    logic       readable;
+    logic       writable;
+    logic [2:0] access;
+    logic       down;
+    logic [6:0] length;
+  } rule_t;
+  typedef struct packed {
+    rule_t       rule;
     logic [15:0] base;
   } page_t;
+  function automatic rule_t rule_of(input logic [15:0] pdr);
+    rule_of = '{pdr[2:0] inside {3'd2, 3'd5, 3'd6}, pdr[2:0] == 3'd6, pdr[2:0], pdr[3], pdr[14:8]};
+  endfunction
+
+  // The registers in the I/O page that the logic has. The others are on the PS.
+  localparam logic [12:0] PS_AT = 13'o17776;
+  function automatic logic is_page_register(input logic [12:0] a);
+    is_page_register = a[12:6] == 7'o122 || a[12:6] == 7'o123 || a[12:6] == 7'o176;
+  endfunction
+  function automatic logic [5:0] page_of_register(input logic [12:0] a);
+    page_of_register = {a[12:6] == 7'o122 ? 2'd1 : a[12:6] == 7'o123 ? 2'd0 : 2'd3, a[4:1]};
+  endfunction
+  // MMR0 to MMR3: an access to them does not set the W bit of its page.
+  function automatic logic is_mmr(input logic [12:0] a);
+    is_mmr = a[12:1] == 12'(13'o17572 >> 1) || a[12:1] == 12'(13'o17574 >> 1) ||
+        a[12:1] == 12'(13'o17576 >> 1) || a[12:1] == 12'(13'o12516 >> 1);
+  endfunction
 
   function automatic logic page_error(input page_t p, input logic [6:0] block,
                                       input logic read, input logic write);
-    page_error = read && !p.readable || write && !p.writable ||
-        (p.down ? block < p.length : block > p.length);
+    page_error = read && !p.rule.readable || write && !p.rule.writable ||
+        (p.rule.down ? block < p.rule.length : block > p.rule.length);
   endfunction
 
   typedef enum logic [2:0] {
     STOP_NONE,
     STOP_INSTRUCTION,  // the PS does the instruction at the PC
-    STOP_LIMIT
+    STOP_LIMIT,
+    STOP_INTERRUPT     // the PS does the trap of an interrupt that it gave
   } stop_e;
 
   function automatic logic is_name(input tag_t t, input name_t n);

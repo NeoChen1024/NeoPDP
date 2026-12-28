@@ -27,9 +27,12 @@ pub trait Bus {
     /// Bit 5 of MMR3 changed: the Unibus map relocates the addresses of the
     /// Unibus, or not.
     fn unibus_map(&mut self, _on: bool) {}
-    /// The instruction did something that its accesses do not show: it used a register of the
-    /// processor or of the memory management, or it ended with an error.
-    fn special(&mut self) {}
+    /// The instruction read a register of the processor or of the memory management.
+    fn internal_read(&mut self, _address: u32, _word: u16) {}
+    /// The same for a write of the bits of `mask`.
+    fn internal_write(&mut self, _address: u32, _word: u16, _mask: u16) {}
+    /// The instruction ended with an error.
+    fn error(&mut self) {}
 }
 
 /// What the processor does after a step.
@@ -375,7 +378,7 @@ impl Cpu {
         if pa >= IO_PAGE
             && let Some(word) = self.read_internal(pa)
         {
-            bus.special();
+            bus.internal_read(pa, word);
             return Ok(word);
         }
         bus.read(pa).ok_or_else(|| self.no_answer(pa))
@@ -401,7 +404,7 @@ impl Cpu {
         self.even(address)?;
         let pa = self.physical(address, space, true)?;
         if pa >= IO_PAGE && self.write_internal(bus, pa, word, 0o177777) {
-            bus.special();
+            bus.internal_write(pa, word, 0o177777);
             return Ok(());
         }
         bus.write(pa, word).ok_or_else(|| self.no_answer(pa))
@@ -422,7 +425,7 @@ impl Cpu {
                 (byte & 0o377, 0o377)
             };
             if self.write_internal(bus, pa & !1, word, mask) {
-                bus.special();
+                bus.internal_write(pa & !1, word, mask);
                 return Ok(());
             }
         }
@@ -575,6 +578,7 @@ impl Cpu {
             let vector = if std::mem::take(&mut self.mmu.trap) {
                 VECTOR_MEMORY
             } else if self.yellow {
+                bus.error();
                 VECTOR_ERROR
             } else if std::mem::take(&mut self.fpp.trap) {
                 VECTOR_FLOATING
@@ -597,7 +601,7 @@ impl Cpu {
     /// Ends the instruction that caused `abort`.
     pub(crate) fn abort(&mut self, bus: &mut impl Bus, abort: Abort) {
         if !matches!(abort, Abort::Trap(_)) {
-            bus.special();
+            bus.error();
         }
         match abort {
             Abort::Trap(vector) => self.trap(bus, vector, false),
@@ -630,7 +634,7 @@ impl Cpu {
             // An error on another stack than that of the kernel is a new trap, with
             // the first PS and PC (TM, page II-6-5, "PS restore").
             let Err(error) = saved else { return };
-            bus.special();
+            bus.error();
             vector = match error {
                 Abort::Memory if !self.kernel() => VECTOR_MEMORY,
                 _ if !self.kernel() => VECTOR_ERROR,

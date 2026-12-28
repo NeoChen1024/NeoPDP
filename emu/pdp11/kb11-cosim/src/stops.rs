@@ -19,6 +19,21 @@ fn constant(spec: u16) -> bool {
     matches!(spec & 0o77, 0o07 | 0o27)
 }
 
+/// CLR and SXT read their operand on a KB11, and on `kb11-core-soft`. The core does not.
+pub fn only_writes(word: u16) -> bool {
+    matches!(decode(word), Op::Clr | Op::Clrb | Op::Sxt)
+}
+
+/// The core does some accesses of these instructions only to the memory: the pushes of EMT,
+/// TRAP, BPT, IOT and JSR, and the read of a pointer for MTPI and MTPD.
+pub fn only_memory(word: u16) -> bool {
+    match decode(word) {
+        Op::Emt | Op::Trap | Op::Bpt | Op::Iot | Op::Jsr => true,
+        Op::Mtpi | Op::Mtpd => matches!(word >> 3 & 7, 3 | 5 | 7),
+        _ => false,
+    }
+}
+
 pub fn is_for_the_ps(word: u16) -> bool {
     let (s, d) = (word >> 6 & 0o77, word & 0o77);
     let (register, mode) = (word >> 6 & 7, d >> 3);

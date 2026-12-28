@@ -82,8 +82,9 @@ them in all three modes, with the memory management of 18 and 22 bits. The core 
 instruction of the list, and the PS does it:
 
 - the floating point, MARK, HALT, WAIT and RESET;
-- an instruction with an error, or with an access that is not to the memory;
+- an instruction with an error, or with a trap of the memory management;
 - a trap or a return to a PS with the T bit;
+- a push of a trap or of JSR to a register of the I/O page, and a pointer of MTPI from there;
 - the uses of the PC that no compiler makes, for example `ADD R0,PC` and `MOV R0,(PC)+`;
 - JSR with an indirect address and a link register other than the PC.
 
@@ -100,6 +101,27 @@ Each address in a queue has the number of its pages.
 and the PC. RTI and RTT load the PC and the PS. At the end of the instruction, the PS changes, and
 the front end starts at the new PC.
 
+**Interrupts.** If the level of a request is above that of the PS, no new instruction leaves K.
+When the core is empty, it asks for the vector, and then does the work of IOT with this vector.
+After SPL, one more instruction comes first.
+
+**The registers of the I/O page.** An access to them starts when it is the oldest work of the
+core. A load waits in its queue and gets the word as an answer. A store happens before the end of
+its instruction, and then all instructions after it start again.
+
+- The PS, the PAR and the PDR of all pages are in the logic.
+- For another register, and for the vector of an interrupt, the core asks the PS through one port
+  (`reg_*`). While the core waits, the PS can change the memory and the registers of the
+  relocation. If the PS answers with an error, the core stops before the instruction.
+- CLR and SXT do not read their operand. A KB11 reads it. No known program needs this read of a
+  register of a device.
+
+**The guesses of the front end.** The table of targets has two branches for each 8 bytes. An entry
+says where the next address comes from: the entry, the stack of return addresses for the PC or
+for R5, or a table of indirect jumps. The address of the counters and that of the table of
+indirect jumps have the last taken branches in them. If a jump goes to the last link of R5, it is
+a return: the C compilers leave `csv` in this way.
+
 **After a wrong branch**, the front end starts at once. The window goes away when the branch
 ends, and until then no new instruction gets a tag. So the core needs no copies of the table of
 the names. This costs 1 % ([`perf-model.md`](perf-model.md), "The simplifications of the core").
@@ -111,14 +133,29 @@ of each instruction in the core.
 
 **The test.** `make cosim-pdp11` runs random programs. `kb11-cosim` does each instruction that
 ended on `kb11-core-soft`, and compares the registers, the flags, the PC, the stores in their
-order, and the pages with a write. For each stop, it checks that the core needs the PS. Half of
-the runs have caches of 256 bytes. `make mutate MODULE=kb11_core` tests the test.
+order, the pages with a write, and the accesses to the registers. If the core asks for a register,
+`kb11-core-soft` does the instruction first, and its access gives the answer. For each stop, the
+program checks that the core needs the PS. Half of the runs have caches of 256 bytes.
+`make mutate MODULE=kb11_core` tests the test.
 
 **Real code.** `make perf-core-pdp11` runs samples of the two workloads of the performance model
 on the core, with the same comparison. It prints the instructions for each clock and the
 reasons of the stops.
 
-**The clock.** The synthesis is older than the unit for MUL, DIV, ASH and ASHC and the traps.
+**[measured]** 2026-12-28, 1.65 and 4.90 million instructions, with 10 clocks for an access to a
+register on the PS:
+
+| | Unix V5 | 2.11BSD |
+|---|---|---|
+| Instructions for each clock | 0.528 | 0.440 |
+| The same in the performance model, one instruction in each clock | 0.740 | 0.707 |
+| Stops in 1000 instructions | 0.03 | 4.7 |
+
+Nearly all stops of 2.11BSD are floating point. The caches of the core start a sample without the
+lines of the program, and those of the model have them.
+
+**The clock.** The synthesis is of the first part of the core, without the unit for MUL, DIV,
+ASH and ASHC, the traps, the registers and the larger tables of the front end.
 **[measured]** 2026-12-28, Vivado 2025.2.1, the core alone, one build: the setup
 slack at 10 ns is −0.03 ns. The core uses 14200 LUTs, 9400 registers, 17 RAMB36 and 13 RAMB18.
 Of the longest path, 73 % is the delay of the wires.
@@ -155,11 +192,10 @@ the core 11 % and 7 % faster in the model, and costs no clock rate.
 The instruction cache must see the stores: a program can write instructions and then go to them.
 A transfer of a device must reach both caches.
 
-**The branches.** 1024 targets, and 16 Ki counters of 2 bits with a history of 12 branches. The
-counters need one RAMB36. A right taken branch has no lost clock: one lost clock at each of
-them makes the core 6 % to 10 % slower. Each link register has its own return addresses,
-because `JSR R5` and `JSR PC` do not return in one common order. An indirect jump first tries
-the last link of R5 ([`perf-model.md`](perf-model.md), "The instructions").
+**The branches.** 2048 targets in two ways, 16 Ki counters of 2 bits, 1024 targets of indirect
+jumps, and 8 return addresses for each of two link registers. A right taken branch has no lost
+clock: one lost clock at each of them makes the core 6 % to 10 % slower. `JSR R5` and `JSR PC` do
+not return in one common order, so each link register has its own return addresses.
 
 **What waits.** An access to the PS, to a register of the memory management or to a device
 starts when it is the oldest instruction, and the later instructions wait for it. The kernels

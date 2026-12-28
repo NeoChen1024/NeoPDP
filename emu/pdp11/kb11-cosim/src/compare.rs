@@ -1,9 +1,15 @@
 //! One run of the core, and the same instructions on `kb11-core-soft`.
 
+use std::collections::VecDeque;
+
 use kb11_core_soft::State;
 
-use crate::bench::{self, Bench, Cause, R, Record};
+use crate::bench::{self, Bench, Cause, Event, Kind, R, Record, Request};
 use crate::machine::{Machine, Words};
+use crate::stops::only_writes;
+
+/// An instruction or an interrupt: the state before and after it, and its words.
+pub type Step = (Record, Record, String, bool);
 
 #[derive(Default)]
 pub struct Counts {
@@ -55,49 +61,131 @@ fn words<B: Words>(m: &mut Machine<B>, pc: u16) -> String {
     format!("{:06o} {:06o} {:06o}", word(0), word(1), word(2))
 }
 
+/// How a run ended.
+pub enum Stop {
+    Limit,
+    /// The PS did this instruction, or an interrupt.
+    Alone(Option<u16>),
+}
+
 /// Runs the core for `limit` instructions, or to a stop, and compares. `last` has the last
-/// instructions, for a message. At a stop, only `kb11-core-soft` does the instruction; the
-/// result is then its word.
+/// instructions, for a message.
 pub fn compare<B: Words>(
     bench: &mut Bench,
     m: &mut Machine<B>,
     limit: u32,
     slow: bool,
     counts: &mut Counts,
-    last: &mut Vec<String>,
-) -> R<Option<u16>> {
+    last: &mut VecDeque<Step>,
+) -> R<Stop> {
     m.give(bench)?;
-    let run = bench.run(limit, 2000 + 600 * u64::from(limit), slow)?;
-    counts.clocks += run.clocks;
-    counts.instructions += run.records.len() as u64;
     m.memory.stores.clear();
-    let from = run.records.len().saturating_sub(12);
-    for (n, record) in run.records.iter().enumerate() {
-        let pc = m.cpu.registers()[7];
-        let before = state(m);
-        let line = (n >= from).then(|| format!("{pc:06o}: {}", words(m, pc)));
-        m.cpu.step(&mut m.memory);
-        let expected = state(m);
-        if let Some(line) = line {
-            last.push(format!("{line}  -> {}", changes(&before, &expected)));
+    m.memory.pages = false;
+    let level = m.memory.bus.request();
+    bench.run(limit, 2000 + 600 * u64::from(limit), slow, level)?;
+    let mut stores = Vec::new();
+    let mut n = 0;
+    // An access to a register: `kb11-core-soft` did the instruction already. This is its word,
+    // and the number of the stores before it.
+    let mut ahead: Option<(Option<u16>, usize)> = None;
+    let mut before = state(m);
+    let (cause, clocks) = loop {
+        match bench.next()? {
+            Event::Store(store) => stores.push(store),
+            Event::Request(request) => {
+                if ahead.is_none() {
+                    before = state(m);
+                    let stores = m.memory.stores.len();
+                    if request.kind == Kind::Vector {
+                        let vector = m.interrupt();
+                        m.memory.accesses.push_front((request, vector));
+                        ahead = Some((None, stores));
+                    } else {
+                        ahead = Some((m.word(), stores));
+                        m.step();
+                    }
+                }
+                let clears = request.kind == Kind::Write
+                    && ahead.is_some_and(|a| a.0.is_some_and(only_writes));
+                let accesses = &mut m.memory.accesses;
+                if clears {
+                    accesses.pop_front_if(|a| a.0.kind == Kind::Read && a.1.is_some());
+                }
+                let answer = match m.memory.accesses.pop_front() {
+                    Some((expected, answer)) if same(&expected, &request) => answer,
+                    // The read before it had no answer.
+                    Some((_, None)) if clears => None,
+                    other => {
+                        return Err(format!(
+                            "the core asks for {request}, and must ask for {}; {}",
+                            other.map_or("nothing".into(), |a| a.0.to_string()),
+                            context(m, last)
+                        ));
+                    }
+                };
+                // A device can change the memory, and a register the relocation.
+                let own = ahead.map_or(0, |a| a.1);
+                bench.sync(m.memory.bus.words(), &m.memory.stores[own..])?;
+                m.give_relocation(bench)?;
+                // An interrupt with a push to a register is for the PS.
+                let push = request.kind == Kind::Vector && m.memory.device.is_some();
+                let refused = answer.is_none() || push || !m.core_can();
+                let level = m.memory.bus.request();
+                bench.answer(answer.unwrap_or(0), refused, level)?;
+            }
+            Event::Record(interrupt, record) => {
+                let pc;
+                if let Some((word, _)) = ahead.take() {
+                    pc = before.pc;
+                    if interrupt != word.is_none() || !m.memory.accesses.is_empty() {
+                        return Err(format!(
+                            "the core did not ask for {}; {}",
+                            rest(m),
+                            context(m, last)
+                        ));
+                    }
+                } else {
+                    before = state(m);
+                    pc = before.pc;
+                    m.step();
+                    if interrupt || !m.memory.accesses.is_empty() {
+                        return Err(format!(
+                            "the core did an interrupt, or it did not ask for {}; {}",
+                            rest(m),
+                            context(m, last)
+                        ));
+                    }
+                }
+                let expected = state(m);
+                if last.len() == 12 {
+                    last.pop_front();
+                }
+                last.push_back((before, expected, words(m, pc), interrupt));
+                if record != expected {
+                    return Err(format!(
+                        "instruction {n} of the run; {}\nthe core has here: {}",
+                        context(m, last),
+                        changes(&before, &record)
+                    ));
+                }
+                n += 1;
+            }
+            Event::End(cause, clocks) => break (cause, clocks),
         }
-        if *record != expected {
-            let from = last.len().saturating_sub(12);
-            return Err(format!(
-                "instruction {n} of the run, at {pc:06o}: {}\n{}\nthe core has here: {}\nand must have: {}",
-                words(m, pc),
-                last[from..].join("\n"),
-                changes(&before, record),
-                changes(&before, &expected)
-            ));
-        }
+    };
+    counts.clocks += clocks;
+    counts.instructions += n;
+    if cause == Cause::Time {
+        return Err(format!(
+            "no stop after {n} of {limit} instructions in {clocks} clocks; {}",
+            context(m, last)
+        ));
     }
-    let from = last.len().saturating_sub(12);
-    last.drain(..from);
-    let pc = m.cpu.registers()[7];
-    let context = format!("at {pc:06o}: {}, after\n{}", words(m, pc), last.join("\n"));
-    if run.stores != m.memory.stores {
-        let (stores, expected) = (&run.stores, &m.memory.stores);
+    if let Some((_, stores)) = ahead {
+        m.memory.stores.truncate(stores);
+    }
+    if stores != m.memory.stores {
+        let (stores, expected) = (&stores, &m.memory.stores);
         let at = stores
             .iter()
             .zip(expected)
@@ -107,10 +195,10 @@ pub fn compare<B: Words>(
             "store {at} is {}, and must be {}; {}",
             store(stores.get(at)),
             store(expected.get(at)),
-            context
+            context(m, last)
         ));
     }
-    if run.cause != Cause::Time {
+    if ahead.is_none() {
         // The pages 32 to 47 are not those of a mode.
         let written = u64::from(bench.get(bench::WRITTEN + 1)? >> 16) << 48
             | u64::from(bench.get(bench::WRITTEN)?);
@@ -118,30 +206,75 @@ pub fn compare<B: Words>(
             return Err(format!(
                 "the pages with a write are {written:016x}, and must be {:016x}; {}",
                 m.written(),
-                context
+                context(m, last)
             ));
         }
-    }
-    match run.cause {
-        Cause::Time => Err(format!(
-            "no stop after {} of {limit} instructions in {} clocks; {}",
-            run.records.len(),
-            run.clocks,
-            context
-        )),
-        Cause::Limit if run.records.len() != limit as usize => Err(format!(
-            "a stop at the limit after {} of {limit} instructions; {context}",
-            run.records.len()
-        )),
-        Cause::Limit => Ok(None),
-        Cause::Instruction => {
-            counts.stops += 1;
-            let word = m
-                .step_for_core()
-                .ok_or_else(|| format!("the core left an instruction that it has; {context}"))?;
-            Ok(Some(word))
+        let pages = if m.memory.pages { 64 } else { 0 };
+        for page in 0..pages {
+            let (new, expected) = (
+                bench.get(bench::PAGES + page)? & !(0o100 << 16),
+                m.page(page),
+            );
+            if new != expected {
+                return Err(format!(
+                    "page {page} is {new:o}, and must be {expected:o}; {}",
+                    context(m, last)
+                ));
+            }
         }
     }
+    let word = match (cause, ahead) {
+        (Cause::Limit, _) if n != u64::from(limit) || ahead.is_some() => {
+            return Err(format!(
+                "a stop at the limit after {n} of {limit} instructions; {}",
+                context(m, last)
+            ));
+        }
+        (Cause::Limit, _) => return Ok(Stop::Limit),
+        (_, Some((word, _))) => word,
+        (Cause::Interrupt | Cause::Time, None) => {
+            return Err(format!("no interrupt was there; {}", context(m, last)));
+        }
+        (Cause::Instruction, None) => {
+            let word = m.word().unwrap_or(0);
+            m.step();
+            Some(word)
+        }
+    };
+    counts.stops += 1;
+    if !m.for_the_ps(word) {
+        return Err(format!(
+            "the core left {}, which it has; {}",
+            word.map_or("an interrupt".into(), |w| format!("{w:06o}")),
+            context(m, last)
+        ));
+    }
+    Ok(Stop::Alone(word))
+}
+
+/// The first access that the core did not ask for.
+fn rest<B: Words>(m: &Machine<B>) -> String {
+    let first = m.memory.accesses.front();
+    first.map_or("nothing".into(), |a| a.0.to_string())
+}
+
+/// If the core asks for the right access. A read has no word.
+fn same(a: &Request, b: &Request) -> bool {
+    let mask = [0, 0o377, 0o177400, 0o177777][usize::from(a.bytes & 3)];
+    a.kind == b.kind
+        && a.address == b.address
+        && (a.kind != Kind::Write || a.bytes == b.bytes && a.word & mask == b.word & mask)
+}
+
+/// The last instructions, and the next one.
+fn context<B: Words>(m: &mut Machine<B>, last: &VecDeque<Step>) -> String {
+    let mut text = String::from("after");
+    for (before, after, words, interrupt) in last {
+        let what = if *interrupt { "an interrupt" } else { words };
+        text += &format!("\n{:06o}: {what}  -> {}", before.pc, changes(before, after));
+    }
+    let pc = m.cpu.registers()[7];
+    text + &format!("\n{pc:06o}: {}", words(m, pc))
 }
 
 /// If the processor goes on.

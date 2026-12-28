@@ -24,18 +24,31 @@ module kb11_core
     input  logic        reset,
     // The state, while the core is stopped: 0 to 15 the registers, 16 the PS, 17 the PC,
     // 18 the bits of MMR0 and MMR3 that the core needs, 20 the size of the memory, 21 the
-    // stack limit, 32 and 33 the pages with a write, 64 to 127 the pages.
+    // stack limit, 32 and 33 the pages with a write, 64 to 127 the pages (PDR, PAR). The PS
+    // can also write them while an access to a register waits for it.
     input  logic        set_valid,
     input  logic [6:0]  set_at,
     input  logic [31:0] set_data,
-    input  logic [5:0]  get_at,
+    input  logic [6:0]  get_at,
     output logic [31:0] get_data,
     input  logic        run,
     input  logic [31:0] limit,       // the number of instructions
     output logic        stopped,
     output stop_e       cause,
     output logic [31:0] count,
-    // The PS changed a line of the memory, while the core is stopped.
+    // An access to a register that the core does not have, or the vector of an interrupt.
+    // `reg_at` is in the I/O page. After an error, the core stops before the instruction.
+    output logic        reg_valid,
+    output logic        reg_write,
+    output logic        reg_vector,
+    output logic [12:0] reg_at,
+    output logic [15:0] reg_data,
+    output logic [1:0]  reg_bytes,
+    input  logic        reg_done,
+    input  logic        reg_error,
+    input  logic [15:0] reg_answer,
+    input  logic [2:0]  request,     // the highest level of the interrupts that wait
+    // The PS changed a line of the memory, while the core is stopped or waits for a register.
     input  logic        forget,
     input  logic [21:5] forget_at,
     // The memory: a line is 4 words of 64 bits. `write_idle`: each write has its answer.
@@ -52,6 +65,7 @@ module kb11_core
     input  logic        write_idle,
     // After the end of each instruction: the registers and the PC.
     output logic        record,
+    output logic        record_interrupt,
     output logic [15:0][15:0] record_registers,
     output logic [15:0] record_ps,
     output logic [15:0] record_pc
@@ -69,8 +83,9 @@ module kb11_core
   logic wide;  // addresses of 22 bits, else 18
   logic [15:0] memory_top;
   logic [15:0] stack_limit;  // the first address that needs no trap
-  logic [63:0] written;
-  (* ram_style = "distributed" *) page_t pages[64];
+  logic [63:0] written, accessed;  // W and A of the pages
+  (* ram_style = "distributed" *) logic [15:0] page_base[64];
+  (* ram_style = "distributed" *) rule_t page_rule[64];
 
   // The clear of the tags and of the banks after a reset.
   logic clearing;
@@ -105,7 +120,7 @@ module kb11_core
   logic front_idle;
   logic [5:0] f_page_at[4];
   page_t f_page[4];
-  always_comb for (int k = 0; k < 4; k++) f_page[k] = pages[f_page_at[k]];
+  always_comb for (int k = 0; k < 4; k++) f_page[k] = '{page_rule[f_page_at[k]], page_base[f_page_at[k]]};
   logic learn, learn_condition, learn_taken, learn_new;
   logic [15:0] learn_pc, learn_target;
   logic [1:0] learn_counter;
@@ -122,7 +137,10 @@ module kb11_core
       .reset(reset),
       .go(go),
       .go_pc(go_pc),
-      .go_plain(1'b0),
+      .go_path(go_path),
+      .go_push(go_push),
+      .go_push_r5(go_link == LINK_PUSH_R5),
+      .go_return(go_return),
       .hold(code_wait),
       .halt(state != S_RUN),
       .busy(f_busy),
@@ -139,6 +157,7 @@ module kb11_core
       .follow(f_follow),
       .guess(f_guess),
       .counter(f_counter),
+      .path(f_path),
       .error(f_error),
       .take(f_take),
       .learn(learn),
@@ -148,6 +167,10 @@ module kb11_core
       .learn_new(learn_new),
       .learn_counter(learn_counter),
       .learn_target(learn_target),
+      .learn_path(c_ended.path),
+      .learn_indirect(c_ended.indirect),
+      .learn_link(c_ended.link),
+      .ended_path(ended_path),
       .look_at(look_at),
       .look_hit(look_hit),
       .remove(code_remove || forget),
@@ -160,6 +183,18 @@ module kb11_core
   );
   assign go = redirect_q || late_q || go_q || start_run;
   assign go_pc = redirect_q ? redirect_pc : late_q ? late_pc : pc;
+  // The path after a wrong guess.
+  path_t f_path, ended_path, redirect_path, late_path, go_path;
+  link_e redirect_link, late_link, go_link;
+  logic redirect_taken, late_taken, go_push;
+  logic [15:0] redirect_return, late_return, go_return;
+  assign go_link = redirect_q ? redirect_link : late_link;
+  assign go_return = redirect_q ? redirect_return : late_return;
+  assign go_push = (redirect_q || late_q) && go_link inside {LINK_PUSH_PC, LINK_PUSH_R5};
+  always_comb
+    if (redirect_q) go_path = path_after(redirect_path, redirect_taken, redirect_pc, redirect_link);
+    else if (late_q) go_path = path_after(late_path, late_taken, late_pc, late_link);
+    else go_path = ended_path;
 
   // ----------------------------------------------------------------------- K: the places
   logic k_valid, k_error, r_valid, r_ready, r_fire;
@@ -170,10 +205,18 @@ module kb11_core
   logic k_done, k_go, k_trap, k_end;
   logic [15:0] k_store_data;
   // The pushes of a trap need the new PS, and also the old flags: all before them is done.
-  assign k_go = k_valid && r_ready && !(k_trap && k_phase == 3'd2 && !(
+  // If an interrupt waits, no new instruction leaves this stage. When the core is empty, the
+  // interrupt comes. After SPL, one more instruction comes first.
+  logic k_interrupt, k_waits, k_empty, k_take, interrupt_waits, after_spl;
+  logic [15:0] vector;
+  assign k_empty = state == S_RUN && window_empty && !c_valid && !r_valid && !go && !flush && !fence;
+  assign k_waits = interrupt_waits && !k_interrupt && k_phase == '0 && !(k_empty && after_spl);
+  assign k_take = k_empty && k_phase == '0 && !k_interrupt && !after_spl && !at_limit &&
+      request > status.level;
+  assign k_go = k_valid && r_ready && !k_waits && !(k_trap && k_phase == 3'd2 && !(
       !r_valid && safe == tail && head == safe_end && !c_valid));
   assign k_done = k_go && k_place.last;
-  assign f_take = !k_valid || k_done;
+  assign f_take = (!k_valid || k_done) && !k_interrupt && !k_take;
   kb11_decode decode (
       .word(k_word),
       .pc(k_pc),
@@ -182,6 +225,8 @@ module kb11_core
       .flags(flags),
       .relocate(relocate),
       .spaces(spaces),
+      .interrupt(k_interrupt),
+      .vector_in(vector),
       .new_ps(new_ps),
       .phase(k_phase),
       .next_phase(k_next_phase),
@@ -198,6 +243,7 @@ module kb11_core
   end
 
   place_t r_place;
+  path_t k_path, r_path;
   logic [15:0] r_follow, r_guess, r_store_data;
   logic [1:0] r_counter;
   assign r_ready = !r_valid || r_fire;
@@ -210,11 +256,24 @@ module kb11_core
       k_follow <= f_follow;
       k_guess <= f_guess;
       k_counter <= f_counter;
+      k_path <= f_path;
       k_phase <= '0;
     end else if (k_go) begin
       k_phase <= k_next_phase;
     end
     // After a trap or a return, the core starts at the new PC.
+    if (k_take) begin
+      k_interrupt <= 1'b1;
+      k_valid <= 1'b0;
+    end
+    if (reg_vector && reg_done) begin
+      k_valid <= 1'b1;
+      k_error <= 1'b0;
+      k_word[0] <= 16'o4;
+      k_follow <= pc;
+      vector <= reg_answer;
+    end
+    interrupt_waits <= request > status.level;
     if (k_end || k_done && k_place.special inside {DO_TRAP, DO_RETURN}) {k_end, k_valid} <= 2'b10;
     if (r_ready) begin
       r_valid <= k_go;
@@ -223,9 +282,10 @@ module kb11_core
       r_follow <= k_follow;
       r_guess <= k_guess;
       r_counter <= k_counter;
+      r_path <= k_path;
     end
-    if (go || state != S_RUN) {k_valid, k_end, r_valid} <= '0;
-    if (reset) {k_valid, k_end, r_valid} <= '0;
+    if (go || state != S_RUN) {k_valid, k_end, k_interrupt, r_valid} <= '0;
+    if (reset) {k_valid, k_end, k_interrupt, r_valid, interrupt_waits} <= '0;
   end
 
   // -------------------------------------------------------------------------- R: the tags
@@ -247,15 +307,20 @@ module kb11_core
     logic [1:0]  counter;
     logic [15:0] follow;
     logic [15:0] next;
+    logic [11:0] path;
+    logic        indirect;
+    link_e       link;
   } ended_t;  // what the end of a place needs
   typedef struct packed {
     logic        taken;
     logic [15:0] next;
-    logic [15:0] other;
+    logic [15:0] other;  // the other target of a condition, or the return address of a call
+    path_t       path;
+    link_e       link;
   } branch_t;
   (* ram_style = "distributed" *) ended_t ended[WINDOW];
   (* ram_style = "distributed" *) branch_t branches[WINDOW];
-  logic [WINDOW-1:0] last_of, bad, code_of, trap_of, return_of, wait_alu, wait_load, wait_address, wait_data;
+  logic [WINDOW-1:0] last_of, bad, code_of, register_of, trap_of, return_of, wait_alu, wait_load, wait_address, wait_data;
   logic [WINDOW-1:0] busy[BANKS];
 
   tag_t rat[NAMES];
@@ -267,7 +332,7 @@ module kb11_core
   localparam tag_t READY = '{done: 1'b1, bank: 3'd0, num: 6'd0};
 
   // The stores that wait, in a ring. The first ones are of instructions that ended.
-  logic [STORES-1:0] s_valid, s_ended, s_address, s_has_data, s_byte, s_code, s_unknown;
+  logic [STORES-1:0] s_valid, s_ended, s_address, s_has_data, s_byte, s_code, s_unknown, s_register;
   logic [STORES-1:0] s_older[STORES];
   logic [21:0] s_pa[STORES];
   logic [15:0] s_data[STORES];
@@ -289,7 +354,9 @@ module kb11_core
       still[k] = s[k] && !(w[0].valid && w[0].at == 3'(k)) && !(w[1].valid && w[1].at == 3'(k));
   endfunction
 
-  assign window_full = tail - head >= num_t'(WINDOW);
+  // The table of the names forgets a place two clocks after `head` leaves it. Until then, no new
+  // place can have its bit in `busy`.
+  assign window_full = tail - head >= num_t'(WINDOW - 2);
   always_comb begin
     r_alu = '{1'b0, {2'd0, lane}, tail};
     r_load = '{1'b0, 3'(B_LOAD), tail};
@@ -326,7 +393,7 @@ module kb11_core
       FLOW_CONDITION: r_next = r_taken ? r_place.target : r_follow;
       default:        r_next = r_guess;
     endcase
-    r_other = r_taken ? r_follow : r_place.target;
+    r_other = r_taken || r_place.flow == FLOW_JUMP ? r_follow : r_place.target;
     r_late = r_place.last && !r_place.stop && r_next != r_guess &&
         !(r_place.special inside {DO_TRAP, DO_RETURN});
   end
@@ -377,6 +444,10 @@ module kb11_core
       {q_a, q_b, q_c, q_at_load, q_at_store, q_data} <= {r_a, r_b, r_c, r_at_load, r_at_store, r_data};
       late_q <= r_late;
       late_pc <= r_next;
+      late_path <= r_path;
+      late_link <= r_place.link;
+      late_return <= r_follow;
+      late_taken <= r_place.flow == FLOW_DIRECT || r_place.flow == FLOW_JUMP || r_taken;
       tail <= tail + 6'd1;
       if (r_place.alu) begin
         lane <= !lane;
@@ -427,9 +498,12 @@ module kb11_core
           fresh: r_late,
           counter: r_counter,
           follow: r_follow,
-          next: r_next
+          next: r_next,
+          path: r_path.older,
+          indirect: r_place.flow == FLOW_JUMP,
+          link: r_place.link
       };
-      branches[tail[4:0]] <= '{r_taken, r_next, r_other};
+      branches[tail[4:0]] <= '{r_taken, r_next, r_other, r_path, r_place.link};
     end
   end
 
@@ -540,6 +614,7 @@ module kb11_core
     logic              is_byte;
     logic              on_stack;
     logic [2:0]        map;
+    logic              memory;
     logic              rmw;
     logic [2:0]        store;
   } address_part_t;
@@ -690,6 +765,10 @@ module kb11_core
       wrong_num <= x_part[x_first].num;
       wrong_pc <= x_target[x_first];
       redirect_pc <= x_target[x_first];
+      redirect_path <= x_branch[x_first].path;
+      redirect_link <= x_branch[x_first].link;
+      redirect_return <= x_branch[x_first].other;
+      redirect_taken <= x_part[x_first].flow == FLOW_JUMP || !x_branch[x_first].taken;
     end
     if (flush || reset) {wrong_valid, redirect_q} <= '0;
   end
@@ -712,6 +791,7 @@ module kb11_core
       q_place.load_at.is_byte,
       q_place.load_at.on_stack && q_place.rmw,
       q_place.load_at.map,
+      q_place.load_at.memory,
       q_place.rmw,
       q_store
   };
@@ -723,12 +803,13 @@ module kb11_core
       q_place.store_at.is_byte,
       q_place.store_at.on_stack,
       q_place.store_at.map,
+      q_place.store_at.memory,
       1'b0,
       q_store
   };
   always_comb
     for (int k = 0; k < LOADQ; k++)
-      load_hold[k] = wait_fill[k] || still(load_unknown[k], store_wake) != '0;
+      load_hold[k] = wait_fill[k] || wait_reg[k] || still(load_unknown[k], store_wake) != '0;
 
   logic load_put, store_put;
   assign load_put = q_fire && !redirect_q && q_place.load;
@@ -833,8 +914,8 @@ module kb11_core
   page_t load_page, store_page;
   assign load_va = xa_load_base + xa_load.number;
   assign store_va = xa_store_base + xa_store.number;
-  assign load_page = pages[{xa_load.map, load_va[15:13]}];
-  assign store_page = pages[{xa_store.map, store_va[15:13]}];
+  assign load_page = '{page_rule[{xa_load.map, load_va[15:13]}], page_base[{xa_load.map, load_va[15:13]}]};
+  assign store_page = '{page_rule[{xa_store.map, store_va[15:13]}], page_base[{xa_store.map, store_va[15:13]}]};
   function automatic logic [21:0] physical(input logic [15:0] base, input logic [12:0] va, input logic w);
     physical = {base, 6'd0} + 22'(va);
     if (!w) physical[21:18] = '0;
@@ -846,12 +927,17 @@ module kb11_core
   assign write_x[B_LOAD_BASE] = '{xa_load_valid && xa_load_good, xa_load.num};
   assign write_x[B_STORE_BASE] = '{xa_store_valid && xa_store_good, xa_store.num};
 
+  // The I/O page. All other addresses are in the memory.
+  function automatic logic in_registers(input logic [21:0] pa);
+    in_registers = pa[17:13] == '1 && (!wide || pa[21:18] == '1);
+  endfunction
   function automatic logic access_error(input page_t p, input logic [15:0] va, input logic [21:0] pa,
                                         input logic r, input logic w, input logic is_byte,
-                                        input logic on_stack);
-    access_error = !is_byte && va[0] || page_error(p, va[12:6], r, w) || pa[21:6] >= memory_top ||
-        !wide && pa[17:13] == '1 ||
-        on_stack && (va < stack_limit || va >= 16'o177776);
+                                        input logic on_stack, input logic only_memory);
+    access_error = !is_byte && va[0] || page_error(p, va[12:6], r, w) ||
+        on_stack && (va < stack_limit || va >= 16'o177776) ||
+        (in_registers(pa) ? only_memory || w && is_byte && is_page_register(pa[12:0]) :
+         pa[21:6] >= memory_top);
   endfunction
 
   // ---------------------------------------------------------- M: the data cache, the stores
@@ -883,11 +969,17 @@ module kb11_core
     m_older <= xa_older & ~s_freed;
   end
 
+  // A word that comes to the load `answer_num` from the memory or from a register.
+  logic answer_ready, m_answer, m_register;
+  num_t answer_num;
+  logic [15:0] answer;
+  always_ff @(posedge clk) m_answer <= answer_ready && answer_num == xa_load.num;
+  assign m_register = in_registers(m_pa);
   logic m_error, m_unknown, m_hit0, m_hit1, m_ok, m_miss, m_any, m_forward;
   logic [STORES-1:0] m_same, m_youngest, m_covers;
   logic [15:0] m_store, m_data;
   logic fill_now;  // a line is ready
-  assign m_error = access_error(m_page, m_va, m_pa, 1'b1, m_load.rmw, m_load.is_byte, m_load.on_stack);
+  assign m_error = access_error(m_page, m_va, m_pa, 1'b1, m_load.rmw, m_load.is_byte, m_load.on_stack, m_load.memory);
   assign m_hit0 = m_tag0 == {1'b1, m_pa[21:TOP+1]};
   assign m_hit1 = m_tag1 == {1'b1, m_pa[21:TOP+1]};
   always_comb begin
@@ -905,9 +997,12 @@ module kb11_core
     m_forward = (m_youngest & m_covers) != '0;
     m_store = '0;
     for (int k = 0; k < STORES; k++) m_store |= s_data[k] & {16{m_youngest[k]}};
-    m_data = m_any ? m_store : m_hit1 ? m_word1 : m_word0;
-    m_ok = m_valid && m_good && !m_error && !m_unknown && (m_any ? m_forward : m_hit0 || m_hit1);
-    m_miss = m_valid && m_good && !m_error && !m_unknown && !m_any && !m_hit0 && !m_hit1;
+    m_data = m_any ? m_store : m_answer ? answer : m_hit1 ? m_word1 : m_word0;
+    // No line of the caches is in the I/O page.
+    m_ok = m_valid && m_good && !m_error && !m_unknown &&
+        (m_any ? m_forward && !m_register : m_answer || m_hit0 || m_hit1);
+    m_miss = m_valid && m_good && !m_error && !m_unknown && !m_any && !m_answer && !m_hit0 && !m_hit1 &&
+        !m_register;
     // An error also ends the load: the instruction then stops the core.
     m_done = m_ok || m_good && m_error;
     result[B_LOAD] = m_data;
@@ -924,7 +1019,7 @@ module kb11_core
   page_t ms_page;
   logic [15:0] ms_va;
   logic [21:0] ms_pa;
-  assign ms_error = ms_valid && access_error(ms_page, ms_va, ms_pa, 1'b0, 1'b1, ms_store.is_byte, ms_store.on_stack);
+  assign ms_error = ms_valid && access_error(ms_page, ms_va, ms_pa, 1'b0, 1'b1, ms_store.is_byte, ms_store.on_stack, ms_store.memory);
   always_ff @(posedge clk) begin
     ms_valid <= xa_store_valid && xa_store_good && !flush && !reset;
     ms_store <= xa_store;
@@ -998,24 +1093,29 @@ module kb11_core
       for (int g = 0; g < 2; g++) read_flags_filled[g][b] = filled[g_c[g].num];
     end
   end
+  logic [BANKS-1:0] unit_valid;
+  assign unit_valid = {xa_store_valid, xa_load_valid, m_valid, x_valid[1], x_valid[0]};
   for (genvar p = 0; p < PORTS; p++) begin : g_read
     logic [15:0] word[BANKS];
-    logic [BANKS-1:0] now, late, mine;
+    // `now`: the unit has the word in this clock. `here`: it can have it. The word itself does
+    // not wait for the check of the unit, because a word without `now` is not used.
+    logic [BANKS-1:0] now, here, late, mine;
     for (genvar b = 0; b < BANKS; b++) begin : g_bank
       (* ram_style = "distributed" *) logic [15:0] ram[64];
       always_ff @(posedge clk) if (write_q[b].valid) ram[write_q[b].num] <= result_q[b];
       assign word[b] = ram[g_tag[p].num];
       assign mine[b] = !g_tag[p].done && g_tag[p].bank == 3'(b);
       assign now[b] = mine[b] && write_x[b] == {1'b1, g_tag[p].num};
+      assign here[b] = mine[b] && unit_valid[b] && write_x[b].num == g_tag[p].num;
       assign late[b] = mine[b] && write_q[b] == {1'b1, g_tag[p].num};
     end
     always_comb begin
       g_word[p] = registers[g_tag[p].num[3:0]] & {16{g_tag[p].done}};
       g_good[p] = g_tag[p].done;
       for (int b = 0; b < BANKS; b++) begin
-        g_word[p] |= result[b] & {16{now[b]}};
+        g_word[p] |= result[b] & {16{here[b]}};
         g_word[p] |= result_q[b] & {16{late[b]}};
-        g_word[p] |= word[b] & {16{mine[b] && !now[b] && !late[b]}};
+        g_word[p] |= word[b] & {16{mine[b] && !here[b] && !late[b]}};
         g_good[p] |= now[b] || late[b] || mine[b] && read_filled[p][b] != fresh[g_tag[p].num][b];
       end
     end
@@ -1113,13 +1213,26 @@ module kb11_core
   (* ram_style = "distributed" *) logic last_way[1<<SET_BITS];
   line_t d_tag0, d_tag1;
   logic drain_start, drain_done;
-  assign m_busy = miss == M_ASK || miss == M_DATA;
+  // The memory answers the reads in their order. So a line for the instructions can still come
+  // while this one asks.
+  assign m_busy = miss == M_DATA;
   assign m_read = miss == M_ASK;
   assign m_read_at = miss_at;
   assign read = m_read || i_read;
   assign read_at = m_read ? m_read_at : i_read_at;
   assign fill_now = miss == M_END;
-  assign drain_start = drain == D_NO && s_valid[s_drain] && s_ended[s_drain] && miss == M_NO;
+  // While a line comes, the stores to other lines go on. Its words need the port of the cache.
+  // An access to a register waits for the stores, and a miss waits for this access.
+  function automatic logic can_drain(input logic [2:0] k);
+    can_drain = s_valid[k] && s_ended[k] && !s_register[k] &&
+        (miss == M_NO || miss == M_WAIT && reg_state != REG_NO || miss == M_DATA && miss_word == '0 && s_pa[k][21:5] != miss_at);
+  endfunction
+  logic [2:0] s_after;
+  logic drain_more, drain_free;  // the next one, too; a store to a register, which is done
+  assign s_after = s_drain + 3'd1;
+  assign drain_start = drain == D_NO && can_drain(s_drain);
+  assign drain_more = drain_done && can_drain(s_after);
+  assign drain_free = drain == D_NO && s_valid[s_drain] && s_ended[s_drain] && s_register[s_drain];
   assign drain_done = drain == D_WRITE && write_ready;
   assign write = drain == D_WRITE;
   assign write_at = s_pa[s_drain][21:1];
@@ -1141,17 +1254,17 @@ module kb11_core
     port_data = s_data[s_drain];
     port_write0 = drain_done && d_tag0 == {1'b1, s_pa[s_drain][21:TOP+1]} ? write_bytes : 2'b00;
     port_write1 = drain_done && d_tag1 == {1'b1, s_pa[s_drain][21:TOP+1]} ? write_bytes : 2'b00;
-    port_tag_at = s_pa[s_drain][TOP:5];
+    port_tag_at = drain_done ? s_pa[s_after][TOP:5] : s_pa[s_drain][TOP:5];
     {port_tag0, port_tag1} = '0;
     port_tag = '0;
-    if (miss == M_WRITE) begin
+    if (miss == M_WRITE && drain == D_NO) begin
       port_at = {miss_at[TOP:5], miss_write};
       port_data = miss_line[miss_write[3:2]][16*miss_write[1:0]+:16];
       port_write0 = {2{!miss_way}};
       port_write1 = {2{miss_way}};
     end
     // The old line goes away before the new words come.
-    if (miss == M_ASK || miss == M_WRITE && miss_write == '1) begin
+    if (miss == M_ASK || miss == M_WRITE && drain == D_NO && miss_write == '1) begin
       port_tag_at = miss_at[TOP:5];
       port_tag0 = !miss_way;
       port_tag1 = miss_way;
@@ -1176,28 +1289,56 @@ module kb11_core
   end
 
   always_ff @(posedge clk) begin
-    s_free <= drain_done;
+    s_free <= drain_done || drain_free;
     s_free_at <= s_drain;
     if (drain_start) drain <= D_WRITE;
     if (drain_done) begin
-      drain <= D_NO;
-      s_drain <= s_drain + 3'd1;
+      if (!drain_more) drain <= D_NO;
       written[s_page[s_drain]] <= 1'b1;
     end
+    if (drain_done || drain_free) s_drain <= s_after;
+    if (reg_ends && reg_write && !reg_bad && !is_page_register(reg_at) && !is_mmr(reg_at)) written[s_page[s_end]] <= 1'b1;
+    // A write to one of the two registers of a page clears A and W.
+    if (page_write) {written[reg_page], accessed[reg_page]} <= '0;
+    if (set_valid && set_at[6]) accessed[set_at[5:0]] <= set_data[23];
 
     for (int k = 0; k < LOADQ; k++) begin
       if (fill_now) wait_fill[k] <= 1'b0;
       if (m_miss && m_at[k] && !fill_now) wait_fill[k] <= 1'b1;
       if (load_put && load_put_at[k]) wait_fill[k] <= 1'b0;
+      // The load of the miss gets its word before the line is in the cache.
+      if (miss_answer && miss_from[k]) wait_fill[k] <= 1'b0;
+      if (m_valid && m_good && !m_error && m_register && !m_answer && m_at[k]) begin
+        wait_reg[k] <= 1'b1;
+        reg_load_at[k] <= m_pa[12:0];
+        reg_load_num[k] <= m_load.num;
+      end
+      if (reg_ends && !reg_write && !reg_vector && reg_from[k] || load_put && load_put_at[k] || flush)
+        wait_reg[k] <= 1'b0;
+    end
+    if (m_ok && m_answer || flush) answer_ready <= 1'b0;
+    if (miss_answer) begin
+      answer_ready <= 1'b1;
+      answer_num <= miss_num;
+      answer <= data[16*miss_want[2:1]+:16];
+    end
+    if (reg_ends && !reg_write && !reg_vector) begin
+      answer_ready <= 1'b1;
+      answer_num <= reg_num;
+      answer <= reg_word;
     end
     unique case (miss)
       M_NO:
       if (m_miss) begin
         miss <= M_WAIT;
         miss_at <= m_pa[21:5];
+        miss_want <= m_pa[4:1];
+        miss_num <= m_load.num;
+        miss_from <= m_at;
+        miss_alive <= 1'b1;
       end
       M_WAIT:
-      if (drain == D_NO && write_idle && !i_busy) begin
+      if (drain == D_NO && write_idle && !i_busy && !answer_ready && reg_state == REG_NO) begin
         miss <= M_ASK;
         miss_way <= !last_way[miss_at[TOP:5]];
         miss_word <= '0;
@@ -1210,7 +1351,8 @@ module kb11_core
         miss_write <= '0;
         if (miss_word == 2'd3) miss <= M_WRITE;
       end
-      M_WRITE: begin
+      M_WRITE:
+      if (drain == D_NO) begin
         miss_write <= miss_write + 4'd1;
         if (miss_write == '1) miss <= M_END;
       end
@@ -1219,17 +1361,123 @@ module kb11_core
         miss <= M_NO;
       end
     endcase
+    if (flush) miss_alive <= 1'b0;
     if (set_valid && set_at[6:1] == 6'd16) written[32*set_at[0]+:32] <= set_data;
     if (reset) begin
       drain <= D_NO;
       miss <= M_NO;
       s_drain <= '0;
-      s_free <= 1'b0;
+      {s_free, answer_ready, miss_alive} <= '0;
       wait_fill <= '0;
+      wait_reg <= '0;
     end
   end
   logic i_busy;
   assign i_busy = i_read;
+  // The word that the load of the miss waits for.
+  logic miss_alive, miss_answer;
+  logic [LOADQ-1:0] miss_from;
+  logic [4:1] miss_want;
+  num_t miss_num;
+  assign miss_answer = miss == M_DATA && data_valid && miss_word == miss_want[4:3] && miss_alive && !flush;
+
+  // ---------------------------------------------------------------------- the registers
+  // An access to the I/O page starts when it is the oldest work of the core. The PS and the
+  // registers of the pages are here. The PS (the processor of the board) does the others.
+  //
+  // A load waits in its queue, and gets the word as an answer. A store happens before the end
+  // of its instruction. Then all instructions after it start again, because it can change
+  // the pages, the mode, the flags or the memory.
+  typedef enum logic [1:0] {REG_NO, REG_HERE, REG_AWAY} reg_e;
+  reg_e reg_state;
+  logic [LOADQ-1:0] wait_reg, reg_from;
+  logic [12:0] reg_load_at[LOADQ];
+  num_t reg_load_num[LOADQ];
+  logic reg_ends, reg_bad, reg_quiet, reg_oldest, reg_store, reg_did, reg_changed, page_write, reg_waits;
+  num_t reg_num;
+  logic [5:0] reg_page;
+  logic [15:0] reg_word, page_pdr;
+  logic reg_is_page, reg_is_ps;
+  status_t ps_status;
+  flags_t ps_flags;
+  assign reg_page = reg_state == REG_NO ? get_at[5:0] : page_of_register(reg_at);
+  assign reg_is_page = !reg_vector && is_page_register(reg_at);
+  assign reg_is_ps = !reg_vector && reg_at[12:1] == PS_AT[12:1];
+  // The store of the same place must have a right address first: an access cannot go back.
+  assign reg_oldest = state == S_RUN && safe_here && head == safe_end && !c_valid && !fence && !at_limit &&
+      !bad[s_at] && !wait_address[s_at];
+  // A miss and an access here have one register for their answer.
+  logic reg_free;
+  assign reg_free = miss inside {M_NO, M_WAIT};
+  assign reg_quiet = (s_valid & s_ended) == '0 && drain == D_NO && write_idle && reg_free;
+  assign reg_store = register_of[s_at] && !reg_did && !wait_alu[s_at] && !wait_load[s_at] && !wait_data[s_at];
+  always_comb for (int k = 0; k < LOADQ; k++) reg_from[k] = wait_reg[k] && reg_load_num[k] == safe;
+  assign reg_valid = reg_state == REG_AWAY;
+  // The value of the PS after a write. The T bit does not change.
+  always_comb begin
+    logic [15:0] w;
+    w = status_word(status, flags);
+    if (reg_bytes[0]) w[7:0] = reg_data[7:0];
+    if (reg_bytes[1]) w[15:8] = reg_data[15:8];
+    ps_status = status_of(w);
+    ps_status.trace = status.trace;
+    ps_flags = w[3:0];
+    page_pdr = '0;
+    {page_pdr[14:8], page_pdr[7], page_pdr[6]} =
+        {page_rule[reg_page].length, accessed[reg_page], written[reg_page]};
+    {page_pdr[3], page_pdr[2:0]} = {page_rule[reg_page].down, page_rule[reg_page].access};
+    reg_word = reg_state == REG_AWAY ? reg_answer : reg_is_ps ? status_word(status, flags) :
+        reg_at[5] ? page_base[reg_page] : page_pdr;
+    reg_waits = !(reg_is_ps && reg_free || reg_is_page && reg_quiet);
+    reg_ends = reg_state == REG_HERE ? !reg_waits : reg_state == REG_AWAY && reg_done;
+    reg_bad = reg_ends && (reg_state == REG_AWAY ? reg_error :
+        reg_write && reg_is_ps && ps_status.mode == 2'd2);
+    page_write = reg_state == REG_HERE && reg_ends && reg_write && reg_is_page;
+  end
+  always_ff @(posedge clk) begin
+    unique case (reg_state)
+      REG_NO: begin
+        reg_vector <= 1'b0;
+        reg_num <= safe;
+        if (k_take) begin
+          reg_state <= REG_HERE;
+          reg_vector <= 1'b1;
+          reg_write <= 1'b0;
+          reg_at <= '0;
+        end else if (reg_oldest && reg_from != '0 && !answer_ready) begin
+          reg_state <= REG_HERE;
+          reg_write <= 1'b0;
+          reg_at <= '0;
+          for (int k = 0; k < LOADQ; k++) if (reg_from[k]) reg_at <= reg_load_at[k];
+        end else if (reg_oldest && reg_store) begin
+          reg_state <= REG_HERE;
+          reg_write <= 1'b1;
+          reg_at <= s_pa[s_end][12:0];
+          reg_data <= s_data[s_end];
+          reg_bytes <= s_byte[s_end] ? {s_pa[s_end][0], !s_pa[s_end][0]} : 2'b11;
+        end
+      end
+      REG_HERE:
+      if (reg_ends) reg_state <= REG_NO;
+      else if (!reg_is_page && !reg_is_ps && reg_quiet) reg_state <= REG_AWAY;
+      default: if (reg_done) reg_state <= REG_NO;
+    endcase
+    if (forget && reg_valid) reg_changed <= 1'b1;
+    if (flush) reg_changed <= 1'b0;
+    if (reset) begin
+      reg_state <= REG_NO;
+      {reg_changed, reg_vector} <= '0;
+    end
+  end
+  always_ff @(posedge clk) begin
+    if (page_write && reg_at[5]) page_base[reg_page] <= reg_data;
+    else if (set_valid && set_at[6]) page_base[set_at[5:0]] <= set_data[15:0];
+  end
+  always_ff @(posedge clk) begin
+    if (page_write) begin
+      if (!reg_at[5]) page_rule[reg_page] <= rule_of(reg_data);
+    end else if (set_valid && set_at[6]) page_rule[set_at[5:0]] <= rule_of(set_data[31:16]);
+  end
 
   // ------------------------------------------------------------------- C: the end, in order
   // `safe` goes over the places that are complete. At the last place of an instruction, all
@@ -1241,7 +1489,7 @@ module kb11_core
   done_t done_alu[2], done_load, done_data;
   logic fence, fence_code, fence_go, code_seen, safe_here, safe_go, at_limit;
   logic [31:0] safe_count;
-  logic c_flush, c_code, c_go, c_flushes;
+  logic c_flush, c_code, c_go, c_flushes, ps_did;
   logic [4:0] s_at;
   assign s_at = safe[4:0];
   assign safe_here = safe != tail;
@@ -1250,7 +1498,8 @@ module kb11_core
   logic wrong_return;
   assign wrong_return = return_of[s_at] && !wait_load[s_at] &&
       (returned.trace || returned.mode == 2'd2);
-  assign safe_go = state == S_RUN && safe_here && !fence && !bad[s_at] && !wrong_return && !wait_alu[s_at] &&
+  // The store of the instruction to a register comes first.
+  assign safe_go = state == S_RUN && !(register_of[s_at] && !reg_did) && safe_here && !fence && !bad[s_at] && !wrong_return && !wait_alu[s_at] &&
       !wait_load[s_at] && !wait_address[s_at] && !wait_data[s_at] && !at_limit;
   logic ends;  // the place at `head` ends
   ended_t h_ended;
@@ -1290,10 +1539,23 @@ module kb11_core
     end
     if (m_valid && m_good && m_error) bad[m_load.num[4:0]] <= 1'b1;
     if (ms_error) bad[ms_store.num[4:0]] <= 1'b1;
+    if (ms_valid && !ms_error && in_registers(ms_pa)) register_of[ms_store.num[4:0]] <= 1'b1;
+    if (m_ok && m_load.rmw && m_register) register_of[m_load.num[4:0]] <= 1'b1;
+    if (reg_bad && !reg_vector) bad[reg_num[4:0]] <= 1'b1;
+    if (reg_ends && reg_write && !reg_bad) begin
+      reg_did <= 1'b1;
+      s_register[s_end] <= 1'b1;
+      if (reg_state == REG_HERE && reg_is_ps) begin
+        {status, flags} <= {ps_status, ps_flags};
+        ps_did <= reg_bytes[0];
+      end
+    end
     if (r_fire) begin
       last_of[tail[4:0]] <= r_place.last;
       bad[tail[4:0]] <= r_place.stop;
       code_of[tail[4:0]] <= 1'b0;
+      register_of[tail[4:0]] <= 1'b0;
+      if (r_place.store) s_register[s_tail] <= 1'b0;
       trap_of[tail[4:0]] <= r_place.special == DO_TRAP;
       return_of[tail[4:0]] <= r_place.special == DO_RETURN;
       wait_alu[tail[4:0]] <= r_place.alu;
@@ -1309,7 +1571,7 @@ module kb11_core
         safe_end <= safe + 6'd1;
         safe_count <= safe_count + 32'd1;
         code_seen <= 1'b0;
-        if (code_seen || code_of[s_at]) {fence, fence_code} <= '1;
+        if (code_seen || code_of[s_at] || reg_did || reg_changed) {fence, fence_code} <= '1;
         if (trap_of[s_at] || return_of[s_at]) {fence, fence_go} <= '1;
         if (wrong_valid && wrong_num == safe) fence <= 1'b1;
       end
@@ -1331,13 +1593,16 @@ module kb11_core
     c_go <= c_flushes && fence_go;
 
     record <= c_valid && c_ended.last;
+    record_interrupt <= k_interrupt;
     if (c_valid) begin
       if (c_ended.load_change) registers[c_ended.load_base[3:0]] <= c_load_base;
       if (c_ended.store_change) registers[c_ended.store_base[3:0]] <= c_store_base;
       if (c_ended.write) registers[c_ended.write_name[3:0]] <= c_write;
-      if (c_ended.write_nzv) {flags.n, flags.z, flags.v} <= {c_flags.n, c_flags.z, c_flags.v};
-      if (c_ended.write_c) flags.c <= c_flags.c;
+      // After a write of the low half of the PS, the flags are those of the word.
+      if (c_ended.write_nzv && !ps_did) {flags.n, flags.z, flags.v} <= {c_flags.n, c_flags.z, c_flags.v};
+      if (c_ended.write_c && !ps_did) flags.c <= c_flags.c;
       if (c_ended.special == DO_LEVEL) status.level <= c_ended.level;
+      if (c_ended.last) after_spl <= c_ended.special == DO_LEVEL;
       if (c_ended.special inside {DO_TRAP, DO_RETURN}) begin
         status <= new_status;
         flags <= new_ps[3:0];
@@ -1357,7 +1622,7 @@ module kb11_core
       head <= tail;
       safe <= tail;
       safe_end <= tail;
-      {fence, fence_code, fence_go, code_seen} <= '0;
+      {fence, fence_code, fence_go, code_seen, reg_did, ps_did} <= '0;
     end
 
     unique case (state)
@@ -1369,13 +1634,17 @@ module kb11_core
           cause <= STOP_NONE;
           safe_count <= '0;
           count <= '0;
+          after_spl <= 1'b0;
         end
       end
       S_RUN:
       if (head == safe_end && !c_valid && !fence && safe_here && (bad[s_at] || wrong_return) &&
           !at_limit) begin
         state <= S_ENDS;
-        cause <= STOP_INSTRUCTION;
+        cause <= k_interrupt ? STOP_INTERRUPT : STOP_INSTRUCTION;
+      end else if (reg_vector && reg_done && reg_error) begin
+        state <= S_ENDS;
+        cause <= STOP_INTERRUPT;
       end else if (head == safe_end && !c_valid && !fence && at_limit) begin
         state <= S_ENDS;
         cause <= STOP_LIMIT;
@@ -1403,7 +1672,7 @@ module kb11_core
     if (reset) begin
       {head, safe, safe_end} <= '0;
       {fence, fence_code, fence_go, code_seen} <= '0;
-      {c_valid, c_flush, c_code, c_go, go_q, code_wait, record} <= '0;
+      {c_valid, c_flush, c_code, c_go, go_q, code_wait, record, reg_did, ps_did, after_spl} <= '0;
       state <= S_STOPPED;
       stopped <= 1'b0;
       cause <= STOP_NONE;
@@ -1411,7 +1680,6 @@ module kb11_core
       clear_at <= '0;
     end
   end
-  always_ff @(posedge clk) if (set_valid && set_at[6]) pages[set_at[5:0]] <= set_data[25:0];
 
   // A line for the instruction cache needs an empty core.
   assign front_idle = window_empty && !k_valid && !r_valid && !q_valid && !c_valid && s_valid == '0 &&
@@ -1428,12 +1696,13 @@ module kb11_core
   end
 
   always_comb begin
-    get_data = 32'(registers[get_at[3:0]]);
+    get_data = get_at[6] ? {page_pdr, page_base[reg_page]} : 32'(registers[get_at[3:0]]);
     unique case (get_at)
-      6'd16: get_data = 32'(status_word(status, flags));
-      6'd17: get_data = 32'(pc);
-      6'd32: get_data = written[31:0];
-      6'd33: get_data = written[63:32];
+      7'd16: get_data = 32'(status_word(status, flags));
+      7'd17: get_data = 32'(pc);
+      7'd22: get_data = 32'(vector);
+      7'd32: get_data = written[31:0];
+      7'd33: get_data = written[63:32];
       default: ;
     endcase
   end

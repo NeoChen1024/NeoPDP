@@ -18,6 +18,8 @@ module kb11_decode
     input  flags_t      flags,   // for a trap: then no instruction is in the core
     input  logic        relocate,
     input  logic [2:0]  spaces,  // MMR3: a D space for the kernel, the supervisor, the user
+    input  logic        interrupt,  // the word is IOT, but the trap uses `vector_in`
+    input  logic [15:0] vector_in,
     input  logic [15:0] new_ps,  // of a trap, from the phase 2 on
     input  logic [2:0]  phase,
     output logic [2:0]  next_phase,
@@ -163,8 +165,8 @@ module kb11_decode
       endcase
     end
     known = two || one;
-    // CLR and SXT read their operand on a KB11. This read has no effect, because the PS does
-    // each access that is not to the memory.
+    // CLR and SXT read their operand on a KB11, but not here. No known program needs this read
+    // of a register of a device.
     reads_d = !(op inside {OP_MOV, OP_CLR, OP_SXT});
     writes_d = !(op inside {OP_CMP, OP_BIT, OP_TST});
     reads_c = op inside {OP_ADC, OP_SBC, OP_ROR, OP_ROL};
@@ -238,7 +240,7 @@ module kb11_decode
   assign is_trap = w[15:9] == 7'o104 || w == 16'o3 || w == 16'o4;
   assign is_return = w == 16'o2 || w == 16'o6;
   assign is_spl = w[15:3] == 13'o00023;
-  assign vector = w[15] ? (w[8] ? 16'o34 : 16'o30) : w[2] ? 16'o20 : 16'o14;
+  assign vector = interrupt ? vector_in : w[15] ? (w[8] ? 16'o34 : 16'o30) : w[2] ? 16'o20 : 16'o14;
   assign new_status = status_of(new_ps);
   assign new_map = pages_of(new_status.mode, 1'b1, relocate, spaces);
   assign new_bad = new_status.trace || new_status.mode == 2'd2;
@@ -291,6 +293,7 @@ module kb11_decode
         place.data = FROM_IMM;
         place.store_at = at_stack(new_status.mode, new_map, now[0] ? -4'sd4 : -4'sd2,
                                   now[0] ? -4'sd4 : 4'sd0);
+        place.store_at.memory = 1'b1;
         if (!now[0]) store_data = status_word(status, flags);
         place.stop = new_bad;
       end
@@ -320,6 +323,8 @@ module kb11_decode
       3'd2: begin
         place.load = 1'b1;
         place.load_at = d.at;
+        // MTPI changes the flags before it reads the pointer. This matters if it is the PS.
+        place.load_at.memory = is_mtp;
         place.write = 1'b1;
         place.write_name = N_T1;
       end
@@ -414,8 +419,11 @@ module kb11_decode
           place.a_name = d.at.base;
           place.imm = d.pointer ? 16'd0 : d.at.number;
           if (is_jsr) begin
+            if (w[8:6] == 3'd7) place.link = LINK_PUSH_PC;
+            if (w[8:6] == 3'd5) place.link = LINK_PUSH_R5;
             place.store = 1'b1;
             place.store_at = at_stack(mode, map, -4'sd2, -4'sd2);
+            place.store_at.memory = 1'b1;
             place.data = FROM_IMM;
             if (w[8:6] != 3'd7) begin
               place.data = FROM_NAME;
@@ -431,6 +439,8 @@ module kb11_decode
         end else if (is_rts) begin
           place.stop = w[2:0] == 3'd6;
           place.flow = FLOW_JUMP;
+          if (w[2:0] == 3'd7) place.link = LINK_POP_PC;
+          if (w[2:0] == 3'd5) place.link = LINK_POP_R5;
           place.op = OP_JUMP;
           place.is_byte = 1'b0;
           place.alu = 1'b1;

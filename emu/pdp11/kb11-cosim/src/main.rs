@@ -14,6 +14,8 @@ mod program;
 mod real;
 mod stops;
 
+use std::collections::VecDeque;
+
 use kb11_core_soft::Cpu;
 
 use bench::{Bench, R};
@@ -27,11 +29,12 @@ fn one_program(bench: &mut Bench, seed: u64, steps: u64, counts: &mut Counts) ->
         other: rng.one_in(2),
         code: rng.one_in(4),
         modes: rng.one_in(2),
+        registers: rng.one_in(2),
     };
     let relocated = rng.one_in(2);
     let slow = rng.one_in(3);
     let (start, memory) = program::memory(&mut rng, mix, MEMORY as usize / 2);
-    let mut bus = Small(memory);
+    let mut bus = Small::new(memory);
     let mut cpu = Cpu::new(MEMORY);
     let mut m = Machine::new(&mut cpu, &mut bus);
     if relocated {
@@ -43,12 +46,12 @@ fn one_program(bench: &mut Bench, seed: u64, steps: u64, counts: &mut Counts) ->
     m.cpu.set_register(6, STACK);
     m.cpu.start(start, 0);
     let end = counts.instructions + steps;
-    let mut last = Vec::new();
+    let mut last = VecDeque::new();
     let mut soft = 0;
     while counts.instructions + soft < end && runs(&m) {
         soft += 1;
         if !m.core_can() {
-            m.cpu.step(&mut m.memory);
+            m.step_alone();
             continue;
         }
         if rng.one_in(8) {
@@ -59,7 +62,11 @@ fn one_program(bench: &mut Bench, seed: u64, steps: u64, counts: &mut Counts) ->
         } else {
             1 + rng.below(60) as u32
         };
-        bench.sync(m.memory.bus.words())?;
+        if rng.one_in(6) {
+            let vector = 4 * rng.below(64) as u16;
+            m.memory.bus.request = Some((4 + rng.below(4) as u8, vector));
+        }
+        bench.sync(m.memory.bus.words(), &[])?;
         compare(bench, &mut m, limit, slow, counts, &mut last)?;
     }
     Ok(())

@@ -53,6 +53,8 @@ pub struct Mix {
     pub code: bool,
     /// Traps go to all modes.
     pub modes: bool,
+    /// Accesses to the registers of the I/O page.
+    pub registers: bool,
 }
 
 struct Writer<'a> {
@@ -128,6 +130,40 @@ impl Writer<'_> {
         }
     }
 
+    /// The address of a register, and a word for it.
+    fn register(&mut self) -> (u16, u16) {
+        let any = self.rng.next() as u16;
+        match self.rng.below(16) {
+            // The PS.
+            0..=4 => {
+                let modes = [0, 0, 0o30000, 0o140000, 0o170000, 0o50000, 0o20000];
+                let mode = if self.mix.modes {
+                    self.rng.pick(&modes)
+                } else {
+                    0
+                };
+                (0o177776, any & 0o4357 | mode)
+            }
+            // The registers of the pages 2 to 6.
+            5..=9 => {
+                let first = self.rng.pick(&[0o172300, 0o172200, 0o177600]);
+                let page = 2 * (2 + self.rng.below(5) as u16 + 8 * self.rng.below(2) as u16);
+                if self.rng.one_in(2) {
+                    let access = self.rng.pick(&[6, 6, 6, 2, 0, 5, 0o16]);
+                    (first + page, any & 0o77400 | access)
+                } else {
+                    (first + 0o40 + page, any & 0o7777)
+                }
+            }
+            // The device.
+            10..=12 => (0o164000 + 2 * (any >> 4 & 0o17), any),
+            // MMR3, MMR0 and the stack limit.
+            13 => (0o172516, any & 0o27),
+            14 => (0o177572, any & 1),
+            _ => (0o177774, any & 0o3400),
+        }
+    }
+
     fn put(&mut self, word: u16, extra: &[u16]) {
         self.starts.push(self.pc());
         self.words.push(word);
@@ -138,7 +174,7 @@ impl Writer<'_> {
         let mut extra = Vec::new();
         let first = self.pc() + 2;
         let r = self.rng.below(6) as u16;
-        match self.rng.below(48) {
+        match self.rng.below(if self.mix.registers { 54 } else { 48 }) {
             0..=13 => {
                 let op = self
                     .rng
@@ -246,6 +282,24 @@ impl Writer<'_> {
                     0o104400, 0o104000, 0o000004, 0o000003, 0o000230, 0o000235, 0o000237,
                 ]);
                 self.put(word, &[]);
+            }
+            48.. => {
+                let (address, word) = self.register();
+                let op = self.rng.pick(&[
+                    0o010037, 0o010037, 0o012737, 0o012737, 0o013700, 0o013700, 0o013746, 0o110037,
+                    0o113700, 0o052737, 0o042737, 0o005237, 0o005737, 0o105037, 0o023700, 0o163700,
+                ]);
+                let op = match op & 0o77 {
+                    0 => op | r,
+                    _ if op & 0o7700 == 0 && op >> 12 & 7 != 0 => op | r << 6,
+                    _ => op,
+                };
+                let odd = u16::from(op & 0o100000 != 0 && op >> 12 & 7 != 6 && self.rng.one_in(2));
+                if op & 0o7777 == 0o2737 {
+                    self.put(op, &[word, address]);
+                } else {
+                    self.put(op, &[address | odd]);
+                }
             }
             // A new PS and a new PC, and then a return.
             46 => {

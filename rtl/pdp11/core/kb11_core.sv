@@ -18,7 +18,7 @@
 module kb11_core
   import kb11_pkg::*;
 #(
-    parameter int SET_BITS = 9,  // the sets of each cache. Fewer are for tests
+    parameter int SET_BITS = 10,  // the sets of each cache. Fewer are for tests
     parameter int WIDTH = 2      // the instructions in each clock: 1 is for comparison
 ) (
     input  logic        clk,
@@ -115,6 +115,8 @@ module kb11_core
   // ------------------------------------------------------------- the signals between stages
   logic flush;       // everything in the window goes away
   logic redirect_q, late_q;
+  logic x_any, x_first;  // a wrong branch in X; the second ALU has the older one
+  logic [15:0] x_target[2];
   logic [15:0] redirect_pc, late_pc;
   logic wrong_valid;  // a wrong branch waits for its end
   num_t wrong_num;
@@ -239,6 +241,8 @@ module kb11_core
       .reset(reset),
       .go(go),
       .go_pc(go_pc),
+      .early(x_any && !flush),
+      .early_pc(x_target[x_first]),
       .go_path(go_path),
       .go_push(go_push),
       .go_push_r5(go_link == LINK_PUSH_R5),
@@ -329,6 +333,8 @@ module kb11_core
   // MFPI, MTPI and the two for D wait for the stores to the PS before them, which can change the
   // previous mode.
   logic [1:0] k_previous;
+  logic [1:0] k_names_ps;  // the instruction can be a store to the PS at a fixed address
+  logic k_ps_ahead;
   logic [1:0] spare_valid;  // K gave two places, and R did not take the ones before them
   logic k_double, k_long, k_modes_old;
   need_t k_fp_need;
@@ -352,14 +358,14 @@ module kb11_core
   assign k_waits = (interrupt_waits && !(k_empty && after_spl) || k_spl == SPL_STOP) && !k_interrupt && !k_begun;
   assign k_take = k_empty && !k_begun && !k_interrupt && !after_spl && !at_limit && request > status.level;
   assign k_go = k_valid != '0 && r_ready && !k_waits && !k_fp[k_at] &&
-      !(k_previous[k_at] && !k_begun && (r_valid != '0 || spare_valid != '0 || (s_ps_waits & s_valid) != '0)) && !(k_waits_ps[k_at] && !(
+      !(k_previous[k_at] && !k_begun && k_ps_ahead) && !(k_waits_ps[k_at] && !(
       r_valid == '0 && safe == tail && head == safe_end && c_valid == '0));
   // MUL, DIV, ASH and ASHC wait for the one before them, so they begin as the first place. BHI
   // and BLOS need all flags from one place: the first instruction must be CMP or TST.
   logic k_flags;
   assign k_flags = k_word[1][0][15:9] == 7'o101 && k_word[0][0][14:12] != 3'd2 && k_word[0][0][14:6] != 9'o057;
   assign k_pair = !k_at && k_last && k_valid[1] && !k_ends[0] && !interrupt_waits && !k_need[1][4] && !k_flags &&
-      !k_previous[1] &&
+      !(k_previous[1] && (k_names_ps[0] || k_ps_ahead)) &&
       k_spl == SPL_NO;
   assign k_stop = k_go && k_last && k_ends[k_at];
   assign k_done = k_go && (k_at ? k_last : k_last && (!k_valid[1] || k_pair && k_one[1]));
@@ -404,8 +410,11 @@ module kb11_core
     logic [15:0] store_data, follow, guess;
     logic [1:0]  counter;
     path_t       path;
+    logic        names_ps;
   } step_t;
   step_t k_step[2], r_step[2], spare[2];
+  assign k_ps_ahead = r_valid[0] && r_step[0].names_ps || r_valid[1] && r_step[1].names_ps ||
+      spare_valid[0] && spare[0].names_ps || spare_valid[1] && spare[1].names_ps || (s_ps_waits & s_valid) != '0;
   place_t r_place[2];
   path_t r_path[2];
   logic [15:0] r_follow[2], r_guess[2], r_store_data[2];
@@ -415,7 +424,7 @@ module kb11_core
     for (int i = 0; i < 2; i++) begin
       logic from;
       from = i == 1 || k_at;
-      k_step[i] = '{k_place[from], k_store_data[from], k_follow[from], k_guess[from], k_counter[from], k_path[from]};
+      k_step[i] = '{k_place[from], k_store_data[from], k_follow[from], k_guess[from], k_counter[from], k_path[from], k_names_ps[from]};
       r_place[i] = r_step[i].place;
       r_store_data[i] = r_step[i].store_data;
       r_follow[i] = r_step[i].follow;
@@ -439,6 +448,8 @@ module kb11_core
       for (int i = 0; i < 2; i++) begin
         k_fp[i] <= f_word[i][0][15:12] == 4'hf && !f_error[i];
         k_previous[i] <= f_word[i][0][14:6] inside {9'o065, 9'o066};
+        // An address relative to the PC can also be that of the PS. The sum would be too late here.
+        k_names_ps[i] <= f_word[i][1] == 16'o177776 || f_word[i][2] == 16'o177776 || f_word[i][0][5:0] == 6'o67;
       end
     end else if (k_fp[k_at] && !k_modes_old) begin
       k_fp[k_at] <= 1'b0;
@@ -1024,7 +1035,6 @@ module kb11_core
   branch_t x_branch[2];
   logic [15:0] x_result[2];
   flags_t x_new[2];
-  logic [15:0] x_target[2];
 
   for (genvar g = 0; g < 2; g++) begin : g_alu
     alu_part_t put_part[1], start_part;
@@ -1129,8 +1139,7 @@ module kb11_core
 
   // A wrong branch starts the front end at once. The window goes away at its end. A second
   // one counts only if it is older.
-  logic x_first;  // the older one of two
-  logic x_any, x_second_older;
+  logic x_second_older;
   logic x_older[2];  // than the branch that waits
   assign x_second_older = x_part[1].num - head < x_part[0].num - head;
   always_comb

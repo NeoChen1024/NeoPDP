@@ -69,7 +69,8 @@ pub struct Mix {
     pub floating: bool,
     /// What a system does with the PS and the memory management.
     pub system: bool,
-    /// The pointers of `system` come from the memory, so that a store has its address late.
+    /// The pointers of `system` come from the memory, so that a store has its address late. Some
+    /// addresses are relative to the PC.
     pub late: bool,
 }
 
@@ -295,6 +296,11 @@ impl Writer<'_> {
             0..=3 => {
                 let w = self.status();
                 match self.rng.below(9) {
+                    // The address of the PS is relative to the PC.
+                    0 | 1 if self.mix.late && self.rng.one_in(2) => {
+                        let after = self.pc() + 6;
+                        self.put(0o012767, &[w, PS.wrapping_sub(after)]);
+                    }
                     0 | 1 => self.put(0o012737, &[w, PS]),
                     2 => self.put(0o112737, &[w, PS]),
                     3 => self.put(0o110037 | r << 6, &[PS]),

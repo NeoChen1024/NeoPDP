@@ -61,7 +61,7 @@ Design decisions of 2026-12-28:
 | C | The end of two instructions, in order | |
 
 If an instruction needs the result of an ALU, it can start one clock after that ALU. After a wrong
-branch, the first right instruction gets to an ALU 9 clocks after the branch.
+branch, the first right instruction gets to an ALU 8 clocks after the branch.
 
 ## What is built
 
@@ -140,7 +140,8 @@ again.
 | MMR0 | The relocation goes on or off |
 | Each access that the PS (the processor of the board) does | The PS changed the memory or the state of the core, or the level of the requests went up |
 
-- MFPI and MTPI wait in K for the stores to the PS before them, because of the previous mode.
+- MFPI and MTPI wait in K for the stores to the PS before them, because of the previous mode. K looks
+  only at the words of an instruction: an address relative to the PC counts as that of the PS.
 - The loads, and the stores to an address in a register, wait for the stores to a PAR or a PDR before
   them.
 - If the address of a store to the PS is not in the instruction, all instructions after it start again.
@@ -197,9 +198,9 @@ register on the PS:
 
 | | Unix V5 | 2.11BSD |
 |---|---|---|
-| Instructions for each clock | 0.709 | 0.660 |
-| The same core with one instruction in each clock (`WIDTH` = 1), without the floating point | 0.579 | 0.494 |
-| The performance model with the simplifications of the core, two instructions in each clock | 0.963 | 0.922 |
+| Instructions for each clock | 0.740 | 0.721 |
+| An earlier form with one instruction in each clock (`WIDTH` = 1), caches of 32 KiB and no floating point | 0.579 | 0.494 |
+| The performance model with the simplifications of the core, two instructions in each clock, caches of 32 KiB | 0.963 | 0.922 |
 | Stops in 1000 instructions | 0.03 | 0.20 |
 
 The stops of 2.11BSD are WAIT. The caches of the core start a sample without the
@@ -221,7 +222,7 @@ the difference comes from them is open.
 strategies of the placement: the setup slack at 10 ns is 0.15 ns (`ExtraTimingOpt`) and 0.03 ns
 (`Explore`). The core uses 24300 LUTs, 10700 registers, 21 RAMB36 and 16 RAMB18. This was before the
 floating point. The complete design of `make synth-pdp11` with the floating point has a setup slack
-of 0.098 ns at 10 ns. It uses 28428 LUTs, 12746 registers, 23 RAMB36, 17 RAMB18 and 4 DSP blocks,
+of 0.025 ns at 10 ns. It uses 28874 LUTs, 12717 registers, 37 RAMB36, 19 RAMB18 and 4 DSP blocks,
 without a front panel.
 
 These rules keep the clock:
@@ -324,11 +325,11 @@ the instructions of a complete run, with the work of the PS, for each second:
 
 | Script | `kb11-core-soft` on the board | The core in the PL | Instructions for each clock, without the waits for the PS |
 |---|---|---|---|
-| RT-11, `files` | 1.73 MIPS | 15.2 MIPS | 0.59 |
-| Unix V5, `session` | 1.20 MIPS | 57.4 MIPS | 0.84 |
-| Unix V5, `kernel` | 1.18 MIPS | 45.7 MIPS | 0.68 |
-| 2.11BSD, `tape` | 1.14 MIPS | 40.3 MIPS | 0.61 |
-| 2.11BSD, `session` | 1.13 MIPS | 36.1 MIPS | 0.68 |
+| RT-11, `files` | 1.73 MIPS | 15.4 MIPS | 0.60 |
+| Unix V5, `session` | 1.20 MIPS | 58.6 MIPS | 0.87 |
+| Unix V5, `kernel` | 1.18 MIPS | 47.3 MIPS | 0.72 |
+| 2.11BSD, `tape` | 1.14 MIPS | 44.4 MIPS | 0.68 |
+| 2.11BSD, `session` | 1.13 MIPS | 40.1 MIPS | 0.76 |
 
 A loop of a C program on 2.11BSD, with 3 million passes of additions, multiplications and one
 division in the double precision, takes 6.4 s on the core and 64.9 s on `kb11-core-soft` on the board.
@@ -363,7 +364,7 @@ the load starts, if the queues wait for the hit. If they do not wait, it is 2 cl
 needs a repair for a miss: a part stays in its queue until the hit is known. The guess makes
 the core 11 % and 7 % faster in the model, and costs no clock rate.
 
-**The caches.** 32 KiB for the instructions and 32 KiB for the data, two ways, lines of 32 bytes.
+**The caches.** 64 KiB for the instructions and 64 KiB for the data, two ways, lines of 32 bytes.
 The instruction cache must see the stores: a program can write instructions and then go to them.
 A transfer of a device must reach both caches.
 

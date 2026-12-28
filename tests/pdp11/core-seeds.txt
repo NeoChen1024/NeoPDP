@@ -35,3 +35,6 @@ large 224 0 109
 # No error of the core. It is the only test of two stores to the PS in the window: the end of the
 # first one must not take the mark of the flags for the second one away.
 large 231 273 273
+# MFPI went into the core together with a MOV before it, and did not wait for a store to the PS before
+# both: it used the old previous mode.
+large 255 137 137

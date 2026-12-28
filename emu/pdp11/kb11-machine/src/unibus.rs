@@ -215,7 +215,15 @@ impl Unibus {
         const CS1: Changed = Changed::one(rh11::CS1);
         const CS2: Changed = Changed::one(rh11::CS2);
         const DS: Changed = Changed::one(rh11::DS);
+        const BAE: Changed = Changed::one(rh11::BAE);
         match address {
+            // The bits A17 and A16, and TRE, which also clears the errors of the others.
+            rh11::CS1 if self.massbus.no_command(bits) => {
+                self.changed.add(CS1);
+                self.changed.add(CS2);
+                self.changed.add(BAE);
+                self.changed.add(const { Changed::one(rh11::CS3) });
+            }
             // MXF is an error, and sets TRE.
             rh11::CS2 if self.massbus.keeps_unit(bits) => {
                 self.changed.add(CS1);
@@ -228,7 +236,7 @@ impl Unibus {
             }
             rh11::BAE => {
                 self.changed.add(CS1);
-                self.changed.add(const { Changed::one(rh11::BAE) });
+                self.changed.add(BAE);
             }
             _ => self.touch(address),
         }

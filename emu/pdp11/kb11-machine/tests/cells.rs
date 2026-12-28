@@ -48,7 +48,7 @@ fn a_quiet_access_changes_nothing_else() {
         match next(12) {
             0 => m.bus.write(
                 rh11::CS1,
-                [0o71, 0o61, 0o5, 0o7, 0o11, 0o21][next(6) as usize],
+                [0o71, 0o61, 0o5, 0o7, 0o11, 0o21, 0o100, 0o40100][next(8) as usize],
             ),
             1 => m
                 .bus

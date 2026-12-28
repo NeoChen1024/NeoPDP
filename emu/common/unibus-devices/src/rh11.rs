@@ -475,6 +475,12 @@ impl Rh11 {
         )
     }
 
+    /// If a write of `bits` to CS1 has no command, and the drive takes the write.
+    pub fn no_command(&self, bits: u16) -> bool {
+        let drive = self.drives[self.unit()].as_ref();
+        bits & cs1::GO == 0 && drive.is_some_and(|d| !d.busy())
+    }
+
     /// If a write of `bits` to CS2 selects the same drive again, and does nothing else.
     pub fn keeps_unit(&self, bits: u16) -> bool {
         bits & cs2::CLR == 0 && (bits ^ self.cs2) & cs2::UNIT == 0

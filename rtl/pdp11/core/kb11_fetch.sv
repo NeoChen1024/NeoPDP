@@ -22,7 +22,7 @@
 module kb11_fetch
   import kb11_pkg::*;
 #(
-    parameter int SET_BITS = 9,  // the sets of the cache. Fewer are for tests
+    parameter int SET_BITS = 10,  // the sets of the cache. Fewer are for tests
     parameter int WIDTH = 2      // the instructions in each clock
 ) (
     input  logic        clk,
@@ -30,6 +30,9 @@ module kb11_fetch
     // Start at an address. `plain`: without the table of targets.
     input  logic        go,
     input  logic [15:0] go_pc,
+    // The address of a start in the next clock: the read is then in the clock of `go`.
+    input  logic        early,
+    input  logic [15:0] early_pc,
     input  path_t       go_path,
     input  logic        go_push,    // the branch before it is a call that has `go_return`
     input  logic        go_push_r5,
@@ -93,6 +96,7 @@ module kb11_fetch
 
   // -------------------------------------------------------------- the start of a fetch
   logic wait_go, plain;
+  logic go_now;  // `go_q` has the address of this `go`
   logic [15:0] go_q;
   // The page of the start, and that of the word in the cache stage.
   assign page_at[0] = {map, go_q[15:13]};
@@ -200,7 +204,7 @@ module kb11_fetch
   logic [15:0] next_pc;
   logic [21:0] next_pa;
   logic [14:3] next_index;  // of the tables with the path
-  assign start = wait_go && !hold && !stall && !copies;
+  assign start = (go ? go_now : wait_go && !stall) && !hold && !copies;
   always_comb begin
     next_valid = 1'b0;
     next_pc = {f_pc[15:3] + 13'd1, 3'd0};
@@ -216,7 +220,7 @@ module kb11_fetch
     if (start) begin
       next_pc = go_q;
       next_pa = go_pa;
-      next_index = go_pa[14:3] ^ f_path.older;
+      next_index = go_pa[14:3] ^ (go_now ? go_path.older : f_path.older);
     end
     next_valid = start || f_valid && !f_cross;
   end
@@ -374,7 +378,7 @@ module kb11_fetch
   assign flush = go || b_valid && (b_moved || !b_hit && !b_error);
 
   always_ff @(posedge clk) begin
-    if (!stall) begin
+    if (!stall || go) begin
       f_word0 <= way0[next_pa[TOP:3]];
       f_word1 <= way1[next_pa[TOP:3]];
       f_tag0 <= tags0[next_pa[TOP:5]];
@@ -550,8 +554,9 @@ module kb11_fetch
   always_ff @(posedge clk) if (push_r5) stack_r5[go ? go_path.top_r5 : f_path.top_r5+3'd1] <= pushed;
 
   always_ff @(posedge clk) begin
+    go_now <= early;
     if (restart) begin
-      wait_go <= 1'b1;
+      wait_go <= !(go && start);
       go_q <= go ? go_pc : head_pc;
       plain <= !go;
     end else if (b_valid && b_moved) begin
@@ -570,7 +575,7 @@ module kb11_fetch
       go_q <= next_pc;
     end
 
-    if (!stall) begin
+    if (!stall || go) begin
       f_valid <= next_valid;
       f_pc <= next_pc;
       f_pa <= next_pa;
@@ -587,7 +592,8 @@ module kb11_fetch
       b_pa <= f_pa;
       b_counter <= f_counter;
     end
-    if (flush || broken[0] || halt) {f_valid, b_valid} <= '0;
+    if (go) {f_valid, b_valid} <= {start, 1'b0};
+    else if (flush || broken[0] || halt) {f_valid, b_valid} <= '0;
     if (halt && !go) wait_go <= 1'b0;
 
     // The path goes back with the fetch.
@@ -631,6 +637,7 @@ module kb11_fetch
     if (halt) fill_wanted <= 1'b0;
     fill_started <= fill == FILL_WAIT;
     if (restart) fill_wanted <= 1'b0;
+    if (early) go_q <= early_pc;
 
     // The buffer.
     if (b_good) begin
@@ -672,7 +679,7 @@ module kb11_fetch
     clear_at <= clear_at + 1'b1;
     if (clear_at == '1) clearing <= 1'b0;
     if (reset) begin
-      {wait_go, f_valid, b_valid, plain} <= '0;
+      {wait_go, go_now, f_valid, b_valid, plain} <= '0;
       f_path <= '0;
       block <= '0;
       {head, tail, count, goal_head, goal_tail, goal_count} <= '0;

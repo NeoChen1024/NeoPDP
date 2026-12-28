@@ -5,7 +5,7 @@ module kb11_pl
 #(
     parameter logic [31:0] BUILD    = 32'h0,
     parameter int          CLK_MHZ  = 100,
-    parameter int          SET_BITS = 9
+    parameter int          SET_BITS = 10
 ) (
     input logic clk,
     input logic rst,

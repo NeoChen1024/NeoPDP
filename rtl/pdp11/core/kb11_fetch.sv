@@ -235,6 +235,19 @@ module kb11_fetch
   end
 
   // -------------------------------------------------------------- the words of the cache B
+  // The tables of counters with a tag: `g_tagged`.
+  localparam int TABLES = 2, TAGGED_BITS = 11, TAG = 7;
+  localparam int LENGTH[TABLES] = '{16, 64};
+  typedef struct packed {
+    logic [TAG-1:0] tag;
+    logic [1:0] at;
+    logic [2:0] counter;
+    logic [1:0] use_it;  // how often it was better than the shorter ones
+  } tagged_t;
+  tagged_t b_tagged[TABLES];
+  logic [TAG-1:0] b_tag[TABLES];
+  logic [TABLES-1:0] b_tag_hit;
+  always_comb for (int g = 0; g < TABLES; g++) b_tag_hit[g] = b_tagged[g].tag == b_tag[g];
   logic b_valid, b_hit, b_error, b_moved, b_taken, b_ready, b_good, room;
   logic [63:0] b_word;
   logic [15:0] b_pc, b_target;
@@ -245,6 +258,33 @@ module kb11_fetch
   assign b_ready = b_valid && !b_moved && (b_hit || b_error);
   assign b_good = b_ready && room;
   assign stall = b_ready && !room;
+  // The tables with a tag know the guess one clock after the next fetch started. If they say something else
+  // about a branch, the block ends there, and the front end starts again behind the branch or at its
+  // target.
+  logic [1:0] b_other;  // the guess that is not that of the counters
+  logic [1:0] b_branch, b_differs;  // the entries of the table of targets that are such a branch
+  logic [1:0] b_place[2];
+  logic [15:0] b_goal[2];
+  logic b_first, b_fix, b_goes;
+  logic [1:0] b_end;
+  logic [15:0] b_next;
+  always_comb begin
+    // This comes late in the clock, so it looks at the two branches and not at all places of the block.
+    for (int w = 0; w < 2; w++) begin
+      logic plain_guess, reached;
+      plain_guess = b_counter[b_place[w]][1];
+      reached = b_branch[w] && (!b_taken || b_place[w] <= b_at);
+      b_differs[w] = 1'b0;
+      for (int g = 0; g < TABLES; g++)
+        if (b_tag_hit[g] && b_tagged[g].at == b_place[w]) b_differs[w] = reached && b_tagged[g].counter[2] != plain_guess;
+      b_other[w] = !plain_guess;
+    end
+    b_first = b_differs[1] && (!b_differs[0] || b_place[1] < b_place[0]);
+    b_fix = b_good && b_differs != '0;
+    b_goes = b_differs != '0 ? b_other[b_first] : b_taken;
+    b_end = b_differs != '0 ? b_place[b_first] : b_taken ? b_at : 2'd3;
+    b_next = b_differs != '0 ? b_goal[b_first] : b_target;
+  end
 
   // The words from the start address on.
   logic [15:0] b_from[4];
@@ -274,7 +314,7 @@ module kb11_fetch
   logic [3:0] head, tail;
   logic [4:0] count;
   logic [2:0] b_count;
-  assign b_count = 3'(b_taken ? b_at : 2'd3) - 3'(b_pc[2:1]) + 3'd1;
+  assign b_count = 3'(b_end) - 3'(b_pc[2:1]) + 3'd1;
   // The targets of the taken branches in the buffer.
   logic [15:0] goals[4];
   logic [1:0] goal_head, goal_tail;
@@ -386,7 +426,7 @@ module kb11_fetch
   always_ff @(posedge clk) look_tag <= look_at[21:TOP+1];
 
   logic flush;  // the stages F and B
-  assign flush = go || b_valid && (b_moved || !b_hit && !b_error);
+  assign flush = go || b_fix || b_valid && (b_moved || !b_hit && !b_error);
 
   always_ff @(posedge clk) begin
     if (!stall || go) begin
@@ -506,14 +546,6 @@ module kb11_fetch
   // Counters for longer paths, with a tag. The one with the longest path wins, and the counters without
   // a tag are for the rest. An entry is for one place in a block. Stage F reads them, and the guess goes
   // with the instruction: if the front end went another way, the stage R starts it again.
-  localparam int TABLES = 2, TAGGED_BITS = 11, TAG = 7;
-  localparam int LENGTH[TABLES] = '{16, 64};
-  typedef struct packed {
-    logic [TAG-1:0] tag;
-    logic [1:0] at;
-    logic [2:0] counter;
-    logic [1:0] use_it;  // how often it was better than the shorter ones
-  } tagged_t;
   function automatic logic [TAGGED_BITS-1:0] tagged_at(input logic [21:3] pa, input logic [TRAIL-1:0] trail, input int bits);
     tagged_at = pa[TAGGED_BITS+2:3];
     for (int k = 0; k < bits; k++) tagged_at[k%TAGGED_BITS] ^= trail[k];
@@ -523,8 +555,8 @@ module kb11_fetch
     for (int k = 0; k < bits; k++) tag_of[k%TAG] ^= trail[k];
     for (int k = 0; k < bits; k++) tag_of[k%(TAG-1)+1] ^= trail[k];
   endfunction
-  tagged_t b_tagged[TABLES], l3_tagged[TABLES], l3_next[TABLES];
-  logic [TAG-1:0] b_tag[TABLES], l3_tag[TABLES];
+  tagged_t l3_tagged[TABLES], l3_next[TABLES];
+  logic [TAG-1:0] l3_tag[TABLES];
   logic [TABLES-1:0] l3_hit, l3_write;
   logic l3_learn, l3_wrong, l3_taken, l3_base;
   logic [1:0] l3_place;
@@ -545,7 +577,7 @@ module kb11_fetch
   end
   always_comb begin
     for (int k = 0; k < 4; k++) b_likely[k] = b_counter[k][1];
-    for (int g = 0; g < TABLES; g++) if (b_tagged[g].tag == b_tag[g]) b_likely[b_tagged[g].at] = b_tagged[g].counter[2];
+    for (int g = 0; g < TABLES; g++) if (b_tag_hit[g]) b_likely[b_tagged[g].at] = b_tagged[g].counter[2];
   end
   // A branch that ends: the counter with the longest path learns. After a wrong guess, the branch also gets
   // an entry with a longer path, in place of one that is of no use. A branch that comes during a write
@@ -674,6 +706,9 @@ module kb11_fetch
       // The line comes first. If one for an old start still comes, look again.
       wait_go <= fill != FILL_NO;
       go_q <= b_pc;
+    end else if (b_fix) begin
+      wait_go <= 1'b1;
+      go_q <= b_goes ? b_next : {b_pc[15:3], b_end, 1'b0} + 16'd2;
     end else if (fill_done && fill_wanted) begin
       wait_go <= 1'b1;  // go_q has the address of the miss
     end else if (start) begin
@@ -695,6 +730,11 @@ module kb11_fetch
       b_taken <= f_taken;
       b_at <= f_at;
       b_target <= f_go.va;
+      for (int w = 0; w < 2; w++) begin
+        b_branch[w] <= !plain && !f_error && f_target[w].valid && f_same[w] == '1 && f_target[w].at >= f_pc[2:1] && f_target[w].kind == KIND_CONDITION;
+        b_place[w] <= f_target[w].at;
+        b_goal[w] <= f_target[w].goal.va;
+      end
       b_path <= f_path;
       b_pc <= f_pc;
       b_pa <= f_pa;
@@ -708,6 +748,7 @@ module kb11_fetch
     if (go) f_path <= go_path;
     else if (broken[0] || drop) f_path <= head_path;
     else if (b_valid && (b_moved || !b_hit && !b_error)) f_path <= b_path;
+    else if (b_fix) f_path <= path_after(b_path, b_goes, b_next, LINK_NONE);
     else if (f_valid && !stall) f_path <= path_after(f_path, f_taken, f_go.va, f_link);
 
     // The line of a miss. A new start ends the wait for it.
@@ -752,23 +793,22 @@ module kb11_fetch
       paths[block] <= b_path;
       block <= block + 4'd1;
       for (int k = 0; k < 4; k++) begin
-        if (3'(k) < b_count) begin
-          buffer[tail+4'(k)] <= '{
-              error: b_error,
-              block: block,
-              taken: b_taken && 3'(k) == b_count - 3'd1,
-              counter: b_counter[b_pc[2:1]+2'(k)],
-              likely: b_likely[b_pc[2:1]+2'(k)],
-              words: length(b_from[k]),
-              need: b_need[k],
-              one: (b_need[k] & (b_need[k] - 7'd1)) == '0,
-              word: b_from[k]
-          };
-        end
+        // Also the words after the end: the next block takes their places.
+        buffer[tail+4'(k)] <= '{
+            error: b_error,
+            block: block,
+            taken: b_goes && b_pc[2:1] + 2'(k) == b_end,
+            counter: b_counter[b_pc[2:1]+2'(k)],
+            likely: b_likely[b_pc[2:1]+2'(k)],
+            words: length(b_from[k]),
+            need: b_need[k],
+            one: (b_need[k] & (b_need[k] - 7'd1)) == '0,
+            word: b_from[k]
+        };
       end
       tail <= tail + 4'(b_count);
-      if (b_taken) begin
-        goals[goal_tail] <= b_target;
+      if (b_goes) begin
+        goals[goal_tail] <= b_next;
         goal_tail <= goal_tail + 2'd1;
       end
     end
@@ -778,7 +818,7 @@ module kb11_fetch
       goal_head <= goal_head + 2'(taken_goals);
     end
     count <= count + (b_good ? 5'(b_count) : 5'd0) - (taking ? 5'(taken_words) : 5'd0);
-    goal_count <= goal_count + 3'(b_good && b_taken) -
+    goal_count <= goal_count + 3'(b_good && b_goes) -
         (taking ? 3'(taken_goals) : 3'd0);
     if (restart || halt || drop) begin
       {head, tail, count, goal_head, goal_tail, goal_count} <= '0;

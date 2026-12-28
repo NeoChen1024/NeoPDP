@@ -164,9 +164,10 @@ a return: the C compilers leave `csv` in this way.
 Two tables of 2 Ki counters are for longer paths, of the last 8 and 32 taken branches. Their entries have a tag, the
 place of the branch in the 8 bytes, and a mark for how often the entry was better than the others. The entry with the
 longest path wins, and the counters without a tag are for the rest. After a wrong guess, the branch gets
-an entry with a longer path. The stage F reads these tables, so they are too late for the next fetch. Their guess goes
-with the instruction. If the front end went the other way, R starts it again, as for a branch
-that is not in the table of targets. **[measured]** 2026-12-29, on the complete workloads in a copy of the
+an entry with a longer path. The stage F reads these tables, so they are too late for the next fetch. If their guess is
+not that of the other counters, D ends the block at the branch, and the front end starts again behind it or at
+its target. This costs 2 clocks. The guess also goes with the instruction, for a branch that is not
+in the table of targets: if it says that the branch is taken, R starts the front end again. **[measured]** 2026-12-29, on the complete workloads in a copy of the
 performance model: the wrong guesses of the conditional branches go from 5.2 % to 2.7 % with Unix V5,
 and from 5.3 % to 3.8 % with 2.11BSD.
 
@@ -213,7 +214,7 @@ register on the PS:
 
 | | Unix V5 | 2.11BSD |
 |---|---|---|
-| Instructions for each clock | 0.786 | 0.738 |
+| Instructions for each clock | 0.803 | 0.748 |
 | An earlier form with one instruction in each clock (`WIDTH` = 1), caches of 32 KiB and no floating point | 0.579 | 0.494 |
 | The performance model with the simplifications of the core, two instructions in each clock, caches of 32 KiB | 0.963 | 0.922 |
 | Stops in 1000 instructions | 0.03 | 0.20 |
@@ -231,13 +232,13 @@ the last one, these changes show what is not the main reason:
 
 Two kinds of work are not in the model. After a wrong guess of a branch, the places after it go away. And a
 load can start more than one time. **[measured]** 2026-12-29, for each 1000 instructions of the samples: 16 and 15
-wrong guesses, 21 and 15 new starts of the front end by R, and 73 and 36 loads that start again.
+wrong guesses, 9 and 6 new starts of the front end by R, and 73 and 36 loads that start again.
 
 **The clock.** **[measured]** 2026-12-28, Vivado 2025.2.1, the core alone, one build for each of two
 strategies of the placement: the setup slack at 10 ns is 0.15 ns (`ExtraTimingOpt`) and 0.03 ns
 (`Explore`). The core uses 24300 LUTs, 10700 registers, 21 RAMB36 and 16 RAMB18. This was before the
 floating point. The complete design of `make synth-pdp11` with the floating point has a setup slack
-of 0.047 ns at 10 ns. It uses 30215 LUTs, 14195 registers, 39 RAMB36, 19 RAMB18 and 4 DSP blocks,
+of 0.015 ns at 10 ns. It uses 30351 LUTs, 13997 registers, 39 RAMB36, 19 RAMB18 and 4 DSP blocks,
 without a front panel.
 
 These rules keep the clock:
@@ -340,11 +341,11 @@ the instructions of a complete run, with the work of the PS, for each second:
 
 | Script | `kb11-core-soft` on the board | The core in the PL | Instructions for each clock, without the waits for the PS |
 |---|---|---|---|
-| RT-11, `files` | 1.73 MIPS | 15.7 MIPS | 0.63 |
-| Unix V5, `session` | 1.20 MIPS | 60.2 MIPS | 0.91 |
-| Unix V5, `kernel` | 1.18 MIPS | 49.2 MIPS | 0.77 |
-| 2.11BSD, `tape` | 1.14 MIPS | 46.3 MIPS | 0.73 |
-| 2.11BSD, `session` | 1.13 MIPS | 40.3 MIPS | 0.78 |
+| RT-11, `files` | 1.73 MIPS | 15.7 MIPS | 0.64 |
+| Unix V5, `session` | 1.20 MIPS | 60.8 MIPS | 0.92 |
+| Unix V5, `kernel` | 1.18 MIPS | 49.8 MIPS | 0.78 |
+| 2.11BSD, `tape` | 1.14 MIPS | 46.7 MIPS | 0.74 |
+| 2.11BSD, `session` | 1.13 MIPS | 40.9 MIPS | 0.79 |
 
 A loop of a C program on 2.11BSD, with 3 million passes of additions, multiplications and one
 division in the double precision, takes 6.4 s on the core and 64.9 s on `kb11-core-soft` on the board.

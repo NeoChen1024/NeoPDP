@@ -1,0 +1,18 @@
+# Random programs of kb11-cosim that found an error of the core. `make cosim-pdp11` runs them.
+# Each line: the caches (large, small), the seed, the first program and the last one. A program
+# before the last one makes the lines of the caches that the error needs.
+#
+# A load from a register took the word of a line in the data cache: the line came with an address
+# of 22 bits, and 18 bits gave the register the same address.
+large 603 840 848
+# MUL: the low half left its queue before the high half, and the next MUL took the unit.
+small 43 341 341
+# If all places for the stores were full, the oldest one had its look in the instruction cache a
+# second time, and new ones had none.
+large 4667 10 10
+# A load with its answer waited for a store, the store for a line of the instruction cache, and
+# this line for the load.
+small 506 40 40
+# This one found no error. It is the only test of a store to an instruction that is in the core, if
+# another line already took the place of its line in the instruction cache (`gone`, kb11_fetch.sv).
+small 1115 306 306

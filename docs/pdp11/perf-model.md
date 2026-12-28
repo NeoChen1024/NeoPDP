@@ -41,7 +41,8 @@ wrong predictions. The tests of `pipe.rs` have short sequences with clocks by ha
 - the clocks to repair the state after a wrong branch, other than the fixed number;
 - the place of an instruction in the ways of a fetch, other than the aligned 8 bytes.
 
-So the numbers are an upper limit. The model of the KS10 core had the same kind of limits, and
+So the numbers are an upper limit. The first core in the logic has 63 % to 69 % of them
+([`core.md`](core.md), "What is built"). The model of the KS10 core had the same kind of limits, and
 a second lane gave less in the logic than in the model
 ([`dual-issue.md`](../pdp10/dual-issue.md)).
 

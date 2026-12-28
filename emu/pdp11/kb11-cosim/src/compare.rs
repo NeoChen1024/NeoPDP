@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 
 use kb11_core_soft::State;
 
-use crate::bench::{self, Bench, Cause, Event, Kind, R, Record, Request};
+use crate::bench::{self, Bench, Cause, Event, Kind, R, Record, Request, Times};
 use crate::machine::{Machine, Words};
 use crate::stops::only_writes;
 
@@ -74,7 +74,7 @@ pub fn compare<B: Words>(
     bench: &mut Bench,
     m: &mut Machine<B>,
     limit: u32,
-    slow: bool,
+    times: Times,
     counts: &mut Counts,
     last: &mut VecDeque<Step>,
 ) -> R<Stop> {
@@ -82,7 +82,7 @@ pub fn compare<B: Words>(
     m.memory.stores.clear();
     m.memory.pages = false;
     let level = m.memory.bus.request();
-    bench.run(limit, 2000 + 600 * u64::from(limit), slow, level)?;
+    bench.run(limit, 2000 + 600 * u64::from(limit), times, level)?;
     let mut stores = Vec::new();
     let mut n = 0;
     // An access to a register: `kb11-core-soft` did the instruction already. This is its word,
@@ -126,41 +126,49 @@ pub fn compare<B: Words>(
                 // A device can change the memory, and a register the relocation.
                 let own = ahead.map_or(0, |a| a.1);
                 bench.sync(m.memory.bus.words(), &m.memory.stores[own..])?;
-                m.give_relocation(bench)?;
+                // `kb11-core-soft` did all accesses of the instruction. The core gets the
+                // relocation after the last one, because it can come from that one.
+                if m.memory.accesses.is_empty() {
+                    m.give_relocation(bench)?;
+                }
                 // An interrupt with a push to a register is for the PS.
                 let push = request.kind == Kind::Vector && m.memory.device.is_some();
                 let refused = answer.is_none() || push || !m.core_can();
                 let level = m.memory.bus.request();
                 bench.answer(answer.unwrap_or(0), refused, level)?;
             }
-            Event::Record(interrupt, record) => {
-                let pc;
-                if let Some((word, _)) = ahead.take() {
-                    pc = before.pc;
-                    if interrupt != word.is_none() || !m.memory.accesses.is_empty() {
-                        return Err(format!(
-                            "the core did not ask for {}; {}",
-                            rest(m),
-                            context(m, last)
-                        ));
+            Event::Record(count, interrupt, record) => {
+                for _ in 0..count {
+                    let pc;
+                    if let Some((word, _)) = ahead.take() {
+                        pc = before.pc;
+                        if interrupt != word.is_none() || !m.memory.accesses.is_empty() {
+                            return Err(format!(
+                                "the core did not ask for {}; {}",
+                                rest(m),
+                                context(m, last)
+                            ));
+                        }
+                    } else {
+                        before = state(m);
+                        pc = before.pc;
+                        m.step();
+                        if interrupt || !m.memory.accesses.is_empty() {
+                            return Err(format!(
+                                "the core did an interrupt, or it did not ask for {}; {}",
+                                rest(m),
+                                context(m, last)
+                            ));
+                        }
                     }
-                } else {
-                    before = state(m);
-                    pc = before.pc;
-                    m.step();
-                    if interrupt || !m.memory.accesses.is_empty() {
-                        return Err(format!(
-                            "the core did an interrupt, or it did not ask for {}; {}",
-                            rest(m),
-                            context(m, last)
-                        ));
+                    let expected = state(m);
+                    if last.len() == 12 {
+                        last.pop_front();
                     }
+                    last.push_back((before, expected, words(m, pc), interrupt));
+                    n += 1;
                 }
                 let expected = state(m);
-                if last.len() == 12 {
-                    last.pop_front();
-                }
-                last.push_back((before, expected, words(m, pc), interrupt));
                 if record != expected {
                     return Err(format!(
                         "instruction {n} of the run; {}\nthe core has here: {}",
@@ -168,7 +176,6 @@ pub fn compare<B: Words>(
                         changes(&before, &record)
                     ));
                 }
-                n += 1;
             }
             Event::End(cause, clocks) => break (cause, clocks),
         }
@@ -180,6 +187,9 @@ pub fn compare<B: Words>(
             "no stop after {n} of {limit} instructions in {clocks} clocks; {}",
             context(m, last)
         ));
+    }
+    if m.memory.pages {
+        bench.pages_changed();
     }
     if let Some((_, stores)) = ahead {
         m.memory.stores.truncate(stores);
@@ -236,9 +246,14 @@ pub fn compare<B: Words>(
             return Err(format!("no interrupt was there; {}", context(m, last)));
         }
         (Cause::Instruction, None) => {
-            let word = m.word().unwrap_or(0);
+            let word = m.word();
             m.step();
-            Some(word)
+            if word.is_none() {
+                // The PS does all that is in the I/O page.
+                counts.stops += 1;
+                return Ok(Stop::Alone(None));
+            }
+            word
         }
     };
     counts.stops += 1;
@@ -267,7 +282,7 @@ fn same(a: &Request, b: &Request) -> bool {
 }
 
 /// The last instructions, and the next one.
-fn context<B: Words>(m: &mut Machine<B>, last: &VecDeque<Step>) -> String {
+pub fn context<B: Words>(m: &mut Machine<B>, last: &VecDeque<Step>) -> String {
     let mut text = String::from("after");
     for (before, after, words, interrupt) in last {
         let what = if *interrupt { "an interrupt" } else { words };

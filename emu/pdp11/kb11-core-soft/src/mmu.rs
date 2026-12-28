@@ -132,6 +132,8 @@ pub(crate) struct Mmu {
     last: usize,
     /// A trap waits for the end of the instruction.
     pub(crate) trap: bool,
+    /// An access used a page with a trap.
+    pub(crate) trap_page: bool,
     /// [`first_pages`] of MMR3.
     first: [[u8; 16]; 6],
     windows: Windows,
@@ -156,6 +158,7 @@ impl Mmu {
             mmr3: 0,
             last: 0,
             trap: false,
+            trap_page: false,
             first: first_pages(0),
             windows: Windows::CLOSED,
         }
@@ -325,22 +328,23 @@ impl Mmu {
         if write {
             *descriptor |= PDR_W;
         }
-        if access == 4 || access == if write { 5 } else { 1 } {
+        let trap = access == 4 || access == if write { 5 } else { 1 };
+        if trap {
             *descriptor |= PDR_A;
+            self.trap_page = true;
             // There is no new trap before the program clears the bit. An abort does
             // not keep this bit (Handbook, page 6-11).
             self.trap |= self.mmr0 & (TRAP | TRAP_ENABLE) == TRAP_ENABLE;
             self.mmr0 |= TRAP;
         }
-        if self.mmr0 & ENABLE != 0 && !self.frozen() {
+        if self.mmr0 & ENABLE != 0 && !self.frozen() && !trap {
             self.open(page, write);
         }
         Some(physical)
     }
 
-    /// Opens the window of a page after a reference of this kind. The next one has no other
-    /// effect: A, W and the trap bit of MMR0 are on until a write to a register. The window
-    /// stays closed if a part of the page is in the I/O page.
+    /// Opens the window of a page without a trap after a reference of this kind. The next one has
+    /// no other effect: W is on until a write to a register. The window stays closed if a part of the page is in the I/O page.
     fn open(&mut self, page: usize, write: bool) {
         let (base, descriptor) = self.pages[page];
         let (bits, end) = if self.mmr3 & MAP_22_BITS != 0 {

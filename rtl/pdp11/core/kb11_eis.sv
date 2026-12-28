@@ -17,6 +17,7 @@ module kb11_eis
     input  op_e         start_op,
     input  logic [15:0] start_source,
     input  logic [15:0] start_register,
+    input  logic        high_comes,  // a part that takes `high` left R. That for `low` comes later
     input  logic        take_high,
     input  logic        take_low,
     output logic [15:0] high,
@@ -27,6 +28,8 @@ module kb11_eis
   logic [15:0] source;
   op_e op;
   logic [4:0] step;  // 0: nothing to do
+  // The two parts are in the queues of different ALUs, so they can go in any order.
+  logic high_waits, low_taken;
 
   // ASH and ASHC. The amount is a number of 6 bits with a sign. A shift to the left by L is a
   // shift of {0, value, 32 zeros} to the right by 32 - L, and a shift to the right by R is
@@ -70,7 +73,13 @@ module kb11_eis
 
   always_ff @(posedge clk) begin
     if (put_pair) pair <= new_pair;
-    if (claim) {busy, hold} <= '1;
+    if (take_high) high_waits <= 1'b0;
+    if (take_low) low_taken <= 1'b1;
+    if (high_comes) high_waits <= 1'b1;
+    if (claim) begin
+      {busy, hold} <= '1;
+      {high_waits, low_taken} <= '0;
+    end
     if (step != '0) step <= step + 5'd1;
     if (start) begin
       step <= 5'd1;
@@ -119,7 +128,7 @@ module kb11_eis
         flags.c <= left_q ? shifted[32] : op == OP_ASH ? shifted[16] : shifted[0];
       end
     end
-    if (take_low || take_high && op == OP_ASH) busy <= 1'b0;
+    if (take_low && (take_high || !high_waits) || take_high && (op == OP_ASH || low_taken)) busy <= 1'b0;
     if (clear) begin
       {busy, hold} <= '0;
       step <= '0;

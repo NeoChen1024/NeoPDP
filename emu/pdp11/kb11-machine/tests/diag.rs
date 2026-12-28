@@ -10,89 +10,8 @@
 use std::fs::File;
 use std::path::Path;
 
+use kb11_machine::xxdp::{Operator, START, file, load, text_of};
 use kb11_machine::{DiskType, DriveType, Fpp, MEMORY, Machine, State};
-
-/// The start address of the diagnostics.
-const START: u16 = 0o200;
-
-fn block(disk: &[u8], number: u16) -> Vec<u16> {
-    let start = usize::from(number) * 512;
-    disk[start..start + 512]
-        .as_chunks()
-        .0
-        .iter()
-        .map(|b| u16::from_le_bytes(*b))
-        .collect()
-}
-
-/// Three characters in RADIX-50.
-fn radix50(text: &str) -> u16 {
-    const SET: &str = " ABCDEFGHIJKLMNOPQRSTUVWXYZ$.%0123456789";
-    text.chars().fold(0, |value, c| {
-        value * 40 + SET.find(c).expect("not a RADIX-50 character") as u16
-    })
-}
-
-/// The bytes of a file (XXDP+ File Structure Document, AC-S866A). On an RK05, the
-/// directory starts at block 3. On an RL01, block 1 has the number of its first
-/// block in word 1. Each block starts with the number of the next one.
-fn file(disk: &[u8], name: &str) -> Vec<u8> {
-    let name = [radix50(&name[..3]), radix50(&name[3..])];
-    let types = [radix50("BIC"), radix50("BIN")];
-    let mut next = match block(disk, 1)[..2] {
-        [0, directory] => directory,
-        _ => 3,
-    };
-    let first = loop {
-        assert_ne!(next, 0, "the file is not on the disk");
-        let words = block(disk, next);
-        if let Some(entry) = words[1..]
-            .as_chunks::<9>()
-            .0
-            .iter()
-            .find(|e| e[..2] == name && types.contains(&e[2]))
-        {
-            break entry[5];
-        }
-        next = words[0];
-    };
-    let mut bytes = Vec::new();
-    let mut next = first;
-    while next != 0 {
-        let words = block(disk, next);
-        bytes.extend(words[1..].iter().flat_map(|w| w.to_le_bytes()));
-        next = words[0];
-    }
-    bytes
-}
-
-/// Loads a program in the format of the absolute loader.
-fn load(words: &mut [u16], file: &[u8]) {
-    let mut rest = file;
-    loop {
-        while rest[0] == 0 {
-            rest = &rest[1..];
-        }
-        assert_eq!(rest[..2], [1, 0], "not the start of a block");
-        let count = usize::from(u16::from_le_bytes([rest[2], rest[3]]));
-        let address = usize::from(u16::from_le_bytes([rest[4], rest[5]]));
-        let sum = rest[..=count].iter().fold(0u8, |a, b| a.wrapping_add(*b));
-        assert_eq!(sum, 0, "checksum");
-        if count == 6 {
-            return;
-        }
-        for (n, byte) in rest[6..count].iter().enumerate() {
-            let (word, high) = ((address + n) / 2, (address + n) % 2 != 0);
-            let old = words[word];
-            words[word] = if high {
-                old & 0o377 | u16::from(*byte) << 8
-            } else {
-                old & !0o377 | u16::from(*byte)
-            };
-        }
-        rest = &rest[count + 1..];
-    }
-}
 
 /// The trap of the maintenance mode, which this processor does not have. With FMM on,
 /// the FP11-C stops an instruction when its microprogram gets to the address in the
@@ -115,16 +34,6 @@ fn micro_break(m: &mut Machine, armed: &mut bool, before: Fpp, pc: u16) {
         m.cpu.fpp.status |= 0o100000;
         (m.cpu.fpp.code, m.cpu.fpp.address, m.cpu.fpp.trap) = (0o16, pc, true);
     }
-}
-
-/// No program that passes prints as much.
-const OUTPUT: usize = 20_000;
-/// The time without output after which a program waits for an answer.
-const QUIET: u64 = 300_000;
-
-/// The terminal has 7 bits for a character.
-fn text_of(output: &[u8]) -> String {
-    output.iter().map(|c| char::from(c & 0o177)).collect()
 }
 
 /// An empty RP06 on unit 0, for the diagnostic of the RH70.
@@ -154,43 +63,23 @@ fn run_with(
     }
     m.cpu.switches = switches;
     m.cpu.start(START, 0o340);
-    let mut answers = answers.iter();
+    let mut operator = Operator::new(text, count, answers);
     let mut armed = false;
-    let (mut seen, mut count) = (0, count);
     while m.time() < time {
         let (fpp, pc) = (m.cpu.fpp.clone(), m.cpu.registers()[7]);
         let state = m.step(time);
         micro_break(&mut m, &mut armed, fpp, pc);
-        let output = &m.bus.console.output;
         if state == State::Halt {
             let pc = m.cpu.registers()[7];
             return (
-                text_of(output),
+                text_of(&m.bus.console.output),
                 format!("HALT before {pc:06o} at {}", m.time()),
             );
         }
-        if output.len() > seen {
-            seen = output.len();
-            let end = &output[seen.saturating_sub(text.len())..];
-            count -= usize::from(text_of(end) == text);
-            if count == 0 {
-                return (text_of(output), String::new());
-            }
-            if seen > OUTPUT {
-                return (text_of(output), "too many messages".into());
-            }
-        } else if m.time() > m.bus.console.output_at + QUIET && m.bus.console.input_done() {
-            let output = text_of(output);
-            let output = output.trim_end_matches(|c: char| c.is_ascii_control());
-            m.bus.console.output_at = m.time();
-            if output.ends_with("CHANGE SWITCH 7 TO CONTINUE") {
-                m.cpu.switches ^= 0o200;
-            } else if output.ends_with("TYPE A CHARACTER TO CONTINUE") {
-                m.bus.type_text(b" ");
-            } else if let Some(line) = answers.next() {
-                m.bus.type_text(line.as_bytes());
-                m.bus.type_text(b"\r");
-            }
+        match operator.look(&mut m) {
+            Ok(false) => {}
+            Ok(true) => return (text_of(&m.bus.console.output), String::new()),
+            Err(reason) => return (text_of(&m.bus.console.output), reason.into()),
         }
     }
     let pc = m.cpu.registers()[7];

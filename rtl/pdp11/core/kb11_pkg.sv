@@ -5,7 +5,8 @@ package kb11_pkg;
   localparam int BANKS = 5;
   localparam int B_ALU = 0, B_LOAD = 2, B_LOAD_BASE = 3, B_STORE_BASE = 4;
   localparam int WINDOW = 32;
-  localparam int STORES = 8;
+  localparam int STORES = 16;
+  typedef logic [$clog2(STORES)-1:0] ring_t;  // a store that waits
 
   // The names: R0 to R5 of the two sets, the SP of each mode, the flags N, Z and V as one
   // name, the flag C, and two values inside of an instruction.
@@ -133,6 +134,59 @@ package kb11_pkg;
     FLOW_CONDITION,  // to `target`, or not
     FLOW_JUMP        // the ALU finds the address
   } flow_e;
+
+  // The places that an instruction needs, a bit for each, in their order (kb11_decode.sv):
+  // 0 the pointer of the source, 1 the source, 2 the pointer of the destination, 3 the
+  // operation, and for MUL, DIV, ASH and ASHC 3 the register pair, 4 the start, 5 and 6 the two
+  // words of the result. The front end finds this from the first word.
+  typedef logic [6:0] need_t;
+  localparam need_t ONE_PLACE = 7'b0001000, FOR_TRAP = 7'b0001111, FOR_RETURN = 7'b0000011;
+  function automatic need_t need_of(input logic [15:0] w);
+    logic mfp, mtp, eis, two, one, s_mem, s_pointer, d_mem, d_pointer, d_load, fused, copy;
+    logic [5:0] s, d;
+    logic [3:0] op;
+    mfp = w[14:6] == 9'o065;
+    mtp = w[14:6] == 9'o066;
+    eis = w[15:11] == 5'b01110;
+    two = w[14:12] != 3'd0 && w[14:12] != 3'd7;
+    // XOR, SWAB, SXT and the instructions with one operand.
+    one = w[15:9] == 7'o074 || w[15:6] == 10'o0003 || w[15:6] == 10'o0067 || w[14:9] == 6'o05 ||
+        w[14:8] == 7'o14;
+    s = mfp || eis ? w[5:0] : mtp ? 6'o26 : w[11:6];
+    d = mfp ? 6'o46 : w[5:0];
+    s_mem = s[2:0] == 3'd7 ? s[5:3] inside {3'd3, 3'd6, 3'd7} : s[5:3] != 3'd0;
+    d_mem = d[2:0] == 3'd7 ? d[5:3] inside {3'd3, 3'd6, 3'd7} : d[5:3] != 3'd0;
+    s_pointer = s[2:0] == 3'd7 ? s[5:3] == 3'd7 : s[5:3] inside {3'd3, 3'd5, 3'd7};
+    d_pointer = d[2:0] == 3'd7 ? d[5:3] == 3'd7 : d[5:3] inside {3'd3, 3'd5, 3'd7};
+    // MOV, CLR and SXT do not read the destination.
+    op = w[9:6];
+    d_load = d_mem && !(mfp || mtp || two && w[14:12] == 3'd1 || w[14:9] == 6'o05 && op == 4'o10 ||
+                        w[15:6] == 10'o0067);
+    fused = s_mem && !d_load && !d_pointer;
+    // The source is a register that the pointer of the destination changes.
+    copy = (two && s[5:3] == 3'd0 || w[15:9] == 7'o074) && d[5:3] inside {3'd3, 3'd5} && d[2:0] != 3'd7 &&
+        w[8:6] == d[2:0];
+    if (eis) begin
+      need_of = '0;
+      need_of[0] = s_pointer;
+      // DIV and ASHC need the pair, and load the source before it.
+      need_of[1] = s_mem && w[9];
+      need_of[3] = w[9];
+      need_of[4] = 1'b1;
+      // MUL with an odd register keeps the low word only, and ASH has one word.
+      need_of[5] = !(w[10:9] == 2'b00 && w[6]);
+      need_of[6] = w[10:9] != 2'b10;
+    end else if (w[15:9] == 7'o104 || w == 16'o3 || w == 16'o4) begin
+      need_of = FOR_TRAP;
+    end else if (w == 16'o2 || w == 16'o6) begin
+      need_of = FOR_RETURN;
+    end else begin
+      need_of = ONE_PLACE;
+      need_of[0] = (two || mfp || mtp) && s_pointer;
+      need_of[1] = (two || mfp || mtp) && s_mem && !fused || copy;
+      need_of[2] = (two || one || mfp || mtp) && d_pointer;
+    end
+  endfunction
 
   // JSR and RTS with the PC or R5 as the link register: a stack of return addresses for each.
   typedef enum logic [2:0] {

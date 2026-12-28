@@ -210,6 +210,10 @@ def test_kb11_mutant(module, text, workdir):
         rc, out = run([str(KB11_COSIM), "./tb_core", str(s)], tree, 120)
         if rc != 0:
             return f"killed: cosim seed {s}: {out.strip()[:120]!r}" if rc is not None else "killed: cosim timeout"
+    # The programs that found an error before. All of them run with the small caches here.
+    rc, out = run([str(ROOT / "tests/pdp11/core-seeds.sh"), str(KB11_COSIM), "./tb_core", "./tb_core"], tree, 240)
+    if rc != 0:
+        return f"killed: core-seeds: {out.strip()[-160:]!r}" if rc is not None else "killed: core-seeds timeout"
     return "survived"
 
 

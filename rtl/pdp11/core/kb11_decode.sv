@@ -1,6 +1,6 @@
 // Divides an instruction into its places. An instruction with more than one place has them
 // in this order: the pointer of the source, the source, the pointer of the destination, and
-// the operation. `phase` is the first one that is not done.
+// the operation. `need` has the places that are not done, and the first one of them comes.
 //
 // MUL, DIV, ASH and ASHC have other places after the source: the register pair, the start,
 // and one or two words of the result. A trap has the two words of the vector and the two
@@ -20,10 +20,10 @@ module kb11_decode
     input  logic [2:0]  spaces,  // MMR3: a D space for the kernel, the supervisor, the user
     input  logic        interrupt,  // the word is IOT, but the trap uses `vector_in`
     input  logic [15:0] vector_in,
-    input  logic [15:0] new_ps,  // of a trap, from the phase 2 on
-    input  logic [2:0]  phase,
-    output logic [2:0]  next_phase,
-    output logic        trap,    // the phase 2 needs `new_ps`
+    input  logic [15:0] new_ps,  // of a trap, from its place 2 on
+    input  need_t       need,
+    output logic        waits,   // this place needs `new_ps`, and the end of all instructions before
+    output logic        ends,    // a trap or a return: no instruction comes after it
     output logic [15:0] store_data,  // the word of a store with FROM_IMM
     output place_t      place
 );
@@ -47,8 +47,9 @@ module kb11_decode
   endfunction
 
   // `after` is the PC when the instruction uses the operand.
+  // `sum` is the address of a word relative to that PC.
   function automatic operand_t operand(input logic [5:0] spec, input logic [15:0] number,
-                                       input logic [15:0] after, input logic is_byte,
+                                       input logic [15:0] after, input logic [15:0] sum, input logic is_byte,
                                        input logic s, input logic [1:0] ps_mode,
                                        input logic [2:0] pages);
     logic [2:0] m, r;
@@ -63,8 +64,8 @@ module kb11_decode
         3'd0: {operand.constant, operand.value} = {1'b1, after};
         3'd2: {operand.constant, operand.value} = {1'b1, number};
         3'd3: {operand.mem, operand.at.number} = {1'b1, number};
-        3'd6: {operand.mem, operand.at.number} = {1'b1, number + after};
-        3'd7: {operand.mem, operand.pointer, operand.at.number} = {2'b11, number + after};
+        3'd6: {operand.mem, operand.at.number} = {1'b1, sum};
+        3'd7: {operand.mem, operand.pointer, operand.at.number} = {2'b11, sum};
         default: operand.bad = 1'b1;
       endcase
     end else begin
@@ -108,7 +109,6 @@ module kb11_decode
   op_e op;
   operand_t s, d;
   logic fused;  // the load of the source is in the last place
-  logic [6:0] need;
   assign w = word[0];
 
   // The operation of the instructions with one or two operands.
@@ -186,9 +186,18 @@ module kb11_decode
   logic copy;
   logic long;  // DIV and ASHC: they have three operands
   name_t source, pair_high, pair_low;
+  // The addresses relative to the PC do not wait for the decoder. The first one adds three
+  // numbers with one chain of carries: the PC is even, and only the bit 2 has the 4.
+  logic [15:0] after_first, sum_first, sum_only, sum_last, sum_x, sum_y;
+  assign after_first = pc + 16'd2;
+  assign sum_x = word[1] ^ pc ^ 16'd4;
+  assign sum_y = {(word[1] & pc) | ((word[1] | pc) & 16'd4)} << 1;
+  assign sum_first = sum_x + sum_y;
+  assign sum_only = word[1] + next;
+  assign sum_last = word[2] + next;
   always_comb begin
-    s = operand(s_spec, word[1], pc + (s_spec[5:3] == 3'd0 ? 16'd2 : 16'd4), is_byte, set, s_mode, map);
-    d = operand(d_spec, s_extra ? word[2] : word[1], next, is_byte, set, d_mode, map);
+    s = operand(s_spec, word[1], after_first, sum_first, is_byte, set, s_mode, map);
+    d = operand(d_spec, s_extra ? word[2] : word[1], next, s_extra ? sum_last : sum_only, is_byte, set, d_mode, map);
     // BIT (PC),@X(R5): a compiler uses the word of the X as the number too.
     if (s_spec == 6'o17 && two && d_extra) begin
       s = '0;
@@ -206,19 +215,6 @@ module kb11_decode
     if (op == OP_XOR) source = pair_high;
     copy = (has_s && !s.mem && !s.constant || op == OP_XOR) && d.pointer && d.at.change &&
         d.at.base == source && !is_eis;
-    need = {3'b000, known, d.mem && d.pointer, has_s && s.mem && !fused || copy, has_s && s.mem && s.pointer};
-    if (is_eis) begin
-      need[2] = 1'b0;
-      need[3] = long;
-      need[4] = 1'b1;
-      // MUL with an odd register keeps the low word only, and ASH has one word.
-      need[5] = !(w[10:9] == 2'b00 && w[6]);
-      need[6] = w[10:9] != 2'b10;
-    end else if (is_trap || is_return) begin
-      need = {3'b000, is_trap, is_trap, 2'b11};
-    end else if (!known) begin
-      need = 7'b0001000;
-    end
   end
 
   // JMP, JSR, RTS, SOB and the branches.
@@ -244,7 +240,8 @@ module kb11_decode
   assign new_status = status_of(new_ps);
   assign new_map = pages_of(new_status.mode, 1'b1, relocate, spaces);
   assign new_bad = new_status.trace || new_status.mode == 2'd2;
-  assign trap = is_trap;
+  assign waits = is_trap && need[1:0] == 2'b00 && need[2];
+  assign ends = is_trap || is_return;
 
   // An address at the SP.
   function automatic address_t at_stack(input logic [1:0] m, input logic [2:0] pages,
@@ -268,10 +265,9 @@ module kb11_decode
   always_comb begin
     logic [2:0] now;
     now = 3'd3;
-    for (int k = 6; k >= 0; k--) if (need[k] && 3'(k) >= phase) now = 3'(k);
-    next_phase = now + 3'd1;
+    for (int k = 6; k >= 0; k--) if (need[k]) now = 3'(k);
     place = '0;
-    place.last = (need >> now) == 7'd1;
+    place.last = (need & (need - 7'd1)) == '0;
     store_data = next;
     place.is_byte = is_byte;
     place.op = op;
@@ -346,7 +342,7 @@ module kb11_decode
           place.op = now == 3'd5 ? OP_HIGH : OP_LOW;
           place.write = 1'b1;
           place.write_name = now == 3'd5 ? pair_high : pair_low;
-          place.write_nzv = now == 3'd5 || !need[5];
+          place.write_nzv = now == 3'd5 || w[10:9] == 2'b00 && w[6];
           place.write_c = place.write_nzv;
         end
       end

@@ -1,5 +1,5 @@
 // The front end: the next address, the instruction cache, and a buffer of 16 words. It gives
-// one instruction in each clock.
+// up to two instructions in each clock.
 //
 // The addresses of the fetch are physical, so that the cache needs no translation. The table
 // of targets has the virtual and the physical address of a target. The next clock compares
@@ -11,13 +11,19 @@
 // address. The path of a block does not have the branch that goes to the block, if this was the
 // last one: the read of the tables starts in the clock that finds this branch.
 //
-// A line comes into the cache only while no instruction is in the core (`idle`). So the
-// cache has the line of each instruction in the core, and a store finds there if it changes
-// one of them.
+// A store must find out if it changes an instruction that is in the core. It looks for its line
+// in the cache. A new line can take the place of a line with such an instruction, so `gone` has
+// the sets of the last new lines: a store to one of these sets counts as one that changes an
+// instruction. If `gone` is full, a new line waits until the core is empty.
+//
+// A store before the new line in the program can be on its way to the memory. If it had its look
+// before the miss, the read of the memory waits for it. If it looks later, it finds the line. If
+// it changes the memory after the start of the read, the words are of no use (`fill_spoiled`).
 module kb11_fetch
   import kb11_pkg::*;
 #(
-    parameter int SET_BITS = 9  // the sets of the cache. Fewer are for tests
+    parameter int SET_BITS = 9,  // the sets of the cache. Fewer are for tests
+    parameter int WIDTH = 2      // the instructions in each clock
 ) (
     input  logic        clk,
     input  logic        reset,
@@ -31,23 +37,30 @@ module kb11_fetch
     input  logic        hold,       // no new start yet
     input  logic        halt,       // no fetch at all
     output logic        busy,       // the clear of the tags, or a line comes
-    input  logic        idle,       // no instruction is after the buffer, and no store waits
+    input  logic        idle,       // no instruction is after the buffer
+    input  logic        flushed,    // the instructions in the window go away
+    output logic        waits,      // a line waits for `quiet` and then for its read
+    input  logic        quiet,      // all writes are in the memory, and no other read waits
+    input  logic        in_line,    // a store that waits is to the line `read_at`
+    input  logic        stored,     // a write of a store to `stored_at`
+    input  logic [21:5] stored_at,
     // The pages of the current mode.
     input  logic [2:0]  map,
     input  logic        wide,       // 22 bits, else 18
     output logic [5:0]  page_at[4],
     input  page_t       page[4],
     input  logic [15:0] memory_top,  // in units of 64 bytes
-    // The instruction in the buffer.
-    output logic        valid,
-    output logic [15:0] word[3],
-    output logic [1:0]  words,
-    output logic [15:0] pc,
-    output logic [15:0] follow,     // the address after it
-    output logic [15:0] guess,      // the next address of the front end
-    output logic [1:0]  counter,
-    output path_t       path,       // before the instruction
-    output logic        error,      // the PS finds out why
+    // The first two instructions in the buffer. `take`: all that are valid.
+    output logic [1:0]  valid,
+    output logic [15:0] word[2][3],
+    output need_t       need[2],
+    output logic [1:0]  one,        // `need` has one place
+    output logic [15:0] pc[2],
+    output logic [15:0] follow[2],  // the address after it
+    output logic [15:0] guess[2],   // the next address of the front end
+    output logic [1:0]  counter[2],
+    output path_t       path[2],    // before the instruction
+    output logic [1:0]  error,      // the PS finds out why
     input  logic        take,
     // The branches that ended.
     input  logic        learn,
@@ -64,6 +77,7 @@ module kb11_fetch
     // A store looks for its line, and removes it.
     input  logic [21:5] look_at,
     output logic        look_hit,
+    output logic        look_busy,  // no look in this clock
     input  logic        remove,
     input  logic [21:5] remove_at,
     // The memory: 4 words of 64 bits.
@@ -110,7 +124,7 @@ module kb11_fetch
   // An array of structures does not become a block RAM.
   (* ram_style = "block" *) logic [$bits(target_t)-1:0] targets0[1024], targets1[1024];
   (* ram_style = "block" *) logic [$bits(goal_t)-1:0] indirect[1024];
-  (* ram_style = "distributed" *) goal_t stack_pc[8], stack_r5[8];
+  (* ram_style = "distributed" *) logic [$bits(goal_t)-1:0] stack_pc[8], stack_r5[8];
   (* ram_style = "block" *) logic [1:0] counters0[4096], counters1[4096], counters2[4096], counters3[4096];
   target_t f_target[2];
   goal_t f_indirect;
@@ -184,7 +198,7 @@ module kb11_fetch
   logic [15:0] next_pc;
   logic [21:0] next_pa;
   logic [14:3] next_index;  // of the tables with the path
-  assign start = wait_go && !hold && !stall;
+  assign start = wait_go && !hold && !stall && !copies;
   always_comb begin
     next_valid = 1'b0;
     next_pc = {f_pc[15:3] + 13'd1, 3'd0};
@@ -218,11 +232,13 @@ module kb11_fetch
 
   // The words from the start address on.
   logic [15:0] b_from[4];
+  need_t b_need[4];
   always_comb begin
     for (int k = 0; k < 4; k++) begin
       logic [1:0] n;
       n = b_pc[2:1] + 2'(k);
       b_from[k] = b_word[16*n+:16];
+      b_need[k] = b_error ? ONE_PLACE : need_of(b_from[k]);
     end
   end
 
@@ -233,6 +249,8 @@ module kb11_fetch
     logic        taken;    // the front end goes to a target after this word
     logic [1:0]  counter;
     logic [1:0]  words;    // of an instruction that starts here
+    need_t       need;     // and its places
+    logic        one;
     logic [15:0] word;
   } entry_t;
   entry_t buffer[16];
@@ -268,13 +286,23 @@ module kb11_fetch
   typedef enum logic [1:0] {FILL_NO, FILL_WAIT, FILL_ASK, FILL_DATA} fill_e;
   fill_e fill;
   logic [21:5] fill_at;
-  logic [1:0] fill_word;
+  (* ram_style = "distributed" *) logic [63:0] line[4];
+  logic [2:0] fill_count;  // the words that came
   logic fill_way, fill_end;
+  logic fill_wanted;  // the front end waits for this line, and did not start again
+  logic fill_spoiled;  // a store changed the line
+  // The words go from `line` to the cache.
+  logic copies, copy_now;
+  logic [1:0] copy_word;
+  logic fill_started;  // `in_line` is for this line
+  assign waits = fill == FILL_WAIT && fill_started && !in_line;
+  // The last word comes together with the tag, which needs the port of the tags.
+  assign copy_now = copies && fill_count > {1'b0, copy_word} && !(remove && copy_word == 2'd3);
   (* ram_style = "distributed" *) logic last_way[1<<SET_BITS];
   assign read = fill == FILL_ASK;
-  assign busy = clearing || fill == FILL_ASK || fill == FILL_DATA;
+  assign busy = clearing || fill != FILL_NO;
   assign read_at = fill_at;
-  assign fill_end = fill == FILL_DATA && data_valid && fill_word == 2'd3;
+  assign fill_end = copy_now && copy_word == 2'd3;
 
   // The clear of the tags after a reset.
   logic clearing;
@@ -296,13 +324,41 @@ module kb11_fetch
       tag_at = remove_at[TOP:5];
       {tag_write0, tag_write1} = '1;
     end else if (fill_end) begin
+      // The words of the old line are not there any more, so its tag goes away in each case.
       tag_at = fill_at[TOP:5];
       tag_write0 = !fill_way;
       tag_write1 = fill_way;
-      tag_new = {1'b1, fill_at[21:TOP+1]};
+      tag_new = {!fill_spoiled, fill_at[21:TOP+1]};
     end
   end
-  assign look_hit = look0 == {1'b1, look_tag} || look1 == {1'b1, look_tag};
+  // The sets of the last new lines. The instructions that were in the core at that time are away
+  // after a new start and a flush, in any order, or if the core is empty.
+  // The small caches of the tests have only one, so that there is often no room.
+  localparam int GONE = SET_BITS < 4 ? 1 : 4;
+  typedef struct packed {
+    logic          valid;
+    logic          started;
+    logic          flushed;
+    logic [TOP:5]  set;
+  } gone_t;
+  gone_t gone[GONE];
+  logic [GONE-1:0] gone_free;
+  logic look_more;
+  assign look_busy = clearing || remove || fill_end;
+  assign look_hit = look0 == {1'b1, look_tag} || look1 == {1'b1, look_tag} || look_more;
+  always_comb for (int k = 0; k < GONE; k++) gone_free[k] = !gone[k].valid;
+  always_ff @(posedge clk) begin
+    look_more <= fill != FILL_NO && look_at == fill_at;
+    for (int k = 0; k < GONE; k++) begin
+      if (gone[k].valid && look_at[TOP:5] == gone[k].set) look_more <= 1'b1;
+      gone[k].started <= gone[k].started || go;
+      gone[k].flushed <= gone[k].flushed || flushed;
+      if (gone[k].started && gone[k].flushed || idle && count == '0) gone[k].valid <= 1'b0;
+      if (fill_end && gone_free[k] && (gone_free & ((GONE'(1) << k) - 1'b1)) == '0)
+        gone[k] <= '{1'b1, 1'b0, 1'b0, fill_at[TOP:5]};
+      if (reset) gone[k].valid <= 1'b0;
+    end
+  end
   always_ff @(posedge clk) begin
     if (tag_write0) tags0[tag_at] <= tag_new;
     look0 <= tags0[tag_at];
@@ -330,8 +386,9 @@ module kb11_fetch
       f_counter[2] <= counters2[next_index];
       f_counter[3] <= counters3[next_index];
     end
-    if (fill == FILL_DATA && data_valid && !fill_way) way0[{fill_at[TOP:5], fill_word}] <= data;
-    if (fill == FILL_DATA && data_valid && fill_way) way1[{fill_at[TOP:5], fill_word}] <= data;
+    if (copy_now && !fill_way) way0[{fill_at[TOP:5], copy_word}] <= line[copy_word];
+    if (copy_now && fill_way) way1[{fill_at[TOP:5], copy_word}] <= line[copy_word];
+    if (fill == FILL_DATA && data_valid) line[fill_count[1:0]] <= data;
   end
 
   // The tables learn from the branches that end: the kind and the physical addresses (1), the
@@ -428,47 +485,82 @@ module kb11_fetch
     if (reset) {l1.valid, l2.valid} <= '0;
   end
 
-  // ------------------------------------------------------------------------ the state
-  entry_t first[3];
-  always_comb for (int k = 0; k < 3; k++) first[k] = buffer[head+4'(k)];
-  logic [1:0] have;
-  assign have = first[0].error ? 2'd1 : first[0].words;
-  assign words = have;
-  logic there;
-  assign there = count >= 5'(have) && count != 5'd0;
-  // A target in the middle of an instruction: the table of targets had an old entry.
-  logic broken;
-  assign broken = count >= 5'd1 && have >= 2'd2 && first[0].taken ||
-      count >= 5'd2 && have == 2'd3 && first[1].taken;
-  assign valid = there && !broken;
-  assign error = first[0].error || have >= 2'd2 && first[1].error || have == 2'd3 && first[2].error;
-  assign follow = pc + 16'({have, 1'b0});
-  assign guess = first[have-2'd1].taken ? goals[goal_head] : follow;
-  assign counter = first[0].counter;
-  assign path = paths[first[have-2'd1].block];
+  // --------------------------------------------------------- the instructions in the buffer
+  // The second one starts after the words of the first one. After a taken branch, the words of
+  // its target follow in the buffer.
+  entry_t first[6];
+  always_comb for (int k = 0; k < 6; k++) first[k] = buffer[head+4'(k)];
+  logic [15:0] head_pc;
+  logic [1:0] have[2], there, broken, ends;
+  logic [2:0] from[3];  // the first word of each instruction, and of the next one
+  logic [1:0] goal_at;
+  always_comb begin
+    from[0] = 3'd0;
+    goal_at = goal_head;
+    pc[0] = head_pc;
+    for (int i = 0; i < 2; i++) begin
+      have[i] = first[from[i]].error ? 2'd1 : first[from[i]].words;
+      from[i+1] = from[i] + 3'(have[i]);
+      there[i] = count >= 5'(from[i+1]) && count > 5'(from[i]);
+      // A target in the middle of an instruction: the table of targets had an old entry.
+      broken[i] = count > 5'(from[i]) && have[i] >= 2'd2 && first[from[i]].taken ||
+          count > 5'(from[i]) + 5'd1 && have[i] == 2'd3 && first[from[i]+3'd1].taken;
+      error[i] = first[from[i]].error || have[i] >= 2'd2 && first[from[i]+3'd1].error ||
+          have[i] == 2'd3 && first[from[i]+3'd2].error;
+      follow[i] = pc[i] + 16'({have[i], 1'b0});
+      ends[i] = first[from[i+1]-3'd1].taken;
+      guess[i] = ends[i] ? goals[goal_at] : follow[i];
+      goal_at += 2'(ends[i]);
+      if (i == 0) pc[1] = guess[0];
+      counter[i] = first[from[i]].counter;
+      need[i] = first[from[i]].need;
+      one[i] = first[from[i]].one;
+      path[i] = paths[first[from[i+1]-3'd1].block];
+      for (int k = 0; k < 3; k++) word[i][k] = first[from[i]+3'(k)].word;
+    end
+    valid[0] = there[0] && !broken[0];
+    valid[1] = valid[0] && there[1] && !broken[1] && !error[0] && WIDTH == 2;
+  end
   assign head_path = paths[first[0].block];
-  always_comb for (int k = 0; k < 3; k++) word[k] = first[k].word;
 
-  // Before a new line comes, the buffer can have the first words of an instruction. They come
-  // again after it, because the line can take the place of theirs.
+  // If a new line waits for the empty core, the buffer can have the first words of an
+  // instruction. They go away too, and come again after the line.
   logic taking, restart, drop;
-  assign drop = fill == FILL_WAIT && idle && !there && !restart && !halt;
-  assign taking = take && valid;
-  assign restart = go || broken;
+  logic [2:0] taken_words;
+  logic [1:0] taken_goals;
+  assign taken_words = valid[1] ? from[2] : from[1];
+  assign taken_goals = 2'(ends[0]) + 2'(valid[1] && ends[1]);
+  logic can_copy;
+  assign can_copy = fill == FILL_DATA && !copies && fill_wanted && !fill_spoiled && !restart && !halt;
+  assign drop = can_copy && gone_free == '0 && idle && !there[0] && count != '0;
+  assign taking = take && valid[0];
+  assign restart = go || broken[0];
+  // The end of a line: it is in the cache, or nobody needs it.
+  logic fill_done;
+  assign fill_done = fill_end || fill == FILL_DATA && fill_count == 3'd4 && !copies && (!fill_wanted || fill_spoiled);
+
+  // The return addresses. A new start also makes the push of its call again.
+  logic push_pc, push_r5;
+  goal_t pushed;
+  assign push_pc = go ? go_push && !go_push_r5 : f_valid && !stall && f_push_pc;
+  assign push_r5 = go ? go_push && go_push_r5 : f_valid && !stall && f_push_r5;
+  assign pushed = go ? '{'0, go_return} : f_return;
+  always_ff @(posedge clk) if (push_pc) stack_pc[go ? go_path.top_pc : f_path.top_pc+3'd1] <= pushed;
+  always_ff @(posedge clk) if (push_r5) stack_r5[go ? go_path.top_r5 : f_path.top_r5+3'd1] <= pushed;
 
   always_ff @(posedge clk) begin
-    if (go || broken) begin
+    if (restart) begin
       wait_go <= 1'b1;
-      go_q <= go ? go_pc : pc;
+      go_q <= go ? go_pc : head_pc;
       plain <= !go;
     end else if (b_valid && b_moved) begin
       wait_go <= 1'b1;
       go_q <= b_pc;
     end else if (b_valid && !b_hit && !b_error) begin
       // The line comes first. If one for an old start still comes, look again.
-      wait_go <= fill == FILL_ASK || fill == FILL_DATA;
+      wait_go <= fill != FILL_NO;
       go_q <= b_pc;
-    end else if (fill_end) begin
+    end else if (fill_done && fill_wanted) begin
       wait_go <= 1'b1;  // go_q has the address of the miss
     end else if (start) begin
       wait_go <= 1'b0;
@@ -494,44 +586,50 @@ module kb11_fetch
       b_pa <= f_pa;
       b_counter <= f_counter;
     end
-    if (flush || broken || halt) {f_valid, b_valid} <= '0;
+    if (flush || broken[0] || halt) {f_valid, b_valid} <= '0;
     if (halt && !go) wait_go <= 1'b0;
 
     // The path goes back with the fetch.
     if (go) f_path <= go_path;
-    else if (broken || drop && count != '0) f_path <= head_path;
+    else if (broken[0] || drop) f_path <= head_path;
     else if (b_valid && (b_moved || !b_hit && !b_error)) f_path <= b_path;
     else if (f_valid && !stall) f_path <= path_after(f_path, f_taken, f_go.va, f_link);
-    if (go ? go_push && !go_push_r5 : f_valid && !stall && f_push_pc)
-      stack_pc[go ? go_path.top_pc : f_path.top_pc+3'd1] <= go ? '{'0, go_return} : f_return;
-    if (go ? go_push && go_push_r5 : f_valid && !stall && f_push_r5)
-      stack_r5[go ? go_path.top_r5 : f_path.top_r5+3'd1] <= go ? '{'0, go_return} : f_return;
 
     // The line of a miss. A new start ends the wait for it.
     unique case (fill)
       FILL_NO:
       if (b_valid && !b_moved && !b_hit && !b_error && !restart && !halt) begin
         fill <= FILL_WAIT;
+        fill_wanted <= 1'b1;
+        fill_spoiled <= 1'b0;
         fill_at <= b_pa[21:5];
+        fill_count <= '0;
+        copy_word <= '0;
       end
       FILL_WAIT:
       if (restart || halt) fill <= FILL_NO;
-      else if (drop) begin
+      else if (waits && quiet) begin
         fill <= FILL_ASK;
-        go_q <= pc;
-        fill_word <= '0;
         fill_way <= !last_way[fill_at[TOP:5]];
       end
       FILL_ASK: if (read_ready) fill <= FILL_DATA;
-      default:
-      if (data_valid) begin
-        fill_word <= fill_word + 2'd1;
-        if (fill_end) begin
+      default: begin
+        if (data_valid) fill_count <= fill_count + 3'd1;
+        if (can_copy && gone_free != '0) copies <= 1'b1;
+        if (drop) go_q <= head_pc;
+        if (copy_now) copy_word <= copy_word + 2'd1;
+        if (fill_done) begin
           fill <= FILL_NO;
-          last_way[fill_at[TOP:5]] <= fill_way;
+          copies <= 1'b0;
+          if (fill_end) last_way[fill_at[TOP:5]] <= fill_way;
         end
       end
     endcase
+    if (fill != FILL_NO && fill != FILL_WAIT && (stored && stored_at == fill_at || remove && remove_at == fill_at))
+      fill_spoiled <= 1'b1;
+    if (halt) fill_wanted <= 1'b0;
+    fill_started <= fill == FILL_WAIT;
+    if (restart) fill_wanted <= 1'b0;
 
     // The buffer.
     if (b_good) begin
@@ -545,6 +643,8 @@ module kb11_fetch
               taken: b_taken && 3'(k) == b_count - 3'd1,
               counter: b_counter[b_pc[2:1]+2'(k)],
               words: length(b_from[k]),
+              need: b_need[k],
+              one: (b_need[k] & (b_need[k] - 7'd1)) == '0,
               word: b_from[k]
           };
         end
@@ -556,16 +656,16 @@ module kb11_fetch
       end
     end
     if (taking) begin
-      head <= head + 4'(have);
-      pc <= guess;
-      if (first[have-2'd1].taken) goal_head <= goal_head + 2'd1;
+      head <= head + 4'(taken_words);
+      head_pc <= valid[1] ? guess[1] : guess[0];
+      goal_head <= goal_head + 2'(taken_goals);
     end
-    count <= count + (b_good ? 5'(b_count) : 5'd0) - (taking ? 5'(have) : 5'd0);
+    count <= count + (b_good ? 5'(b_count) : 5'd0) - (taking ? 5'(taken_words) : 5'd0);
     goal_count <= goal_count + 3'(b_good && b_taken) -
-        3'(taking && first[have-2'd1].taken);
+        (taking ? 3'(taken_goals) : 3'd0);
     if (restart || halt || drop) begin
       {head, tail, count, goal_head, goal_tail, goal_count} <= '0;
-      if (go) pc <= go_pc;
+      if (go) head_pc <= go_pc;
     end
 
     clear_at <= clear_at + 1'b1;
@@ -576,6 +676,7 @@ module kb11_fetch
       block <= '0;
       {head, tail, count, goal_head, goal_tail, goal_count} <= '0;
       fill <= FILL_NO;
+      copies <= 1'b0;
       clearing <= 1'b1;
       clear_at <= '0;
     end

@@ -222,6 +222,12 @@ impl Cpu {
         (self.last_address, data)
     }
 
+    /// If an access after the last call used a page with a trap, for a comparison with another
+    /// core.
+    pub fn trap_page(&mut self) -> bool {
+        std::mem::take(&mut self.mmu.trap_page)
+    }
+
     pub fn state(&self) -> State {
         self.state
     }

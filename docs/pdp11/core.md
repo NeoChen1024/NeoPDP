@@ -1,8 +1,8 @@
 # The PDP-11 core in the PL
 
-State (2026-12-28): step 3a is in work ("What is built"). "Points decided" is decided, and "The
-timing experiment" is done. The other sections are proposed, and the step that builds a part can
-change it.
+State (2026-12-28): the core does two instructions in each clock, in the simulation ("What is
+built"). "Points decided" is decided, and "The timing experiment" is done. The other sections are
+proposed, and the step that builds a part can change it.
 
 The core is a PDP-11/70 of its own design. It starts two instructions in each clock, out of
 order, and ends them in order. Its reference is `kb11-core-soft`. The numbers of its speed are
@@ -65,8 +65,8 @@ branch, the first right instruction gets to an ALU 9 clocks after the branch.
 
 ## What is built
 
-`rtl/pdp11/core/` has the core with one place of the window in each clock. All other parts have
-their final size: two ALUs, the five queues, the caches and the window.
+`rtl/pdp11/core/` has the core with two places of the window in each clock, two ALUs, five queues,
+the caches and the window.
 
 | File | Contents |
 |---|---|
@@ -89,6 +89,21 @@ instruction of the list, and the PS does it:
 - JSR with an indirect address and a link register other than the PC.
 
 At a stop, the registers are those before the instruction, and all stores are in the memory.
+
+**Two instructions in each clock.** The front end gives two instructions, and the next two come when
+both have left K. In each clock, the first one that is not done gives one place. If this is its
+last place, the second instruction also gives one. The second one waits in these cases:
+
+- it is MUL, DIV, ASH or ASHC;
+- it is BHI or BLOS, and the first one is not CMP or TST. These two branches read all flags
+  through one tag, so one place must write all of them.
+
+After a trap or a return, the second one goes away.
+
+R gives the tags to both places, or to none. The second place gets the tags that the first one
+makes. If the guess of the front end after the first one was wrong, the second one goes away. At
+the end, two places go in each clock, but only one branch, because the front end learns from one
+branch in each clock.
 
 **MUL, DIV, ASH and ASHC** have their own unit (`kb11_eis.sv`) for one instruction at a time. The
 ALUs give it the operands and take its result, so it needs no register bank. An ALU can use the
@@ -126,17 +141,29 @@ a return: the C compilers leave `csv` in this way.
 ends, and until then no new instruction gets a tag. So the core needs no copies of the table of
 the names. This costs 1 % ([`perf-model.md`](perf-model.md), "The simplifications of the core").
 
+**A load after a store.** 16 stores can wait for the memory. A load takes the word of a store that
+has the same address. A search for the youngest store with this address does not fit in the clock.
+So each store looks for older stores with its address, before the loads after it need the result.
+A load does not look at the older ones, and finds one store at most.
+
 **A store into the code.** Before its end, each store looks for its line in the instruction
 cache. If the line is there, the core takes it out, and all instructions after the store start
-again. A new line comes into this cache only while the core is empty. So the cache has the line
-of each instruction in the core.
+again. A new line can take the place of a line with instructions that are in the core. So the
+front end keeps the sets of the last four new lines until these instructions have left the core.
+A store to one of these sets counts as a store into the code.
 
 **The test.** `make cosim-pdp11` runs random programs. `kb11-cosim` does each instruction that
 ended on `kb11-core-soft`, and compares the registers, the flags, the PC, the stores in their
 order, the pages with a write, and the accesses to the registers. If the core asks for a register,
 `kb11-core-soft` does the instruction first, and its access gives the answer. For each stop, the
 program checks that the core needs the PS. Half of the runs have caches of 256 bytes.
-`make mutate MODULE=kb11_core` tests the test.
+`tests/pdp11/core-seeds.txt` has the programs that found an error before. `make mutate
+MODULE=kb11_core` tests the test.
+
+`make diag-core-pdp11` runs ten DEC diagnostics on the core, with the same comparison. EKBE and EKBF do
+one pass, with the number of errors that `make diag-pdp11` knows. EKBB runs up to its question to
+the operator. The other programs do each test many times, so only their first 2 million
+instructions run, and the first 5 million of EKBA.
 
 **Real code.** `make perf-core-pdp11` runs samples of the two workloads of the performance model
 on the core, with the same comparison. It prints the instructions for each clock and the
@@ -147,18 +174,40 @@ register on the PS:
 
 | | Unix V5 | 2.11BSD |
 |---|---|---|
-| Instructions for each clock | 0.528 | 0.440 |
-| The same in the performance model, one instruction in each clock | 0.740 | 0.707 |
+| Instructions for each clock | 0.660 | 0.581 |
+| The same core with one instruction in each clock (`WIDTH` = 1) | 0.579 | 0.503 |
+| The performance model with the simplifications of the core, two instructions in each clock | 0.963 | 0.922 |
 | Stops in 1000 instructions | 0.03 | 4.7 |
 
 Nearly all stops of 2.11BSD are floating point. The caches of the core start a sample without the
 lines of the program, and those of the model have them.
 
-**The clock.** The synthesis is of the first part of the core, without the unit for MUL, DIV,
-ASH and ASHC, the traps, the registers and the larger tables of the front end.
-**[measured]** 2026-12-28, Vivado 2025.2.1, the core alone, one build: the setup
-slack at 10 ns is −0.03 ns. The core uses 14200 LUTs, 9400 registers, 17 RAMB36 and 13 RAMB18.
-Of the longest path, 73 % is the delay of the wires.
+The core is much slower than the model. **[measured]** 2026-12-28, on two forms of the core before
+the last one, these changes show what is not the main reason:
+
+| Change | Unix V5 | 2.11BSD |
+|---|---|---|
+| All queues with 12 places | +1 % | +1 % |
+| A memory that answers after 1 clock and not 20 | +5 % | +5 % |
+
+Two kinds of work are not in the model. After a wrong guess of a branch, 27 % and 29 % of the
+places that got a tag go away. And 19 % and 8 % of the loads start more than one time. How much of
+the difference comes from them is open.
+
+**The clock.** **[measured]** 2026-12-28, Vivado 2025.2.1, the core alone, one build for each of two
+strategies of the placement: the setup slack at 10 ns is 0.15 ns (`ExtraTimingOpt`) and 0.03 ns
+(`Explore`). The core uses 24300 LUTs, 10700 registers, 21 RAMB36 and 16 RAMB18. The other parts of
+the design take more room and make the wires longer, so the clock of the complete design is open.
+
+These rules keep the clock:
+
+- K does not wait for the decision of R in the same clock. If R keeps its places, those of K go to
+  a spare pair of registers.
+- R looks at the room that the window and the stores had one clock before. So it keeps room for the
+  places that came since then.
+- What a new place needs goes to its free entry before R decides. Only the bits that make the
+  entry valid wait for the decision.
+- The words of the two ALUs and of a load go to an operand through one last selector.
 
 ## The parts of the design
 
@@ -176,10 +225,9 @@ A tag is the number of the bank and the place in it. This place has the number o
 the window. The window has only 32, so a result stays in its bank until no instruction needs it.
 At the end of an instruction, its results go to the registers of the machine.
 
-**The queues.** The queue of each ALU has 6 places, and those of the loads and the stores have 4
-each. The first instruction of a clock goes to the first ALU, and the second one to the second
-ALU. Common queues are 3 % to 4 % faster in the model, but the select is the longest path.
-Queues of 8 and 6 places are 3 % faster in the model and 7 % slower in the clock.
+**The queues.** Each queue has 6 places: one for each ALU, and those of the loads, of the addresses
+of the stores and of their data. The operations go to the two ALUs in turn. Common queues are 3 %
+to 4 % faster in the model, but the select is the longest path.
 
 **The loads.** The address is base + number, and the relocation is one more addition with the
 page address register of the page. A load waits until the stores before it have an address, and
@@ -295,8 +343,8 @@ Without the guess of the hit, the core has only 2 % more than a core in order on
 |---|---|---|
 | 1. Done | The performance model | [`perf-model.md`](perf-model.md) |
 | 2. Done | The timing experiment | "The timing experiment" |
-| 3a, in work | The core with one instruction in each clock, without floating point, in the simulation | Random programs and the DEC diagnostics, each instruction against `kb11-core-soft` |
-| 3b | Two instructions in each clock | The same |
+| 3a. Done | The core with one instruction in each clock, without floating point, in the simulation | Random programs and the DEC diagnostics, each instruction against `kb11-core-soft` |
+| 3b. Done | Two instructions in each clock | The same |
 | 4a | The registers of the PS, the caches with the DDR memory, `neokb11` with the core | RT-11, Unix V5 and 2.11BSD on the Verilator model, then on the board |
 | 4b | The floating point in the logic | `EFPA` and `EFPB`, random programs |
 | 4c | The front panel of the 11/70 on HDMI | The picture against that of `front-panel` |

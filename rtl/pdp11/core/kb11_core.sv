@@ -1,5 +1,5 @@
 // The PDP-11 core (docs/pdp11/core.md): out of order, and the end of the instructions in
-// order. This form starts one place of the window in each clock.
+// order. It starts and ends up to two places of the window in each clock.
 //
 // The stages after the front end (kb11_fetch.sv):
 //
@@ -18,7 +18,8 @@
 module kb11_core
   import kb11_pkg::*;
 #(
-    parameter int SET_BITS = 9  // the sets of each cache. Fewer are for tests
+    parameter int SET_BITS = 9,  // the sets of each cache. Fewer are for tests
+    parameter int WIDTH = 2      // the instructions in each clock: 1 is for comparison
 ) (
     input  logic        clk,
     input  logic        reset,
@@ -64,14 +65,14 @@ module kb11_core
     input  logic        write_ready,
     input  logic        write_idle,
     // After the end of each instruction: the registers and the PC.
-    output logic        record,
+    output logic [1:0]  record,      // how many ended
     output logic        record_interrupt,
     output logic [15:0][15:0] record_registers,
     output logic [15:0] record_ps,
     output logic [15:0] record_pc
 );
   localparam int TOP = 4 + SET_BITS;  // the highest bit of an address that selects a set
-  localparam int ALUQ = 6, LOADQ = 4, ADDRESSQ = 4, DATAQ = 4;
+  localparam int ALUQ = 6, LOADQ = 6, ADDRESSQ = 6, DATAQ = 6;
 
   // ---------------------------------------------------------------- the state of the machine
   logic [15:0] registers[16];
@@ -110,185 +111,9 @@ module kb11_core
 
   num_t head, tail, safe, safe_end;
   logic window_empty;
+  logic fence, fence_code, fence_go, code_seen, safe_here, at_limit;
   assign window_empty = head == tail;
 
-  // --------------------------------------------------------------------------- the front end
-  logic f_valid, f_error, f_take, f_busy, go, go_q;
-  logic [15:0] f_word[3], f_pc, f_follow, f_guess, go_pc;
-  logic [1:0] f_words, f_counter;
-  logic code_wait;  // the stores must be in the memory before the next fetch
-  logic front_idle;
-  logic [5:0] f_page_at[4];
-  page_t f_page[4];
-  always_comb for (int k = 0; k < 4; k++) f_page[k] = '{page_rule[f_page_at[k]], page_base[f_page_at[k]]};
-  logic learn, learn_condition, learn_taken, learn_new;
-  logic [15:0] learn_pc, learn_target;
-  logic [1:0] learn_counter;
-  logic look_hit, code_remove;
-  logic [21:5] look_at;
-  logic [21:5] code_remove_at;
-  logic i_read, m_read;
-  logic [21:5] i_read_at, m_read_at;
-
-  kb11_fetch #(
-      .SET_BITS(SET_BITS)
-  ) fetch (
-      .clk(clk),
-      .reset(reset),
-      .go(go),
-      .go_pc(go_pc),
-      .go_path(go_path),
-      .go_push(go_push),
-      .go_push_r5(go_link == LINK_PUSH_R5),
-      .go_return(go_return),
-      .hold(code_wait),
-      .halt(state != S_RUN),
-      .busy(f_busy),
-      .idle(front_idle),
-      .map(pages_of(status.mode, 1'b0, relocate, spaces)),
-      .wide(wide),
-      .page_at(f_page_at),
-      .page(f_page),
-      .memory_top(memory_top),
-      .valid(f_valid),
-      .word(f_word),
-      .words(f_words),
-      .pc(f_pc),
-      .follow(f_follow),
-      .guess(f_guess),
-      .counter(f_counter),
-      .path(f_path),
-      .error(f_error),
-      .take(f_take),
-      .learn(learn),
-      .learn_pc(learn_pc),
-      .learn_condition(learn_condition),
-      .learn_taken(learn_taken),
-      .learn_new(learn_new),
-      .learn_counter(learn_counter),
-      .learn_target(learn_target),
-      .learn_path(c_ended.path),
-      .learn_indirect(c_ended.indirect),
-      .learn_link(c_ended.link),
-      .ended_path(ended_path),
-      .look_at(look_at),
-      .look_hit(look_hit),
-      .remove(code_remove || forget),
-      .remove_at(forget ? forget_at : code_remove_at),
-      .read(i_read),
-      .read_at(i_read_at),
-      .read_ready(read_ready),
-      .data_valid(data_valid && !m_busy),
-      .data(data)
-  );
-  assign go = redirect_q || late_q || go_q || start_run;
-  assign go_pc = redirect_q ? redirect_pc : late_q ? late_pc : pc;
-  // The path after a wrong guess.
-  path_t f_path, ended_path, redirect_path, late_path, go_path;
-  link_e redirect_link, late_link, go_link;
-  logic redirect_taken, late_taken, go_push;
-  logic [15:0] redirect_return, late_return, go_return;
-  assign go_link = redirect_q ? redirect_link : late_link;
-  assign go_return = redirect_q ? redirect_return : late_return;
-  assign go_push = (redirect_q || late_q) && go_link inside {LINK_PUSH_PC, LINK_PUSH_R5};
-  always_comb
-    if (redirect_q) go_path = path_after(redirect_path, redirect_taken, redirect_pc, redirect_link);
-    else if (late_q) go_path = path_after(late_path, late_taken, late_pc, late_link);
-    else go_path = ended_path;
-
-  // ----------------------------------------------------------------------- K: the places
-  logic k_valid, k_error, r_valid, r_ready, r_fire;
-  logic [15:0] k_word[3], k_pc, k_follow, k_guess;
-  logic [1:0] k_counter;
-  logic [2:0] k_phase, k_next_phase;
-  place_t k_place, k_decoded;
-  logic k_done, k_go, k_trap, k_end;
-  logic [15:0] k_store_data;
-  // The pushes of a trap need the new PS, and also the old flags: all before them is done.
-  // If an interrupt waits, no new instruction leaves this stage. When the core is empty, the
-  // interrupt comes. After SPL, one more instruction comes first.
-  logic k_interrupt, k_waits, k_empty, k_take, interrupt_waits, after_spl;
-  logic [15:0] vector;
-  assign k_empty = state == S_RUN && window_empty && !c_valid && !r_valid && !go && !flush && !fence;
-  assign k_waits = interrupt_waits && !k_interrupt && k_phase == '0 && !(k_empty && after_spl);
-  assign k_take = k_empty && k_phase == '0 && !k_interrupt && !after_spl && !at_limit &&
-      request > status.level;
-  assign k_go = k_valid && r_ready && !k_waits && !(k_trap && k_phase == 3'd2 && !(
-      !r_valid && safe == tail && head == safe_end && !c_valid));
-  assign k_done = k_go && k_place.last;
-  assign f_take = (!k_valid || k_done) && !k_interrupt && !k_take;
-  kb11_decode decode (
-      .word(k_word),
-      .pc(k_pc),
-      .next(k_follow),
-      .status(status),
-      .flags(flags),
-      .relocate(relocate),
-      .spaces(spaces),
-      .interrupt(k_interrupt),
-      .vector_in(vector),
-      .new_ps(new_ps),
-      .phase(k_phase),
-      .next_phase(k_next_phase),
-      .trap(k_trap),
-      .store_data(k_store_data),
-      .place(k_decoded)
-  );
-  always_comb begin
-    k_place = k_decoded;
-    if (k_error) begin
-      k_place = '0;
-      {k_place.stop, k_place.last} = '1;
-    end
-  end
-
-  place_t r_place;
-  path_t k_path, r_path;
-  logic [15:0] r_follow, r_guess, r_store_data;
-  logic [1:0] r_counter;
-  assign r_ready = !r_valid || r_fire;
-  always_ff @(posedge clk) begin
-    if (f_take) begin
-      k_valid <= f_valid;
-      k_error <= f_error;
-      k_word <= f_word;
-      k_pc <= f_pc;
-      k_follow <= f_follow;
-      k_guess <= f_guess;
-      k_counter <= f_counter;
-      k_path <= f_path;
-      k_phase <= '0;
-    end else if (k_go) begin
-      k_phase <= k_next_phase;
-    end
-    // After a trap or a return, the core starts at the new PC.
-    if (k_take) begin
-      k_interrupt <= 1'b1;
-      k_valid <= 1'b0;
-    end
-    if (reg_vector && reg_done) begin
-      k_valid <= 1'b1;
-      k_error <= 1'b0;
-      k_word[0] <= 16'o4;
-      k_follow <= pc;
-      vector <= reg_answer;
-    end
-    interrupt_waits <= request > status.level;
-    if (k_end || k_done && k_place.special inside {DO_TRAP, DO_RETURN}) {k_end, k_valid} <= 2'b10;
-    if (r_ready) begin
-      r_valid <= k_go;
-      r_store_data <= k_store_data;
-      r_place <= k_place;
-      r_follow <= k_follow;
-      r_guess <= k_guess;
-      r_counter <= k_counter;
-      r_path <= k_path;
-    end
-    if (go || state != S_RUN) {k_valid, k_end, k_interrupt, r_valid} <= '0;
-    if (reset) {k_valid, k_end, k_interrupt, r_valid, interrupt_waits} <= '0;
-  end
-
-  // -------------------------------------------------------------------------- R: the tags
   typedef struct packed {
     logic        last;
     logic        load_change;
@@ -318,17 +143,281 @@ module kb11_core
     path_t       path;
     link_e       link;
   } branch_t;
-  (* ram_style = "distributed" *) ended_t ended[WINDOW];
-  (* ram_style = "distributed" *) branch_t branches[WINDOW];
+
+  // --------------------------------------------------------------------------- the front end
+  logic f_take, f_busy, go, go_q;
+  logic [1:0] f_valid, f_error, f_counter[2];
+  logic [15:0] f_word[2][3], f_pc[2], f_follow[2], f_guess[2], go_pc;
+  need_t f_need[2];
+  logic [1:0] f_one;
+  logic code_wait;  // the stores must be in the memory before the next fetch
+  logic front_idle;
+  logic [5:0] f_page_at[4];
+  page_t f_page[4];
+  always_comb for (int k = 0; k < 4; k++) f_page[k] = '{page_rule[f_page_at[k]], page_base[f_page_at[k]]};
+  logic learn, learn_condition, learn_taken, learn_new;
+  logic [15:0] learn_pc, learn_target;
+  logic [1:0] learn_counter;
+  logic look_hit, look_busy, code_remove, i_in_line;
+  logic [21:5] look_at;
+  logic [21:5] code_remove_at;
+  logic i_read, m_read, i_waits, i_quiet, drain_done;
+  logic [21:5] i_read_at, m_read_at;
+  path_t f_path[2], ended_path, redirect_path, late_path, go_path;
+  link_e redirect_link, late_link, go_link;
+  logic redirect_taken, late_taken, go_push;
+  logic [15:0] redirect_return, late_return, go_return;
+  logic m_busy;
+  // The places that end in this clock, the first one with a branch, and what the end needs.
+  logic [1:0] c_valid, ends;
+  ended_t c_ended[2];
+  logic c_flow, c_trap;
+
+  logic [2:0] f_map;  // a change of the mode starts the front end again, but not in the next clock
+  always_ff @(posedge clk) f_map <= pages_of(status.mode, 1'b0, relocate, spaces);
+  kb11_fetch #(
+      .SET_BITS(SET_BITS),
+      .WIDTH(WIDTH)
+  ) fetch (
+      .clk(clk),
+      .reset(reset),
+      .go(go),
+      .go_pc(go_pc),
+      .go_path(go_path),
+      .go_push(go_push),
+      .go_push_r5(go_link == LINK_PUSH_R5),
+      .go_return(go_return),
+      .hold(code_wait),
+      .halt(state != S_RUN),
+      .busy(f_busy),
+      .idle(front_idle),
+      .waits(i_waits),
+      .quiet(i_quiet),
+      .in_line(i_in_line),
+      .flushed(flush),
+      .stored(drain_done),
+      .stored_at(code_remove_at),
+      .map(f_map),
+      .wide(wide),
+      .page_at(f_page_at),
+      .page(f_page),
+      .memory_top(memory_top),
+      .valid(f_valid),
+      .word(f_word),
+      .need(f_need),
+      .one(f_one),
+      .pc(f_pc),
+      .follow(f_follow),
+      .guess(f_guess),
+      .counter(f_counter),
+      .path(f_path),
+      .error(f_error),
+      .take(f_take),
+      .learn(learn),
+      .learn_pc(learn_pc),
+      .learn_condition(learn_condition),
+      .learn_taken(learn_taken),
+      .learn_new(learn_new),
+      .learn_counter(learn_counter),
+      .learn_target(learn_target),
+      .learn_path(c_ended[c_flow].path),
+      .learn_indirect(c_ended[c_flow].indirect),
+      .learn_link(c_ended[c_flow].link),
+      .ended_path(ended_path),
+      .look_at(look_at),
+      .look_hit(look_hit),
+      .look_busy(look_busy),
+      .remove(code_remove || forget),
+      .remove_at(forget ? forget_at : code_remove_at),
+      .read(i_read),
+      .read_at(i_read_at),
+      .read_ready(read_ready),
+      .data_valid(data_valid && !m_busy),
+      .data(data)
+  );
+  assign go = redirect_q || late_q || go_q || start_run;
+  assign go_pc = redirect_q ? redirect_pc : late_q ? late_pc : pc;
+  // The path after a wrong guess.
+  assign go_link = redirect_q ? redirect_link : late_link;
+  assign go_return = redirect_q ? redirect_return : late_return;
+  assign go_push = (redirect_q || late_q) && go_link inside {LINK_PUSH_PC, LINK_PUSH_R5};
+  always_comb
+    if (redirect_q) go_path = path_after(redirect_path, redirect_taken, redirect_pc, redirect_link);
+    else if (late_q) go_path = path_after(late_path, late_taken, late_pc, late_link);
+    else go_path = ended_path;
+
+  // ----------------------------------------------------------------------- K: the places
+  // Two instructions come together, and leave before the next two come. In each clock, the
+  // first one that is not done gives one place. If this is its last one, the next instruction
+  // also gives one.
+  logic [1:0] k_valid, k_error, r_valid, k_ends, k_waits_ps;
+  logic r_ready, r_fire;
+  logic [15:0] k_word[2][3], k_pc[2], k_follow[2], k_guess[2], k_store_data[2];
+  logic [1:0] k_counter[2];
+  need_t k_need[2];
+  place_t k_place[2];
+  path_t k_path[2];
+  logic k_at, k_begun;  // the instruction that gives a place, and if it gave one before
+  logic k_last, k_done, k_go, k_pair, k_stop;
+  logic k_end;  // a trap or a return has left: no instruction comes after it
+  logic [15:0] new_ps;
+  // The pushes of a trap need the new PS, and also the old flags: all before them is done.
+  // If an interrupt waits, no new instruction leaves this stage. When the core is empty, the
+  // interrupt comes. After SPL, one more instruction comes first.
+  logic k_interrupt, k_waits, k_empty, k_take, interrupt_waits, after_spl;
+  logic [15:0] vector;
+  logic [1:0] k_one;  // the instruction has one place that is not done
+  function automatic logic is_last(input need_t n);
+    is_last = (n & (n - 7'd1)) == '0;
+  endfunction
+  need_t k_after[2];  // without the place of this clock
+  always_comb for (int i = 0; i < 2; i++) k_after[i] = k_need[i] & (k_need[i] - 7'd1);
+  assign k_at = !k_valid[0];
+  assign k_last = k_one[k_at];
+  assign k_empty = state == S_RUN && window_empty && c_valid == '0 && r_valid == '0 && !go && !flush && !fence;
+  assign k_waits = interrupt_waits && !k_interrupt && !k_begun && !(k_empty && after_spl);
+  assign k_take = k_empty && !k_begun && !k_interrupt && !after_spl && !at_limit && request > status.level;
+  assign k_go = k_valid != '0 && r_ready && !k_waits && !(k_waits_ps[k_at] && !(
+      r_valid == '0 && safe == tail && head == safe_end && c_valid == '0));
+  // MUL, DIV, ASH and ASHC wait for the one before them, so they begin as the first place. BHI
+  // and BLOS need all flags from one place: the first instruction must be CMP or TST.
+  logic k_flags;
+  assign k_flags = k_word[1][0][15:9] == 7'o101 && k_word[0][0][14:12] != 3'd2 && k_word[0][0][14:6] != 9'o057;
+  assign k_pair = !k_at && k_last && k_valid[1] && !k_ends[0] && !interrupt_waits && !k_need[1][4] && !k_flags;
+  assign k_stop = k_go && k_last && k_ends[k_at];
+  assign k_done = k_go && (k_at ? k_last : k_last && (!k_valid[1] || k_pair && k_one[1]));
+  // An instruction that comes together with an interrupt goes away: the front end starts again.
+  assign f_take = (k_valid == '0 || k_done) && !k_interrupt;
+  for (genvar i = 0; i < 2; i++) begin : g_decode
+    place_t place;
+    logic no_next;
+    kb11_decode decode (
+        .word(k_word[i]),
+        .pc(k_pc[i]),
+        .next(k_follow[i]),
+        .status(status),
+        .flags(flags),
+        .relocate(relocate),
+        .spaces(spaces),
+        .interrupt(k_interrupt),
+        .vector_in(vector),
+        .new_ps(new_ps),
+        .need(k_need[i]),
+        .waits(k_waits_ps[i]),
+        .ends(no_next),
+        .store_data(k_store_data[i]),
+        .place(place)
+    );
+    assign k_ends[i] = no_next && !k_error[i];
+    always_comb begin
+      k_place[i] = place;
+      if (k_error[i]) begin
+        k_place[i] = '0;
+        {k_place[i].stop, k_place[i].last} = '1;
+      end
+    end
+  end
+
+  // If R keeps its places, those of K go to a spare pair. So K does not wait for the decision of
+  // R in the same clock.
+  typedef struct packed {
+    place_t      place;
+    logic [15:0] store_data, follow, guess;
+    logic [1:0]  counter;
+    path_t       path;
+  } step_t;
+  step_t k_step[2], r_step[2], spare[2];
+  logic [1:0] spare_valid;
+  place_t r_place[2];
+  path_t r_path[2];
+  logic [15:0] r_follow[2], r_guess[2], r_store_data[2];
+  logic [1:0] r_counter[2];
+  assign r_ready = spare_valid == '0;
+  always_comb
+    for (int i = 0; i < 2; i++) begin
+      logic from;
+      from = i == 1 || k_at;
+      k_step[i] = '{k_place[from], k_store_data[from], k_follow[from], k_guess[from], k_counter[from], k_path[from]};
+      r_place[i] = r_step[i].place;
+      r_store_data[i] = r_step[i].store_data;
+      r_follow[i] = r_step[i].follow;
+      r_guess[i] = r_step[i].guess;
+      r_counter[i] = r_step[i].counter;
+      r_path[i] = r_step[i].path;
+    end
+  always_ff @(posedge clk) begin
+    if (f_take) begin
+      k_valid <= f_valid;
+      k_error <= f_error;
+      k_word <= f_word;
+      k_need <= f_need;
+      k_one <= f_one;
+      k_pc <= f_pc;
+      k_follow <= f_follow;
+      k_guess <= f_guess;
+      k_counter <= f_counter;
+      k_path <= f_path;
+      k_begun <= 1'b0;
+    end else if (k_go) begin
+      k_begun <= !k_last || k_pair;
+      if (k_last) k_valid[k_at] <= 1'b0;
+      else begin
+        k_need[k_at] <= k_after[k_at];
+        k_one[k_at] <= is_last(k_after[k_at]);
+      end
+      if (k_pair) begin
+        k_need[1] <= k_after[1];
+        k_one[1] <= is_last(k_after[1]);
+      end
+    end
+    if (k_take) begin
+      k_interrupt <= 1'b1;
+      k_valid <= '0;
+    end
+    // An interrupt is IOT with another vector.
+    if (reg_vector && reg_done) begin
+      k_valid <= 2'b01;
+      k_error <= '0;
+      k_word[0][0] <= 16'o4;
+      k_need[0] <= FOR_TRAP;
+      k_one[0] <= 1'b0;
+      k_follow[0] <= pc;
+      vector <= reg_answer;
+    end
+    interrupt_waits <= request > status.level;
+    // After a trap or a return, the core starts at the new PC.
+    if (k_end || k_stop) {k_end, k_valid} <= 3'b100;
+    if (r_valid == '0 || r_fire) begin
+      r_valid <= r_ready ? {k_go && k_pair, k_go} : spare_valid;
+      r_step <= r_ready ? k_step : spare;
+      spare_valid <= '0;
+    end else if (r_ready) begin
+      spare_valid <= {k_go && k_pair, k_go};
+    end
+    if (r_ready) spare <= k_step;
+    if (go || state != S_RUN || reset) {k_valid, k_begun, k_end, k_interrupt, r_valid, spare_valid} <= '0;
+    if (reset) interrupt_waits <= 1'b0;
+  end
+
+  // -------------------------------------------------------------------------- R: the tags
+  // Two places come in each clock, with numbers that follow each other. So one memory has the
+  // even numbers, and another one the odd ones: each has one write port.
   logic [WINDOW-1:0] last_of, bad, code_of, register_of, trap_of, return_of, wait_alu, wait_load, wait_address, wait_data;
   logic [WINDOW-1:0] busy[BANKS];
 
   tag_t rat[NAMES];
   logic lane;  // the next ALU
-  tag_t r_alu, r_load, r_load_base, r_store_base, r_write;
-  tag_t r_a, r_b, r_c, r_at_load, r_at_store, r_data;
-  logic r_taken, r_late, r_flags_ok, window_full;
-  logic [15:0] r_next, r_other;
+  logic [1:0] r_go, r_lane;  // the places that leave R, and their ALUs
+  num_t r_num[2];
+  tag_t r_alu[2], r_load[2], r_load_base[2], r_store_base[2], r_write[2];
+  tag_t r_a[2], r_b[2], r_c[2], r_at_load[2], r_at_store[2], r_data[2];
+  logic [1:0] r_taken, r_late;
+  logic r_flags_ok;
+  logic window_room, ring_room;
+  logic [15:0] r_next[2], r_other[2];
+  ended_t r_ended[2];
+  branch_t r_branch[2];
+  ring_t r_store[2];
   localparam tag_t READY = '{done: 1'b1, bank: 3'd0, num: 6'd0};
 
   // The stores that wait, in a ring. The first ones are of instructions that ended.
@@ -338,79 +427,133 @@ module kb11_core
   logic [15:0] s_data[STORES];
   logic [5:0] s_page[STORES];
   num_t s_num[STORES];
-  logic [2:0] s_tail, s_end, s_drain, s_check;
+  ring_t s_tail, s_end, s_drain, s_check;
   logic s_free;
-  logic [2:0] s_free_at;
+  ring_t s_free_at;
   logic [STORES-1:0] s_freed;
   assign s_freed = s_free ? STORES'(1) << s_free_at : '0;
 
   typedef struct packed {
-    logic       valid;
-    logic [2:0] at;
+    logic  valid;
+    ring_t at;
   } store_wake_t;
   store_wake_t store_wake[2];
   function automatic logic [STORES-1:0] still(input logic [STORES-1:0] s, input store_wake_t w[2]);
     for (int k = 0; k < STORES; k++)
-      still[k] = s[k] && !(w[0].valid && w[0].at == 3'(k)) && !(w[1].valid && w[1].at == 3'(k));
+      still[k] = s[k] && !(w[0].valid && w[0].at == ring_t'(k)) && !(w[1].valid && w[1].at == ring_t'(k));
   endfunction
 
-  // The table of the names forgets a place two clocks after `head` leaves it. Until then, no new
-  // place can have its bit in `busy`.
-  assign window_full = tail - head >= num_t'(WINDOW - 2);
-  always_comb begin
-    r_alu = '{1'b0, {2'd0, lane}, tail};
-    r_load = '{1'b0, 3'(B_LOAD), tail};
-    r_load_base = '{1'b0, 3'(B_LOAD_BASE), tail};
-    r_store_base = '{1'b0, 3'(B_STORE_BASE), tail};
-    r_write = r_place.alu && !r_place.write_load ? r_alu : r_load;
-    // The source has its value before the destination changes a register. The destination
-    // and the address of the store see the change of the load.
-    r_at_load = r_place.load_at.based ? rat[r_place.load_at.base] : READY;
-    r_a = r_place.a == FROM_NAME ? rat[r_place.a_name] : r_place.a == FROM_LOAD ? r_load : READY;
-    r_b = r_place.b == FROM_NAME ? rat[r_place.b_name] : r_place.b == FROM_LOAD ? r_load : READY;
-    r_at_store = r_place.store_at.based ? rat[r_place.store_at.base] : READY;
-    if (r_place.load && r_place.load_at.change) begin
-      if (r_place.b == FROM_NAME && r_place.b_name == r_place.load_at.base) r_b = r_load_base;
-      if (r_place.store_at.based && r_place.store_at.base == r_place.load_at.base)
-        r_at_store = r_load_base;
+  // The tag of a name for the place 1: the place 0 can write it.
+  function automatic tag_t tag_of(input name_t n, input logic second);
+    tag_of = rat[n];
+    if (second) begin
+      if (r_place[0].load && r_place[0].load_at.change && r_place[0].load_at.base == n)
+        tag_of = r_load_base[0];
+      if (r_place[0].store && r_place[0].store_at.change && !r_place[0].rmw && r_place[0].store_at.base == n)
+        tag_of = r_store_base[0];
+      if ((r_place[0].write || r_place[0].write_load) && r_place[0].write_name == n) tag_of = r_write[0];
+      if (r_place[0].write_nzv && n == N_NZV || r_place[0].write_c && n == N_C)
+        tag_of = r_place[0].alu ? r_alu[0] : r_load[0];
     end
-    r_c = r_place.needs_nzv ? rat[N_NZV] : r_place.needs_c ? rat[N_C] : READY;
-    unique case (r_place.data)
-      FROM_NONE: r_data = r_alu;
-      FROM_LOAD: r_data = r_load;
-      FROM_NAME: r_data = rat[r_place.data_name];
-      default:   r_data = READY;
-    endcase
-    // BHI and BLOS read both names of the flags through one tag.
-    r_flags_ok = !(r_place.needs_nzv && r_place.needs_c) || rat[N_NZV] == rat[N_C] ||
-        rat[N_NZV].done && rat[N_C].done;
+  endfunction
+  // No two places of the window have the same number of 5 bits. Both limits are those of the
+  // clock before, in which two places could come.
+  always_ff @(posedge clk) begin
+    window_room <= tail - head <= num_t'(WINDOW - 4) && !reset;
+    ring_room <= !s_valid[s_tail+ring_t'(3)] && !reset;
+  end
+  assign r_num = '{tail, tail + 6'd1};
+  assign r_store = '{s_tail, s_tail + ring_t'(r_place[0].store)};
+  assign r_lane = {lane ^ r_place[0].alu, lane};
+  // BHI and BLOS read both names of the flags through one tag. As the second place, they come
+  // after an instruction that writes both (`k_flags`).
+  assign r_flags_ok = !(r_place[0].needs_nzv && r_place[0].needs_c) || rat[N_NZV] == rat[N_C] ||
+      rat[N_NZV].done && rat[N_C].done;
+  always_comb begin
+    for (int i = 0; i < 2; i++) begin
+      place_t p;
+      p = r_place[i];
+      r_alu[i] = '{1'b0, {2'd0, r_lane[i]}, r_num[i]};
+      r_load[i] = '{1'b0, 3'(B_LOAD), r_num[i]};
+      r_load_base[i] = '{1'b0, 3'(B_LOAD_BASE), r_num[i]};
+      r_store_base[i] = '{1'b0, 3'(B_STORE_BASE), r_num[i]};
+      r_write[i] = p.alu && !p.write_load ? r_alu[i] : r_load[i];
+      // The source has its value before the destination changes a register. The destination
+      // and the address of the store see the change of the load.
+      r_at_load[i] = p.load_at.based ? tag_of(p.load_at.base, i == 1) : READY;
+      r_a[i] = p.a == FROM_NAME ? tag_of(p.a_name, i == 1) : p.a == FROM_LOAD ? r_load[i] : READY;
+      r_b[i] = p.b == FROM_NAME ? tag_of(p.b_name, i == 1) : p.b == FROM_LOAD ? r_load[i] : READY;
+      r_at_store[i] = p.store_at.based ? tag_of(p.store_at.base, i == 1) : READY;
+      if (p.load && p.load_at.change) begin
+        if (p.b == FROM_NAME && p.b_name == p.load_at.base) r_b[i] = r_load_base[i];
+        if (p.store_at.based && p.store_at.base == p.load_at.base) r_at_store[i] = r_load_base[i];
+      end
+      r_c[i] = p.needs_nzv ? tag_of(N_NZV, i == 1) : p.needs_c ? tag_of(N_C, i == 1) : READY;
+      unique case (p.data)
+        FROM_NONE: r_data[i] = r_alu[i];
+        FROM_LOAD: r_data[i] = r_load[i];
+        FROM_NAME: r_data[i] = tag_of(p.data_name, i == 1);
+        default:   r_data[i] = READY;
+      endcase
 
-    // The next address: the front end has a guess, and here a direct target is known.
-    r_taken = r_place.flow == FLOW_CONDITION && r_counter[1];
-    unique case (r_place.flow)
-      FLOW_NONE:      r_next = r_follow;
-      FLOW_DIRECT:    r_next = r_place.target;
-      FLOW_CONDITION: r_next = r_taken ? r_place.target : r_follow;
-      default:        r_next = r_guess;
-    endcase
-    r_other = r_taken || r_place.flow == FLOW_JUMP ? r_follow : r_place.target;
-    r_late = r_place.last && !r_place.stop && r_next != r_guess &&
-        !(r_place.special inside {DO_TRAP, DO_RETURN});
+      // The next address: the front end has a guess, and here a direct target is known.
+      r_taken[i] = p.flow == FLOW_CONDITION && r_counter[i][1];
+      unique case (p.flow)
+        FLOW_NONE:      r_next[i] = r_follow[i];
+        FLOW_DIRECT:    r_next[i] = p.target;
+        FLOW_CONDITION: r_next[i] = r_taken[i] ? p.target : r_follow[i];
+        default:        r_next[i] = r_guess[i];
+      endcase
+      r_other[i] = r_taken[i] || p.flow == FLOW_JUMP ? r_follow[i] : p.target;
+      r_late[i] = p.last && !p.stop && r_next[i] != r_guess[i] && !(p.special inside {DO_TRAP, DO_RETURN});
+      r_ended[i] = '{
+          last: p.last,
+          load_change: p.load && p.load_at.change,
+          load_base: p.load_at.base,
+          store_change: p.store && p.store_at.change && !p.rmw,
+          store_base: p.store_at.base,
+          write: (p.write || p.write_load) && !p.write_name[4],
+          write_name: p.write_name,
+          write_bank: r_write[i].bank[1:0],
+          write_nzv: p.write_nzv,
+          write_c: p.write_c,
+          flag_bank: p.alu ? r_alu[i].bank[1:0] : 2'(B_LOAD),
+          store: p.store,
+          special: p.special,
+          level: p.target[2:0],
+          flow: p.flow != FLOW_NONE,
+          condition: p.flow == FLOW_CONDITION,
+          taken: r_taken[i],
+          fresh: r_late[i],
+          counter: r_counter[i],
+          follow: r_follow[i],
+          next: r_next[i],
+          path: r_path[i].older,
+          indirect: p.flow == FLOW_JUMP,
+          link: p.link
+      };
+      r_branch[i] = '{r_taken[i], r_next[i], r_other[i], r_path[i], p.link};
+    end
   end
 
-  logic q_valid, q_fire;
-  assign r_fire = r_valid && state == S_RUN && !go && !wrong_valid && !flush &&
-      !window_full && !(r_place.store && s_valid[s_tail]) && r_flags_ok && (!q_valid || q_fire) &&
-      !(r_place.eis && eis_busy);
+  // Both places leave together. If the guess after the first one was wrong, the second one is
+  // not of the program.
+  logic q_fire;
+  logic [1:0] q_valid;
+  assign r_fire = r_valid[0] && state == S_RUN && !go && !wrong_valid && !flush && window_room &&
+      ring_room && r_flags_ok && (q_valid == '0 || q_fire) &&
+      !(r_place[0].eis && eis_busy);
+  assign r_go = {r_fire && r_valid[1] && !r_late[0], r_fire};
 
   // ------------------------------------------------------------------------- Q: the queues
-  place_t q_place;
-  num_t q_num;
-  logic q_lane;
-  logic [2:0] q_store;
-  logic [STORES-1:0] q_older, q_unknown;
-  tag_t q_a, q_b, q_c, q_at_load, q_at_store, q_data;
-  logic alu_full[2], load_full, address_full, data_full;
+  place_t q_place[2];
+  num_t q_num[2];
+  logic [1:0] q_lane;
+  ring_t q_store[2];
+  logic [STORES-1:0] q_older[2], q_unknown[2];
+  tag_t q_a[2], q_b[2], q_c[2], q_at_load[2], q_at_store[2], q_data[2];
+  logic alu_full[2];
+  logic [1:0] load_full, address_full, data_full;
 
   function automatic logic is_ready(input tag_t t, input logic [WINDOW-1:0] waits[BANKS],
                                     input wake_t w[BANKS]);
@@ -420,48 +563,76 @@ module kb11_core
         is_ready = 1'b1;
   endfunction
 
-  logic q_own_address, q_needs_data;
-  assign q_own_address = q_place.store && !q_place.rmw;
-  assign q_needs_data = q_place.store && q_place.data != FROM_IMM;
-  assign q_fire = q_valid && !(q_place.alu && alu_full[q_lane]) && !(q_place.load && load_full) &&
-      !(q_own_address && address_full) && !(q_needs_data && data_full);
+  // The parts of each kind. The first part of a queue comes from the place `*_from`, and the
+  // second one from the place 1.
+  logic [1:0] q_alu, q_load, q_address, q_word, q_put;
+  logic load_from, address_from, word_from;
+  always_comb
+    for (int i = 0; i < 2; i++) begin
+      q_alu[i] = q_valid[i] && q_place[i].alu;
+      q_load[i] = q_valid[i] && q_place[i].load;
+      q_address[i] = q_valid[i] && q_place[i].store && !q_place[i].rmw;
+      q_word[i] = q_valid[i] && q_place[i].store && q_place[i].data != FROM_IMM;
+    end
+  assign load_from = !q_load[0];
+  assign address_from = !q_address[0];
+  assign word_from = !q_word[0];
+  assign q_fire = q_valid != '0 && !(q_alu[0] && alu_full[q_lane[0]]) && !(q_alu[1] && alu_full[q_lane[1]]) &&
+      !(q_load != '0 && load_full[0]) && !(q_load == '1 && load_full[1]) &&
+      !(q_address != '0 && address_full[0]) && !(q_address == '1 && address_full[1]) &&
+      !(q_word != '0 && data_full[0]) && !(q_word == '1 && data_full[1]);
+  assign q_put = {2{q_fire && !redirect_q}};
 
   always_ff @(posedge clk) begin
     late_q <= 1'b0;
-    if (q_fire) q_valid <= 1'b0;
-    q_older <= q_older & ~s_freed;
-    q_unknown <= still(q_unknown, store_wake);
+    if (q_fire) q_valid <= '0;
+    for (int i = 0; i < 2; i++) begin
+      q_older[i] <= q_older[i] & ~s_freed;
+      q_unknown[i] <= still(q_unknown[i], store_wake);
+    end
     for (int b = 0; b < BANKS; b++) if (wake[b].valid) busy[b][wake[b].num[4:0]] <= 1'b0;
     s_unknown <= still(s_unknown, store_wake);
+    // The numbers at `tail` are free if the window has room: these need no decision of R.
+    if (window_room)
+      for (int i = 0; i < 2; i++) begin
+        if (r_place[i].alu) busy[{2'd0, r_lane[i]}][r_num[i][4:0]] <= 1'b1;
+        if (r_place[i].load) begin
+          busy[B_LOAD][r_num[i][4:0]] <= 1'b1;
+          busy[B_LOAD_BASE][r_num[i][4:0]] <= 1'b1;
+        end
+        if (r_place[i].store) busy[B_STORE_BASE][r_num[i][4:0]] <= 1'b1;
+      end
     if (r_fire) begin
-      q_valid <= !(r_place.stop) && (r_place.alu || r_place.load || r_place.store);
+      for (int i = 0; i < 2; i++) begin
+        q_valid[i] <= r_go[i] && !r_place[i].stop && (r_place[i].alu || r_place[i].load || r_place[i].store);
+        if (r_go[i]) begin
+          if (r_place[i].store) s_unknown[r_store[i]] <= 1'b1;
+        end
+      end
       q_place <= r_place;
-      q_num <= tail;
-      q_lane <= lane;
-      q_store <= s_tail;
-      q_older <= s_valid & ~s_freed;
-      q_unknown <= still(s_unknown, store_wake);
-      {q_a, q_b, q_c, q_at_load, q_at_store, q_data} <= {r_a, r_b, r_c, r_at_load, r_at_store, r_data};
-      late_q <= r_late;
-      late_pc <= r_next;
-      late_path <= r_path;
-      late_link <= r_place.link;
-      late_return <= r_follow;
-      late_taken <= r_place.flow == FLOW_DIRECT || r_place.flow == FLOW_JUMP || r_taken;
-      tail <= tail + 6'd1;
-      if (r_place.alu) begin
-        lane <= !lane;
-        busy[{2'd0, lane}][tail[4:0]] <= 1'b1;
-      end
-      if (r_place.load) begin
-        busy[B_LOAD][tail[4:0]] <= 1'b1;
-        busy[B_LOAD_BASE][tail[4:0]] <= 1'b1;
-      end
-      if (r_place.store) busy[B_STORE_BASE][tail[4:0]] <= 1'b1;
-      if (r_place.store) begin
-        s_unknown[s_tail] <= 1'b1;
-        s_tail <= s_tail + 3'd1;
-      end
+      q_num <= r_num;
+      q_lane <= r_lane;
+      q_store <= r_store;
+      q_older[0] <= s_valid & ~s_freed;
+      q_older[1] <= s_valid & ~s_freed | (r_place[0].store ? STORES'(1) << r_store[0] : '0);
+      q_unknown[0] <= still(s_unknown, store_wake);
+      q_unknown[1] <= still(s_unknown, store_wake) | (r_place[0].store ? STORES'(1) << r_store[0] : '0);
+      q_a <= r_a;
+      q_b <= r_b;
+      q_c <= r_c;
+      q_at_load <= r_at_load;
+      q_at_store <= r_at_store;
+      q_data <= r_data;
+      tail <= tail + 6'(r_go[0]) + 6'(r_go[1]);
+      s_tail <= s_tail + ring_t'(r_place[0].store) + ring_t'(r_go[1] && r_place[1].store);
+      lane <= lane ^ r_place[0].alu ^ (r_go[1] && r_place[1].alu);
+      // The last place that leaves can go to another address than the front end.
+      late_q <= r_late[r_go[1]];
+      late_pc <= r_next[r_go[1]];
+      late_path <= r_path[r_go[1]];
+      late_link <= r_place[r_go[1]].link;
+      late_return <= r_follow[r_go[1]];
+      late_taken <= r_place[r_go[1]].flow inside {FLOW_DIRECT, FLOW_JUMP} || r_taken[r_go[1]];
     end
     if (redirect_q || flush) {q_valid, late_q} <= '0;
     if (flush) begin
@@ -475,60 +646,58 @@ module kb11_core
       s_unknown <= '0;
     end
   end
-  always_ff @(posedge clk) begin
-    if (r_fire) begin
-      ended[tail[4:0]] <= '{
-          last: r_place.last,
-          load_change: r_place.load && r_place.load_at.change,
-          load_base: r_place.load_at.base,
-          store_change: r_place.store && r_place.store_at.change && !r_place.rmw,
-          store_base: r_place.store_at.base,
-          write: (r_place.write || r_place.write_load) && !r_place.write_name[4],
-          write_name: r_place.write_name,
-          write_bank: r_write.bank[1:0],
-          write_nzv: r_place.write_nzv,
-          write_c: r_place.write_c,
-          flag_bank: r_place.alu ? r_alu.bank[1:0] : 2'(B_LOAD),
-          store: r_place.store,
-          special: r_place.special,
-          level: r_place.target[2:0],
-          flow: r_place.flow != FLOW_NONE,
-          condition: r_place.flow == FLOW_CONDITION,
-          taken: r_taken,
-          fresh: r_late,
-          counter: r_counter,
-          follow: r_follow,
-          next: r_next,
-          path: r_path.older,
-          indirect: r_place.flow == FLOW_JUMP,
-          link: r_place.link
-      };
-      branches[tail[4:0]] <= '{r_taken, r_next, r_other, r_path, r_place.link};
-    end
+
+  // What the end of a place and its branch need, for the even and the odd numbers.
+  ended_t h_ended[2];
+  branch_t g_branch[2];
+  // If the window has room, the places at `tail` are free. So a write there needs no decision of R.
+  for (genvar b = 0; b < 2; b++) begin : g_half
+    (* ram_style = "distributed" *) logic [$bits(ended_t)-1:0] ended[WINDOW/2];
+    (* ram_style = "distributed" *) logic [$bits(branch_t)-1:0] branches[WINDOW/2];
+    logic from;  // the place with a number of this half
+    logic [3:0] put_at;
+    num_t end_at;
+    ended_t end_word;
+    branch_t word[2];
+    logic [$bits(ended_t)-1:0] put_ended;
+    logic [$bits(branch_t)-1:0] put_branch;
+    assign from = tail[0] ^ 1'(b);
+    assign put_at = r_num[from][4:1];
+    assign put_ended = r_ended[from];
+    assign put_branch = r_branch[from];
+    assign end_at = head + 6'(head[0] ^ 1'(b));
+    assign end_word = ended[end_at[4:1]];
+    always_comb for (int g = 0; g < 2; g++) word[g] = branches[g_part[g].num[4:1]];
+    always_ff @(posedge clk) if (window_room) ended[put_at] <= put_ended;
+    always_ff @(posedge clk) if (window_room) branches[put_at] <= put_branch;
+  end
+  always_comb begin
+    ended_t word[2];
+    word = '{g_half[0].end_word, g_half[1].end_word};
+    h_ended = '{word[head[0]], word[!head[0]]};
+    for (int g = 0; g < 2; g++) g_branch[g] = g_part[g].num[0] ? g_half[1].word[g] : g_half[0].word[g];
   end
 
-  // The table of the names. After the end of a place, its results are in the registers.
-  logic c_valid;
-  num_t c_num;
-  ended_t c_ended;
+  // The table of the names. When a place ends, its results go to the registers.
   always_ff @(posedge clk) begin
-    if (c_valid) begin
-      for (int n = 0; n < NAMES; n++)
-        if (!rat[n].done && rat[n].num == c_num) rat[n] <= '{1'b1, 3'd0, 6'(n)};
-    end
-    if (r_fire) begin
-      if (r_place.load && r_place.load_at.change) rat[r_place.load_at.base] <= r_load_base;
-      if (r_place.store && r_place.store_at.change && !r_place.rmw)
-        rat[r_place.store_at.base] <= r_store_base;
-      if (r_place.write || r_place.write_load) rat[r_place.write_name] <= r_write;
-      if (r_place.write_nzv) rat[N_NZV] <= r_place.alu ? r_alu : r_load;
-      if (r_place.write_c) rat[N_C] <= r_place.alu ? r_alu : r_load;
+    for (int n = 0; n < NAMES; n++)
+      if (!rat[n].done && (ends[0] && rat[n].num == head || ends[1] && rat[n].num == head + 6'd1))
+        rat[n] <= '{1'b1, 3'd0, 6'(n)};
+    for (int i = 0; i < 2; i++) begin
+      if (r_go[i]) begin
+        if (r_place[i].load && r_place[i].load_at.change) rat[r_place[i].load_at.base] <= r_load_base[i];
+        if (r_place[i].store && r_place[i].store_at.change && !r_place[i].rmw)
+          rat[r_place[i].store_at.base] <= r_store_base[i];
+        if (r_place[i].write || r_place[i].write_load) rat[r_place[i].write_name] <= r_write[i];
+        if (r_place[i].write_nzv) rat[N_NZV] <= r_place[i].alu ? r_alu[i] : r_load[i];
+        if (r_place[i].write_c) rat[N_C] <= r_place[i].alu ? r_alu[i] : r_load[i];
+      end
     end
     if (flush || reset) for (int n = 0; n < NAMES; n++) rat[n] <= '{1'b1, 3'd0, 6'(n)};
   end
 
   // The new PC and PS of a trap or of a return, when their loads are done.
-  logic [15:0] new_pc, new_ps;
+  logic [15:0] new_pc;
   num_t new_pc_num, new_ps_num;
   logic new_pc_waits, new_ps_waits;
   status_t returned, new_status;  // the PS after a return, and after either
@@ -543,8 +712,10 @@ module kb11_core
         new_ps_waits <= 1'b0;
       end
     end
-    if (r_fire && r_place.new_pc) {new_pc_waits, new_pc_num} <= {1'b1, tail};
-    if (r_fire && r_place.new_ps) {new_ps_waits, new_ps_num} <= {1'b1, tail};
+    for (int i = 0; i < 2; i++) begin
+      if (r_go[i] && r_place[i].new_pc) {new_pc_waits, new_pc_num} <= {1'b1, r_num[i]};
+      if (r_go[i] && r_place[i].new_ps) {new_ps_waits, new_ps_num} <= {1'b1, r_num[i]};
+    end
     if (flush || reset) {new_pc_waits, new_ps_waits} <= '0;
   end
   always_comb begin
@@ -557,7 +728,7 @@ module kb11_core
       returned.level = status.level;
     end
     new_status = returned;
-    if (c_ended.special == DO_TRAP) begin
+    if (c_trap) begin
       new_status = status_of(new_ps);
       new_status.previous = status.mode;
     end
@@ -580,7 +751,7 @@ module kb11_core
   kb11_eis eis (
       .clk(clk),
       .clear(flush || reset),
-      .claim(r_fire && r_place.eis),
+      .claim(r_fire && r_place[0].eis),
       .busy(eis_busy),
       .hold(eis_hold),
       .put_pair(eis_pair != '0),
@@ -589,6 +760,7 @@ module kb11_core
       .start_op(x_part[eis_lane].op),
       .start_source(x_a[eis_lane]),
       .start_register(x_b[eis_lane]),
+      .high_comes(r_go[0] && r_place[0].alu && r_place[0].op == OP_HIGH || r_go[1] && r_place[1].alu && r_place[1].op == OP_HIGH),
       .take_high(eis_take_high != '0),
       .take_low(eis_take_low != '0),
       .high(eis_high),
@@ -601,7 +773,7 @@ module kb11_core
     num_t        num;
     op_e         op;
     logic        is_byte;
-    logic        a_imm, b_imm;
+    logic [1:0]  imm_of;  // the operands that are the immediate number: B, A
     logic        c_done;
     logic [1:0]  flow;
     logic [15:0] imm;
@@ -616,11 +788,11 @@ module kb11_core
     logic [2:0]        map;
     logic              memory;
     logic              rmw;
-    logic [2:0]        store;
+    ring_t             store;
   } address_part_t;
   typedef struct packed {
-    num_t       num;
-    logic [2:0] store;
+    num_t  num;
+    ring_t store;
   } data_part_t;
 
   // The read ports: A and B of each ALU, the base of a load, the base of a store, the data
@@ -649,24 +821,25 @@ module kb11_core
   logic [15:0] x_target[2];
 
   for (genvar g = 0; g < 2; g++) begin : g_alu
-    alu_part_t put_part, start_part;
-    tag_t put_tag[3], start_tag[3];
-    logic [2:0] put_ready;
+    alu_part_t put_part[1], start_part;
+    tag_t put_tag[1][3], start_tag[3];
+    logic [2:0] put_ready[1];
+    logic i;  // the place with a part for this ALU
+    assign i = !(q_alu[0] && q_lane[0] == 1'(g));
     logic [15:0] x_same, x_carry;
     logic start;
-    logic [ALUQ-1:0] start_at, put_at;
-    assign put_part = '{
-        num: q_num,
-        op: q_place.op,
-        is_byte: q_place.is_byte,
-        a_imm: q_place.a == FROM_IMM,
-        b_imm: q_place.b == FROM_IMM,
-        c_done: q_c.done,
-        flow: q_place.flow,
-        imm: q_place.imm
+    logic [ALUQ-1:0] start_at, put_at[1], takes;
+    assign put_part[0] = '{
+        num: q_num[i],
+        op: q_place[i].op,
+        is_byte: q_place[i].is_byte,
+        imm_of: {q_place[i].b == FROM_IMM, q_place[i].a == FROM_IMM},
+        c_done: q_c[i].done,
+        flow: q_place[i].flow,
+        imm: q_place[i].imm
     };
-    assign put_tag = '{q_a, q_b, q_c};
-    assign put_ready = {is_ready(q_c, busy, wake), is_ready(q_b, busy, wake), is_ready(q_a, busy, wake)};
+    assign put_tag[0] = '{q_a[i], q_b[i], q_c[i]};
+    assign put_ready[0] = {is_ready(q_c[i], busy, wake), is_ready(q_b[i], busy, wake), is_ready(q_a[i], busy, wake)};
     kb11_queue #(
         .N(ALUQ),
         .S(3),
@@ -676,7 +849,7 @@ module kb11_core
         .clear(flush || reset),
         .wake(wake),
         .full(alu_full[g]),
-        .put(q_fire && !redirect_q && q_place.alu && q_lane == 1'(g)),
+        .put(q_put[0] && q_alu[i] && q_lane[i] == 1'(g)),
         .put_tag(put_tag),
         .put_ready(put_ready),
         .put_data(put_part),
@@ -692,9 +865,8 @@ module kb11_core
         .done_again(1'b0)
     );
     // The parts that wait for the result of kb11_eis.sv.
-    logic [ALUQ-1:0] takes;
     always_ff @(posedge clk)
-      for (int k = 0; k < ALUQ; k++) if (put_at[k]) takes[k] <= q_place.op inside {OP_HIGH, OP_LOW};
+      for (int k = 0; k < ALUQ; k++) if (put_at[0][k]) takes[k] <= q_place[i].op inside {OP_HIGH, OP_LOW};
     always_ff @(posedge clk) begin
       wake[g] <= '{start && !flush, start_part.num};
       g_valid[g] <= start && !flush && !reset;
@@ -710,13 +882,13 @@ module kb11_core
       x_valid[g] <= g_valid[g] && !flush && !reset;
       x_at[g] <= g_at[g];
       x_part[g] <= g_part[g];
-      x_a[g] <= g_part[g].a_imm ? g_part[g].imm : g_word[2*g];
-      x_b[g] <= g_part[g].b_imm ? g_part[g].imm : g_word[2*g+1];
+      x_a[g] <= g_word[2*g];
+      x_b[g] <= g_word[2*g+1];
       x_good[g] <= {g_c_good[g], g_good[2*g+1], g_good[2*g]};
       x_bank_flags[g] <= g_flags[g];
       x_load[g] <= g_load[g];
       x_of_load[g] <= !g_c[g].done && g_c[g].bank == 3'(B_LOAD);
-      x_branch[g] <= branches[g_part[g].num[4:0]];
+      x_branch[g] <= g_branch[g];
     end
     // The flags of a load come from its data.
     assign x_old[g] = x_of_load[g] ? {x_load[g][15], x_load[g] == 16'd0, 2'b00} : x_bank_flags[g];
@@ -774,58 +946,76 @@ module kb11_core
   end
 
   // -------------------------------------------------------------------- the address units
-  logic [LOADQ-1:0] load_at, load_put_at, load_hold, wait_fill, ga_load_at, xa_load_at, m_at;
-  logic [ADDRESSQ-1:0] store_at, ga_store_at, xa_store_at, address_put_at;
+  logic [LOADQ-1:0] load_at, load_put_at[2], load_new, load_hold, wait_fill, ga_load_at, xa_load_at, m_at;
+  logic [ADDRESSQ-1:0] store_at, ga_store_at, xa_store_at, address_put_at[2];
   logic [STORES-1:0] load_older[LOADQ], load_unknown[LOADQ];
-  address_part_t q_load_part, q_store_part, load_part, store_part, ga_load, ga_store, xa_load, xa_store;
+  // A load that needs the word of a store waits for it: up to the clock after the start of the
+  // part with the word, or up to the end of the store if this has only one byte of it.
+  logic [STORES-1:0] load_store[LOADQ], store_given, store_comes;
+  logic load_whole[LOADQ];
+  address_part_t q_load_part[2], q_store_part[2], load_part, store_part, ga_load, ga_store, xa_load, xa_store;
   logic load_start, store_start, ga_load_valid, ga_store_valid, xa_load_valid, xa_store_valid;
-  tag_t q_at_load_tag[1], q_at_store_tag[1], load_tag[1], store_tag[1];
-  logic m_valid, m_good, m_done;
-  assign q_at_load_tag[0] = q_at_load;
-  assign q_at_store_tag[0] = q_at_store;
-  assign q_load_part = '{
-      q_num,
-      q_place.load_at.based,
-      q_place.load_at.number,
-      q_place.load_at.step,
-      q_place.load_at.is_byte,
-      q_place.load_at.on_stack && q_place.rmw,
-      q_place.load_at.map,
-      q_place.load_at.memory,
-      q_place.rmw,
-      q_store
-  };
-  assign q_store_part = '{
-      q_num,
-      q_place.store_at.based,
-      q_place.store_at.number,
-      q_place.store_at.step,
-      q_place.store_at.is_byte,
-      q_place.store_at.on_stack,
-      q_place.store_at.map,
-      q_place.store_at.memory,
-      1'b0,
-      q_store
-  };
+  tag_t q_load_tag[2][1], q_store_tag[2][1], load_tag[1], store_tag[1];
+  logic [0:0] q_load_ready[2], q_store_ready[2];
+  logic [1:0] load_put, store_put;
+  logic m_valid, m_good, m_done, xa_load_good, xa_store_good;
+  always_comb
+    for (int p = 0; p < 2; p++) begin
+      logic i;
+      i = p == 1 || load_from;
+      q_load_tag[p][0] = q_at_load[i];
+      q_load_ready[p] = is_ready(q_at_load[i], busy, wake);
+      q_load_part[p] = '{
+          q_num[i],
+          q_place[i].load_at.based,
+          q_place[i].load_at.number,
+          q_place[i].load_at.step,
+          q_place[i].load_at.is_byte,
+          q_place[i].load_at.on_stack && q_place[i].rmw,
+          q_place[i].load_at.map,
+          q_place[i].load_at.memory,
+          q_place[i].rmw,
+          q_store[i]
+      };
+      i = p == 1 || address_from;
+      q_store_tag[p][0] = q_at_store[i];
+      q_store_ready[p] = is_ready(q_at_store[i], busy, wake);
+      q_store_part[p] = '{
+          q_num[i],
+          q_place[i].store_at.based,
+          q_place[i].store_at.number,
+          q_place[i].store_at.step,
+          q_place[i].store_at.is_byte,
+          q_place[i].store_at.on_stack,
+          q_place[i].store_at.map,
+          q_place[i].store_at.memory,
+          1'b0,
+          q_store[i]
+      };
+    end
+  assign load_put = q_put & {q_load == '1, q_load != '0};
+  assign store_put = q_put & {q_address == '1, q_address != '0};
   always_comb
     for (int k = 0; k < LOADQ; k++)
-      load_hold[k] = wait_fill[k] || wait_reg[k] || still(load_unknown[k], store_wake) != '0;
+      load_new[k] = load_put[0] && load_put_at[0][k] || load_put[1] && load_put_at[1][k];
+  always_comb
+    for (int k = 0; k < LOADQ; k++)
+      load_hold[k] = wait_fill[k] || wait_reg[k] || still(load_unknown[k], store_wake) != '0 ||
+          load_store[k] != '0;
 
-  logic load_put, store_put;
-  assign load_put = q_fire && !redirect_q && q_place.load;
-  assign store_put = q_fire && !redirect_q && q_own_address;
   kb11_queue #(
       .N(LOADQ),
       .S(1),
-      .W($bits(address_part_t))
+      .W($bits(address_part_t)),
+      .P(2)
   ) load_queue (
       .clk(clk),
       .clear(flush || reset),
       .wake(wake),
       .full(load_full),
       .put(load_put),
-      .put_tag(q_at_load_tag),
-      .put_ready(is_ready(q_at_load, busy, wake)),
+      .put_tag(q_load_tag),
+      .put_ready(q_load_ready),
       .put_data(q_load_part),
       .put_at(load_put_at),
       .hold(load_hold),
@@ -841,15 +1031,16 @@ module kb11_core
   kb11_queue #(
       .N(ADDRESSQ),
       .S(1),
-      .W($bits(address_part_t))
+      .W($bits(address_part_t)),
+      .P(2)
   ) address_queue (
       .clk(clk),
       .clear(flush || reset),
       .wake(wake),
       .full(address_full),
       .put(store_put),
-      .put_tag(q_at_store_tag),
-      .put_ready(is_ready(q_at_store, busy, wake)),
+      .put_tag(q_store_tag),
+      .put_ready(q_store_ready),
       .put_data(q_store_part),
       .put_at(address_put_at),
       .hold('0),
@@ -863,9 +1054,8 @@ module kb11_core
       .done_again(1'b0)
   );
 
-  logic xa_load_good, xa_store_good;
   logic [15:0] xa_load_base, xa_store_base;
-  logic [STORES-1:0] ga_older, xa_older, m_older;
+  logic [STORES-1:0] xa_older, m_older;
   always_ff @(posedge clk) begin
     // The change of a base is ready one clock after the start. The data of a load are ready
     // two clocks after it, if the load has a hit: this is a guess.
@@ -879,8 +1069,6 @@ module kb11_core
     ga_load_at <= load_at;
     ga_load <= load_part;
     g_tag[4] <= load_tag[0];
-    ga_older <= '0;
-    for (int k = 0; k < LOADQ; k++) if (load_at[k]) ga_older <= load_older[k] & ~s_freed;
     ga_store_valid <= store_start && !flush && !reset;
     ga_store_at <= store_at;
     ga_store <= store_part;
@@ -891,7 +1079,8 @@ module kb11_core
     xa_load <= ga_load;
     xa_load_base <= ga_load.based ? g_word[4] : 16'd0;
     xa_load_good <= g_good[4];
-    xa_older <= ga_older & ~s_freed;
+    xa_older <= '0;
+    for (int k = 0; k < LOADQ; k++) if (ga_load_at[k]) xa_older <= load_older[k] & ~s_freed;
     xa_store_valid <= ga_store_valid && !flush && !reset;
     xa_store_at <= ga_store_at;
     xa_store <= ga_store;
@@ -901,10 +1090,18 @@ module kb11_core
     for (int k = 0; k < LOADQ; k++) begin
       load_older[k] <= load_older[k] & ~s_freed;
       load_unknown[k] <= still(load_unknown[k], store_wake);
-      if (load_put && load_put_at[k]) begin
-        load_older[k] <= q_older & ~s_freed;
-        load_unknown[k] <= still(q_unknown, store_wake);
+      for (int p = 0; p < 2; p++) begin
+        if (load_put[p] && load_put_at[p][k]) begin
+          load_older[k] <= q_older[p == 1 || load_from] & ~s_freed;
+          load_unknown[k] <= still(q_unknown[p == 1 || load_from], store_wake);
+        end
       end
+      load_store[k] <= load_store[k] & ~s_freed & ~(load_whole[k] ? store_given : '0);
+      if (m_valid && m_good && !m_error && m_any && !m_forward && m_at[k]) begin
+        load_store[k] <= m_many ? '0 : m_same & ~s_freed & ~((m_same & s_has_data) == '0 ? store_comes : '0);
+        load_whole[k] <= (m_same & s_has_data) == '0;
+      end
+      if (load_new[k]) load_store[k] <= '0;
     end
   end
 
@@ -966,7 +1163,7 @@ module kb11_core
     m_page <= load_page;
     m_pa <= load_pa;
     m_va <= load_va;
-    m_older <= xa_older & ~s_freed;
+    m_older <= xa_older & ~s_freed & ~xa_covered;
   end
 
   // A word that comes to the load `answer_num` from the memory or from a register.
@@ -976,8 +1173,14 @@ module kb11_core
   always_ff @(posedge clk) m_answer <= answer_ready && answer_num == xa_load.num;
   assign m_register = in_registers(m_pa);
   logic m_error, m_unknown, m_hit0, m_hit1, m_ok, m_miss, m_any, m_forward;
-  logic [STORES-1:0] m_same, m_youngest, m_covers;
-  logic [15:0] m_store, m_data;
+  logic m_many;
+  logic [STORES-1:0] m_same, m_covers;
+  // The low half of the result, if it is a byte.
+  function automatic logic [15:0] loaded(input logic [15:0] w, input logic is_byte, input logic high);
+    logic [7:0] b;
+    b = high ? w[15:8] : w[7:0];
+    loaded = is_byte ? {{8{b[7]}}, b} : w;
+  endfunction
   logic fill_now;  // a line is ready
   assign m_error = access_error(m_page, m_va, m_pa, 1'b1, m_load.rmw, m_load.is_byte, m_load.on_stack, m_load.memory);
   assign m_hit0 = m_tag0 == {1'b1, m_pa[21:TOP+1]};
@@ -988,28 +1191,22 @@ module kb11_core
       m_same[k] = m_older[k] && s_valid[k] && s_address[k] && s_pa[k][21:1] == m_pa[21:1];
       m_covers[k] = s_has_data[k] && (!s_byte[k] || m_load.is_byte && s_pa[k][0] == m_pa[0]);
     end
-    // No other match has the youngest one among its older stores.
-    for (int k = 0; k < STORES; k++) begin
-      m_youngest[k] = m_same[k];
-      for (int j = 0; j < STORES; j++) if (m_same[j] && s_older[j][k]) m_youngest[k] = 1'b0;
-    end
+    // `m_older` does not have a store with a younger one to the same address, so there is one match
+    // at most. If the check of the younger one is not done yet, the load starts again.
     m_any = m_same != '0;
-    m_forward = (m_youngest & m_covers) != '0;
-    m_store = '0;
-    for (int k = 0; k < STORES; k++) m_store |= s_data[k] & {16{m_youngest[k]}};
-    m_data = m_any ? m_store : m_answer ? answer : m_hit1 ? m_word1 : m_word0;
-    // No line of the caches is in the I/O page.
+    m_many = 1'b0;
+    for (int k = 1; k < STORES; k++) m_many |= m_same[k] && (m_same & ((STORES'(1) << k) - 1'b1)) != '0;
+    m_forward = m_any && (m_same & ~m_covers) == '0 && !m_many;
+    // A line at an address with 22 bits can have the address of a register with 18 bits.
     m_ok = m_valid && m_good && !m_error && !m_unknown &&
-        (m_any ? m_forward && !m_register : m_answer || m_hit0 || m_hit1);
+        (m_any ? m_forward && !m_register : m_answer || (m_hit0 || m_hit1) && !m_register);
     m_miss = m_valid && m_good && !m_error && !m_unknown && !m_any && !m_answer && !m_hit0 && !m_hit1 &&
         !m_register;
     // An error also ends the load: the instruction then stops the core.
     m_done = m_ok || m_good && m_error;
-    result[B_LOAD] = m_data;
-    if (m_load.is_byte) begin
-      result[B_LOAD][7:0] = m_pa[0] ? m_data[15:8] : m_data[7:0];
-      result[B_LOAD][15:8] = {8{result[B_LOAD][7]}};
-    end
+    result[B_LOAD] = loaded(m_answer ? answer : m_hit1 ? m_word1 : m_word0, m_load.is_byte, m_pa[0]) & {16{!m_any}};
+    for (int k = 0; k < STORES; k++)
+      result[B_LOAD] |= loaded(s_data[k], m_load.is_byte, m_pa[0]) & {16{m_same[k]}};
     write_x[B_LOAD] = '{m_ok, m_load.num};
   end
 
@@ -1029,25 +1226,35 @@ module kb11_core
   end
 
   // ------------------------------------------------------------------ the data of a store
-  data_part_t q_data_part, data_part, gd_part, xd_part;
-  tag_t q_data_tag[1], data_tag[1];
+  data_part_t q_data_part[2], data_part, gd_part, xd_part;
+  tag_t q_data_tag[2][1], data_tag[1];
+  logic [0:0] q_data_ready[2];
+  logic [1:0] data_put;
   logic data_start, gd_valid, xd_valid, xd_good;
-  logic [DATAQ-1:0] data_at, gd_at, xd_at, data_put_at;
+  logic [DATAQ-1:0] data_at, gd_at, xd_at, data_put_at[2];
   logic [15:0] xd_word;
-  assign q_data_part = '{q_num, q_store};
-  assign q_data_tag[0] = q_data;
+  always_comb
+    for (int p = 0; p < 2; p++) begin
+      logic i;
+      i = p == 1 || word_from;
+      q_data_part[p] = '{q_num[i], q_store[i]};
+      q_data_tag[p][0] = q_data[i];
+      q_data_ready[p] = is_ready(q_data[i], busy, wake);
+    end
+  assign data_put = q_put & {q_word == '1, q_word != '0};
   kb11_queue #(
       .N(DATAQ),
       .S(1),
-      .W($bits(data_part_t))
+      .W($bits(data_part_t)),
+      .P(2)
   ) data_queue (
       .clk(clk),
       .clear(flush || reset),
       .wake(wake),
       .full(data_full),
-      .put(q_fire && !redirect_q && q_needs_data),
+      .put(data_put),
       .put_tag(q_data_tag),
-      .put_ready(is_ready(q_data, busy, wake)),
+      .put_ready(q_data_ready),
       .put_data(q_data_part),
       .put_at(data_put_at),
       .hold('0),
@@ -1060,6 +1267,9 @@ module kb11_core
       .done_good(xd_good),
       .done_again(1'b0)
   );
+  // The words that are on their way to the stores.
+  assign store_given = gd_valid ? STORES'(1) << gd_part.store : '0;
+  assign store_comes = store_given | (xd_valid ? STORES'(1) << xd_part.store : '0);
   always_ff @(posedge clk) begin
     gd_valid <= data_start && !flush && !reset;
     gd_at <= data_at;
@@ -1081,13 +1291,28 @@ module kb11_core
   // Two bits for each place of a bank say if the word is there: if they are different. A new
   // place makes them equal, and the result makes them different. So each of the two memories
   // has one write port.
-  (* ram_style = "distributed" *) logic [BANKS-1:0] fresh[64];
-  logic [BANKS-1:0] filled_at_tail, read_filled[PORTS], read_flags_filled[2];
-  always_ff @(posedge clk) if (r_fire) fresh[tail] <= filled_at_tail;
+  // The even and the odd numbers have a memory each for `fresh`, because two places come at once.
+  logic [BANKS-1:0] filled_new[2], read_filled[PORTS], read_flags_filled[2];
+  logic [BANKS-1:0] fresh_read[PORTS], fresh_flags[2], fresh_write;
+  for (genvar h = 0; h < 2; h++) begin : g_fresh
+    (* ram_style = "distributed" *) logic [BANKS-1:0] fresh[32];
+    logic from;
+    assign from = tail[0] ^ 1'(h);
+    always_ff @(posedge clk) fresh[r_num[from][5:1]] <= filled_new[from];
+  end
+  always_comb begin
+    for (int p = 0; p < PORTS; p++)
+      fresh_read[p] = g_tag[p].num[0] ? g_fresh[1].fresh[g_tag[p].num[5:1]] : g_fresh[0].fresh[g_tag[p].num[5:1]];
+    for (int g = 0; g < 2; g++)
+      fresh_flags[g] = g_c[g].num[0] ? g_fresh[1].fresh[g_c[g].num[5:1]] : g_fresh[0].fresh[g_c[g].num[5:1]];
+  end
   for (genvar b = 0; b < BANKS; b++) begin : g_filled
     (* ram_style = "distributed" *) logic filled[64];
-    always_ff @(posedge clk) if (write_q[b].valid) filled[write_q[b].num] <= !fresh[write_q[b].num][b];
-    assign filled_at_tail[b] = filled[tail];
+    logic [BANKS-1:0] word;
+    assign word = write_q[b].num[0] ? g_fresh[1].fresh[write_q[b].num[5:1]] : g_fresh[0].fresh[write_q[b].num[5:1]];
+    assign fresh_write[b] = word[b];
+    always_ff @(posedge clk) if (write_q[b].valid) filled[write_q[b].num] <= !fresh_write[b];
+    always_comb for (int i = 0; i < 2; i++) filled_new[i][b] = filled[r_num[i]];
     always_comb begin
       for (int p = 0; p < PORTS; p++) read_filled[p][b] = filled[g_tag[p].num];
       for (int g = 0; g < 2; g++) read_flags_filled[g][b] = filled[g_c[g].num];
@@ -1095,6 +1320,8 @@ module kb11_core
   end
   logic [BANKS-1:0] unit_valid;
   assign unit_valid = {xa_store_valid, xa_load_valid, m_valid, x_valid[1], x_valid[0]};
+  logic [PORTS-1:0] g_imm_of;
+  assign g_imm_of = {3'b000, g_part[1].imm_of, g_part[0].imm_of};
   for (genvar p = 0; p < PORTS; p++) begin : g_read
     logic [15:0] word[BANKS];
     // `now`: the unit has the word in this clock. `here`: it can have it. The word itself does
@@ -1109,15 +1336,26 @@ module kb11_core
       assign here[b] = mine[b] && unit_valid[b] && write_x[b].num == g_tag[p].num;
       assign late[b] = mine[b] && write_q[b] == {1'b1, g_tag[p].num};
     end
+    // The ALUs and the loads have their word at the end of the clock, so all others go through one
+    // more step before them.
+    (* keep = "true" *) logic [15:0] rest;
+    (* keep = "true" *) logic [1:0] from;
     always_comb begin
-      g_word[p] = registers[g_tag[p].num[3:0]] & {16{g_tag[p].done}};
+      rest = g_imm_of[p] ? g_part[p/2%2].imm : registers[g_tag[p].num[3:0]] & {16{g_tag[p].done}};
       g_good[p] = g_tag[p].done;
       for (int b = 0; b < BANKS; b++) begin
-        g_word[p] |= result[b] & {16{here[b]}};
-        g_word[p] |= result_q[b] & {16{late[b]}};
-        g_word[p] |= word[b] & {16{mine[b] && !here[b] && !late[b]}};
-        g_good[p] |= now[b] || late[b] || mine[b] && read_filled[p][b] != fresh[g_tag[p].num][b];
+        if (b > B_LOAD) rest |= result[b] & {16{here[b]}};
+        rest |= result_q[b] & {16{late[b]}};
+        rest |= word[b] & {16{mine[b] && !here[b] && !late[b]}};
+        g_good[p] |= now[b] || late[b] || mine[b] && read_filled[p][b] != fresh_read[p][b];
       end
+      from = here[B_LOAD] ? 2'd3 : here[1] ? 2'd2 : here[0] ? 2'd1 : 2'd0;
+      unique case (from)
+        2'd3: g_word[p] = result[B_LOAD];
+        2'd2: g_word[p] = result[1];
+        2'd1: g_word[p] = result[0];
+        default: g_word[p] = rest;
+      endcase
     end
   end
   for (genvar g = 0; g < 2; g++) begin : g_read_flags
@@ -1132,7 +1370,7 @@ module kb11_core
       assign word[b] = ram[g_c[g].num];
     end
     always_ff @(posedge clk) if (write_q[B_LOAD].valid) loads[write_q[B_LOAD].num] <= result_q[B_LOAD];
-    assign there = read_flags_filled[g] ^ fresh[g_c[g].num];
+    assign there = read_flags_filled[g] ^ fresh_flags[g];
     assign load = loads[g_c[g].num];
     assign s = g_c[g].bank[0];
     assign now = write_x[{2'd0, s}] == {1'b1, g_c[g].num};
@@ -1147,14 +1385,47 @@ module kb11_core
 
   // ---------------------------------------------------- the stores: address, data, the check
   // A store looks for its line in the instruction cache, in order. If it is there, the
-  // instructions after the store start again.
+  // instructions after the store start again. At the same time, the store gets the stores before
+  // it that have the same address: a load after both does not need these (`s_covered`).
+  logic [STORES-1:0] s_covered, s_keeps, xa_covered;
+  ring_t s_covered_by[STORES];
+  logic [21:1] check_pa;
+  always_comb
+    for (int k = 0; k < STORES; k++) begin
+      // The stores of the instructions that ended stay after a flush.
+      s_keeps[k] = s_ended[k] || c_store != '0 && s_end == ring_t'(k) ||
+          c_store == '1 && s_end + 1'b1 == ring_t'(k);
+      xa_covered[k] = s_covered[k] && xa_older[s_covered_by[k]];
+    end
+  always_ff @(posedge clk) begin
+    check_pa <= s_pa[s_check][21:1];
+    for (int k = 0; k < STORES; k++) begin
+      if (flush && !s_keeps[s_covered_by[k]]) s_covered[k] <= 1'b0;
+      if (check_q && s_older[check_at][k] && s_valid[k] && !s_covered[k] && s_pa[k][21:1] == check_pa &&
+          !(flush && !s_keeps[check_at])) begin
+        s_covered[k] <= 1'b1;
+        s_covered_by[k] <= check_at;
+      end
+      if (!s_valid[k]) s_covered[k] <= 1'b0;
+    end
+    if (reset) s_covered <= '0;
+  end
   logic check_q;
-  logic [2:0] check_at;
-  logic [2:0] s_end_next;
+  ring_t check_at;
+  ring_t s_end_next;
   logic check_now;
-  assign check_now = s_valid[s_check] && s_address[s_check];
+  // If the ring is full, the place after the last store has the oldest one, which had its look.
+  logic [STORES-1:0] s_checked;
+  assign check_now = s_valid[s_check] && s_address[s_check] && !s_checked[s_check] && !look_busy;
+  // The stores to the line that the front end waits for.
+  logic [STORES-1:0] s_in_line;
+  assign i_in_line = s_in_line != '0;
+  always_ff @(posedge clk)
+    for (int k = 0; k < STORES; k++) s_in_line[k] <= s_valid[k] && s_address[k] && s_pa[k][21:5] == i_read_at;
   assign look_at = s_pa[s_check][21:5];
-  assign s_end_next = s_end + 3'(c_valid && c_ended.store);
+  logic [1:0] c_store;
+  assign c_store = {c_valid[1] && c_ended[1].store, c_valid[0] && c_ended[0].store};
+  assign s_end_next = s_end + ring_t'(c_store[0]) + ring_t'(c_store[1]);
   always_ff @(posedge clk) begin
     if (xa_store_valid && xa_store_good) begin
       s_address[xa_store.store] <= 1'b1;
@@ -1172,25 +1443,36 @@ module kb11_core
     end
     check_q <= check_now && !flush && !reset;
     check_at <= s_check;
-    if (check_now) s_check <= s_check + 3'd1;
-    if (check_q) s_code[check_at] <= look_hit;
-    for (int k = 0; k < STORES; k++) s_older[k] <= s_older[k] & ~s_freed;
-    s_valid <= s_valid & ~s_freed;
-    if (r_fire && r_place.store) begin
-      s_valid[s_tail] <= 1'b1;
-      s_ended[s_tail] <= 1'b0;
-      s_address[s_tail] <= 1'b0;
-      s_has_data[s_tail] <= r_place.data == FROM_IMM;
-      s_data[s_tail] <= r_store_data;
-      s_byte[s_tail] <= r_place.is_byte;
-      s_num[s_tail] <= tail;
-      s_older[s_tail] <= s_valid & ~s_freed;
+    s_checked <= s_checked & s_valid;
+    if (check_now) begin
+      s_check <= s_check + 1'b1;
+      s_checked[s_check] <= 1'b1;
     end
-    if (c_valid && c_ended.store) s_ended[s_end] <= 1'b1;
+    if (check_q) s_code[check_at] <= look_hit;
+    // A free one takes what a new store there would need.
+    for (int k = 0; k < STORES; k++) begin
+      s_older[k] <= s_older[k] & ~s_freed;
+      if (!s_valid[k]) begin
+        logic i;
+        i = !(r_place[0].store && r_store[0] == ring_t'(k));
+        {s_ended[k], s_address[k]} <= '0;
+        s_has_data[k] <= r_place[i].data == FROM_IMM;
+        s_data[k] <= r_store_data[i];
+        s_byte[k] <= r_place[i].is_byte;
+        s_num[k] <= r_num[i];
+        s_older[k] <= s_valid & ~s_freed | (i && r_place[0].store ? STORES'(1) << r_store[0] : '0);
+      end
+    end
+    s_valid <= s_valid & ~s_freed;
+    for (int i = 0; i < 2; i++) begin
+      if (r_go[i] && r_place[i].store) s_valid[r_store[i]] <= 1'b1;
+    end
+    if (c_store != '0) s_ended[s_end] <= 1'b1;
+    if (c_store == '1) s_ended[s_end+1'b1] <= 1'b1;
     s_end <= s_end_next;
     if (flush) begin
       for (int k = 0; k < STORES; k++)
-        if (!s_ended[k] && !(c_valid && c_ended.store && s_end == 3'(k))) s_valid[k] <= 1'b0;
+        if (!s_keeps[k]) s_valid[k] <= 1'b0;
       s_check <= s_end_next;
     end
     if (reset) begin
@@ -1206,30 +1488,36 @@ module kb11_core
   typedef enum logic [2:0] {M_NO, M_WAIT, M_ASK, M_DATA, M_WRITE, M_END} miss_e;
   miss_e miss;
   logic [21:5] miss_at;
-  logic miss_way, m_busy;
+  logic miss_way;
   logic [1:0] miss_word;
   logic [3:0] miss_write;
   logic [63:0] miss_line[4];
   (* ram_style = "distributed" *) logic last_way[1<<SET_BITS];
   line_t d_tag0, d_tag1;
-  logic drain_start, drain_done;
+  logic drain_start;
   // The memory answers the reads in their order. So a line for the instructions can still come
   // while this one asks.
   assign m_busy = miss == M_DATA;
   assign m_read = miss == M_ASK;
+  assign i_quiet = drain == D_NO && write_idle && miss inside {M_NO, M_WRITE, M_END};
   assign m_read_at = miss_at;
   assign read = m_read || i_read;
   assign read_at = m_read ? m_read_at : i_read_at;
   assign fill_now = miss == M_END;
   // While a line comes, the stores to other lines go on. Its words need the port of the cache.
-  // An access to a register waits for the stores, and a miss waits for this access.
-  function automatic logic can_drain(input logic [2:0] k);
+  // A miss and a line for the instructions wait until the stores before them are in the memory, and
+  // stop those after them. But both also wait for the end of an access to a register and for the
+  // load that takes an answer, and these can need a store that waits.
+  logic stores_first;
+  assign stores_first = reg_state == REG_NO && !answer_ready;
+  function automatic logic can_drain(input ring_t k);
     can_drain = s_valid[k] && s_ended[k] && !s_register[k] &&
-        (miss == M_NO || miss == M_WAIT && reg_state != REG_NO || miss == M_DATA && miss_word == '0 && s_pa[k][21:5] != miss_at);
+        !(i_waits && stores_first) && (miss == M_NO || miss == M_WAIT && !stores_first ||
+        miss == M_DATA && miss_word == '0 && s_pa[k][21:5] != miss_at);
   endfunction
-  logic [2:0] s_after;
+  ring_t s_after;
   logic drain_more, drain_free;  // the next one, too; a store to a register, which is done
-  assign s_after = s_drain + 3'd1;
+  assign s_after = s_drain + 1'b1;
   assign drain_start = drain == D_NO && can_drain(s_drain);
   assign drain_more = drain_done && can_drain(s_after);
   assign drain_free = drain == D_NO && s_valid[s_drain] && s_ended[s_drain] && s_register[s_drain];
@@ -1305,7 +1593,7 @@ module kb11_core
     for (int k = 0; k < LOADQ; k++) begin
       if (fill_now) wait_fill[k] <= 1'b0;
       if (m_miss && m_at[k] && !fill_now) wait_fill[k] <= 1'b1;
-      if (load_put && load_put_at[k]) wait_fill[k] <= 1'b0;
+      if (load_new[k]) wait_fill[k] <= 1'b0;
       // The load of the miss gets its word before the line is in the cache.
       if (miss_answer && miss_from[k]) wait_fill[k] <= 1'b0;
       if (m_valid && m_good && !m_error && m_register && !m_answer && m_at[k]) begin
@@ -1313,7 +1601,7 @@ module kb11_core
         reg_load_at[k] <= m_pa[12:0];
         reg_load_num[k] <= m_load.num;
       end
-      if (reg_ends && !reg_write && !reg_vector && reg_from[k] || load_put && load_put_at[k] || flush)
+      if (reg_ends && !reg_write && !reg_vector && reg_from[k] || load_new[k] || flush)
         wait_reg[k] <= 1'b0;
     end
     if (m_ok && m_answer || flush) answer_ready <= 1'b0;
@@ -1404,12 +1692,15 @@ module kb11_core
   assign reg_is_page = !reg_vector && is_page_register(reg_at);
   assign reg_is_ps = !reg_vector && reg_at[12:1] == PS_AT[12:1];
   // The store of the same place must have a right address first: an access cannot go back.
-  assign reg_oldest = state == S_RUN && safe_here && head == safe_end && !c_valid && !fence && !at_limit &&
+  assign reg_oldest = state == S_RUN && safe_here && head == safe_end && c_valid == '0 && !fence && !at_limit &&
       !bad[s_at] && !wait_address[s_at];
   // A miss and an access here have one register for their answer.
-  logic reg_free;
+  logic reg_free, reg_drained;
   assign reg_free = miss inside {M_NO, M_WAIT};
-  assign reg_quiet = (s_valid & s_ended) == '0 && drain == D_NO && write_idle && reg_free;
+  // The stores before a register of a page must have set its W bit. The PS can read the memory,
+  // so for the other registers they must also be there.
+  assign reg_drained = (s_valid & s_ended) == '0 && drain == D_NO && reg_free;
+  assign reg_quiet = reg_drained && write_idle;
   assign reg_store = register_of[s_at] && !reg_did && !wait_alu[s_at] && !wait_load[s_at] && !wait_data[s_at];
   always_comb for (int k = 0; k < LOADQ; k++) reg_from[k] = wait_reg[k] && reg_load_num[k] == safe;
   assign reg_valid = reg_state == REG_AWAY;
@@ -1428,7 +1719,7 @@ module kb11_core
     {page_pdr[3], page_pdr[2:0]} = {page_rule[reg_page].down, page_rule[reg_page].access};
     reg_word = reg_state == REG_AWAY ? reg_answer : reg_is_ps ? status_word(status, flags) :
         reg_at[5] ? page_base[reg_page] : page_pdr;
-    reg_waits = !(reg_is_ps && reg_free || reg_is_page && reg_quiet);
+    reg_waits = !(reg_is_ps && reg_free || reg_is_page && reg_drained);
     reg_ends = reg_state == REG_HERE ? !reg_waits : reg_state == REG_AWAY && reg_done;
     reg_bad = reg_ends && (reg_state == REG_AWAY ? reg_error :
         reg_write && reg_is_ps && ps_status.mode == 2'd2);
@@ -1439,6 +1730,9 @@ module kb11_core
       REG_NO: begin
         reg_vector <= 1'b0;
         reg_num <= safe;
+        // Only a write uses these.
+        reg_data <= s_data[s_end];
+        reg_bytes <= s_byte[s_end] ? {s_pa[s_end][0], !s_pa[s_end][0]} : 2'b11;
         if (k_take) begin
           reg_state <= REG_HERE;
           reg_vector <= 1'b1;
@@ -1453,8 +1747,6 @@ module kb11_core
           reg_state <= REG_HERE;
           reg_write <= 1'b1;
           reg_at <= s_pa[s_end][12:0];
-          reg_data <= s_data[s_end];
-          reg_bytes <= s_byte[s_end] ? {s_pa[s_end][0], !s_pa[s_end][0]} : 2'b11;
         end
       end
       REG_HERE:
@@ -1487,46 +1779,94 @@ module kb11_core
     num_t num;
   } done_t;
   done_t done_alu[2], done_load, done_data;
-  logic fence, fence_code, fence_go, code_seen, safe_here, safe_go, at_limit;
+  logic [1:0] safe_go, complete;
   logic [31:0] safe_count;
   logic c_flush, c_code, c_go, c_flushes, ps_did;
-  logic [4:0] s_at;
+  logic [4:0] s_at, s_at1;
   assign s_at = safe[4:0];
+  assign s_at1 = s_at + 5'd1;
   assign safe_here = safe != tail;
   assign at_limit = safe == safe_end && safe_count == limit;
   // The software does a return to a program with the T bit, or to the mode that does not exist.
   logic wrong_return;
   assign wrong_return = return_of[s_at] && !wait_load[s_at] &&
       (returned.trace || returned.mode == 2'd2);
-  // The store of the instruction to a register comes first.
-  assign safe_go = state == S_RUN && !(register_of[s_at] && !reg_did) && safe_here && !fence && !bad[s_at] && !wrong_return && !wait_alu[s_at] &&
-      !wait_load[s_at] && !wait_address[s_at] && !wait_data[s_at] && !at_limit;
-  logic ends;  // the place at `head` ends
-  ended_t h_ended;
-  assign ends = head != safe_end;
-  assign h_ended = ended[head[4:0]];
-  assign c_flushes = ends && fence && head + 6'd1 == safe_end;
+  logic safe_code, safe_new, safe_wrong;
+  // A part that is done in this clock does not hold its place any more. An error of a load comes
+  // together with `done_load`. A trap and a return need the new PC and PS in their registers.
+  num_t safe1;
+  assign safe1 = safe + 6'd1;
+  function automatic logic alu_waits(input num_t n);
+    alu_waits = wait_alu[n[4:0]] && done_alu[0] != {1'b1, n} && done_alu[1] != {1'b1, n};
+  endfunction
+  assign complete[0] = safe_here && !bad[s_at] && !alu_waits(safe) &&
+      !(wait_load[s_at] && (done_load != {1'b1, safe} || safe_new)) && !wait_address[s_at] && !(wait_data[s_at] && done_data != {1'b1, safe});
+  assign complete[1] = safe_here && safe1 != tail && !bad[s_at1] && !alu_waits(safe1) &&
+      !(wait_load[s_at1] && done_load != {1'b1, safe1}) && !wait_address[s_at1] && !(wait_data[s_at1] && done_data != {1'b1, safe1});
+  // What the instruction that ends at `safe` needs after it: a new start.
+  assign safe_code = code_seen || code_of[s_at];
+  assign safe_new = trap_of[s_at] || return_of[s_at] || reg_did || reg_changed;
+  assign safe_wrong = wrong_valid && wrong_num == safe;
+  // The store of the instruction to a register comes first. The second place must be a simple
+  // one, and the first one must not need a new start.
+  assign safe_go[0] = state == S_RUN && !fence && !at_limit && complete[0] && !wrong_return &&
+      !(register_of[s_at] && !reg_did);
+  assign safe_go[1] = safe_go[0] && complete[1] && !register_of[s_at1] && !trap_of[s_at1] && !return_of[s_at1] &&
+      !safe_new && !(last_of[s_at] && (safe_code || safe_wrong || safe_count + 32'd1 == limit));
 
-  // The results, from the banks.
-  (* ram_style = "distributed" *) logic [15:0] c_bank0[64], c_bank1[64], c_bank2[64], c_bank3[64], c_bank4[64];
-  (* ram_style = "distributed" *) flags_t c_flags0[64], c_flags1[64];
-  always_ff @(posedge clk) begin
-    if (write_q[0].valid) c_bank0[write_q[0].num] <= result_q[0];
-    if (write_q[1].valid) c_bank1[write_q[1].num] <= result_q[1];
-    if (write_q[2].valid) c_bank2[write_q[2].num] <= result_q[2];
-    if (write_q[3].valid) c_bank3[write_q[3].num] <= result_q[3];
-    if (write_q[4].valid) c_bank4[write_q[4].num] <= result_q[4];
-    if (write_q[0].valid) c_flags0[write_q[0].num] <= x_flags_q[0];
-    if (write_q[1].valid) c_flags1[write_q[1].num] <= x_flags_q[1];
+  // Two places end in each clock, but only one branch. After a last place, there is no part of an
+  // instruction, so that the state in the record is that after an instruction.
+  num_t head1;
+  assign head1 = head + 6'd1;
+  assign ends[0] = head != safe_end;
+  assign ends[1] = ends[0] && head1 != safe_end &&
+      !(h_ended[0].last && (!h_ended[1].last || h_ended[0].flow && h_ended[1].flow));
+  assign c_flushes = fence && (ends[1] ? head + 6'd2 == safe_end : ends[0] && head1 == safe_end);
+
+  // The results, from the banks: the even and the odd numbers have a memory each.
+  logic [15:0] h_word[2][BANKS];
+  flags_t h_flags[2][2];
+  for (genvar h = 0; h < 2; h++) begin : g_end
+    num_t at;
+    logic to;  // the place with a number of this half
+    assign to = head[0] ^ 1'(h);
+    assign at = head + 6'(to);
+    logic [15:0] word[BANKS];
+    flags_t word_flags[2];
+    for (genvar b = 0; b < BANKS; b++) begin : g_bank
+      (* ram_style = "distributed" *) logic [15:0] ram[32];
+      always_ff @(posedge clk)
+        if (write_q[b].valid && write_q[b].num[0] == 1'(h)) ram[write_q[b].num[5:1]] <= result_q[b];
+      assign word[b] = ram[at[5:1]];
+    end
+    for (genvar b = 0; b < 2; b++) begin : g_flags
+      (* ram_style = "distributed" *) flags_t ram[32];
+      always_ff @(posedge clk)
+        if (write_q[b].valid && write_q[b].num[0] == 1'(h)) ram[write_q[b].num[5:1]] <= x_flags_q[b];
+      assign word_flags[b] = ram[at[5:1]];
+    end
   end
-  logic [15:0] h_load, c_write, c_load_base, c_store_base, c_next;
-  flags_t c_flags;
-  logic c_wrong;
-  assign h_load = c_bank2[head];
-  assign c_next = c_wrong ? wrong_pc : c_ended.special inside {DO_TRAP, DO_RETURN} ? new_pc : c_ended.next;
+  always_comb
+    for (int i = 0; i < 2; i++) begin
+      h_word[i] = head[0] ^ 1'(i) ? g_end[1].word : g_end[0].word;
+      h_flags[i] = head[0] ^ 1'(i) ? g_end[1].word_flags : g_end[0].word_flags;
+    end
+  logic [15:0] c_write[2], c_load_base[2], c_store_base[2], c_next[2];
+  flags_t c_flags[2];
+  logic [1:0] c_wrong, c_last;
+  always_comb begin
+    c_trap = 1'b0;
+    for (int i = 0; i < 2; i++) begin
+      c_last[i] = c_valid[i] && c_ended[i].last;
+      c_next[i] = c_wrong[i] ? wrong_pc : c_ended[i].special inside {DO_TRAP, DO_RETURN} ? new_pc : c_ended[i].next;
+      if (c_valid[i] && c_ended[i].special == DO_TRAP) c_trap = 1'b1;
+    end
+    c_flow = !(c_last[0] && c_ended[0].flow);
+  end
   assign flush = c_flush || state == S_ENDS;
 
   always_ff @(posedge clk) begin
+    s_register <= s_register & s_valid;
     for (int g = 0; g < 2; g++) done_alu[g] <= '{x_ok[g] && !flush && !reset, x_part[g].num};
     done_load <= '{m_valid && m_done && !flush && !reset, m_load.num};
     done_data <= '{xd_valid && xd_good && !flush && !reset, xd_part.num};
@@ -1540,7 +1880,7 @@ module kb11_core
     if (m_valid && m_good && m_error) bad[m_load.num[4:0]] <= 1'b1;
     if (ms_error) bad[ms_store.num[4:0]] <= 1'b1;
     if (ms_valid && !ms_error && in_registers(ms_pa)) register_of[ms_store.num[4:0]] <= 1'b1;
-    if (m_ok && m_load.rmw && m_register) register_of[m_load.num[4:0]] <= 1'b1;
+    if (m_valid && m_good && m_load.rmw && m_register) register_of[m_load.num[4:0]] <= 1'b1;
     if (reg_bad && !reg_vector) bad[reg_num[4:0]] <= 1'b1;
     if (reg_ends && reg_write && !reg_bad) begin
       reg_did <= 1'b1;
@@ -1550,66 +1890,81 @@ module kb11_core
         ps_did <= reg_bytes[0];
       end
     end
-    if (r_fire) begin
-      last_of[tail[4:0]] <= r_place.last;
-      bad[tail[4:0]] <= r_place.stop;
-      code_of[tail[4:0]] <= 1'b0;
-      register_of[tail[4:0]] <= 1'b0;
-      if (r_place.store) s_register[s_tail] <= 1'b0;
-      trap_of[tail[4:0]] <= r_place.special == DO_TRAP;
-      return_of[tail[4:0]] <= r_place.special == DO_RETURN;
-      wait_alu[tail[4:0]] <= r_place.alu;
-      wait_load[tail[4:0]] <= r_place.load;
-      wait_address[tail[4:0]] <= r_place.store;
-      wait_data[tail[4:0]] <= r_place.store && r_place.data != FROM_IMM;
+    if (window_room) for (int i = 0; i < 2; i++) begin
+      last_of[r_num[i][4:0]] <= r_place[i].last;
+      bad[r_num[i][4:0]] <= r_place[i].stop;
+      code_of[r_num[i][4:0]] <= 1'b0;
+      register_of[r_num[i][4:0]] <= 1'b0;
+      trap_of[r_num[i][4:0]] <= r_place[i].special == DO_TRAP;
+      return_of[r_num[i][4:0]] <= r_place[i].special == DO_RETURN;
+      wait_alu[r_num[i][4:0]] <= r_place[i].alu;
+      wait_load[r_num[i][4:0]] <= r_place[i].load;
+      wait_address[r_num[i][4:0]] <= r_place[i].store;
+      wait_data[r_num[i][4:0]] <= r_place[i].store && r_place[i].data != FROM_IMM;
     end
 
-    if (safe_go) begin
+    if (safe_go[0]) begin
       safe <= safe + 6'd1;
-      code_seen <= code_seen || code_of[s_at];
+      code_seen <= safe_code;
       if (last_of[s_at]) begin
         safe_end <= safe + 6'd1;
         safe_count <= safe_count + 32'd1;
         code_seen <= 1'b0;
-        if (code_seen || code_of[s_at] || reg_did || reg_changed) {fence, fence_code} <= '1;
-        if (trap_of[s_at] || return_of[s_at]) {fence, fence_go} <= '1;
-        if (wrong_valid && wrong_num == safe) fence <= 1'b1;
+        if (safe_code) {fence, fence_code} <= '1;
+        if (safe_new) {fence, fence_go} <= '1;
+        if (safe_wrong) fence <= 1'b1;
+      end
+    end
+    if (safe_go[1]) begin
+      logic code;
+      code = code_of[s_at1] || !last_of[s_at] && safe_code;
+      safe <= safe + 6'd2;
+      code_seen <= code;
+      if (last_of[s_at1]) begin
+        safe_end <= safe + 6'd2;
+        safe_count <= safe_count + 32'd1 + 32'(last_of[s_at]);
+        code_seen <= 1'b0;
+        if (code) {fence, fence_code} <= '1;
+        if (wrong_valid && wrong_num == safe + 6'd1) fence <= 1'b1;
       end
     end
 
-    if (ends) head <= head + 6'd1;
-    c_valid <= ends && !reset;
-    c_num <= head;
+    head <= head + 6'(ends[0]) + 6'(ends[1]);
+    c_valid <= ends;
     c_ended <= h_ended;
-    c_write <= h_ended.write_bank == 2'd0 ? c_bank0[head] :
-        h_ended.write_bank == 2'd1 ? c_bank1[head] : h_load;
-    c_load_base <= c_bank3[head];
-    c_store_base <= c_bank4[head];
-    c_flags <= h_ended.flag_bank == 2'd0 ? c_flags0[head] : h_ended.flag_bank == 2'd1 ?
-        c_flags1[head] : {h_load[15], h_load == 16'd0, 2'b00};
-    c_wrong <= wrong_valid && wrong_num == head;
+    for (int i = 0; i < 2; i++) begin
+      logic [15:0] load;
+      load = h_word[i][B_LOAD];
+      c_write[i] <= h_ended[i].write_bank[1] ? load : h_word[i][{2'd0, h_ended[i].write_bank[0]}];
+      c_load_base[i] <= h_word[i][B_LOAD_BASE];
+      c_store_base[i] <= h_word[i][B_STORE_BASE];
+      c_flags[i] <= h_ended[i].flag_bank[1] ? {load[15], load == 16'd0, 2'b00} :
+          h_flags[i][h_ended[i].flag_bank[0]];
+      c_wrong[i] <= wrong_valid && wrong_num == head + 6'(i);
+    end
     c_flush <= c_flushes;
     c_code <= c_flushes && fence_code;
     c_go <= c_flushes && fence_go;
 
-    record <= c_valid && c_ended.last;
+    record <= 2'(c_last[0]) + 2'(c_last[1]);
     record_interrupt <= k_interrupt;
-    if (c_valid) begin
-      if (c_ended.load_change) registers[c_ended.load_base[3:0]] <= c_load_base;
-      if (c_ended.store_change) registers[c_ended.store_base[3:0]] <= c_store_base;
-      if (c_ended.write) registers[c_ended.write_name[3:0]] <= c_write;
+    count <= count + 32'(c_last[0]) + 32'(c_last[1]);
+    for (int i = 0; i < 2; i++) if (c_valid[i]) begin
+      if (c_ended[i].load_change) registers[c_ended[i].load_base[3:0]] <= c_load_base[i];
+      if (c_ended[i].store_change) registers[c_ended[i].store_base[3:0]] <= c_store_base[i];
+      if (c_ended[i].write) registers[c_ended[i].write_name[3:0]] <= c_write[i];
       // After a write of the low half of the PS, the flags are those of the word.
-      if (c_ended.write_nzv && !ps_did) {flags.n, flags.z, flags.v} <= {c_flags.n, c_flags.z, c_flags.v};
-      if (c_ended.write_c && !ps_did) flags.c <= c_flags.c;
-      if (c_ended.special == DO_LEVEL) status.level <= c_ended.level;
-      if (c_ended.last) after_spl <= c_ended.special == DO_LEVEL;
-      if (c_ended.special inside {DO_TRAP, DO_RETURN}) begin
+      if (c_ended[i].write_nzv && !ps_did)
+        {flags.n, flags.z, flags.v} <= {c_flags[i].n, c_flags[i].z, c_flags[i].v};
+      if (c_ended[i].write_c && !ps_did) flags.c <= c_flags[i].c;
+      if (c_ended[i].special == DO_LEVEL) status.level <= c_ended[i].level;
+      if (c_ended[i].special inside {DO_TRAP, DO_RETURN}) begin
         status <= new_status;
         flags <= new_ps[3:0];
       end
-      if (c_ended.last) begin
-        pc <= c_next;
-        count <= count + 32'd1;
+      if (c_ended[i].last) begin
+        after_spl <= c_ended[i].special == DO_LEVEL;
+        pc <= c_next[i];
       end
     end
 
@@ -1638,14 +1993,14 @@ module kb11_core
         end
       end
       S_RUN:
-      if (head == safe_end && !c_valid && !fence && safe_here && (bad[s_at] || wrong_return) &&
+      if (head == safe_end && c_valid == '0 && !fence && safe_here && (bad[s_at] || wrong_return) &&
           !at_limit) begin
         state <= S_ENDS;
         cause <= k_interrupt ? STOP_INTERRUPT : STOP_INSTRUCTION;
       end else if (reg_vector && reg_done && reg_error) begin
         state <= S_ENDS;
         cause <= STOP_INTERRUPT;
-      end else if (head == safe_end && !c_valid && !fence && at_limit) begin
+      end else if (head == safe_end && c_valid == '0 && !fence && at_limit) begin
         state <= S_ENDS;
         cause <= STOP_LIMIT;
       end
@@ -1681,18 +2036,19 @@ module kb11_core
     end
   end
 
-  // A line for the instruction cache needs an empty core.
-  assign front_idle = window_empty && !k_valid && !r_valid && !q_valid && !c_valid && s_valid == '0 &&
-      drain == D_NO && write_idle && miss == M_NO && !go;
+  // No instruction is after the buffer of the front end.
+  assign front_idle = window_empty && k_valid == '0 && r_valid == '0 && q_valid == '0 && c_valid == '0 && !go;
 
   always_comb begin
-    learn = c_valid && c_ended.last && c_ended.flow;
-    learn_pc = c_ended.follow - 16'd2;
-    learn_condition = c_ended.condition;
-    learn_taken = !c_ended.condition || c_ended.taken ^ c_wrong;
-    learn_new = c_ended.fresh || c_wrong;
-    learn_counter = c_ended.counter;
-    learn_target = c_next;
+    ended_t e;
+    e = c_ended[c_flow];
+    learn = c_last[c_flow] && e.flow;
+    learn_pc = e.follow - 16'd2;
+    learn_condition = e.condition;
+    learn_taken = !e.condition || e.taken ^ c_wrong[c_flow];
+    learn_new = e.fresh || c_wrong[c_flow];
+    learn_counter = e.counter;
+    learn_target = c_next[c_flow];
   end
 
   always_comb begin
@@ -1710,5 +2066,5 @@ module kb11_core
   assign record_ps = status_word(status, flags);
   assign record_pc = pc;
 
-  wire unused_ok = &{1'b0, f_words, f_pc[0], data_put_at, address_put_at, i_read_at};
+  wire unused_ok = &{1'b0, data_put_at[0], data_put_at[1], address_put_at[0], address_put_at[1], i_read_at};
 endmodule

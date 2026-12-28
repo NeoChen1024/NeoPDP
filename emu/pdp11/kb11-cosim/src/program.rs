@@ -55,6 +55,8 @@ pub struct Mix {
     pub modes: bool,
     /// Accesses to the registers of the I/O page.
     pub registers: bool,
+    /// Many stores one after the other.
+    pub stores: bool,
 }
 
 struct Writer<'a> {
@@ -239,6 +241,20 @@ impl Writer<'_> {
                 let word = 0o000240 + self.rng.below(32) as u16;
                 self.put(word, &[]);
             }
+            // The same with a pointer from the memory. So the store has its address late, and
+            // the core can already have the instruction, which is often one of the next ones.
+            // An INC makes another instruction in each pass of a loop.
+            38 if self.mix.code && self.mix.stores && self.rng.one_in(2) => {
+                let cell = self.data();
+                let at = if self.rng.one_in(4) {
+                    self.first + self.rng.below(CODE_BYTES.into()) as u16
+                } else {
+                    self.pc() + 12 + self.rng.below(40) as u16
+                };
+                self.put(0o012737, &[at & !1, cell]);
+                let after = self.pc() + 4;
+                self.put(0o005277, &[cell.wrapping_sub(after)]);
+            }
             38 if self.mix.code => {
                 // A NOP or an INC into the code.
                 let word = self.rng.pick(&[0o000240, 0o005200, 0o005301]);
@@ -315,6 +331,16 @@ impl Writer<'_> {
                 self.put(0o012746, &[0]);
                 let word = self.rng.pick(&[0o000002, 0o000006]);
                 self.put(word, &[]);
+            }
+            // Stores one after the other, more than the core has room for, as at the start of a
+            // function.
+            47 if self.mix.stores => {
+                let count = 4 + self.rng.below(24) as u16;
+                for _ in 0..count {
+                    let r = self.rng.below(6) as u16;
+                    self.put(0o010046 | r << 6, &[]);
+                }
+                self.put(0o062706, &[2 * count]);
             }
             _ => {
                 // The PC as an operand, or a register that is not even.

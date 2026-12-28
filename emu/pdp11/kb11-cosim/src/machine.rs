@@ -15,8 +15,7 @@ pub const MEMORY: u32 = 0o1_000_000;
 const PS: u32 = 0o17_777_776;
 const STACK_LIMIT: u32 = 0o17_777_774;
 const MMR0: u32 = 0o17_777_572;
-/// Bit 12 of MMR0: an access to a page with a trap.
-const TRAP: u16 = 0o10000;
+const MMR2: u32 = 0o17_777_576;
 const MMR3: u32 = 0o17_772_516;
 /// The first registers of the pages of each mode: the descriptors, then the addresses 40 later.
 const PAGES: [Option<u32>; 4] = [
@@ -123,10 +122,14 @@ pub struct Watched<'a, B> {
     /// The accesses of the last instruction to registers that the core does not have, with the
     /// word that a read gives. The core must ask for the same ones.
     pub accesses: VecDeque<(Request, Option<u16>)>,
-    /// The instruction ended with an error.
+    /// The instruction ended with an error, or it used an address after the memory. The Unibus
+    /// map can bring this address back to the memory, and the core leaves this to the PS.
     error: bool,
     /// It wrote a byte of a register of a page. The core leaves this to the PS.
     page_byte: bool,
+    /// It used a register of the memory management. This has no trap, also if the page has one,
+    /// but the core leaves each access to such a page to the PS.
+    unit: bool,
     /// Registers of pages changed.
     pub pages: bool,
     /// The last address of the I/O page.
@@ -150,6 +153,7 @@ impl<B: Words> Watched<'_, B> {
     /// `address` can be odd for one byte.
     fn log(&mut self, kind: Kind, address: u32, word: u16, bytes: u8, answer: Option<u16>) {
         self.device = Some(address);
+        self.unit |= is_page_register(address) || matches!(address & !1, MMR0..=MMR2 | MMR3);
         if address & !1 == PS || is_page_register(address) {
             if kind == Kind::Write && is_page_register(address) {
                 self.pages = true;
@@ -172,6 +176,8 @@ impl<B: Words> Bus for Watched<'_, B> {
         let answer = self.bus.read(address);
         if address >= IO_PAGE {
             self.log(Kind::Read, address, 0, 0, answer);
+        } else if !self.look(address) {
+            self.error = true;
         }
         answer
     }
@@ -182,6 +188,8 @@ impl<B: Words> Bus for Watched<'_, B> {
             self.stores.push((address, word, 3));
         } else if address >= IO_PAGE {
             self.log(Kind::Write, address, word, 3, answer.map(|()| 0));
+        } else {
+            self.error = true;
         }
         answer
     }
@@ -194,6 +202,8 @@ impl<B: Words> Bus for Watched<'_, B> {
             self.stores.push((address & !1, word, 1 << odd));
         } else if address >= IO_PAGE {
             self.log(Kind::Write, address, word, 1 << odd, answer.map(|()| 0));
+        } else {
+            self.error = true;
         }
         answer
     }
@@ -240,6 +250,8 @@ pub struct Machine<'a, B> {
     pub memory: Watched<'a, B>,
     /// The physical addresses of the copies of the program.
     copies: Vec<u32>,
+    /// The last step used a page with a trap.
+    trapped: bool,
 }
 
 impl<'a, B: Words> Machine<'a, B> {
@@ -252,12 +264,14 @@ impl<'a, B: Words> Machine<'a, B> {
                 accesses: VecDeque::new(),
                 error: false,
                 page_byte: false,
+                unit: false,
                 pages: false,
                 device: None,
                 quiet: true,
                 vector: None,
             },
             copies: Vec::new(),
+            trapped: false,
         }
     }
 
@@ -287,13 +301,11 @@ impl<'a, B: Words> Machine<'a, B> {
     pub fn step(&mut self) {
         self.memory.accesses.clear();
         (self.memory.error, self.memory.page_byte) = (false, false);
+        self.memory.unit = false;
         self.memory.device = None;
-        // An access to a page with a trap sets bit 12.
-        let status = self.register(MMR0);
-        if status & TRAP != 0 {
-            self.set_register(MMR0, status & !TRAP);
-        }
+        self.cpu.trap_page();
         self.cpu.step(&mut self.memory);
+        self.trapped = self.cpu.trap_page();
     }
 
     /// Does the traps and interrupts that wait, and then one instruction.
@@ -308,16 +320,24 @@ impl<'a, B: Words> Machine<'a, B> {
         self.memory.accesses.clear();
         (self.memory.error, self.memory.device) = (false, None);
         (self.memory.quiet, self.memory.vector) = (false, None);
+        self.cpu.trap_page();
         self.cpu.service(&mut self.memory);
+        self.trapped = self.cpu.trap_page();
         self.memory.quiet = true;
         self.memory.vector
     }
 
-    /// The instruction at the PC.
+    /// The instruction at the PC. There is none in the I/O page.
     pub fn word(&mut self) -> Option<u16> {
         let pc = self.cpu.registers()[7];
-        let at = (self.code_page(pc) + u32::from(pc & 0o17777)) as usize / 2;
-        self.memory.bus.words().get(at).copied()
+        let at = self.code_page(pc) + u32::from(pc & 0o17777);
+        let io_page = match self.cpu.mapping() {
+            Mapping::Bits16 => at >= 0o160_000,
+            Mapping::Bits18 => at & 0o777_777 >= 0o760_000,
+            Mapping::Bits22 => at >= 0o17_760_000,
+        };
+        let word = self.memory.bus.words().get(at as usize / 2).copied();
+        word.filter(|_| !io_page)
     }
 
     /// If the core had a reason to leave the last step to the PS. `word` is None for an
@@ -328,9 +348,14 @@ impl<'a, B: Words> Machine<'a, B> {
         word.is_some_and(is_for_the_ps)
             || self.memory.error
             || self.memory.page_byte
+            || self.memory.unit
+                && (0..64).any(|n| {
+                    self.descriptor(n)
+                        .is_some_and(|d| matches!(d & 7, 1 | 4 | 5))
+                })
             || memory && self.memory.device.is_some()
             || !self.core_can()
-            || self.register(MMR0) & TRAP != 0
+            || self.trapped
     }
 
     /// The physical address of the page of an instruction, for a message.

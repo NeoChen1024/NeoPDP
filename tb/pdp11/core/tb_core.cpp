@@ -8,9 +8,10 @@
 //   s K WORD      write the state K (the port set_* of the core)
 //   g N MAX SLOW LEVEL
 //                 run N instructions, or up to a stop. The times of the memory are those of
-//                 the board, or random if SLOW is 1. LEVEL is that of the interrupts that
-//                 wait. The answer is one line for each instruction or interrupt that ended:
-//                   r INTERRUPT PC PS REGISTER...   (16 registers)
+//                 the board, or random if SLOW is 1 or 2. With 2, the writes are very
+//                 slow, so that the stores fill all places of the core. LEVEL is that of the interrupts that
+//                 wait. The answer is one line for the instructions that ended in one clock:
+//                   r COUNT INTERRUPT PC PS REGISTER...   (16 registers)
 //                 one for each write of the memory:
 //                   w ADDR WORD BYTES
 //                 and then "e CAUSE CLOCKS COUNT": CAUSE is 1 for an instruction that the
@@ -79,9 +80,10 @@ public:
         return top_->get_data;
     }
 
-    void run(uint32_t limit, uint64_t max, bool slow, uint32_t level) {
+    void run(uint32_t limit, uint64_t max, uint32_t slow, uint32_t level) {
         top_->request = level;
-        slow_ = slow;
+        slow_ = slow != 0;
+        slow_writes_ = slow == 2;
         forgotten_ = ~0u;
         records_ = true;
         until_stopped();
@@ -114,7 +116,7 @@ public:
         switch (line[0]) {
             case 'm': write(a, uint16_t(b)); break;
             case 's': set(a, b); break;
-            case 'g': run(a, b, c != 0, d); break;
+            case 'g': run(a, b, c, d); break;
             case 't':
                 printf("%x\n", get(a));
                 fflush(stdout);
@@ -186,7 +188,7 @@ private:
         } else {
             top_->data = 0xdeadbeefdeadbeefull;
         }
-        top_->write_ready = writes_.size() < 16 && (!slow_ || rng_() % 3 != 0);
+        top_->write_ready = writes_.size() < 16 && (!slow_ || (slow_writes_ ? rng_() % 24 == 0 : rng_() % 3 != 0));
         top_->write_idle = writes_.empty();
         top_->clk = 0;
         top_->eval();
@@ -209,7 +211,7 @@ private:
         if (beat_ < 0) beat_ = 0;
         now_++;
         if (top_->record && records_) {
-            printf("r %x %x %x", top_->record_interrupt, top_->record_pc, top_->record_ps);
+            printf("r %x %x %x %x", top_->record, top_->record_interrupt, top_->record_pc, top_->record_ps);
             for (int k = 0; k < 16; k++)
                 printf(" %x", uint16_t(top_->record_registers[k / 2] >> (16 * (k % 2))));
             printf("\n");
@@ -223,7 +225,7 @@ private:
     uint64_t now_ = 0, ready_ = 0, last_ = 0;
     uint32_t line_ = 0, forgotten_ = ~0u;
     int beat_ = 4;
-    bool slow_ = false, records_ = false;
+    bool slow_ = false, slow_writes_ = false, records_ = false;
     int asked_ = -1;  // the clocks to the answer; -1: no access; -2: the commands for it
     uint32_t level_ = 0;
 };

@@ -230,6 +230,8 @@ and `make bsd-install` makes the disks from it. The other targets do this if it 
   performance model of the PDP-11 core (`docs/pdp11/perf-model.md`).
 - `make perf-core-pdp11` runs samples of the same workloads on the Verilator model of the
   core, and compares each instruction with `kb11-core-soft`.
+- `make diag-core-pdp11` runs the DEC diagnostics on the Verilator model of the PDP-11 core, with
+  the same comparison. It takes some minutes.
 - `make cross` builds the programs of `emu/`, without those with a window, for the board
   (armv7, musl, static), and runs their lint and unit tests for that target (qemu-arm).
 - `make cosim` has four parts. `cosim-core` compares the pipelined core with
@@ -237,7 +239,8 @@ and `make bsd-install` makes the disks from it. The other targets do this if it 
   `COSIM_SEEDS`). `cosim-pl` runs short programs with the driver of the PS on the
   Verilator model of the core with its registers. `cosim-panel` compares the picture
   of `rtl/common/panel/` with that of `emu/common/front-panel`, for two layouts. `cosim-pdp11`
-  compares the core of the PDP-11 with `kb11-core-soft` on random programs.
+  compares the core of the PDP-11 with `kb11-core-soft` on random programs, and on those of
+  `tests/pdp11/core-seeds.txt`, which found an error before.
 - `make formal MODULE=<name>` runs `tb/pdp10/core/<name>.sby`: `pdp10_mem` and
   `pdp10_regs` have a proof. `make mutate MODULE=<file>` mutates
   `rtl/pdp10/core/<file>.sv`, `rtl/pdp11/core/<file>.sv` or `rtl/common/panel/<file>.sv`, for

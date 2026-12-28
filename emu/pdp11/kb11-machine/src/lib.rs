@@ -17,6 +17,7 @@ mod memory;
 mod rk11;
 mod tm11;
 mod unibus;
+pub mod xxdp;
 
 use std::fs::File;
 use std::time::Duration;

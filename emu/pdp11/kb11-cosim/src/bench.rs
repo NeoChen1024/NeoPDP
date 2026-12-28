@@ -59,8 +59,8 @@ impl std::fmt::Display for Request {
 
 /// What the testbench tells during a run.
 pub enum Event {
-    /// The end of an instruction, or of an interrupt.
-    Record(bool, Record),
+    /// The end of one or two instructions, or of an interrupt, and the state after them.
+    Record(u8, bool, Record),
     Store(Store),
     /// The core waits for [`Bench::answer`].
     Request(Request),
@@ -80,6 +80,15 @@ pub const PAGES: u32 = 64;
 const STATES: usize = 128;
 /// The words of the memory of the testbench, at the start all 0.
 const WORDS: usize = 1 << 21;
+
+/// The times of the memory.
+#[derive(Clone, Copy)]
+pub enum Times {
+    Board,
+    Random,
+    /// The writes are very slow, so that the stores fill all places of the core.
+    SlowWrites,
+}
 
 pub struct Bench {
     child: Child,
@@ -163,6 +172,11 @@ impl Bench {
         self.send(format_args!("s {at:x} {value:x}\n"))
     }
 
+    /// The program in the core changed registers of pages.
+    pub fn pages_changed(&mut self) {
+        self.known[PAGES as usize..][..64].fill(None);
+    }
+
     pub fn get(&mut self, at: u32) -> R<u32> {
         self.send(format_args!("t {at:x}\n"))?;
         self.input.flush().map_err(text)?;
@@ -172,10 +186,10 @@ impl Bench {
     }
 
     /// Starts a run. [`Bench::next`] gives what happens, up to the end.
-    pub fn run(&mut self, limit: u32, clocks: u64, slow: bool, level: u8) -> R<()> {
+    pub fn run(&mut self, limit: u32, clocks: u64, times: Times, level: u8) -> R<()> {
         self.send(format_args!(
             "g {limit:x} {clocks:x} {:x} {level:x}\n",
-            u8::from(slow)
+            times as u8
         ))?;
         self.input.flush().map_err(text)
     }
@@ -191,6 +205,7 @@ impl Bench {
         let mut next = || number(words.next());
         Ok(match kind {
             "r" => {
+                let count = next()? as u8;
                 let interrupt = next()? != 0;
                 let mut record = Record {
                     pc: next()? as u16,
@@ -200,7 +215,7 @@ impl Bench {
                 for r in &mut record.registers {
                     *r = next()? as u16;
                 }
-                Event::Record(interrupt, record)
+                Event::Record(count, interrupt, record)
             }
             "w" => {
                 let (address, word, bytes) = (next()? as u32, next()? as u16, next()? as u8);

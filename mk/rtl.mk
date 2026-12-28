@@ -92,7 +92,13 @@ cosim-pdp11: $(TB_KB11) $(TB_KB11_SMALL) kb11-cosim ## Random programs on the co
 	    $(NICE) $(BIN)/kb11-cosim $(TB_KB11) $$s & pids="$$pids $$!"; \
 	    $(NICE) $(BIN)/kb11-cosim $(TB_KB11_SMALL) 1$$s & pids="$$pids $$!"; \
 	done; \
+	$(NICE) tests/pdp11/core-seeds.sh $(BIN)/kb11-cosim $(TB_KB11) $(TB_KB11_SMALL) & pids="$$pids $$!"; \
 	fail=0; for p in $$pids; do wait $$p || fail=1; done; exit $$fail
+
+# These programs take some minutes, so they are not a part of `cosim`.
+.PHONY: diag-core-pdp11
+diag-core-pdp11: need-KB11_XXDP $(TB_KB11) kb11-cosim ## The DEC diagnostics on the core of the PDP-11
+	$(NICE) tests/pdp11/core-diag.sh $(BIN)/kb11-cosim $(TB_KB11) $(KB11_XXDP)
 
 cosim-panel: $(TB_PANEL_PDP10) $(TB_PANEL_PDP11) ## The picture of the front panels
 	cd emu && PANEL_MODEL=$(abspath $(TB_PANEL_PDP10)) $(TEST) -q -p ks10-panel --test pl

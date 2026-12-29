@@ -250,14 +250,14 @@ wrong guesses, 7 and 6 new starts of the front end by R, and 73 and 37 loads tha
 strategies of the placement: the setup slack at 10 ns is 0.15 ns (`ExtraTimingOpt`) and 0.03 ns
 (`Explore`). The core uses 24300 LUTs, 10700 registers, 21 RAMB36 and 16 RAMB18. This was before the
 floating point. **[measured]** 2026-12-29: the complete design of `make synth-pdp11` with the floating point and the
-front panel has a setup slack of -0.282 ns at 10 ns for the speed grade -1. It uses 32040 LUTs, 14890 registers, 44 RAMB36, 23 RAMB18
-and 4 DSP blocks. The front panel is 666 of these LUTs.
+front panel has a setup slack of 0.004 ns at 10 ns for the speed grade -1. It uses 31935 LUTs, 14991 registers, 44 RAMB36, 23 RAMB18
+and 7 DSP blocks. The front panel is 666 of these LUTs.
 
 **The speed grade.** The chip of the board has the speed grade -1. Design decision, 2026-12-29: Vivado builds the
 design for -1, but the setup time must only be right for -2. This gives room for more logic, and a path becomes
 slower than -1 permits only if it must. The hold time must be right for -1. `build.sh` prints the slacks for both.
 
-- **[measured]** 2026-12-29: the same design has a setup slack of -0.282 ns for -1 and of 1.446 ns for -2.
+- **[measured]** 2026-12-29: the same design has a setup slack of 0.004 ns for -1 and of 1.671 ns for -2.
 - The setup slack of Vivado is for the slow corner of the chip. **[measured]** 2026-12-29, `xadc` of Linux: the chip has
   53 °C to 55 °C and a core voltage of 1.02 V during the tests.
 - **[measured]** 2026-12-29: a build for -2 with 1.95 ns too much for -1, and a build for -3 with 3.30 ns too much, did
@@ -288,26 +288,32 @@ one instruction at a time, in the order of the program, and gives the numbers of
   and the three like it change the copy at once. After LDFPS and after a new start of the front end,
   K waits until no floating point instruction is before it, and reads the FPS.
 - **The start and the end.** An instruction starts when it is the first one in the queue of
-  `kb11_fpu.sv` and has its operands. This can be before a branch is certain. The accumulators and the
-  FPS change only when `safe` is after its last place. The next instruction starts after that. A
-  repair needs no copy of the accumulators.
+  `kb11_fpu.sv` and has its operands. This can be before a branch is certain. The next one can start in
+  the last clock of the one before.
+- **Two copies of the accumulators and the FPS.** The first copy has the results of the instructions
+  that are certain to end: `safe` is after their last place. The second copy also has the results before that,
+  and each instruction takes its operands from there. Up to 4 results wait for the first copy. After a new
+  start of the front end, the results that are not certain go away, and the first copy goes into the second one
+  in 6 clocks. An instruction with an exception lets no other one start after it. The core stops only when no
+  result waits, so the PS reads the first copy.
 - **An exception.** `kb11_fpu.sv` marks the place as an error, and the core stops before the
   instruction. The PS does it, with the FEC, the FEA and the trap to 244. If the trap for an underflow
   or an overflow is off, the result is 0 and the logic has it.
 - **The words for the processor** go through an ALU: STF, STCFI, STEXP, STFPS and CFCC use the
-  registers of `kb11_eis.sv`. So such an instruction waits for the end of the one before.
+  registers of `kb11_eis.sv`. The words of a store stay in 4 registers of `kb11_fpu.sv`. An instruction holds
+  these registers until it is certain to end, so the next one of this kind waits for that.
 - **CLRF in the memory** gives the words of its stores at once. Only its condition codes need
   `kb11_fpu.sv`. 2.11BSD clears its memory with it.
 
-The clocks in `kb11_fpu.sv`, from the start to the result, counted in its states:
+The clocks in `kb11_fpu.sv`, from the start to the result, counted in random programs:
 
 | Instruction | Clocks |
 |---|---|
 | LDF, STF, CMPF, the modes | 2 |
-| ADDF, SUBF | 8, or 4 if one number is 0 |
-| MULF | 10 |
-| MODF | 11, or 14 if the product has an integer part |
-| DIVF | 32 in the single precision, 64 in the double one |
+| ADDF, SUBF | 6, 7 if the difference has two zeros or more before its first bit, or 3 if one number is 0 |
+| MULF | 7, or 3 if one number is 0 |
+| MODF | 9, 11 to 13 if the product has an integer part, or 4 if one number is 0 |
+| DIVF | 18 in the single precision, 33 in the double one |
 
 ## The core and the PS
 
@@ -394,17 +400,16 @@ those of <https://github.com/davepl/pdpsrc/tree/403fa682942882b6c35775e90aeb9984
 | Program | The core in the PL | `kb11-core-soft` on a PC (Ryzen 7 5700X3D) | A real PDP-11 |
 |---|---|---|---|
 | Dhrystone 2.2, 500000 passes | 149254 in each second | 48860 in each second | PDP-11/44: 738 in each second (`BENCHMARK-RESULTS-20261019.txt`) |
-| Whetstone, 100 loops | 135.1 KWIPS | 198.0 KWIPS | PDP-11/73: approximately 11 KWIPS (`whetstone/README.md`) |
+| Whetstone, 100 loops | 196.7 KWIPS | 198.0 KWIPS | PDP-11/73: approximately 11 KWIPS (`whetstone/README.md`) |
 | `mnist test`, 9855 of 10000 correct | 18.3 s | 28.3 s | Not known |
 
 The numbers of the real machines are from the author of the programs. 9855 is also the number that the author gives.
-Dhrystone has 1.17 instructions in each clock, and Whetstone 0.20, because `kb11_fpu.sv` does one
-instruction at a time.
+Dhrystone has 1.17 instructions in each clock, and Whetstone 0.30: one unit does all the floating point, and a
+number in the double precision needs 4 loads or 4 stores.
 
 A loop of a C program on 2.11BSD, with 3 million passes of additions, multiplications and one
-division in the double precision, takes 6.4 s on the core and 64.9 s on `kb11-core-soft` on the board.
-The core then does 0.14 instructions in each clock, because `kb11_fpu.sv` does one instruction at a
-time.
+division in the double precision, takes 3.5 s on the core and 64.9 s on `kb11-core-soft` on the board.
+The core then does 0.18 instructions in each clock.
 
 
 ## The parts of the design

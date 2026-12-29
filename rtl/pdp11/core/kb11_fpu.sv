@@ -2,8 +2,10 @@
 // instruction at a time, in the order of the program.
 //
 // An instruction starts when its operands are there, also if a branch before it can still be
-// wrong. Its result waits until the instruction is certain to end: only then the accumulators and
-// the FPS change. If the instruction has a trap, the core stops before it and the PS does it.
+// wrong. The next one uses its result at once, from a second copy of the accumulators and the FPS. The
+// result waits until the instruction is certain to end: only then the first copy changes. If the core
+// starts again before that, the second copy becomes the first one. If the instruction has a trap, the core
+// stops before it and the PS does it.
 //
 // The numbers are those of kb11-core-soft (fpp.rs): the exact result, chopped or rounded, but a sum
 // has 3 bits more than the fraction, and loses the bits below them.
@@ -28,6 +30,7 @@ module kb11_fpu
     input  fp_part_t           put_part,
     output logic               full,
     output logic               empty,
+    output logic               quiet,  // the state is complete
     // The words of the loads, and the numbers that R gives next.
     input  logic               next_free,
     input  num_t               next[2],
@@ -41,11 +44,12 @@ module kb11_fpu
     output logic               done,
     output logic               fail,
     output fp_part_t           part,
-    output logic        [15:0] words[4],
+    output logic        [15:0] words[4],  // one clock after `done`, for the stores
+    output logic        [15:0] result_word,
     output flags_t             flags,
     // The places before `safe` are certain to end.
     input  num_t               safe,
-    output logic               commit,
+    output logic               claim_end,  // an instruction with `claims` is certain to end
     // The state after the instructions that ended, for the comparison in the simulation.
     input  logic        [ 1:0] ended,
     input  num_t               ended_num[2],
@@ -57,6 +61,36 @@ module kb11_fpu
   localparam int DOUBLE = 7, LONG = 6, CHOP = 5, MAINTENANCE = 4;
   localparam logic [15:0] USED = 16'o147777;
 
+  // ----------------------------------------------------- the names that more than one part uses
+  typedef enum logic [3:0] {
+    F_IDLE, F_OP, F_ALIGN, F_ADD, F_INTEGER, F_MULTIPLY, F_DIVIDE, F_COUNT, F_SHIFT, F_PARTS, F_ROUND,
+    F_PACK, F_DONE, F_SECOND, F_STUCK
+  } state_e;
+  state_e state;
+  logic [3:0] f;  // the instruction: bits 11 to 8 and 7 to 6
+  logic [1:0] g;
+  logic memory;
+  assign {f, g} = part.word[11:6];
+  assign memory = part.word[5:3] != '0;
+  // The result, and what it changes. MODF also has a second one.
+  logic [63:0] result, result_second;
+  logic [15:0] new_status;
+  logic writes, writes_low, writes_second;
+  logic [2:0] writes_at;
+  // The end of an instruction: its result goes to the second copy and to those that wait. The next
+  // one can start in the same clock.
+  logic start, push, push_second, leaves, stores;
+  logic [2:0] to_at;
+  logic [63:0] to_data;
+  // STF, STCFD, STCFI, STEXP and STFPS give words to stores. All of them have `claims`, so the next one
+  // comes only after the end of this one, and the words can stay until then.
+  assign stores = memory && (f inside {4'h8, 4'ha, 4'hb, 4'hc} || f == 4'h0 && g[1]);
+  assign push_second = state == F_DONE && writes_second;
+  assign leaves = push && !push_second;
+  assign done = leaves;
+  assign to_at = push_second ? writes_at | 3'd1 : writes_at;
+  assign to_data = push_second ? result_second : result;
+
   // -------------------------------------------------------------- the instructions that wait
   (* ram_style = "distributed" *) fp_part_t queue[4];
   fp_part_t first;
@@ -64,12 +98,12 @@ module kb11_fpu
   logic [2:0] count;
   assign first = queue[at];
   assign full = count[2];
-  assign empty = count == '0;
+  assign empty = count == '0 && state == F_IDLE && quiet;
   always_ff @(posedge clk) begin
     if (put) queue[to] <= put_part;
     if (put) to <= to + 2'd1;
-    if (commit && !empty) at <= at + 2'd1;
-    count <= count + 3'(put) - 3'(commit && !empty);
+    if (start) at <= at + 2'd1;
+    count <= count + 3'(put) - 3'(start);
     if (flush || reset) {at, to, count} <= '0;
   end
 
@@ -108,45 +142,142 @@ module kb11_fpu
   end
 
   // -------------------------------------------------------------------------- the state
+  // The first copy of the accumulators has the results of the instructions that are certain to end. The
+  // second one, `next_high` and `next_low`, also has those of the others.
   (* ram_style = "distributed" *) logic [31:0] high[8];
   (* ram_style = "distributed" *) logic [31:0] low[8];
-  logic [2:0] a_at, write_at;
-  logic write_high, write_low;
-  logic [63:0] write_data, a_read, b_read;
-  assign a_at = stopped ? get_at[3:1] : {1'b0, first.word[7:6]};
-  assign a_read = {high[a_at], low[a_at]};
-  assign get_data = get_at[3:2] == 2'b11 ? {16'd0, status} : get_at[0] ? a_read[63:32] : a_read[31:0];
+  (* ram_style = "distributed" *) logic [31:0] next_high[8];
+  (* ram_style = "distributed" *) logic [31:0] next_low[8];
+  logic [15:0] status_first;
+  // The results that wait. MODF has two of them.
+  localparam int WAITS = 4, WAIT = $clog2(WAITS);
+  typedef struct packed {
+    num_t        num, last;
+    logic        claims;
+    logic        writes, writes_low;
+    logic [2:0]  to;
+    logic [15:0] status;
+  } wait_t;
+  wait_t waits[WAITS];
+  (* ram_style = "distributed" *) logic [63:0] wait_result[WAITS];
+  logic [WAIT-1:0] wait_in, wait_out;
+  logic [WAIT:0] wait_count, wait_stays;
+  logic [WAITS-1:0] wait_passed;
+  wait_t oldest;
+  logic commit, repair;
+  logic [2:0] repair_at;
+  // The places of an instruction before `safe` are certain to end. `last` is of use only after `num`.
+  function automatic logic is_before(input num_t n, input num_t s);
+    num_t left;
+    left = n - s;
+    is_before = left[5];
+  endfunction
+  always_comb begin
+    logic all;
+    wait_stays = '0;
+    all = 1'b1;
+    for (int k = 0; k < WAITS; k++) wait_passed[k] = is_before(waits[k].num, safe) && is_before(waits[k].last, safe);
+    for (int k = 0; k < WAITS; k++) begin
+      all &= (WAIT + 1)'(k) < wait_count && wait_passed[wait_out+WAIT'(k)];
+      if (all) wait_stays = (WAIT + 1)'(k + 1);
+    end
+  end
+  assign oldest = waits[wait_out];
+  assign commit = wait_count != '0 && wait_passed[wait_out];
+  assign claim_end = commit && oldest.claims;
+  assign quiet = wait_count == '0 && !repair;
+  always_ff @(posedge clk) begin
+    if (push) begin
+      waits[wait_in] <= '{part.num, part.num + 6'(part.ahead), part.claims && !push_second,
+          push_second || writes, writes_low, to_at, push_second ? status : new_status};
+      wait_result[wait_in] <= to_data;
+    end
+    if (push && !flush) wait_in <= wait_in + 1'b1;
+    if (commit) begin
+      wait_out <= wait_out + 1'b1;
+      status_first <= oldest.status;
+    end
+    wait_count <= wait_count + (WAIT + 1)'(push) - (WAIT + 1)'(commit);
+    // After a flush, only the results stay that are certain. Then the second copy is made again.
+    if (flush) begin
+      wait_count <= wait_stays - (WAIT + 1)'(commit);
+      wait_in <= wait_out + wait_stays[WAIT-1:0];
+      if (wait_count != '0 || push) repair <= 1'b1;
+    end
+    if (!repair) repair_at <= '0;
+    else if (wait_count == '0) begin
+      repair_at <= repair_at + 3'd1;
+      if (repair_at == 3'd5 && !flush) repair <= 1'b0;
+    end
+    if (set_valid && set_at == 4'd12) status_first <= set_data[15:0];
+    if (reset) begin
+      {wait_in, wait_out, wait_count, repair} <= '0;
+      status_first <= '0;
+    end
+  end
+
+  logic [2:0] first_at, write_at, next_at;
+  logic write_high, write_low, next_write_high, next_write_low;
+  logic [63:0] write_data, next_data, first_read, a_read, b_read;
+  assign first_at = stopped ? get_at[3:1] : repair_at;
+  assign first_read = {high[first_at], low[first_at]};
+  assign get_data = get_at[3:2] == 2'b11 ? {16'd0, status} : get_at[0] ? first_read[63:32] : first_read[31:0];
+  always_comb begin
+    {write_high, write_low} = {2{commit && oldest.writes}} & {1'b1, oldest.writes_low};
+    {write_at, write_data} = {oldest.to, wait_result[wait_out]};
+    {next_write_high, next_write_low} = {2{push && (push_second || writes)}} & {1'b1, writes_low};
+    {next_at, next_data} = {to_at, to_data};
+    if (repair) begin
+      {next_write_high, next_write_low} = '1;
+      {next_at, next_data} = {repair_at, first_read};
+    end
+    if (set_valid && set_at < 4'd12) begin
+      {write_high, write_low} = {set_at[0], !set_at[0]};
+      {next_write_high, next_write_low} = {set_at[0], !set_at[0]};
+      {write_at, next_at} = {2{set_at[3:1]}};
+      {write_data, next_data} = {4{set_data}};
+    end
+  end
   always_ff @(posedge clk) begin
     if (write_high) high[write_at] <= write_data[63:32];
     if (write_low) low[write_at] <= write_data[31:0];
+    if (next_write_high) next_high[next_at] <= next_data[63:32];
+    if (next_write_low) next_low[next_at] <= next_data[31:0];
   end
 
   // ------------------------------------------------------------------------- the operands
   // A is the accumulator, and B the other operand. Each number has the format of the memory.
-  typedef enum logic [3:0] {
-    F_IDLE, F_OP, F_ALIGN, F_ADD, F_INTEGER, F_MULTIPLY, F_DIVIDE, F_COUNT, F_SHIFT, F_PARTS, F_ROUND,
-    F_PACK, F_DONE, F_SECOND
-  } state_e;
-  state_e state;
   logic [63:0] a, b;
-  logic start, b_double;
-  assign start = state == F_IDLE && !empty && !flush && !(first.loads && !arrived) && !(first.pair && !pair_ready);
+  logic b_double;
+  assign start = (state == F_IDLE || leaves) && count != '0 && !flush && !repair && !(first.loads && !arrived) &&
+      !(first.pair && !pair_ready);
+  logic [15:0] status_now;
+  assign push = (state == F_DONE && !fail || state == F_SECOND) && !wait_count[WAIT];
+  assign status_now = leaves ? new_status : status;
+  always_ff @(posedge clk) begin
+    if (leaves && stores) begin
+      for (int k = 0; k < 4; k++) words[k] <= result[63-16*k-:16];
+      assert (part.claims || reset);
+    end
+  end
+  function automatic logic [63:0] newest(input logic [2:0] n);
+    newest = {next_high[n], next_low[n]};
+    if (leaves && writes && writes_at == n) newest = {result[63:32], writes_low ? result[31:0] : next_low[n]};
+  endfunction
   // LDCDF has a source of the other precision.
-  assign b_double = status[DOUBLE] ^ (first.word[11:8] == 4'hf);
+  assign b_double = status_now[DOUBLE] ^ (first.word[11:8] == 4'hf);
+  assign a_read = newest({1'b0, first.word[7:6]});
   always_comb begin
-    b_read = {high[first.word[2:0]], b_double ? low[first.word[2:0]] : 32'd0};
+    b_read = newest(first.word[2:0]);
+    if (!b_double) b_read[31:0] = '0;
     if (first.loads) b_read = from_loads;
     if (first.constant) b_read = {first.imm, 48'd0};
     if (first.pair) b_read = {pair_word, 48'd0};
   end
 
-  logic [3:0] f;
-  logic [1:0] g;
-  logic a_zero, b_zero, b_sign, not_less, same, undefined, memory, not_long;
+  logic a_zero, b_zero, b_sign, not_less, same, undefined, not_long;
   logic [7:0] ae, be;
   logic [8:0] more, less, apart;
-  assign {f, g} = part.word[11:6];
-  assign memory = part.word[5:3] != '0;
   assign {ae, be} = {a[62:55], b[62:55]};
   assign {a_zero, b_zero} = {ae == '0, be == '0};
   assign b_sign = b[63] ^ (f == 4'h6);
@@ -177,7 +308,6 @@ module kb11_fpu
   logic [63:0] xf;
   logic [58:0] y;
   logic [5:0] amount, steps;
-  logic passed;  // the instruction is certain to end
 
   // The source of LDCIF, and its magnitude.
   logic [31:0] whole, magnitude;
@@ -202,21 +332,28 @@ module kb11_fpu
     if (f == 4'h0) simple = {status, 48'd0};
   end
 
-  // MULF and MODF: 14 bits of B in each clock, from the last ones on.
-  logic [13:0] digit;
-  logic [69:0] product0, product1, sum;
+  // MULF and MODF: 28 bits of B in each clock, the last ones first.
+  logic [27:0] digit;
+  logic [83:0] product0, product1, sum;
   logic [55:0] af, bf;
   assign {af, bf} = {1'b1, a[54:0], 1'b1, b[54:0]};
-  assign digit = bf[14*steps[1:0]+:14];
+  assign digit = steps[0] ? bf[55:28] : bf[27:0];
   always_ff @(posedge clk) begin
     product0 <= af * digit;
     product1 <= product0;
-    sum <= (steps < 6'd3 ? '0 : 70'(sum[69:14])) + product1;
+    sum <= (steps < 6'd3 ? '0 : 84'(sum[83:28])) + product1;
   end
 
-  // DIVF: one bit in each clock.
-  logic [57:0] rest;
-  assign rest = {1'b0, y[56:0]} - {2'b00, bf};
+  // DIVF: two bits in each clock. The rest is less than 4 times B, so the digit is 0 to 3.
+  logic [57:0] thrice;
+  logic [58:0] rest, less1, less2, less3;
+  logic [1:0] quotient;
+  assign rest = {1'b0, y[56:0], 1'b0};
+  assign less1 = rest - {3'd0, bf};
+  assign less2 = rest - {2'd0, bf, 1'b0};
+  assign less3 = rest - {1'b0, thrice};
+  assign quotient = !less2[58] ? {1'b1, !less3[58]} : {1'b0, !less1[58]};
+  always_ff @(posedge clk) thrice <= {2'd0, bf} + {1'b0, bf, 1'b0};
 
   // The integer part of a product: the bits before the binary point.
   logic [63:0] whole_bits;
@@ -251,32 +388,24 @@ module kb11_fpu
     if (integer_large || zero) integer_value = '0;
   end
 
-  logic over, under, no_number;
-  assign over = !zero && xe > 10'sd255;
-  assign under = !zero && xe <= 10'sd0;
+  // The end of a number: the fraction gets its last bit, and a carry changes the exponent.
+  logic over, under, no_number, carry;
+  logic [55:0] fraction;
+  logic [7:0] exponent;
+  assign carry = state == F_ROUND && rounded[56];
+  assign over = !zero && (xe > 10'sd255 || carry && xe == 10'sd255);
+  assign under = !zero && (carry ? xe < 10'sd0 : xe <= 10'sd0);
   assign no_number = zero || over || under;
+  assign exponent = carry ? xe[7:0] + 8'd1 : xe[7:0];
+  assign fraction = carry ? '0 : {rounded[55:32], single ? 32'd0 : rounded[31:0]};
 
   // ------------------------------------------------------------------------------ the steps
-  logic [63:0] result, result_second;
-  logic [15:0] new_status;
-  logic writes, writes_low, writes_second;
-  logic [2:0] writes_at;
   function automatic logic [3:0] codes_of(input logic [63:0] w, input logic v);
     codes_of = {w[63], w[62:55] == '0, v, 1'b0};
   endfunction
   always_ff @(posedge clk) begin
-    {done, fail} <= '0;
+    fail <= 1'b0;
     unique case (state)
-      F_IDLE: begin
-        if (start) begin
-          part <= first;
-          a <= {a_read[63:32], status[DOUBLE] ? a_read[31:0] : 32'd0};
-          b <= b_read;
-          state <= F_OP;
-        end
-        steps <= '0;
-        {zero, second, over_parts} <= '0;
-      end
       F_OP: begin
         steps <= steps + 6'd1;
         single <= !status[DOUBLE];
@@ -290,30 +419,28 @@ module kb11_fpu
         xf <= {af, 8'd0};
         // Most instructions end here.
         state <= F_DONE;
-        done <= 1'b1;
         unique case (f)
           4'h0:
           if (g == 2'd1) begin
             // The PS turns the maintenance mode on. Outside of the kernel mode, it stays off.
             new_status <= b[63:48] & USED & ~(16'd1 << MAINTENANCE);
-            if (kernel && b[48+MAINTENANCE]) {done, fail} <= 2'b01;
+            if (kernel && b[48+MAINTENANCE]) fail <= 1'b1;
           end
           else if (g == 2'd0 && part.word[1:0] != 2'd0) new_status[part.word[1]?LONG : DOUBLE] <= part.word[3];
           4'h1: begin
             new_status[3:0] <= codes_of(simple, 1'b0);
             if (g != 2'd1) {writes, writes_at} <= {!memory, part.word[2:0]};
-            else if (undefined) {done, fail} <= 2'b01;
+            else if (undefined) fail <= 1'b1;
           end
           4'h8: {writes, writes_at} <= {!memory, part.word[2:0]};
           4'ha: new_status[3:0] <= {simple[63], simple[63:48] == '0, 2'b00};
           4'hd: begin
             new_status[3:0] <= codes_of(simple, too_large);
             writes <= 1'b1;
-            if (too_large && status[OVERFLOW] || too_small && status[UNDERFLOW]) {done, fail} <= 2'b01;
+            if (too_large && status[OVERFLOW] || too_small && status[UNDERFLOW]) fail <= 1'b1;
           end
           4'hb: begin
             // The magnitude has the bits before the binary point.
-            done <= 1'b0;
             state <= F_ALIGN;
             y <= {af, 3'd0};
             amount <= 6'd59 - ae[5:0];
@@ -321,7 +448,6 @@ module kb11_fpu
             over_parts <= ae > 8'd128 + (status[LONG] ? 8'd32 : 8'd16);
           end
           4'he: begin
-            done <= 1'b0;
             state <= F_COUNT;
             writes <= 1'b1;
             xs <= whole[31];
@@ -330,7 +456,6 @@ module kb11_fpu
           end
           4'hc: begin
             // The accumulator gets both halves.
-            done <= 1'b0;
             state <= F_ROUND;
             single <= status[DOUBLE];
             {writes, writes_low, writes_at} <= {!memory, 1'b1, part.word[2:0]};
@@ -345,13 +470,11 @@ module kb11_fpu
                 writes <= a_zero && b_zero;
               end
               4'hf: begin
-                done <= 1'b0;
                 state <= F_ROUND;
                 {xs, xe, xf} <= {b[63], 2'b00, be, bf, 8'd0};
                 zero <= b_zero;
               end
               4'h4, 4'h6: begin
-                done <= 1'b0;
                 xs <= not_less ? a[63] : b_sign;
                 xf <= {not_less ? af : bf, 8'd0};
                 y <= {not_less ? bf : af, 3'd0};
@@ -370,7 +493,6 @@ module kb11_fpu
                 end
               end
               default: begin
-                done <= 1'b0;
                 xs <= a[63] ^ b[63];
                 xf <= '0;
                 y <= {3'd0, af};
@@ -391,7 +513,7 @@ module kb11_fpu
             endcase
             if (undefined) begin
               state <= F_DONE;
-              {done, fail} <= 2'b01;
+              fail <= 1'b1;
             end
           end
         endcase
@@ -408,26 +530,39 @@ module kb11_fpu
         result <= {integer_value, 32'd0};
         new_status[3:0] <= {integer_value[31], integer_value == '0, 1'b0, integer_large};
         state <= F_DONE;
-        {done, fail} <= integer_large && status[CONVERSION] ? 2'b01 : 2'b10;
+        fail <= integer_large && status[CONVERSION];
       end
       F_MULTIPLY: begin
         // The first digit is there at step 0, and its product in the sum at step 3.
         steps <= steps + 6'd1;
-        if (steps == 6'd6) begin
-          xf <= sum[69] ? sum[69:6] : sum[68:5];
-          xe <= sum[69] ? xe : xe - 10'sd1;
+        if (steps == 6'd4) begin
+          xf <= sum[83] ? sum[83:20] : sum[82:19];
+          xe <= sum[83] ? xe : xe - 10'sd1;
           state <= f == 4'h3 ? F_PARTS : F_ROUND;
         end
       end
       F_DIVIDE: begin
         steps <= steps + 6'd1;
-        y <= {1'b0, rest[57] ? y[56:0] : rest[56:0], 1'b0};
-        xf <= {xf[62:6], !rest[57], 6'd0};
-        if (steps == (status[DOUBLE] ? 6'd58 : 6'd26)) state <= F_COUNT;
+        unique case (quotient)
+          2'd0: y <= {2'd0, rest[55:0], 1'b0};
+          2'd1: y <= {2'd0, less1[55:0], 1'b0};
+          2'd2: y <= {2'd0, less2[55:0], 1'b0};
+          default: y <= {2'd0, less3[55:0], 1'b0};
+        endcase
+        xf <= {xf[61:6], quotient, 6'd0};
+        if (steps == (status[DOUBLE] ? 6'd29 : 6'd13)) state <= F_COUNT;
       end
       F_COUNT: begin
         amount <= zeros(xf);
         state <= F_SHIFT;
+        // Most results need a shift of one bit at most.
+        if (xf[63:62] != '0) begin
+          if (!xf[63]) begin
+            xf <= xf << 1;
+            xe <= xe - 10'sd1;
+          end
+          state <= F_ROUND;
+        end
         if (xf == '0) begin
           zero <= 1'b1;
           state <= F_PACK;
@@ -464,84 +599,73 @@ module kb11_fpu
           end
         end
       end
-      F_ROUND: begin
-        xf <= {rounded[56] ? 56'(1) << 55 : rounded[55:0], 8'd0};
-        if (single && !rounded[56]) xf[39:0] <= '0;
-        if (rounded[56]) xe <= xe + 10'sd1;
-        state <= F_PACK;
-      end
-      F_PACK: begin
-        result <= no_number ? '0 : {xs, xe[7:0], xf[62:8]};
+      // F_PACK is for a result that is 0.
+      F_ROUND, F_PACK: begin
+        result <= no_number ? '0 : {xs, exponent, fraction[54:0]};
         new_status[3:0] <= {!no_number && xs, no_number, over || over_parts, 1'b0};
         state <= F_DONE;
-        {done, fail} <= over && status[OVERFLOW] || under && status[UNDERFLOW] ? 2'b01 : 2'b10;
+        fail <= over && status[OVERFLOW] || under && status[UNDERFLOW];
       end
-      F_DONE: if (passed) state <= writes_second ? F_SECOND : F_IDLE;
-      default: state <= F_IDLE;
+      F_DONE: begin
+        if (push) state <= push_second ? F_SECOND : F_IDLE;
+        // The core stops before this instruction.
+        if (fail) state <= F_STUCK;
+      end
+      F_SECOND: if (push) state <= F_IDLE;
+      default: ;
     endcase
-    if (passed && state == F_DONE) status <= new_status;
+    if (start) begin
+      part <= first;
+      a <= {a_read[63:32], status_now[DOUBLE] ? a_read[31:0] : 32'd0};
+      b <= b_read;
+      state <= F_OP;
+      steps <= '0;
+      {zero, second, over_parts} <= '0;
+    end
+    if (leaves) status <= new_status;
+    if (repair) status <= status_first;
     if (set_valid && set_at == 4'd12) status <= set_data[15:0];
-    if (flush && !(state == F_DONE && passed)) state <= F_IDLE;
+    if (flush) state <= F_IDLE;
     if (reset) begin
       state <= F_IDLE;
       status <= '0;
     end
-    if (flush || reset) {done, fail} <= '0;
+    if (flush || reset) fail <= 1'b0;
   end
-
-  // The last place of the instruction is before `safe`. `ahead` is of use only after the first one.
-  logic [5:0] first_left, last_left;
-  assign first_left = part.num - safe;
-  assign last_left = part.num + 6'(part.ahead) - safe;
-  assign passed = first_left[5] && last_left[5];
-  assign commit = state == F_DONE && passed && !writes_second || state == F_SECOND;
-
-  always_comb begin
-    write_high = state == F_DONE && passed && (writes || writes_second) || state == F_SECOND;
-    write_low = write_high && writes_low;
-    write_at = state == F_DONE && writes_second ? writes_at | 3'd1 : writes_at;
-    write_data = state == F_DONE && writes_second ? result_second : result;
-    if (set_valid && set_at < 4'd12) begin
-      {write_high, write_low} = {set_at[0], !set_at[0]};
-      write_at = set_at[3:1];
-      write_data = {2{set_data}};
-    end
-  end
-  always_comb for (int k = 0; k < 4; k++) words[k] = result[63-16*k-:16];
   assign flags = new_status[3:0];
+  assign result_word = result[63:48];
+
 
   // ------------------------------------------------------- the record of the simulation
   // The state changes some clocks before the end of the instruction. Here it changes at the end.
   typedef struct packed {
-    num_t        num;
-    logic [15:0] status;
-    logic        writes, writes_low, writes_second;
-    logic [2:0]  to;
-    logic [63:0] result, second;
+    wait_t       change;
+    logic [63:0] result;
   } change_t;
   change_t changes[8];
   logic [2:0] change_in, change_out;
   always_ff @(posedge clk) begin
-    if (state == F_DONE && passed) begin
-      changes[change_in] <= '{part.num + 6'(part.ahead), new_status, writes, writes_low, writes_second,
-          writes_at, result, result_second};
-      change_in <= change_in + 3'd1;
+    logic [2:0] out;
+    out = change_out;
+    if (push) begin
+      changes[change_in] <= '{'{part.num, part.num + 6'(part.ahead), 1'b0, push_second || writes,
+          writes_low, to_at, new_status}, to_data};
+      if (!flush) change_in <= change_in + 3'd1;
     end
+    if (flush) change_in <= change_in - 3'(wait_count - wait_stays);
     for (int i = 0; i < 2; i++)
-      if (ended[i] && change_in != change_out && ended_num[i] == changes[change_out].num) begin
-        record_status <= changes[change_out].status;
-        if (changes[change_out].writes_second) begin
-          record_ac[changes[change_out].to|3'd1][63:32] <= changes[change_out].second[63:32];
-          if (changes[change_out].writes_low)
-            record_ac[changes[change_out].to|3'd1][31:0] <= changes[change_out].second[31:0];
-        end
-        if (changes[change_out].writes) begin
-          record_ac[changes[change_out].to][63:32] <= changes[change_out].result[63:32];
-          if (changes[change_out].writes_low)
-            record_ac[changes[change_out].to][31:0] <= changes[change_out].result[31:0];
-        end
-        change_out <= change_out + 3'd1;
-      end
+      if (ended[i])
+        for (int k = 0; k < 2; k++)
+          if (change_in != out && ended_num[i] == changes[out].change.last) begin
+            record_status <= changes[out].change.status;
+            if (changes[out].change.writes) begin
+              record_ac[changes[out].change.to][63:32] <= changes[out].result[63:32];
+              if (changes[out].change.writes_low)
+                record_ac[changes[out].change.to][31:0] <= changes[out].result[31:0];
+            end
+            out = out + 3'd1;
+          end
+    change_out <= out;
     if (set_valid && set_at < 4'd12) record_ac[set_at[3:1]][32*set_at[0]+:32] <= set_data;
     if (set_valid && set_at == 4'd12) record_status <= set_data[15:0];
     if (reset) {change_in, change_out} <= '0;

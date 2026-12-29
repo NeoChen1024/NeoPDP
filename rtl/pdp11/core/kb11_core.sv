@@ -165,9 +165,9 @@ module kb11_core
   logic page_clear;
   logic [15:0] reg_word, page_pdr;
   logic [4:0] s_at, s_at1;
-  logic fp_full, fp_empty, fp_done, fp_fail, fp_commit;
+  logic fp_full, fp_empty, fp_quiet, fp_done, fp_fail, fp_claim_end;
   fp_part_t fp_part;
-  logic [15:0] fp_words[4], fps;
+  logic [15:0] fp_words[4], fp_result, fps;
   flags_t fp_flags;
   logic [31:0] eis_register;
 
@@ -956,9 +956,9 @@ module kb11_core
       .start_register(x_b[eis_lane]),
       .pair(eis_register),
       .fp_put(fp_done && fp_part.claims),
-      .fp_word(fp_words[0]),
+      .fp_word(fp_result),
       .fp_flags(fp_flags),
-      .fp_end(fp_commit && fp_part.claims),
+      .fp_end(fp_claim_end),
       .high_comes(r_go[0] && r_place[0].alu && r_place[0].op == OP_HIGH || r_go[1] && r_place[1].alu && r_place[1].op == OP_HIGH),
       .take_high(eis_take_high != '0),
       .take_low(eis_take_low != '0),
@@ -990,6 +990,7 @@ module kb11_core
           r_place[0].fp_pair, r_place[0].fp_constant, r_place[0].fp_claims, !r_place[0].alu, r_place[0].imm}),
       .full(fp_full),
       .empty(fp_empty),
+      .quiet(fp_quiet),
       .next_free(window_room),
       .next(r_num),
       .load(write_q[B_LOAD]),
@@ -1001,9 +1002,10 @@ module kb11_core
       .fail(fp_fail),
       .part(fp_part),
       .words(fp_words),
+      .result_word(fp_result),
       .flags(fp_flags),
       .safe(safe),
-      .commit(fp_commit),
+      .claim_end(fp_claim_end),
       .ended(c_last_place),
       .ended_num(c_num),
       .record_status(record_fps),
@@ -2329,7 +2331,7 @@ module kb11_core
 
     unique case (state)
       S_STOPPED: begin
-        stopped <= !clearing && !f_busy && miss == M_NO && s_valid == '0 && write_idle;
+        stopped <= !clearing && !f_busy && miss == M_NO && s_valid == '0 && write_idle && fp_quiet;
         if (start_run) begin
           state <= S_RUN;
           stopped <= 1'b0;

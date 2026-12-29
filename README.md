@@ -189,8 +189,8 @@ NeoKB11, on the board at 100 MHz:
 * 56 MIPS while RT-11 works with files.
 * 149,000 Dhrystones a second in 2.11BSD. A [real 11/44](https://github.com/davepl/pdpsrc/blob/403fa682942882b6c35775e90aeb99845af52c02/bsd/BENCHMARK-RESULTS-20261019.txt)
   gets 738 from the same source.
-* About 10 MIPS in a loop that is mostly double precision, 10 times the interpreter below. Floating point is the weak
-  spot: 0.135 MWIPS in Whetstone, where the interpreter on my PC gets 0.198.
+* About 18 MIPS in a loop that is mostly double precision, 18 times the interpreter below. Floating point is still the
+  weak spot: 0.197 MWIPS in Whetstone, just what the interpreter on my PC gets.
 * The Rust interpreter on the ARM core of the same board gets 1.1 to 1.7 MIPS.
 * Being out of order isn't free: about 32,000 LUTs with its front panel, more than twice the PDP-10 with its own.
 

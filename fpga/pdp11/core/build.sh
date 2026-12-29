@@ -1,6 +1,7 @@
 #!/usr/bin/env sh
 # Builds the core of the PDP-11 for the PYNQ-Z2 (rtl/pdp11/core/kb11_top.sv) with Vivado: the
-# timing report, and for a period of 10 ns the bitstream.
+# timing reports, and for a period of 10 ns the bitstream. Vivado builds for the speed grade -1 of the chip
+# (timing.rpt), and the setup time must be right for the grade -2 (timing-2.rpt).
 #
 #   [VIVADO=/path/to/vivado] [PERIOD=10] [OUT=dir] sh fpga/pdp11/core/build.sh
 #
@@ -55,14 +56,20 @@ if [ "$luts" -lt 20000 ]; then
     exit 1
 fi
 echo "$luts LUTs"
-awk -v p="$period" '/WNS\(ns\) +TNS\(ns\)/ { getline; getline; printf "%s ns: setup slack %s ns, hold slack %s ns\n", p, $1, $5; exit }' timing.rpt
+# The setup slack and the hold slack of a report.
+slacks() { awk '/WNS\(ns\) +TNS\(ns\)/ { getline; getline; print $1, $5; exit }' "$1"; }
+for grade in 1:timing.rpt 2:timing-2.rpt; do
+    slacks "${grade#*:}" | sed "s/\(.*\) \(.*\)/$period ns, speed grade -${grade%%:*}: setup slack \1 ns, hold slack \2 ns/"
+done
 if [ "$period" != 10 ]; then exit 0; fi
 if [ ! -f core.bit ]; then
     echo "no bitstream; see $out/build.log" >&2
     exit 1
 fi
-if grep -q 'Timing constraints are not met' timing.rpt; then
-    echo "timing is not met; see $out/timing.rpt" >&2
+# The hold time does not depend on the clock, so it must be right for the grade of the chip.
+hold="$(slacks timing.rpt | cut -d' ' -f2)"
+if grep -q 'Timing constraints are not met' timing-2.rpt || [ "${hold#-}" != "$hold" ]; then
+    echo "timing is not met; see $out/timing-2.rpt, and $out/timing.rpt for the hold time" >&2
     rm -f core.bit
     exit 3
 fi

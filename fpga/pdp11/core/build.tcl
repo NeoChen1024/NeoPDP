@@ -34,3 +34,7 @@ if {$period == 10} {
     report_drc -file drc.rpt
     write_bitstream -force core.bit
 }
+# The chip has the speed grade -1, and all steps above are for it. The setup time must only be right for the
+# grade -2 (docs/pdp11/core.md, "The clock"), so this report decides.
+set_speed_grade -2
+report_timing_summary -max_paths 20 -file timing-2.rpt

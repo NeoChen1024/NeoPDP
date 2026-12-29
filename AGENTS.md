@@ -254,7 +254,8 @@ and `make bsd-install` makes the disks from it. The other targets do this if it 
   example `pdp10_core`.
 - `make synth` builds the core with the front panel for each period in `PERIODS`
   (default: 10 ns), and for 10 ns the bitstream `core.bit`. Read `groups.rpt` and `timing.rpt`.
-  `make synth-pdp11` does this for the core of the PDP-11 with its front panel.
+  `make synth-pdp11` does this for the core of the PDP-11 with its front panel. Its setup time must be right for the
+  speed grade -2 (`timing-2.rpt`; `docs/pdp11/core.md`, "The speed grade").
 - Run heavy jobs (synthesis, formal proofs, the ITS build) with `nice -n 19`.
 - Do not change a file that a test or a synthesis in progress reads.
 - State in the commit message which rows you ran. Do not state a result that

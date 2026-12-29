@@ -382,9 +382,9 @@ Where the time of the 2.11BSD session goes, **[measured]** 2026-12-29, of 9.0 s:
 The PS needs 0.15 µs for a read of a register of the PL and 0.12 µs for a write. A simple access takes about 2.2 µs
 to 2.8 µs, and a command of the RH70 about 7 µs to 10 µs.
 
-This is the session on `system.dsk`. On `net.dsk`, the driver of the disk makes no search before a transfer
-([2.11BSD](architecture.md#211bsd)). **[measured]** 2026-12-29, three runs of each: the same session takes 7.9 s to
-8.0 s there, and 9.5 s to 9.7 s with the same kernel and the driver of the distribution.
+This is the session on `system.dsk`. On `net.dsk`, the driver of the disk makes no search and fewer writes to
+registers for a transfer ([2.11BSD](architecture.md#211bsd)). **[measured]** 2026-12-29, three runs or more of each:
+the same session takes 7.7 s there, and 9.5 s to 9.7 s with the same kernel and the driver of the distribution.
 
 A loop of a C program on 2.11BSD, with 3 million passes of additions, multiplications and one
 division in the double precision, takes 6.4 s on the core and 64.9 s on `kb11-core-soft` on the board.

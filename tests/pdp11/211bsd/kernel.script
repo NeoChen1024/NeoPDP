@@ -13,8 +13,19 @@ cty send "PS1=ok:; mount /usr; cp /unix /genunix; cd /usr/src/sys/pdpuba\r"
 expect "\r\nok:" --steps 1000000000
 # In a kernel for more than one drive, the driver of the RP06 first searches for the sector, and an
 # interrupt starts the transfer. This helps only a disk that turns. Without it, a transfer has one
-# interrupt.
-cty send "mv xp.c xp.c.dist; sed 's/^#if NXPD > 1/#if 0/' xp.c.dist > xp.c; cd ../conf\r"
+# interrupt. Then these writes also have no use: IE before and after a transfer, because the
+# command sets it, and the reset of an attention that is not there.
+cty send "mv xp.c xp.c.dist; echo 's/^#if NXPD > 1/#if 0/' > /tmp/s\r"
+expect "\r\nok:" --steps 100000000
+cty send "echo '/^xpustart/,/^xpstart/{' >> /tmp/s; echo '/hpcs1.c.0. = HP_IE;/d' >> /tmp/s\r"
+expect "\r\nok:" --steps 100000000
+cty send "echo '/hpas = 1 <</d' >> /tmp/s; echo '}' >> /tmp/s; echo '/iodone(bp);/{' >> /tmp/s\r"
+expect "\r\nok:" --steps 100000000
+cty send "echo 'n' >> /tmp/s; echo '/hpcs1.w = HP_IE;/d' >> /tmp/s; echo '}' >> /tmp/s\r"
+expect "\r\nok:" --steps 100000000
+cty send "echo 's/as = xpaddr->hpas & 0377;/&  if (as) xpaddr->hpas = as;/' >> /tmp/s\r"
+expect "\r\nok:" --steps 100000000
+cty send "sed -f /tmp/s xp.c.dist > xp.c; diff xp.c.dist xp.c; cd ../conf\r"
 expect "\r\nok:" --steps 100000000
 cty send "echo '/^PDP11/s/73/70/' > /tmp/s; echo '/^IDENT/s/EXAMPLE/NEOKB11/' >> /tmp/s\r"
 expect "\r\nok:" --steps 100000000

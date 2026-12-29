@@ -178,8 +178,9 @@ other overlays.
 The script also changes the driver of the RP06, `sys/pdpuba/xp.c`. If the kernel has more than one
 drive, the driver first searches for the sector, and the interrupt at its end starts the transfer.
 This lets a real disk turn while another drive works. Here a transfer needs no time for the disk, so
-the script removes the search. Then each transfer has one interrupt, not two. `xp.c.dist` is
-the file of the distribution.
+the script removes the search. Then each transfer has one interrupt, not two. The script also removes
+three writes to registers for each transfer that then have no use. `xp.c.dist` is the file of the
+distribution.
 
 The script also writes these files:
 

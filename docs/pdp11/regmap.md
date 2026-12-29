@@ -9,20 +9,20 @@ the start of the register window on M_AXI_GP0.
 
 The core of the PDP-11 with its memory bridge (docs/pdp11/core.md). The PS gives it the state and a limit, does the accesses to the devices that have an effect, and does the instructions that the logic does not have.
 
-- ID: 0x4B423131. Version: 5.
+- ID: 0x4B423131. Version: 6.
 - Window: 0x100000 bytes.
 - HP memory: 0x1F000000, 0x1000000 bytes. The reserved region of the board interface: docs/pl-interface.md of https://github.com/NeoChen1024/PYNQ-Z2, tag pl-interface-v1. A word of the guest memory has 2 bytes, the low byte first.
 
 | Offset | Name | Access | Reset | Description |
 |---|---|---|---|---|
 | 0x000 | ID | ro | 0x4B423131 | Constant. Identifies the design. Read it before any other register. |
-| 0x004 | VERSION | ro | 0x00000005 | Version of this register map. |
+| 0x004 | VERSION | ro | 0x00000006 | Version of this register map. |
 | 0x008 | BUILD | ro | 0x00000000 | The first 32 bits of the git commit of the build. The Vivado script sets it. |
 | 0x00C | CAPS | ro | 0x00000000 | The sizes of this bitstream. |
 | 0x010 | CTRL | wo | 0x00000000 | Commands. |
-| 0x014 | STATUS | ro | 0x00000000 | The state of the core, with the access that waits. KIND, BYTES and ADDRESS have a meaning only if STATE is ACCESS. |
-| 0x018 | LIMIT | rw | 0x00000000 | The core stops when DATA.DONE has this value. Write it only while STATE is not RUNS, and not below DATA.DONE. |
-| 0x020 | DATA | ro | 0x00000000 | What the PS needs with STATUS. |
+| 0x014 | LIMIT | rw | 0x00000000 | The core stops when DATA.DONE has this value. Write it only while STATE is not RUNS, and not below DATA.DONE. |
+| 0x018 | STATUS | ro | 0x00000000 | The state of the core, with the access that waits. KIND, BYTES and ADDRESS have a meaning only if STATE is ACCESS. |
+| 0x01C | DATA | ro | 0x00000000 | What the PS needs with STATUS. |
 | 0x024 | REPLY | wo | 0x00000000 | The answer to the access that waits. |
 | 0x028 | POSTED | ro | 0x00000000 | The oldest write to a register for which the core did not wait. A read takes it out. The writes are in the order of the program, before the access that waits. |
 | 0x02C | FORGET | wo | 0x00000000 | The PS changed lines of the memory, so they go out of the caches. Only while STATE is not RUNS. The answer to the write waits for the FORGET before it. |
@@ -57,6 +57,12 @@ The core of the PDP-11 with its memory bridge (docs/pdp11/core.md). The PS gives
 | 6:4 | LEVEL | wo | With RUN: the highest level at which a device requests an interrupt, or 0. |
 | 31:16 | LIMIT | wo | With RUN: the register LIMIT. |
 
+### LIMIT
+
+| Bits | Name | Access | Description |
+|---|---|---|---|
+| 15:0 | INSTRUCTIONS | rw | The number. |
+
 ### STATUS
 
 | Bits | Name | Access | Description |
@@ -69,12 +75,6 @@ The core of the PDP-11 with its memory bridge (docs/pdp11/core.md). The PS gives
 | 21 | PAGES | ro | After a stop: the program wrote registers of pages. The words 12 and 13 of STATE tell which ones, until the PS writes word 12. |
 | 22 | POSTED | ro | POSTED has a write. |
 | 23 | BUS_ERROR | ro | 1: the memory port gave an error. It stays until the reset of the PL. |
-
-### LIMIT
-
-| Bits | Name | Access | Description |
-|---|---|---|---|
-| 15:0 | INSTRUCTIONS | rw | The number. |
 
 ### DATA
 
@@ -98,6 +98,7 @@ The core of the PDP-11 with its memory bridge (docs/pdp11/core.md). The PS gives
 | 15:0 | WORD | ro | The word. |
 | 27:16 | PLACE | ro | The address in the I/O page, without its bit 0. |
 | 29:28 | BYTES | ro | The bytes: bit 0 is the low byte. |
+| 30 | MORE | ro | 1: there is another write after this one. |
 | 31 | VALID | ro | 0: there is no write. |
 
 ### FORGET

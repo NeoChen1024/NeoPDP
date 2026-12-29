@@ -47,6 +47,11 @@ const DATA_BYTES: u64 = 0o1000;
 const NUMBERS: u16 = 0o12000;
 const NUMBERS_COUNT: u64 = 64;
 
+/// Routines of two instructions for `numbers`. They have the same place in the small caches.
+const ROUTINES: u16 = 0o14000;
+const ROUTINES_COUNT: u16 = 6;
+const ROUTINE_BYTES: u16 = 128;
+
 /// The bases of the pages 0 and 1 of the program, for [`COPIES`] copies of it: the first ones are
 /// those of page 0.
 pub const BASES: u16 = 0o11700;
@@ -72,6 +77,9 @@ pub struct Mix {
     /// The pointers of `system` come from the memory, so that a store has its address late. Some
     /// addresses are relative to the PC.
     pub late: bool,
+    /// Instructions that write the number in their last word, and writes to routines whose lines go
+    /// away from the small caches while the core has the old instructions.
+    pub numbers: bool,
 }
 
 struct Writer<'a> {
@@ -139,7 +147,7 @@ impl Writer<'_> {
                 }
                 if mode & 7 == 6 { mode } else { mode | r }
             }
-            _ if write => 0o10 | r,
+            _ if write && !self.mix.numbers => 0o10 | r,
             _ => {
                 extra.push(self.number());
                 0o27
@@ -425,6 +433,27 @@ impl Writer<'_> {
         }
     }
 
+    fn routine(&mut self) -> u16 {
+        ROUTINES + ROUTINE_BYTES * self.rng.below(ROUTINES_COUNT.into()) as u16
+    }
+
+    /// A write to the first instruction of a routine, whose address comes late, and then calls of this
+    /// routine and of others.
+    fn routines(&mut self) {
+        let changed = self.routine();
+        self.put(0o012705, &[changed]);
+        // MUL #1,R5 keeps the address, and takes some clocks.
+        for _ in 0..self.rng.below(5) {
+            self.put(0o070527, &[1]);
+        }
+        let word = self.rng.pick(&[0o005200, 0o005300, 0o005100]) | self.rng.below(5) as u16;
+        self.put(0o012715, &[word]);
+        for n in 0..1 + self.rng.below(5) {
+            let called = if n == 0 { changed } else { self.routine() };
+            self.put(0o004737, &[called]);
+        }
+    }
+
     fn put(&mut self, word: u16, extra: &[u16]) {
         self.starts.push(self.pc());
         self.words.push(word);
@@ -438,6 +467,10 @@ impl Writer<'_> {
         }
         if self.mix.system && self.rng.one_in(4) {
             self.system();
+            return;
+        }
+        if self.mix.numbers && self.rng.one_in(12) {
+            self.routines();
             return;
         }
         let mut extra = Vec::new();
@@ -721,6 +754,10 @@ pub fn memory(rng: &mut Random, mix: Mix, words: usize) -> (u16, Vec<u16>) {
             _ => rng.next() as u16,
         };
         put(DATA + 2 * k, word);
+    }
+    for k in 0..if mix.numbers { ROUTINES_COUNT } else { 0 } {
+        put(ROUTINES + ROUTINE_BYTES * k, 0o005200 | (k % 5));
+        put(ROUTINES + ROUTINE_BYTES * k + 2, 0o000207);
     }
     for k in 0..if mix.floating {
         NUMBERS_COUNT as u16

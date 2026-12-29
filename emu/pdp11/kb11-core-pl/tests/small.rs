@@ -328,6 +328,7 @@ fn small() {
     memory_management(&model);
     flags_after_status(&model);
     other_code_at_a_branch(&model);
+    numbers_that_count(&model);
     panel_registers(&model);
     panel(&model);
     let mut posted = 0;
@@ -494,6 +495,33 @@ fn other_code_at_a_branch(model: &std::ffi::OsString) {
         let clocks = p.pl.clocks().0;
         assert!(clocks < 5 * u64::from(PASSES), "{clocks} clocks");
     }
+}
+
+/// RT-11 has counters in its instructions: INC #n. The core does them itself, and it sees the new number in the
+/// next pass.
+fn numbers_that_count(model: &std::ffi::OsString) {
+    // INC #0; DEC #0; ADD #3,#0; MOVB R1,#0; MOV @#(the first number),R0; SOB.
+    const PASSES: u16 = 2000;
+    let mut code = vec![0o012706, 0o1776, 0o012701, PASSES];
+    let top = code.len();
+    code.extend([0o005227, 0, 0o005327, 0, 0o062727, 3, 0, 0o110127, 0o1400]);
+    code.extend([0o013700, MAIN + 2 * (top as u16 + 1)]);
+    code.extend([0o077100 | (code.len() + 1 - top) as u16, 0o000777]);
+    let mut p = Pair::new(model, || {
+        let mut m = kb11_machine::Machine::new(0o1_000_000);
+        let words = m.bus.memory.words_mut();
+        words[usize::from(MAIN) / 2..][..code.len()].copy_from_slice(&code);
+        m
+    });
+    p.both(|m| m.start(MAIN));
+    let end = 2 + 6 * u64::from(PASSES);
+    while p.pl.time() < end {
+        p.run(end - p.pl.time()).unwrap();
+    }
+    p.compare_memory().unwrap();
+    assert_eq!(p.pl.cpu.registers()[0], PASSES);
+    let c = &p.pl.counts;
+    assert!(c.starts < 10, "{c:?}");
 }
 
 /// The registers of the front panel without the driver, which only writes them.

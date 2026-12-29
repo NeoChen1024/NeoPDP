@@ -272,23 +272,33 @@ impl Machine {
         self.regs.write32(map::STATE.offset + 4 * n, word);
     }
 
-    /// Waits until the core stops or has an access. Returns STATUS.
-    fn wait(&mut self) -> R<u32> {
+    /// Waits until the core stops or has an access. Returns STATUS and DATA: the board reads them with one
+    /// access.
+    fn wait(&mut self) -> R<(u32, u32)> {
+        const {
+            assert!(
+                map::DATA.offset == map::STATUS.offset + 4 && map::STATUS.offset.is_multiple_of(8)
+            )
+        };
         let mut last = None;
         // The clock of the host takes more time than a register.
         let mut since = None;
         let mut polls = 0_u32;
         loop {
             let model = self.regs.clock_until_stop(CLOCKS);
-            let s = match model {
-                Some(s) => s,
-                None => self.read(map::STATUS),
+            let (s, data) = match model {
+                Some(s) => (s, None),
+                None => {
+                    let mut two = [0; 2];
+                    self.regs.read_many(map::STATUS.offset, &mut two);
+                    (two[0], Some(two[1]))
+                }
             };
             if map::status::BUS_ERROR.get(s) != 0 {
                 return Err("the memory port of the core gave an error".into());
             }
             if map::status::STATE.get(s) != map::status::state::RUNS {
-                return Ok(s);
+                return Ok((s, data.unwrap_or_else(|| self.read(map::DATA))));
             }
             if let Some(f) = self.regs.fault() {
                 return Err(f);
@@ -298,7 +308,7 @@ impl Machine {
                 continue;
             }
             // Each instruction has an end.
-            let now = Some(self.read(map::DATA));
+            let now = Some(data.unwrap_or_else(|| self.read(map::DATA)));
             if now != last {
                 (last, since) = (now, Some(Instant::now()));
             } else if model.is_some() || since.is_some_and(|s| s.elapsed() > PATIENCE) {
@@ -463,11 +473,10 @@ impl Machine {
         if map::status::POSTED.get(status) == 0 {
             return;
         }
-        loop {
+        let mut more = true;
+        while more {
             let v = self.read(map::POSTED);
-            if map::posted::VALID.get(v) == 0 {
-                return;
-            }
+            more = map::posted::MORE.get(v) != 0;
             self.counts.posted += 1;
             let address = IO_PAGE + 2 * map::posted::PLACE.get(v);
             let word = map::posted::WORD.get(v) as u16;
@@ -567,17 +576,17 @@ impl Machine {
         self.panel.0 &= !map::panel::HOLD.mask();
         self.counts.starts += 1;
         let mut vector = None;
-        let s = loop {
-            let s = self.wait()?;
+        let (s, data) = loop {
+            let (s, data) = self.wait()?;
             barrier();
             if map::status::STATE.get(s) != map::status::state::ACCESS {
-                break s;
+                break (s, data);
             }
-            self.access(start, &mut limit, s, &mut vector);
+            self.access(start, &mut limit, s, data, &mut vector);
         };
         self.status = s;
         (self.away, self.floating_away) = (true, true);
-        let done = map::data::DONE.get(self.read(map::DATA));
+        let done = map::data::DONE.get(data);
         if let Some(f) = self.regs.fault() {
             return Err(f);
         }
@@ -630,11 +639,17 @@ impl Machine {
         word.is_none_or(|w| w >> 12 == 0o17 || w == RESET)
     }
 
-    /// The access that waits. `start` is the time of the start of the core.
-    fn access(&mut self, start: Time, limit: &mut u32, s: u32, vector: &mut Option<u16>) {
+    /// The access that waits, with STATUS and DATA. `start` is the time of the start of the core.
+    fn access(
+        &mut self,
+        start: Time,
+        limit: &mut u32,
+        s: u32,
+        data: u32,
+        vector: &mut Option<u16>,
+    ) {
         use map::status as st;
         self.counts.accesses += 1;
-        let data = self.read(map::DATA);
         let done = map::data::DONE.get(data);
         let now = start + Time::from(done) + 1;
         self.m.bus.set_time(now);

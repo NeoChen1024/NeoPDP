@@ -93,10 +93,14 @@ instruction of the list, and the PS does it:
 - an instruction with an error, or with a trap of the memory management;
 - a trap or a return to a PS with the T bit;
 - a push of a trap or of JSR to a register of the I/O page, and a pointer of MTPI from there;
-- the uses of the PC that no compiler makes, for example `ADD R0,PC` and `MOV R0,(PC)+`;
+- the uses of the PC that no compiler makes, for example `ADD R0,PC` and `MOV R0,(PC)`;
 - JSR with an indirect address and a link register other than the PC.
 
 At a stop, the registers are those before the instruction, and all stores are in the memory.
+
+RT-11 has counters in its instructions: `INC #0` writes the number in its own last word. For the logic, such a
+destination is an operand in the memory with a known address, in the I space. The store goes to a line of
+the instruction cache, so the front end starts again after it, as after each write to the program.
 
 **Two instructions in each clock.** The front end gives two instructions, and the next two come when
 both have left K. In each clock, the first one that is not done gives one place. If this is its
@@ -243,14 +247,14 @@ wrong guesses, 7 and 6 new starts of the front end by R, and 73 and 37 loads tha
 strategies of the placement: the setup slack at 10 ns is 0.15 ns (`ExtraTimingOpt`) and 0.03 ns
 (`Explore`). The core uses 24300 LUTs, 10700 registers, 21 RAMB36 and 16 RAMB18. This was before the
 floating point. **[measured]** 2026-12-29: the complete design of `make synth-pdp11` with the floating point and the
-front panel has a setup slack of 0.018 ns at 10 ns. It uses 30784 LUTs, 14523 registers, 44 RAMB36, 23 RAMB18
-and 4 DSP blocks. The front panel is 666 of these LUTs.
+front panel has a setup slack of 0.025 ns at 10 ns. It uses 30851 LUTs, 14539 registers, 44 RAMB36, 23 RAMB18
+and 4 DSP blocks. The front panel is 665 of these LUTs.
 
 **The speed grade.** The chip of the board has the speed grade -1. Design decision, 2026-12-29: Vivado builds the
 design for -1, but the setup time must only be right for -2. This gives room for more logic, and a path becomes
 slower than -1 permits only if it must. The hold time must be right for -1. `build.sh` prints the slacks for both.
 
-- **[measured]** 2026-12-29: the same design has a setup slack of 0.004 ns for -1 and of 1.760 ns for -2.
+- **[measured]** 2026-12-29: the same design has a setup slack of 0.025 ns for -1 and of 1.698 ns for -2.
 - The setup slack of Vivado is for the slow corner of the chip. **[measured]** 2026-12-29, `xadc` of Linux: the chip has
   53 °C to 55 °C and a core voltage of 1.02 V during the tests.
 - **[measured]** 2026-12-29: a build for -2 with 1.95 ns too much for -1, and a build for -3 with 3.30 ns too much, did
@@ -358,11 +362,11 @@ the instructions of a complete run, with the work of the PS, for each second:
 
 | Script | `kb11-core-soft` on the board | The core in the PL | Instructions for each clock, without the waits for the PS |
 |---|---|---|---|
-| RT-11, `files` | 1.73 MIPS | 16.1 MIPS | 0.74 |
-| Unix V5, `session` | 1.20 MIPS | 71.5 MIPS | 1.00 |
-| Unix V5, `kernel` | 1.18 MIPS | 65.1 MIPS | 0.89 |
-| 2.11BSD, `tape` | 1.14 MIPS | 48.1 MIPS | 0.74 |
-| 2.11BSD, `session` | 1.13 MIPS | 44.8 MIPS | 0.79 |
+| RT-11, `files` | 1.73 MIPS | 38.8 MIPS | 0.71 |
+| Unix V5, `session` | 1.20 MIPS | 71.8 MIPS | 1.00 |
+| Unix V5, `kernel` | 1.18 MIPS | 65.3 MIPS | 0.89 |
+| 2.11BSD, `tape` | 1.14 MIPS | 50.3 MIPS | 0.74 |
+| 2.11BSD, `session` | 1.13 MIPS | 44.5 MIPS | 0.79 |
 
 Where the time of the 2.11BSD session goes, **[measured]** 2026-12-29, of 9.0 s:
 

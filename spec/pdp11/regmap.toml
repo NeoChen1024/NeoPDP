@@ -12,7 +12,7 @@ The core of the PDP-11 with its memory bridge (docs/pdp11/core.md). The PS gives
 state and a limit, does the accesses to the devices that have an effect, and does the \
 instructions that the logic does not have."""
 id = 0x4B42_3131       # "KB11"
-version = 5
+version = 6
 window_bytes = 0x10_0000
 
 [block.hp]
@@ -34,7 +34,7 @@ description = "Constant. Identifies the design. Read it before any other registe
 name = "VERSION"
 offset = 0x004
 access = "ro"
-reset = 5
+reset = 6
 description = "Version of this register map."
 
 [[block.register]]
@@ -95,8 +95,21 @@ width = 16
 description = "With RUN: the register LIMIT."
 
 [[block.register]]
-name = "STATUS"
+name = "LIMIT"
 offset = 0x014
+access = "rw"
+reset = 0
+description = "The core stops when DATA.DONE has this value. Write it only while STATE is not RUNS, and not below DATA.DONE."
+
+[[block.register.field]]
+name = "INSTRUCTIONS"
+lsb = 0
+width = 16
+description = "The number."
+
+[[block.register]]
+name = "STATUS"
+offset = 0x018
 access = "ro"
 reset = 0
 description = "The state of the core, with the access that waits. KIND, BYTES and ADDRESS have a meaning only if STATE is ACCESS."
@@ -152,21 +165,8 @@ width = 1
 description = "1: the memory port gave an error. It stays until the reset of the PL."
 
 [[block.register]]
-name = "LIMIT"
-offset = 0x018
-access = "rw"
-reset = 0
-description = "The core stops when DATA.DONE has this value. Write it only while STATE is not RUNS, and not below DATA.DONE."
-
-[[block.register.field]]
-name = "INSTRUCTIONS"
-lsb = 0
-width = 16
-description = "The number."
-
-[[block.register]]
 name = "DATA"
-offset = 0x020
+offset = 0x01C
 access = "ro"
 reset = 0
 description = "What the PS needs with STATUS."
@@ -232,6 +232,12 @@ name = "BYTES"
 lsb = 28
 width = 2
 description = "The bytes: bit 0 is the low byte."
+
+[[block.register.field]]
+name = "MORE"
+lsb = 30
+width = 1
+description = "1: there is another write after this one."
 
 [[block.register.field]]
 name = "VALID"

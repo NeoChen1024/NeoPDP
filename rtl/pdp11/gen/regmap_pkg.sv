@@ -6,7 +6,7 @@
 package core_regmap_pkg;
   localparam [31:0] WINDOW_BYTES = 32'h00100000;
   localparam [31:0] ID_VALUE = 32'h4B423131;
-  localparam [31:0] VERSION_VALUE = 32'h00000005;
+  localparam [31:0] VERSION_VALUE = 32'h00000006;
   // The reserved region of the board interface: docs/pl-interface.md of https://github.com/NeoChen1024/PYNQ-Z2, tag pl-interface-v1. A word of the guest memory has 2 bytes, the low byte first.
   localparam [31:0] HP_BASE = 32'h1F000000;
   localparam [31:0] HP_SIZE = 32'h01000000;
@@ -19,7 +19,7 @@ package core_regmap_pkg;
 
   // VERSION (ro): Version of this register map.
   localparam [31:0] VERSION_OFFSET = 32'h00000004;
-  localparam [31:0] VERSION_RESET = 32'h00000005;
+  localparam [31:0] VERSION_RESET = 32'h00000006;
   localparam [31:0] VERSION_MASK = 32'hFFFFFFFF;
 
   // BUILD (ro): The first 32 bits of the git commit of the build. The Vivado script sets it.
@@ -55,8 +55,16 @@ package core_regmap_pkg;
   localparam [31:0] CTRL_LIMIT_WIDTH = 32'd16;
   localparam [31:0] CTRL_LIMIT_MASK = 32'hFFFF0000;
 
+  // LIMIT (rw): The core stops when DATA.DONE has this value. Write it only while STATE is not RUNS, and not below DATA.DONE.
+  localparam [31:0] LIMIT_OFFSET = 32'h00000014;
+  localparam [31:0] LIMIT_RESET = 32'h00000000;
+  localparam [31:0] LIMIT_MASK = 32'h0000FFFF;
+  localparam [31:0] LIMIT_INSTRUCTIONS_LSB = 32'd0;
+  localparam [31:0] LIMIT_INSTRUCTIONS_WIDTH = 32'd16;
+  localparam [31:0] LIMIT_INSTRUCTIONS_MASK = 32'h0000FFFF;
+
   // STATUS (ro): The state of the core, with the access that waits. KIND, BYTES and ADDRESS have a meaning only if STATE is ACCESS.
-  localparam [31:0] STATUS_OFFSET = 32'h00000014;
+  localparam [31:0] STATUS_OFFSET = 32'h00000018;
   localparam [31:0] STATUS_RESET = 32'h00000000;
   localparam [31:0] STATUS_MASK = 32'h00FFFFFF;
   localparam [31:0] STATUS_STATE_LSB = 32'd0;
@@ -92,16 +100,8 @@ package core_regmap_pkg;
   localparam [31:0] STATUS_BUS_ERROR_WIDTH = 32'd1;
   localparam [31:0] STATUS_BUS_ERROR_MASK = 32'h00800000;
 
-  // LIMIT (rw): The core stops when DATA.DONE has this value. Write it only while STATE is not RUNS, and not below DATA.DONE.
-  localparam [31:0] LIMIT_OFFSET = 32'h00000018;
-  localparam [31:0] LIMIT_RESET = 32'h00000000;
-  localparam [31:0] LIMIT_MASK = 32'h0000FFFF;
-  localparam [31:0] LIMIT_INSTRUCTIONS_LSB = 32'd0;
-  localparam [31:0] LIMIT_INSTRUCTIONS_WIDTH = 32'd16;
-  localparam [31:0] LIMIT_INSTRUCTIONS_MASK = 32'h0000FFFF;
-
   // DATA (ro): What the PS needs with STATUS.
-  localparam [31:0] DATA_OFFSET = 32'h00000020;
+  localparam [31:0] DATA_OFFSET = 32'h0000001C;
   localparam [31:0] DATA_RESET = 32'h00000000;
   localparam [31:0] DATA_MASK = 32'hFFFFFFFF;
   localparam [31:0] DATA_WORD_LSB = 32'd0;
@@ -128,7 +128,7 @@ package core_regmap_pkg;
   // POSTED (ro): The oldest write to a register for which the core did not wait. A read takes it out. The writes are in the order of the program, before the access that waits.
   localparam [31:0] POSTED_OFFSET = 32'h00000028;
   localparam [31:0] POSTED_RESET = 32'h00000000;
-  localparam [31:0] POSTED_MASK = 32'hBFFFFFFF;
+  localparam [31:0] POSTED_MASK = 32'hFFFFFFFF;
   localparam [31:0] POSTED_WORD_LSB = 32'd0;
   localparam [31:0] POSTED_WORD_WIDTH = 32'd16;
   localparam [31:0] POSTED_WORD_MASK = 32'h0000FFFF;
@@ -138,6 +138,9 @@ package core_regmap_pkg;
   localparam [31:0] POSTED_BYTES_LSB = 32'd28;
   localparam [31:0] POSTED_BYTES_WIDTH = 32'd2;
   localparam [31:0] POSTED_BYTES_MASK = 32'h30000000;
+  localparam [31:0] POSTED_MORE_LSB = 32'd30;
+  localparam [31:0] POSTED_MORE_WIDTH = 32'd1;
+  localparam [31:0] POSTED_MORE_MASK = 32'h40000000;
   localparam [31:0] POSTED_VALID_LSB = 32'd31;
   localparam [31:0] POSTED_VALID_WIDTH = 32'd1;
   localparam [31:0] POSTED_VALID_MASK = 32'h80000000;

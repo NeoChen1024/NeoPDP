@@ -6,7 +6,7 @@ use kb11_core_soft::instructions::{Op, decode};
 /// An operand that uses the PC in a way that no compiler makes.
 fn strange(spec: u16, written: bool) -> bool {
     let mode = spec >> 3 & 7;
-    spec & 7 == 7 && (matches!(mode, 1 | 4 | 5) || written && matches!(mode, 0 | 2))
+    spec & 7 == 7 && (matches!(mode, 1 | 4 | 5) || written && mode == 0)
 }
 
 /// The same for an operand in the pages of the previous mode.
@@ -80,7 +80,7 @@ pub fn is_for_the_ps(word: u16) -> bool {
         Op::Spl | Op::Emt | Op::Trap | Op::Bpt | Op::Iot | Op::Rti | Op::Rtt => false,
         Op::Cfcc | Op::Setf | Op::Setd | Op::Seti | Op::Setl => false,
         Op::Ldfps | Op::Ldexp | Op::Ldcif => strange(d, false) || d == 7,
-        Op::Stfps | Op::Stexp | Op::Stcfi => strange(d, true),
+        Op::Stfps | Op::Stexp | Op::Stcfi => strange(d, true) || d == 0o27,
         Op::Stf | Op::Stcfd | Op::Clrf => strange_floating(d) || d == 0o27,
         Op::Absf | Op::Negf => mode != 0 || d >= 6,
         Op::Ldf | Op::Addf | Op::Subf | Op::Mulf | Op::Divf | Op::Modf | Op::Cmpf | Op::Tstf => {

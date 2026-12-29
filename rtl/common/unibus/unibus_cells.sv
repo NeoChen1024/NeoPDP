@@ -26,6 +26,7 @@ module unibus_cells #(
     input  logic [15:0]               set_word,
     // The oldest write in the queue.
     output logic                      posted,
+    output logic                      posted_more,  // another one is after it
     output logic [$clog2(PLACES)-1:0] posted_at,
     output logic [15:0]               posted_word,
     output logic [1:0]                posted_bytes,
@@ -72,6 +73,7 @@ module unibus_cells #(
   assign posts_it = state == LOOK && write && marks[1] && !full && !ask;
   assign changes = posts_it && marks[0];
   assign posted = count != '0;
+  assign posted_more = count > (POST + 1)'(1);
   assign {posted_at, posted_word, posted_bytes} = posts[first];
 
   assign done = state == DONE;

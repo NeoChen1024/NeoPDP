@@ -5,7 +5,8 @@
 //!
 //! Usage: `kb11-cosim TESTBENCH [SEED [PROGRAMS [INSTRUCTIONS [FIRST]]]]`, with the programs
 //! FIRST to PROGRAMS - 1, which have floating point if SEED is 100 to 199 or has an `f` at its end,
-//! and the work of a system if it is 200 to 299, or
+//! and the work of a system if it is 200 to 299. Those of 300 to 399 also write into their own
+//! instructions (`Mix::numbers`), or
 //! `kb11-cosim TESTBENCH real SCRIPT DIRECTORY [PART PARTS]` for the instructions of a
 //! workload (`real.rs`), or `kb11-cosim TESTBENCH diag IMAGE NAME END [LIMIT]` for a DEC
 //! diagnostic, up to the message END or for LIMIT instructions (`diag.rs`).
@@ -30,8 +31,9 @@ use program::{Mix, Random, STACK};
 /// The programs of these seeds have floating point, or the work of a system. All others must stay as
 /// they are: `tests/pdp11/core-seeds.txt` has some of them.
 const FLOATING: std::ops::Range<u64> = 100..200;
-const SYSTEM: std::ops::Range<u64> = 200..300;
+const SYSTEM: [std::ops::Range<u64>; 2] = [200..300, 350..400];
 const LATE: std::ops::Range<u64> = 250..300;
+const NUMBERS: std::ops::Range<u64> = 300..400;
 
 fn one_program(
     bench: &mut Bench,
@@ -49,8 +51,9 @@ fn one_program(
         stores: seed.is_multiple_of(2),
         // Without a number of `rng`, so that the programs of the other seeds stay the same.
         floating: floating || FLOATING.contains(&(seed / 1_000_000)),
-        system: SYSTEM.contains(&(seed / 1_000_000)),
+        system: SYSTEM.iter().any(|s| s.contains(&(seed / 1_000_000))),
         late: LATE.contains(&(seed / 1_000_000)),
+        numbers: NUMBERS.contains(&(seed / 1_000_000)),
     };
     let relocated = rng.one_in(2);
     let times = match rng.one_in(3) {

@@ -99,7 +99,8 @@ $(eval $(call verilate,$(TB_KB11_SMALL),$(TB_KB11_SOURCES),,$(TB_KB11_OPTIONS) -
 # The core with its registers, for the program of the PS.
 TB_KB11_PL = $(BUILD_DIR)/tb/kb11/tb_pl
 $(eval $(call verilate,$(TB_KB11_PL),$(KB11_RTL) $(KB11_PL_RTL) tb/common/pl/tb_pl.cpp,$(TB_CORE_HEADERS) tb/pdp11/gen/regmap.h,$(TB_CORE_OPTIONS) -Wno-UNUSEDPARAM -Wno-PINCONNECTEMPTY $(call tb_pl,kb11_pl,pdp11,4)))
-# From the seed 100 on, the programs have floating point, and from the seed 200 on the work of a system.
+# From the seed 100 on, the programs have floating point, from the seed 200 on the work of a system, and from the
+# seed 300 on writes into their own instructions.
 cosim-pdp11: $(TB_KB11) $(TB_KB11_SMALL) kb11-cosim ## Random programs on the core of the PDP-11 (COSIM_SEEDS)
 	@pids=; for s in $(COSIM_SEEDS); do \
 	    $(NICE) $(BIN)/kb11-cosim $(TB_KB11) $$s & pids="$$pids $$!"; \
@@ -109,6 +110,9 @@ cosim-pdp11: $(TB_KB11) $(TB_KB11_SMALL) kb11-cosim ## Random programs on the co
 	    $(NICE) $(BIN)/kb11-cosim $(TB_KB11) 20$$s & pids="$$pids $$!"; \
 	    $(NICE) $(BIN)/kb11-cosim $(TB_KB11_SMALL) 21$$s & pids="$$pids $$!"; \
 	    $(NICE) $(BIN)/kb11-cosim $(TB_KB11) 25$$s & pids="$$pids $$!"; \
+	    $(NICE) $(BIN)/kb11-cosim $(TB_KB11) 30$$s & pids="$$pids $$!"; \
+	    $(NICE) $(BIN)/kb11-cosim $(TB_KB11_SMALL) 31$$s & pids="$$pids $$!"; \
+	    $(NICE) $(BIN)/kb11-cosim $(TB_KB11_SMALL) 35$$s & pids="$$pids $$!"; \
 	done; \
 	$(NICE) tests/pdp11/core-seeds.sh $(BIN)/kb11-cosim $(TB_KB11) $(TB_KB11_SMALL) & pids="$$pids $$!"; \
 	fail=0; for p in $$pids; do wait $$p || fail=1; done; exit $$fail

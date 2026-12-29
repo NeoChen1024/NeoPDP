@@ -117,7 +117,7 @@ module kb11_regs #(
   always_ff @(posedge clk) bus_error <= !rst && (bus_error || error);
 
   // ------------------------------------------- the accesses to the devices
-  logic cell_set, cell_done, cell_asks, posted, posted_next;
+  logic cell_set, cell_done, cell_asks, posted, posted_more, posted_next;
   logic [11:0] cell_at, posted_at;
   logic [17:0] cell_data;
   logic [15:0] cell_word, posted_word, reply_word;
@@ -140,6 +140,7 @@ module kb11_regs #(
       .set_marks(cell_data[17:16]),
       .set_word(cell_data[15:0]),
       .posted(posted),
+      .posted_more(posted_more),
       .posted_at(posted_at),
       .posted_word(posted_word),
       .posted_bytes(posted_bytes),
@@ -290,7 +291,7 @@ module kb11_regs #(
       };
       LIMIT_OFFSET: own = limit;
       DATA_OFFSET: own = {count[15:0], reg_data};
-      POSTED_OFFSET: own = {posted, 1'b0, posted_bytes, posted_at, posted_word};
+      POSTED_OFFSET: own = {posted, posted_more, posted_bytes, posted_at, posted_word};
       GUEST_BASE_OFFSET: own = base;
       IRQ_EN_OFFSET: own = 32'(irq_en);
       TRACE_POS_OFFSET: own = 32'(pos);

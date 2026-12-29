@@ -159,7 +159,7 @@ package kb11_pkg;
   // together with one that has the place 4.
   localparam need_t FP_NEED = 7'b0010000;
   function automatic need_t need_of(input logic [15:0] w);
-    logic mfp, mtp, eis, two, one, s_mem, s_pointer, d_mem, d_pointer, d_load, fused, copy;
+    logic mfp, mtp, eis, two, one, writes, s_mem, s_pointer, d_mem, d_pointer, d_load, fused, copy;
     logic [5:0] s, d;
     logic [3:0] op;
     mfp = w[14:6] == 9'o065;
@@ -172,11 +172,13 @@ package kb11_pkg;
     s = mfp || eis ? w[5:0] : mtp ? 6'o26 : w[11:6];
     d = mfp ? 6'o46 : w[5:0];
     s_mem = s[2:0] == 3'd7 ? s[5:3] inside {3'd3, 3'd6, 3'd7} : s[5:3] != 3'd0;
-    d_mem = d[2:0] == 3'd7 ? d[5:3] inside {3'd3, 3'd6, 3'd7} : d[5:3] != 3'd0;
+    // Not CMP, BIT and TST. They only read the word of an operand #n, and the others write it.
+    op = w[9:6];
+    writes = !(two && w[14:12] inside {3'd2, 3'd3} || w[14:9] == 6'o05 && op == 4'o17);
+    d_mem = d[2:0] == 3'd7 ? d[5:3] inside {3'd3, 3'd6, 3'd7} || d[5:3] == 3'd2 && writes : d[5:3] != 3'd0;
     s_pointer = s[2:0] == 3'd7 ? s[5:3] == 3'd7 : s[5:3] inside {3'd3, 3'd5, 3'd7};
     d_pointer = d[2:0] == 3'd7 ? d[5:3] == 3'd7 : d[5:3] inside {3'd3, 3'd5, 3'd7};
     // MOV, CLR and SXT do not read the destination.
-    op = w[9:6];
     d_load = d_mem && !(mfp || mtp || two && w[14:12] == 3'd1 || w[14:9] == 6'o05 && op == 4'o10 ||
                         w[15:6] == 10'o0067);
     fused = s_mem && !d_load && !d_pointer;

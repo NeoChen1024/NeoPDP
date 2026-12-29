@@ -203,6 +203,14 @@ module kb11_decode
     s.at.first = w[14:12] inside {[3'd1 : 3'd6]} && s_spec inside {6'o37, 6'o67};
     s.at.absolute = s_spec == 6'o37;
     d = operand(d_spec, s_extra ? word[2] : word[1], next, s_extra ? sum_last : sum_only, is_byte, set, d_mode, map);
+    // The destination #n is the last word of the instruction itself, in the I space. RT-11 has counters
+    // there: INC #n.
+    if (d_spec == 6'o27 && known && writes_d && !is_eis) begin
+      d = '0;
+      d.mem = 1'b1;
+      d.at.number = s_extra ? pc + 16'd4 : after_first;
+      d.at.map = {map[2:1], 1'b0};
+    end
     // BIT (PC),@X(R5): a compiler uses the word of the X as the number too.
     if (s_spec == 6'o17 && two && d_extra) begin
       s = '0;

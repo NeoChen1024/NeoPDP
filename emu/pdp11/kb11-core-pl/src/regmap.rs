@@ -10,7 +10,7 @@ pub mod core {
     /// Value of the ID register.
     pub const ID_VALUE: u32 = 0x4b42_3131;
     /// Version of the register map.
-    pub const VERSION_VALUE: u32 = 5;
+    pub const VERSION_VALUE: u32 = 6;
     /// Bus address of the HP memory. The reserved region of the board interface: docs/pl-interface.md of https://github.com/NeoChen1024/PYNQ-Z2, tag pl-interface-v1. A word of the guest memory has 2 bytes, the low byte first.
     pub const HP_BASE: u32 = 0x1f00_0000;
     /// Size of the HP memory in bytes.
@@ -25,7 +25,7 @@ pub mod core {
     /// Version of this register map. Access: ro.
     pub const VERSION: Reg = Reg {
         offset: 0x004,
-        reset: 0x0000_0005,
+        reset: 0x0000_0006,
     };
 
     /// The first 32 bits of the git commit of the build. The Vivado script sets it. Access: ro.
@@ -46,21 +46,21 @@ pub mod core {
         reset: 0x0000_0000,
     };
 
-    /// The state of the core, with the access that waits. KIND, BYTES and ADDRESS have a meaning only if STATE is ACCESS. Access: ro.
-    pub const STATUS: Reg = Reg {
+    /// The core stops when DATA.DONE has this value. Write it only while STATE is not RUNS, and not below DATA.DONE. Access: rw.
+    pub const LIMIT: Reg = Reg {
         offset: 0x014,
         reset: 0x0000_0000,
     };
 
-    /// The core stops when DATA.DONE has this value. Write it only while STATE is not RUNS, and not below DATA.DONE. Access: rw.
-    pub const LIMIT: Reg = Reg {
+    /// The state of the core, with the access that waits. KIND, BYTES and ADDRESS have a meaning only if STATE is ACCESS. Access: ro.
+    pub const STATUS: Reg = Reg {
         offset: 0x018,
         reset: 0x0000_0000,
     };
 
     /// What the PS needs with STATUS. Access: ro.
     pub const DATA: Reg = Reg {
-        offset: 0x020,
+        offset: 0x01c,
         reset: 0x0000_0000,
     };
 
@@ -188,6 +188,17 @@ pub mod core {
         };
     }
 
+    /// Fields of [`LIMIT`].
+    pub mod limit {
+        use super::Field;
+
+        /// The number. Access: rw.
+        pub const INSTRUCTIONS: Field = Field {
+            lsb: 0,
+            width: 16,
+        };
+    }
+
     /// Fields of [`STATUS`].
     pub mod status {
         use super::Field;
@@ -257,17 +268,6 @@ pub mod core {
         }
     }
 
-    /// Fields of [`LIMIT`].
-    pub mod limit {
-        use super::Field;
-
-        /// The number. Access: rw.
-        pub const INSTRUCTIONS: Field = Field {
-            lsb: 0,
-            width: 16,
-        };
-    }
-
     /// Fields of [`DATA`].
     pub mod data {
         use super::Field;
@@ -328,6 +328,12 @@ pub mod core {
         pub const BYTES: Field = Field {
             lsb: 28,
             width: 2,
+        };
+
+        /// 1: there is another write after this one. Access: ro.
+        pub const MORE: Field = Field {
+            lsb: 30,
+            width: 1,
         };
 
         /// 0: there is no write. Access: ro.

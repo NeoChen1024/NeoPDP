@@ -254,6 +254,23 @@ impl Mmu {
 
     // ---- The relocation --------------------------------------------------------------
 
+    /// The physical address of a reference that has no effect other than [`Mmu::last`], and that is not
+    /// to the I/O page. None: [`Mmu::physical`] must do it.
+    #[inline(always)]
+    pub(crate) fn hit(&mut self, address: u16, space: Space, write: bool, ps: u16) -> Option<u32> {
+        if self.mmr0 & (ENABLE | MAINTENANCE) == 0 {
+            return (address < 0o160000).then_some(u32::from(address));
+        }
+        let page = self.page(address, space, ps);
+        let window = &self.windows.0[usize::from(write)][page];
+        let offset = address % PAGE;
+        if offset.wrapping_sub(window.start) < window.size {
+            self.last = page;
+            return Some(window.base + u32::from(offset));
+        }
+        None
+    }
+
     /// The physical address, or None for an abort. `write` is also on for the read
     /// of an operand that the instruction changes (TM, page IV-8-3).
     #[inline(always)]
@@ -267,14 +284,10 @@ impl Mmu {
         if self.mmr0 & (ENABLE | MAINTENANCE) == 0 {
             return Some(fixed(address));
         }
-        let page = self.page(address, space, ps);
-        let window = self.windows.0[usize::from(write)][page];
-        let offset = address % PAGE;
-        if offset.wrapping_sub(window.start) < window.size {
-            self.last = page;
-            return Some(window.base + u32::from(offset));
+        match self.hit(address, space, write, ps) {
+            Some(physical) => Some(physical),
+            None => self.relocate(address, space, write, ps),
         }
-        self.relocate(address, space, write, ps)
     }
 
     /// The physical address of an instruction, if a reference to it has no effect now.

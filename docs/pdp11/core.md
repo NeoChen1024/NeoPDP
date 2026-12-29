@@ -399,16 +399,16 @@ those of <https://github.com/davepl/pdpsrc/tree/403fa682942882b6c35775e90aeb9984
 
 | Program | The core in the PL | `kb11-core-soft` on a PC (Ryzen 7 5700X3D) | A real PDP-11 |
 |---|---|---|---|
-| Dhrystone 2.2, 500000 passes | 149254 in each second | 48860 in each second | PDP-11/44: 738 in each second (`BENCHMARK-RESULTS-20261019.txt`) |
-| Whetstone, 100 loops | 196.7 KWIPS | 198.0 KWIPS | PDP-11/73: approximately 11 KWIPS (`whetstone/README.md`) |
-| `mnist test`, 9855 of 10000 correct | 18.3 s | 28.3 s | Not known |
+| Dhrystone 2.2, 500000 passes | 149254 in each second | 60120 in each second | PDP-11/44: 738 in each second (`BENCHMARK-RESULTS-20261019.txt`) |
+| Whetstone, 100 loops | 196.7 KWIPS | 246.7 KWIPS | PDP-11/73: approximately 11 KWIPS (`whetstone/README.md`) |
+| `mnist test`, 9855 of 10000 correct | 18.3 s | 22.3 s | Not known |
 
 The numbers of the real machines are from the author of the programs. 9855 is also the number that the author gives.
 Dhrystone has 1.17 instructions in each clock, and Whetstone 0.30: one unit does all the floating point, and a
 number in the double precision needs 4 loads or 4 stores.
 
 A loop of a C program on 2.11BSD, with 3 million passes of additions, multiplications and one
-division in the double precision, takes 3.5 s on the core and 64.9 s on `kb11-core-soft` on the board.
+division in the double precision, takes 3.5 s on the core and 59.8 s on `kb11-core-soft` on the board.
 The core then does 0.18 instructions in each clock.
 
 

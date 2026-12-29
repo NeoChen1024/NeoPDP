@@ -428,6 +428,7 @@ impl Cpu {
         Ok(())
     }
 
+    #[inline(always)]
     pub(crate) fn read(&mut self, bus: &mut impl Bus, space: Space, address: u16) -> Access<u16> {
         self.even(address)?;
         self.read_any(bus, space, address, false)
@@ -448,7 +449,24 @@ impl Cpu {
         self.read_any(bus, space, address, true)
     }
 
+    #[inline(always)]
     fn read_any(
+        &mut self,
+        bus: &mut impl Bus,
+        space: Space,
+        address: u16,
+        write: bool,
+    ) -> Access<u16> {
+        if let Some(pa) = self.mmu.hit(address, space, write, self.ps) {
+            self.last_address = address;
+            return bus.read(pa & !1).ok_or_else(|| self.no_answer(pa & !1));
+        }
+        self.read_slowly(bus, space, address, write)
+    }
+
+    /// As [`Cpu::read_any`], with all that a reference does.
+    #[inline(never)]
+    fn read_slowly(
         &mut self,
         bus: &mut impl Bus,
         space: Space,
@@ -483,6 +501,10 @@ impl Cpu {
         word: u16,
     ) -> Access<()> {
         self.even(address)?;
+        if let Some(pa) = self.mmu.hit(address, space, true, self.ps) {
+            self.last_address = address;
+            return bus.write(pa, word).ok_or_else(|| self.no_answer(pa));
+        }
         let pa = self.physical(address, space, true)?;
         if pa >= IO_PAGE && self.write_internal(bus, pa, word, 0o177777) {
             bus.internal_write(pa, word, 0o177777);
@@ -775,6 +797,7 @@ impl Cpu {
 
     /// Reads the word at the PC. The PC changes also if the read has an error
     /// (Table B, item 28).
+    #[inline(always)]
     pub(crate) fn fetch(&mut self, bus: &mut impl Bus) -> Access<u16> {
         let address = self.r[PC];
         self.r[PC] = address.wrapping_add(2);

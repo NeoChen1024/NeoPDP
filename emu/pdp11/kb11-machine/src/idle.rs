@@ -137,7 +137,20 @@ impl Machine {
     pub fn step_idle(&mut self, until: Time) -> (State, Time) {
         let before = self.time();
         match self.cpu.state() {
-            State::Run if before < self.idle.next => (self.step(until), 0),
+            State::Run if before < self.idle.next => {
+                // The caller must see each character of the console when it comes.
+                let end = until.min(self.idle.next);
+                let printed = self.bus.console.output.len();
+                loop {
+                    let state = self.step(until);
+                    if state != State::Run
+                        || self.time() >= end
+                        || self.bus.console.output.len() != printed
+                    {
+                        return (state, 0);
+                    }
+                }
+            }
             State::Run if self.look_is_due(until) => self.look(until),
             State::Run => (self.step(until), 0),
             _ => {

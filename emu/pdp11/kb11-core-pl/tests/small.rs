@@ -329,6 +329,7 @@ fn small() {
     flags_after_status(&model);
     other_code_at_a_branch(&model);
     numbers_that_count(&model);
+    jumps_to_a_sum(&model);
     panel_registers(&model);
     panel(&model);
     let mut posted = 0;
@@ -520,6 +521,41 @@ fn numbers_that_count(model: &std::ffi::OsString) {
     }
     p.compare_memory().unwrap();
     assert_eq!(p.pl.cpu.registers()[0], PASSES);
+    let c = &p.pl.counts;
+    assert!(c.starts < 10, "{c:?}");
+}
+
+/// ADD x,PC with a table of distances, as in RT-11.
+fn jumps_to_a_sum(model: &std::ffi::OsString) {
+    // MOV R1,R2; BIC #177771,R2; ADD TABLE(R2),PC; four times INC R3 and SOB to the MOV; BR to itself.
+    const PASSES: u16 = 2000;
+    let mut code = vec![0o012706, 0o1776, 0o012701, PASSES];
+    let top = code.len();
+    let table = MAIN + 0o200;
+    code.extend([0o010102, 0o042702, 0o177771, 0o066207, table]);
+    let after = code.len();
+    let mut distances = Vec::new();
+    for n in 0..4 {
+        distances.push(2 * (code.len() - after) as u16);
+        code.push(0o005203);
+        code.push(0o077100 | (code.len() + 1 - top) as u16);
+        // Only the last pass comes here.
+        code.push(0o000400 | (3 * (3 - n)) as u16);
+    }
+    code.push(0o000777);
+    let mut p = Pair::new(model, || {
+        let mut m = kb11_machine::Machine::new(0o1_000_000);
+        let words = m.bus.memory.words_mut();
+        words[usize::from(MAIN) / 2..][..code.len()].copy_from_slice(&code);
+        words[usize::from(table) / 2..][..4].copy_from_slice(&distances);
+        m
+    });
+    p.both(|m| m.start(MAIN));
+    let end = 2 + 5 * u64::from(PASSES);
+    while p.pl.time() < end {
+        p.run(end - p.pl.time()).unwrap();
+    }
+    assert_eq!(p.pl.cpu.registers()[3], PASSES);
     let c = &p.pl.counts;
     assert!(c.starts < 10, "{c:?}");
 }

@@ -108,6 +108,7 @@ module kb11_decode
 
   logic two, one, is_byte, has_s, reads_d, writes_d, reads_c, reads_nzv, sets_c;
   logic known;
+  logic adds_pc;  // ADD x,PC
   op_e op;
   operand_t s, d;
   logic fused;  // the load of the source is in the last place
@@ -167,6 +168,7 @@ module kb11_decode
       endcase
     end
     known = two || one;
+    adds_pc = w[15:12] == 4'o06 && w[5:0] == 6'o07;
     // CLR and SXT read their operand on a KB11, but not here. No known program needs this read
     // of a register of a device.
     reads_d = !(op inside {OP_MOV, OP_CLR, OP_SXT});
@@ -451,7 +453,9 @@ module kb11_decode
       end
       default: begin
         if (known) begin
-          place.stop = has_s && s.bad || d.bad || writes_d && d.constant ||
+          // ADD x,PC is a jump to the sum. RT-11 has tables of distances for it.
+          if (adds_pc) place.flow = FLOW_JUMP;
+          place.stop = has_s && s.bad || d.bad || writes_d && d.constant && !adds_pc ||
               has_s && s.constant && d.constant;
           // The address of the last operand.
           place.load = d_load || fused;
@@ -484,7 +488,7 @@ module kb11_decode
           place.b_name = d.at.base;
           place.needs_c = reads_c;
           place.needs_nzv = reads_nzv;
-          place.write = writes_d && !d.mem;
+          place.write = writes_d && !d.mem && !adds_pc;
           place.write_name = d.at.base;
           place.write_nzv = 1'b1;
           place.write_c = sets_c;

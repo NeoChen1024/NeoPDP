@@ -91,6 +91,8 @@ struct Writer<'a> {
     /// The places of the branches and the jumps, whose targets come last.
     branches: Vec<usize>,
     jumps: Vec<usize>,
+    /// The places of the distances for ADD x,PC, and the address after this instruction.
+    distances: Vec<(usize, u16)>,
     mix: Mix,
 }
 
@@ -454,6 +456,39 @@ impl Writer<'_> {
         }
     }
 
+    /// ADD x,PC with a distance in a register, in the memory or behind a pointer.
+    fn jump_to_a_sum(&mut self) {
+        let r = self.rng.below(5) as u16;
+        let at = self.words.len() + 1;
+        let cell = self.data();
+        match self.rng.below(5) {
+            0 => {
+                self.put(0o012700 | r, &[0]);
+                self.put(0o060007 | r << 6, &[]);
+            }
+            1 => {
+                self.put(0o012737, &[0, cell]);
+                self.put(0o063707, &[cell]);
+            }
+            2 => {
+                self.put(0o012737, &[0, cell]);
+                self.put(0o012700 | r, &[cell]);
+                let word = self.rng.pick(&[0o061007, 0o062007]);
+                self.put(word | r << 6, &[]);
+            }
+            3 => {
+                self.put(0o012737, &[0, cell]);
+                self.put(0o012746, &[cell]);
+                self.put(0o063607, &[]);
+            }
+            _ => {
+                self.put(0o012746, &[0]);
+                self.put(0o062607, &[]);
+            }
+        }
+        self.distances.push((at, self.pc()));
+    }
+
     fn put(&mut self, word: u16, extra: &[u16]) {
         self.starts.push(self.pc());
         self.words.push(word);
@@ -469,9 +504,12 @@ impl Writer<'_> {
             self.system();
             return;
         }
-        if self.mix.numbers && self.rng.one_in(12) {
-            self.routines();
-            return;
+        if self.mix.numbers {
+            match self.rng.below(24) {
+                0 | 1 => return self.routines(),
+                2 | 3 => return self.jump_to_a_sum(),
+                _ => (),
+            }
         }
         let mut extra = Vec::new();
         let first = self.pc() + 2;
@@ -693,6 +731,7 @@ pub fn memory(rng: &mut Random, mix: Mix, words: usize) -> (u16, Vec<u16>) {
         starts: Vec::new(),
         branches: Vec::new(),
         jumps: Vec::new(),
+        distances: Vec::new(),
         mix,
     };
     // Some programs are short loops, and others leave the lines of the cache.
@@ -707,6 +746,7 @@ pub fn memory(rng: &mut Random, mix: Mix, words: usize) -> (u16, Vec<u16>) {
         starts,
         branches,
         jumps,
+        distances,
         rng,
         ..
     } = w;
@@ -729,6 +769,9 @@ pub fn memory(rng: &mut Random, mix: Mix, words: usize) -> (u16, Vec<u16>) {
         } else {
             target
         };
+    }
+    for (at, after) in distances {
+        words[at] = rng.pick(&starts).wrapping_sub(after);
     }
     for (k, &word) in words.iter().enumerate() {
         put(code + 2 * k as u16, word);

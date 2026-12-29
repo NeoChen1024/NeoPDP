@@ -49,6 +49,8 @@ pub fn is_for_the_ps(word: u16) -> bool {
         _ => s,
     };
     match decode(word) {
+        // A jump to the sum.
+        Op::Add if d == 0o07 => strange(s, false) || constant(s),
         Op::Mov | Op::Movb | Op::Bic | Op::Bicb | Op::Bis | Op::Bisb | Op::Add | Op::Sub => {
             strange(s, false) || strange(d, true)
         }

@@ -184,10 +184,12 @@ NeoKS10:
 NeoKB11, on the board at 100 MHz:
 
 * 71 MIPS in a session of Unix V5, and 65 MIPS while it compiles its own kernel, which takes 2 seconds.
-* 44 MIPS in a session of 2.11BSD that compiles `ls` and copies files.
+* 44 MIPS in a session of 2.11BSD that compiles `ls` and copies files. Its disk driver waits for a platter that
+  isn't there, so `make bsd-install` patches that out, which makes it 51.
+* 56 MIPS while RT-11 works with files.
 * About 10 MIPS in a loop that is mostly double precision, 10 times the interpreter below.
 * The Rust interpreter on the ARM core of the same board gets 1.1 to 1.7 MIPS.
-* Being out of order isn't free: about 31,000 LUTs with its front panel, more than twice the PDP-10 with its own.
+* Being out of order isn't free: about 32,000 LUTs with its front panel, more than twice the PDP-10 with its own.
 
 ## Docs and roadmap
 

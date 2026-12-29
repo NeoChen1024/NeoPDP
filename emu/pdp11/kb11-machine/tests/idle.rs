@@ -164,3 +164,26 @@ fn a_clock_from_outside() {
         assert_eq!(m.cpu.registers()[3], 0o172);
     }
 }
+
+// A look costs time, so a program that works gets fewer of them. A tick does not change this. A program that
+// waits in a loop leaves it for the tick, and the next look comes soon.
+#[test]
+fn a_tick_while_the_program_works() {
+    // INC R0; BR to it.
+    for (code, works) in [(vec![0o005200, 0o000776], true), (vec![0o000777], false)] {
+        let mut m = machine(&program(&code));
+        m.set_outside_clock();
+        let end = m.time() + 100_000;
+        while m.time() < end {
+            m.step_idle(end);
+        }
+        assert!(m.line_tick());
+        let end = m.time() + 5000;
+        assert_eq!(m.look_is_due(end), !works);
+        while m.time() < end {
+            m.step_idle(end);
+        }
+        assert_eq!(m.cpu.registers()[4], 1, "the program has the tick");
+        assert_eq!(m.idle(), !works);
+    }
+}

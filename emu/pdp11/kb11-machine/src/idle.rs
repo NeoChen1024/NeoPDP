@@ -113,6 +113,16 @@ impl Machine {
         };
     }
 
+    /// After a tick of a clock from outside, 60 times in each second. The program can leave its WAIT or
+    /// its loop. If it was not in a loop at the last look, it works, and the pauses stay long: with a look
+    /// after each tick, the core in the PL stands still for a quarter of the time.
+    pub(crate) fn look_after_tick(&mut self) {
+        self.idle.waits = false;
+        if self.idle.found {
+            self.look_soon();
+        }
+    }
+
     /// The next [`Machine::step_idle`] looks for a loop, if the processor runs: no event can
     /// come before the end of the look.
     pub fn look_is_due(&self, until: Time) -> bool {

@@ -251,7 +251,7 @@ impl Machine {
             return false;
         }
         self.bus.line_tick();
-        self.look_soon();
+        self.look_after_tick();
         true
     }
 

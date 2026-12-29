@@ -231,7 +231,9 @@ RT-11 waits in a loop of 113 instructions. If one pass of a loop leaves the proc
 the memory as they were, and it does nothing with a device, the next passes do the same.
 `Machine::step_idle` then does them at once, up to the next event. `--no-idle` does each
 instruction. Both give the same state, and the scripts of the systems ([Tests](#tests))
-compare them. With `normal`, the host sleeps while the program waits: at the prompt, RT-11 takes
+compare them. A look for such a loop costs time, so the pauses between the looks become longer while the
+program works. A tick of the host makes them short again only if the last look found a loop.
+With `normal`, the host sleeps while the program waits: at the prompt, RT-11 takes
 2 % of a processor of the host, and Unix V5 less than 1 % **[measured]** (2026-12-27).
 
 ## Front panel

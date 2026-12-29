@@ -386,6 +386,21 @@ This is the session on `system.dsk`. On `net.dsk`, the driver of the disk makes 
 registers for a transfer ([2.11BSD](architecture.md#211bsd)). **[measured]** 2026-12-29, three runs or more of each:
 the same session takes 7.7 s there, and 9.5 s to 9.7 s with the same kernel and the driver of the distribution.
 
+**Benchmarks.** These programs measure their time with the line clock, so they need `--pace normal`.
+**[measured]** 2026-12-29, 2.11BSD on `net.dsk`, `cc -O`, the middle of three runs. The programs are
+those of <https://github.com/davepl/pdpsrc/tree/403fa682942882b6c35775e90aeb99845af52c02/bsd>: `dry/dry.c`,
+`whetstone/whetstone.c` in the double precision, and `mnist` on the 10000 images of the test set.
+
+| Program | The core in the PL | `kb11-core-soft` on a PC (Ryzen 7 5700X3D) | A real PDP-11 |
+|---|---|---|---|
+| Dhrystone 2.2, 500000 passes | 149254 in each second | 48860 in each second | PDP-11/44: 738 in each second (`BENCHMARK-RESULTS-20261019.txt`) |
+| Whetstone, 100 loops | 135.1 KWIPS | 198.0 KWIPS | PDP-11/73: approximately 11 KWIPS (`whetstone/README.md`) |
+| `mnist test`, 9855 of 10000 correct | 18.3 s | 28.3 s | Not known |
+
+The numbers of the real machines are from the author of the programs. 9855 is also the number that the author gives.
+Dhrystone has 1.17 instructions in each clock, and Whetstone 0.20, because `kb11_fpu.sv` does one
+instruction at a time.
+
 A loop of a C program on 2.11BSD, with 3 million passes of additions, multiplications and one
 division in the double precision, takes 6.4 s on the core and 64.9 s on `kb11-core-soft` on the board.
 The core then does 0.14 instructions in each clock, because `kb11_fpu.sv` does one instruction at a

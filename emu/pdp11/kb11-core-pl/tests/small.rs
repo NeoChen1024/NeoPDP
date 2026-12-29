@@ -716,7 +716,8 @@ fn panel(model: &std::ffi::OsString) {
     let mut now = l;
     for _ in 0..20_000 {
         p.pl.brightness(&mut now);
-        if now[table::ERRORS.first] > 50 {
+        // The logic changes the lamps one after the other, also between two reads of this one.
+        if now[0] > 50 && now[1] > 50 {
             break;
         }
     }

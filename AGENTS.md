@@ -127,7 +127,7 @@ A directory of this division exists only if it has a file.
 | `emu/pdp11/` | `kb11-core-soft` is the software processor, `kb11-machine` the machine around it, `neokb11` the program (`engine` with the PDP-11/70), `kb11-core-pl` the driver of the core in the PL, with the register map, `kb11-perf` the performance model of the core in the PL, `kb11-cosim` the comparison of that core with `kb11-core-soft`, `kb11-panel` and `neokb11-panel` its front panel |
 | `rtl/` | SystemVerilog. `rtl/pdp10/core/` is the pipelined core with its memory bridge. `rtl/pdp11/core/` is the core of the PDP-11 with its memory bridge and its registers (`docs/pdp11/core.md`), `rtl/pdp11/core-path/` its timing experiment. `rtl/common/unibus/` is the copy of the device registers for a core. `rtl/common/panel/` is the front panel on HDMI. `rtl/pdp10/gen/` and `rtl/pdp11/gen/` have generated files |
 | `tb/` | Verilator co-simulation, mutation scripts (`tb/mutate.py`), SymbiYosys proofs. `tb/pdp10/cachesim/` is the cache model of Part A of the memory path experiment. `tb/pdp10/core/` is the testbench of `rtl/pdp10/core/` for `ks10-cosim`, `tb/pdp11/core/` that of `rtl/pdp11/core/` for `kb11-cosim`, `tb/common/panel/` that of `rtl/common/panel/`. `tb/common/pl/` is the testbench of a core with its registers, for the driver of the PS. `tb/pdp10/gen/` has generated files |
-| `fpga/` | Vivado scripts and constraints for the PYNQ-Z2. `fpga/pdp10/core/` builds `rtl/pdp10/core/` with `rtl/common/panel/`, `fpga/pdp11/core/` builds `rtl/pdp11/core/`, `fpga/pdp11/core-path/` the timing experiment |
+| `fpga/` | Vivado scripts and constraints for the PYNQ-Z2. `fpga/pdp10/core/` builds `rtl/pdp10/core/` with `rtl/common/panel/`, `fpga/pdp11/core/` builds `rtl/pdp11/core/` with the same, `fpga/pdp11/core-path/` the timing experiment |
 | `archive/` | Work that ended. `archive/ucode-core/` is the core with the KS10 data path, its tests, its driver and its documents. `archive/memprobe/` is the test of the memory path, `archive/core-path/` the timing experiment of the pipelined core. Do not maintain them, and do not build on their files in place: copy what a live part needs |
 | `oracle/` | Pinned commits and patch files for the reference emulators |
 | `3rdparty/` | Git submodules: `its` is the PDP-10/its fork with the build changes, `PYNQ-Z2` is the board data, `KS10FPGA` is the FPGA KS10 that is a reference for the data path (shallow) |
@@ -254,7 +254,7 @@ and `make bsd-install` makes the disks from it. The other targets do this if it 
   example `pdp10_core`.
 - `make synth` builds the core with the front panel for each period in `PERIODS`
   (default: 10 ns), and for 10 ns the bitstream `core.bit`. Read `groups.rpt` and `timing.rpt`.
-  `make synth-pdp11` does this for the core of the PDP-11, without a front panel.
+  `make synth-pdp11` does this for the core of the PDP-11 with its front panel.
 - Run heavy jobs (synthesis, formal proofs, the ITS build) with `nice -n 19`.
 - Do not change a file that a test or a synthesis in progress reads.
 - State in the commit message which rows you ran. Do not state a result that

@@ -42,7 +42,7 @@ only on the desktop for now, but it already has the right face:
   which can compile its own kernel and boot that too. 2.11BSD installs itself from its original
   distribution tape onto an RP06, the way you would have done it back then.
   It also has TCP/IP, over an emulated Ethernet card, or over a serial line like it's 1988.
-  It has its own front panel. `--cpu pl` runs all of this on the core in the FPGA.
+  It has its own front panel, on HDMI too. `--cpu pl` runs all of this on the core in the FPGA.
 * The PDP-11 core ([docs](docs/pdp11/core.md)): two instructions in each clock, out of order, with a window of 32, at
   100 MHz, with floating point and EIS in hardware. The ARM side does the devices and the rare instructions.
 * Tools for when things go wrong: record and replay of a complete run, checkpoints, breakpoints, scripts, and a control
@@ -141,6 +141,9 @@ Press Enter at the `:`, then Ctrl-D at the `#`, and log in as `root`. From anoth
 gets you in through the emulated Ethernet. The default 1 MiB is enough, and `--memory 3840` gives it all that an
 11/70 can have.
 
+The board works like the one above: `make synth-pdp11`, load the bitstream, and run `neokb11` there with `--cpu pl`. The
+11/70 gets its own panel on HDMI.
+
 ## Does it actually work?
 
 I don't trust a processor just because it boots, so there is a lot of machinery to catch it lying:
@@ -180,11 +183,11 @@ NeoKS10:
 
 NeoKB11, on the board at 100 MHz:
 
-* 60 MIPS in a session of Unix V5, and 49 MIPS while it compiles its own kernel, which takes 3 seconds.
-* 40 MIPS in a session of 2.11BSD that compiles `ls` and copies files.
+* 64 MIPS in a session of Unix V5, and 54 MIPS while it compiles its own kernel, which takes 3 seconds.
+* 41 MIPS in a session of 2.11BSD that compiles `ls` and copies files.
 * About 10 MIPS in a loop that is mostly double precision, 10 times the interpreter below.
 * The Rust interpreter on the ARM core of the same board gets 1.1 to 1.7 MIPS.
-* Being out of order isn't free: about 30,000 LUTs, more than twice the PDP-10 with its front panel.
+* Being out of order isn't free: about 31,000 LUTs with its front panel, more than twice the PDP-10 with its own.
 
 ## Docs and roadmap
 

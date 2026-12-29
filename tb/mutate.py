@@ -72,8 +72,8 @@ COSIM = ROOT / "emu/target/release/ks10-cosim"
 COSIM_SEEDS = (1, 2, 3)
 KB11_SEEDS = (1, 101, 201, 2, 102, 202, 3, 103, 203)  # 101: floating point, 201: the work of a system
 KB11_RTL = [f"rtl/pdp11/core/kb11_{name}.sv" for name in ("pkg", "decode", "alu", "queue", "eis", "fpu", "fetch", "core")]
-KB11_PL_RTL = KB11_RTL + ["rtl/pdp11/gen/regmap_pkg.sv", "rtl/common/unibus/unibus_cells.sv"] + [
-    f"rtl/pdp11/core/kb11_{name}.sv" for name in ("mem", "regs", "pl")]
+KB11_PL_RTL = KB11_RTL + ["rtl/pdp11/gen/regmap_pkg.sv", "rtl/pdp11/gen/panel_pkg.sv", "rtl/common/unibus/unibus_cells.sv",
+                          "rtl/common/panel/panel_lamps.sv"] + [f"rtl/pdp11/core/kb11_{name}.sv" for name in ("panel", "mem", "regs", "pl")]
 KB11_COSIM = ROOT / "emu/target/release/kb11-cosim"
 
 
@@ -263,7 +263,7 @@ def main(argv=None):
         tests = "emu/pdp10/ks10-core-pl/tests/small.rs; formal yes"
     elif part == "panel":
         tests = "emu/pdp10/ks10-panel/tests/pl.rs; formal no"
-    elif part == "unibus" or args.module in ("kb11_mem", "kb11_regs"):
+    elif part == "unibus" or args.module in ("kb11_mem", "kb11_regs", "kb11_panel"):
         tests = "emu/pdp11/kb11-core-pl/tests/small.rs; formal no"
     elif part == "kb11":
         tests = f"cosim seeds {KB11_SEEDS}, emu/pdp11/kb11-core-pl/tests/small.rs; formal no"
@@ -276,7 +276,7 @@ def main(argv=None):
         with tempfile.TemporaryDirectory(prefix="mutant-") as d:
             if args.module == "pdp10_panel":
                 return test_regs_mutant(mtext, d, "rtl/pdp10/core/pdp10_panel")
-            if part == "unibus" or args.module in ("kb11_mem", "kb11_regs"):
+            if part == "unibus" or args.module in ("kb11_mem", "kb11_regs", "kb11_panel"):
                 return test_kb11_pl_mutant(f"{parts[part]}/{args.module}.sv", mtext, d)
             if part == "kb11":
                 result = test_kb11_mutant(args.module, mtext, d)

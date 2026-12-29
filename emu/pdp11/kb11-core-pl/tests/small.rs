@@ -9,8 +9,11 @@ mod pair;
 
 use std::fs::File;
 
+use kb11_core_pl::regmap::core as map;
+use kb11_core_pl::{DESIGN, Panel};
 use kb11_machine::devregs::{QUIET, dl11, kw11l, rh11, rk11, tm11};
 use kb11_machine::{DiskType, DriveType, State};
+use kb11_panel::table;
 use pair::Pair;
 
 const SAVE: u16 = 0o1200;
@@ -325,6 +328,8 @@ fn small() {
     memory_management(&model);
     flags_after_status(&model);
     other_code_at_a_branch(&model);
+    panel_registers(&model);
+    panel(&model);
     let mut posted = 0;
     for seed in seeds[0]..=seeds[1] {
         match run(&model, seed) {
@@ -489,4 +494,180 @@ fn other_code_at_a_branch(model: &std::ffi::OsString) {
         let clocks = p.pl.clocks().0;
         assert!(clocks < 5 * u64::from(PASSES), "{clocks} clocks");
     }
+}
+
+/// The registers of the front panel without the driver, which only writes them.
+fn panel_registers(model: &std::ffi::OsString) {
+    let on_board = model == "board";
+    let p = match on_board {
+        true => plio::place::on_board(&DESIGN, 0o1_000_000),
+        false => plio::place::on_model(&DESIGN, model.as_ref(), 0o1_000_000),
+    };
+    let mut regs = p.unwrap().regs;
+    let all = [map::PANEL, map::PANEL_HOLD_LO, map::PANEL_HOLD_HI].map(|r| r.offset);
+    // Before the first program, all lamps are off. The board had other programs before.
+    if !on_board {
+        assert_eq!(all.map(|r| regs.read32(r)), [map::panel::HOLD.mask(), 0, 0]);
+    }
+    // One bit at a time, in all three.
+    for bit in 0..32 {
+        let v = 1 << bit;
+        for r in all {
+            regs.write32(r, v);
+        }
+        let fields = [
+            map::panel::HOLD,
+            map::panel::ADDRESS_SELECT,
+            map::panel::DATA_SELECT,
+            map::panel::DISPLAY,
+        ];
+        let panel = fields.iter().fold(0, |all, f| all | f.mask()) & v;
+        assert_eq!(all.map(|r| regs.read32(r)), [panel, v, v]);
+    }
+    let off = [map::panel::HOLD.mask(), 0, 0];
+    for (r, v) in all.into_iter().zip(off) {
+        regs.write32(r, v);
+    }
+}
+
+/// The front panel, with values that are worked out by hand. Each program is a loop in one block of 8
+/// bytes with one load, so the addresses and the data are those of the block and those of the load.
+fn panel(model: &std::ffi::OsString) {
+    type Lamps = [u8; table::LAMPS];
+    /// The lamps of a signal that are on for at least an eighth of the time of RUN. While the PS works, the
+    /// lamps show the last reference, and before the first start it is that of the program before.
+    fn on(lamps: &Lamps, s: front_panel::Signal) -> u64 {
+        let all = lamps[s.first..s.first + s.count].iter();
+        all.fold(0, |v, &l| {
+            v << 1 | u64::from(l > lamps[table::CPU.first] / 8)
+        })
+    }
+    // The time constant of the filter is 3 million clocks. On the board, the work of the PS takes clocks.
+    let count = if model == "board" { 6_000_000 } else { 300_000 };
+    let lamps_of =
+        |code: [u16; 4], switches: (usize, usize), set: &dyn Fn(&mut kb11_machine::Machine)| {
+            let mut p = Pair::new(model, || {
+                let mut m = kb11_machine::Machine::new(0o1_000_000);
+                let words = m.bus.memory.words_mut();
+                words[usize::from(MAIN) / 2..][..4].copy_from_slice(&code);
+                words[0o54320 / 2] = 0o123456;
+                words[0o60100 / 2] = 0o4040;
+                m
+            });
+            p.both(|m| {
+                m.start(MAIN);
+                m.cpu.set_register(2, 0o54320);
+                set(m);
+            });
+            // On the board, the lamps of the program before need 10 time constants to go out.
+            if model == "board" {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+            p.pl.set_panel(Panel {
+                address_select: switches.0,
+                data_select: switches.1,
+                held: None,
+            });
+            // Without `kb11-core-soft`: on the board, its work takes longer than the lamps are on.
+            while p.pl.time() < count {
+                p.pl.step_idle(count).unwrap();
+            }
+            let mut lamps = [0; table::LAMPS];
+            p.pl.brightness(&mut lamps);
+            assert_eq!(on(&lamps, table::ADDRESS_SELECT), 1 << (7 - switches.0));
+            assert_eq!(on(&lamps, table::DATA_SELECT), 1 << (3 - switches.1));
+            assert_eq!(
+                (on(&lamps, table::ERRORS), on(&lamps, table::PARITY)),
+                (0, 0)
+            );
+            (p, lamps)
+        };
+    let state =
+        |l: &Lamps| [table::CPU, table::MODE, table::D_SPACE, table::ADDRESSING].map(|s| on(l, s));
+
+    // MOV (R2),R3; ADD R3,R4; BR to the MOV; in the user mode. PROG PHY, DATA PATHS.
+    let code = [0o011203, 0o060304, 0o000775, 0];
+    let (_, l) = lamps_of(code, (7, 0), &|m| {
+        m.access(0o17_777_776, Some(0o170000));
+    });
+    assert_eq!(on(&l, table::ADDRESS), 0o3000 | 0o54320);
+    assert_eq!(on(&l, table::DATA), 0o011203 | 0o123456);
+    assert_eq!(state(&l), [0b100, 0b100, 0, 0b100]);
+
+    // MOV @#177546,R3; ADD R3,R4; BR to the MOV: a register of a device, which the core has.
+    let code = [0o013703, 0o177546, 0o060304, 0o000774];
+    let (_, l) = lamps_of(code, (3, 1), &|_| ());
+    assert_eq!(on(&l, table::ADDRESS), 0o3000 | 0o17_777_546);
+    assert_eq!(state(&l), [0b101, 0b001, 0, 0b100]);
+
+    // MOV @#40100,R3 with 22 bits and a D space for the kernel: its page 2 is at 60000.
+    let mapped = |m: &mut kb11_machine::Machine| {
+        for (address, word) in [
+            (0o17_772_300, 0o77406),
+            (0o17_772_324, 0o77406),
+            (0o17_772_364, 0o600),
+            (0o17_772_516, 0o24),
+            (0o17_777_572, 1),
+        ] {
+            m.access(address, Some(word));
+        }
+        m.cpu.display = 0o1234;
+    };
+    let code = [0o013703, 0o40100, 0o060304, 0o000774];
+    let (_, l) = lamps_of(code, (7, 1), &mapped);
+    assert_eq!(on(&l, table::ADDRESS), 0o3000 | 0o60100);
+    assert_eq!(on(&l, table::DATA), 0o013703 | 0o4040);
+    assert_eq!(state(&l), [0b100, 0b001, 1, 0b001]);
+    // The same register of a device with 22 bits. There is no microprogram for the third position of DATA
+    // SELECT.
+    let code = [0o013703, 0o177546, 0o060304, 0o000774];
+    let (_, l) = lamps_of(code, (7, 2), &|m| {
+        for (address, word) in [
+            (0o17_772_300, 0o77406),
+            (0o17_772_316, 0o77406),
+            (0o17_772_356, 0o177600),
+            (0o17_772_516, 0o20),
+            (0o17_777_572, 1),
+        ] {
+            m.access(address, Some(word));
+        }
+    });
+    assert_eq!(on(&l, table::ADDRESS), 0o3000 | 0o17_777_546);
+    assert_eq!(on(&l, table::DATA), 0);
+    assert_eq!(state(&l), [0b101, 0b001, 0, 0b001]);
+    let code = [0o013703, 0o40100, 0o060304, 0o000774];
+    // KERNEL D is a virtual address.
+    let (mut p, l) = lamps_of(code, (2, 3), &mapped);
+    assert_eq!(on(&l, table::ADDRESS), 0o3000 | 0o40100);
+    assert_eq!(on(&l, table::DATA), 0o1234);
+
+    // The lamps of a processor that waits, up to the next start. The clock of the model goes on only with
+    // the accesses to it.
+    let held = Panel {
+        address_select: 2,
+        data_select: 3,
+        held: Some(3),
+    };
+    p.pl.set_panel(held);
+    let mut now = l;
+    for _ in 0..20_000 {
+        p.pl.brightness(&mut now);
+        if now[table::ERRORS.first] > 50 {
+            break;
+        }
+    }
+    assert!(
+        now[0] > 50 && now[1] > 50 && now[table::CPU.first] < l[table::CPU.first],
+        "{now:?}"
+    );
+    let end = p.pl.time() + count;
+    while p.pl.time() < end {
+        p.pl.step_idle(end).unwrap();
+    }
+    let before = now;
+    p.pl.brightness(&mut now);
+    assert!(
+        now[0] < before[0] && now[table::CPU.first] > before[table::CPU.first],
+        "{now:?}"
+    );
 }

@@ -16,9 +16,10 @@ PANEL_RTL = $(addprefix rtl/common/panel/, panel_video.sv panel_tmds.sv panel_dv
 # The core of the PDP-11 (docs/pdp11/core.md).
 KB11_RTL = $(addprefix rtl/pdp11/core/, kb11_pkg.sv kb11_decode.sv kb11_alu.sv kb11_queue.sv kb11_eis.sv kb11_fpu.sv kb11_fetch.sv \
              kb11_core.sv)
-# Its registers and its memory, for the PS.
-KB11_PL_RTL = rtl/pdp11/gen/regmap_pkg.sv rtl/common/unibus/unibus_cells.sv \
-              $(addprefix rtl/pdp11/core/, kb11_mem.sv kb11_regs.sv kb11_pl.sv)
+# Its registers, its memory and the lamps, for the PS.
+KB11_PL_RTL = rtl/pdp11/gen/regmap_pkg.sv rtl/pdp11/gen/panel_pkg.sv rtl/common/unibus/unibus_cells.sv \
+              rtl/common/panel/panel_lamps.sv \
+              $(addprefix rtl/pdp11/core/, kb11_panel.sv kb11_mem.sv kb11_regs.sv kb11_pl.sv)
 
 .PHONY: check-rtl
 check-rtl:
@@ -30,7 +31,8 @@ check-rtl:
 	$(VERILATOR) --lint-only -Wall -Wno-UNUSEDSIGNAL --top-module core_path rtl/pdp11/core-path/core_path.sv
 	$(VERILATOR) --lint-only -Wall -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM --top-module kb11_core $(KB11_RTL)
 	$(VERILATOR) --lint-only -Wall -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-PINMISSING -Wno-PINCONNECTEMPTY --top-module kb11_top \
-	    tb/pdp10/core/lint_stubs.sv $(KB11_RTL) $(KB11_PL_RTL) rtl/pdp11/core/kb11_top.sv
+	    tb/pdp10/core/lint_stubs.sv $(KB11_RTL) $(KB11_PL_RTL) \
+	    $(PANEL_RTL) rtl/common/panel/panel_hdmi.sv rtl/pdp11/core/kb11_top.sv
 
 # A Verilator model. $(1) is the program, $(2) its sources, $(3) other files that it
 # depends on, $(4) the options.

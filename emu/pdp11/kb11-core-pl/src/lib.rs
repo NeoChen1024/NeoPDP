@@ -13,7 +13,8 @@ mod place;
 pub mod regmap;
 mod state;
 
-pub use machine::Machine;
+pub use machine::{Machine, Panel};
+pub use place::DESIGN;
 
 #[cfg(test)]
 mod tests {

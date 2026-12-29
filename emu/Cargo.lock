@@ -712,8 +712,10 @@ dependencies = [
 name = "kb11-core-pl"
 version = "0.1.0"
 dependencies = [
+ "front-panel",
  "kb11-core-soft",
  "kb11-machine",
+ "kb11-panel",
  "plio",
 ]
 

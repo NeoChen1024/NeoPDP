@@ -12,7 +12,7 @@ The core of the PDP-11 with its memory bridge (docs/pdp11/core.md). The PS gives
 state and a limit, does the accesses to the devices that have an effect, and does the \
 instructions that the logic does not have."""
 id = 0x4B42_3131       # "KB11"
-version = 4
+version = 5
 window_bytes = 0x10_0000
 
 [block.hp]
@@ -34,7 +34,7 @@ description = "Constant. Identifies the design. Read it before any other registe
 name = "VERSION"
 offset = 0x004
 access = "ro"
-reset = 4
+reset = 5
 description = "Version of this register map."
 
 [[block.register]]
@@ -313,6 +313,51 @@ access = "ro"
 reset = 0
 description = "Bits 63:32 of the same number."
 
+[[block.register]]
+name = "PANEL"
+offset = 0x050
+access = "rw"
+reset = 1
+description = "The front panel (docs/common/front-panel.md). The core gives the lamps, or PANEL_HOLD does."
+
+[[block.register.field]]
+name = "HOLD"
+lsb = 0
+width = 1
+description = "1: the lamps are those of PANEL_HOLD, for a processor that is halted or waits. CTRL.RUN makes it 0."
+
+[[block.register.field]]
+name = "ADDRESS_SELECT"
+lsb = 4
+width = 3
+description = "The position of this switch, in the order of its lamps in spec/pdp11/panel.toml."
+
+[[block.register.field]]
+name = "DATA_SELECT"
+lsb = 8
+width = 2
+description = "The position of this switch, in the order of its lamps."
+
+[[block.register.field]]
+name = "DISPLAY"
+lsb = 16
+width = 16
+description = "The display register, for its position of DATA SELECT."
+
+[[block.register]]
+name = "PANEL_HOLD_LO"
+offset = 0x054
+access = "rw"
+reset = 0
+description = "The lamps 0 to 31 of spec/pdp11/panel.toml while PANEL.HOLD is 1: bit n is lamp n."
+
+[[block.register]]
+name = "PANEL_HOLD_HI"
+offset = 0x058
+access = "rw"
+reset = 0
+description = "The lamps 32 to 63 in the same way."
+
 [[block.memory]]
 name = "STATE"
 offset = 0x0400
@@ -328,6 +373,14 @@ depth = 512
 width = 32
 access = "ro"
 description = "The last ends of instructions, in a ring: the PC in the bits 15:0, and the PS in the bits 31:16. One word is for one or two instructions."
+
+[[block.memory]]
+name = "PANEL_LAMPS"
+offset = 0x1800
+depth = 256
+width = 32
+access = "ro"
+description = "The brightness of the lamps of the front panel, from 0 to 255: word n is lamp n of spec/pdp11/panel.toml."
 
 [[block.memory]]
 name = "CELLS"

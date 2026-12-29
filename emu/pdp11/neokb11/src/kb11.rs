@@ -11,14 +11,14 @@ use engine::ethernet::Action;
 use engine::nat::{self, Nat, Network};
 use engine::terminal::ESCAPE;
 use engine::{Dz11, Kind, Reply};
-use front_panel::Layout;
+use front_panel::{Layout, MAX_LAMPS};
 use kb11_machine::{Cycle, DiskType, INSTRUCTION, LINE, MEMORY_MAX, State};
-use kb11_panel::table::LAYOUT;
+use kb11_panel::table::{LAMPS, LAYOUT};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::cmd::{Cmd, TABLE};
-use crate::panel::{Console, sample};
+use crate::panel::{Console, for_pl, sample};
 use crate::processor::{Choice, Processor};
 use crate::slip::{self, Decoder, Slip};
 
@@ -552,7 +552,20 @@ impl engine::Machine for Kb11 {
         [state].into_iter().chain(self.machine.pl_stats()).collect()
     }
 
+    fn own_lamps(&self) -> bool {
+        matches!(self.machine, Processor::Pl(_))
+    }
+
     fn lamps(e: &mut Engine, now: Instant) {
+        if let Processor::Pl(m) = &mut e.m.machine {
+            for_pl(m, &e.m.console, e.running);
+            if e.feed.frame_due(now) {
+                let mut f = [0; MAX_LAMPS];
+                m.brightness(&mut f[..LAMPS]);
+                e.feed.send(f);
+            }
+            return;
+        }
         let s = sample(&e.m.machine, &e.m.console, e.running);
         e.feed.sample(s, now);
     }

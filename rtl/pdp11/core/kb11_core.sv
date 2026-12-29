@@ -76,6 +76,7 @@ module kb11_core
     output logic [1:0]  write_bytes,
     input  logic        write_ready,
     input  logic        write_idle,
+    output view_t       view,        // for the front panel
     // After the end of each instruction: the registers and the PC.
     output logic [1:0]  record,      // how many ended
     output logic        record_interrupt,
@@ -214,6 +215,9 @@ module kb11_core
   logic [15:0] f_word[2][3], f_pc[2], f_follow[2], f_guess[2], go_pc;
   need_t f_need[2];
   logic [1:0] f_one;
+  logic f_view_valid;
+  logic [21:0] f_view_pa;
+  logic [15:0] f_view_pc, f_view_word;
   logic code_wait;  // the stores must be in the memory before the next fetch
   logic front_idle;
   logic [5:0] f_page_at[4];
@@ -294,6 +298,10 @@ module kb11_core
       .learn_indirect(c_ended[c_flow].indirect),
       .learn_link(c_ended[c_flow].link),
       .ended_path(ended_path),
+      .view_valid(f_view_valid),
+      .view_pa(f_view_pa),
+      .view_pc(f_view_pc),
+      .view_word(f_view_word),
       .look_at(look_at),
       .look_hit(look_hit),
       .look_busy(look_busy),
@@ -2412,5 +2420,20 @@ module kb11_core
       for (int k = 0; k < STORES; k++)
         assert (m_same[k] == (m_older[k] && s_valid[k] && s_address[k] && s_pa[k][21:1] == m_pa[21:1]))
         else $error("the address of store %0d", k);
+  // ------------------------------------------------------------------- the front panel
+  // The last address and the last word that went by, for lamps that follow with 30 ms. It takes only values
+  // that are in registers, and the two can be of different references. A load or a store is more
+  // important than the fetch of an instruction. Work that goes away later also shows.
+  always_ff @(posedge clk) begin
+    {view.mode, view.relocate, view.wide} <= {status.mode, relocate, wide};
+    if (m_valid && m_good) {view.pa, view.va, view.d_space} <= {m_pa, m_va, m_load.map[0]};
+    else if (ms_valid) {view.pa, view.va, view.d_space} <= {ms_pa, ms_va, ms_store.map[0]};
+    else if (f_view_valid) {view.pa, view.va, view.d_space} <= {f_view_pa, f_view_pc, 1'b0};
+    if (write_q[B_LOAD].valid) view.word <= result_q[B_LOAD];
+    else if (write) view.word <= write_data & {{8{write_bytes[1]}}, {8{write_bytes[0]}}};
+    else if (reg_valid && reg_write) view.word <= reg_data;
+    else if (f_view_valid) view.word <= f_view_word;
+  end
+
   wire unused_ok = &{1'b0, data_put_at[0], data_put_at[1], address_put_at[0], address_put_at[1], i_read_at};
 endmodule

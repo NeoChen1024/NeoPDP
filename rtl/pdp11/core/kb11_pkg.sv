@@ -47,6 +47,17 @@ package kb11_pkg;
 
   typedef struct packed {logic n, z, v, c;} flags_t;
 
+  // What the front panel shows of the core: the last reference of the memory and its word.
+  typedef struct packed {
+    logic [1:0]  mode;
+    logic        relocate;
+    logic        wide;      // addresses of 22 bits
+    logic        d_space;   // of the reference
+    logic [21:0] pa;
+    logic [15:0] va;
+    logic [15:0] word;
+  } view_t;
+
   // The processor status word, without the flags and the bits that do not exist.
   typedef struct packed {
     logic [1:0] mode;

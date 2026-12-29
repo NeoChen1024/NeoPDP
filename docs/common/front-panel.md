@@ -58,13 +58,13 @@ Rules that exist:
 | Definition | `spec/common/gen_panel.py`, `spec/common/panel_font.txt` | `spec/pdp10/panel.toml` | `spec/pdp11/panel.toml` |
 | Lamps, brightness, picture | `emu/common/front-panel` | `emu/pdp10/ks10-panel`: the generated table | `kb11-panel` |
 | Window | `emu/common/front-panel-window` | `emu/pdp10/neoks10-panel`: the name and the table | `neokb11-panel` |
-| PL | `rtl/common/panel/` | `rtl/pdp10/core/pdp10_panel.sv`: the signals of the lamps | |
+| PL | `rtl/common/panel/` | `rtl/pdp10/core/pdp10_panel.sv`: the signals of the lamps | `rtl/pdp11/core/kb11_panel.sv` |
 | Samples of the machine | `front_panel::Feed`: their times, and the frames | `emu/pdp10/neoks10/src/panel.rs` | `neokb11/src/panel.rs` |
 
 The console panel of the PDP-11/70 is the second layout. The tests of the parts in
 the second column use both, so an assumption about one machine in them shows. This
 panel also has two rotary switches, with one lamp for each position.
-[`pdp11.md`](../pdp11/architecture.md), "Front panel", describes its lamps. No PL has it.
+[`pdp11.md`](../pdp11/architecture.md), "Front panel", describes its lamps.
 
 ## The layout
 
@@ -160,20 +160,21 @@ screen follows the share of time.
 `rtl/common/panel/panel_lamps.sv` computes the brightness from the clock of the
 core:
 
-- In each sweep of 181 clocks, the logic looks at each lamp once. 181 is a
-  prime number, so a loop of a program does not run in step with it.
-- At each look, the brightness moves by 1/16384 of its distance to 0 or to
-  the full brightness. This is an exponential moving average with a time
-  constant of 29.66 ms. The generator computes both numbers from the time
-  constant of the table.
+- In each sweep, the logic looks at each lamp once. The clocks of a sweep are a
+  prime number, so a loop of a program does not run in step with it. This is 181 for the
+  KS10 and 89 for the PDP-11/70.
+- At each look, the brightness moves by a fixed share of its distance to 0 or to
+  the full brightness: 1/16384 for the KS10, 1/32768 for the PDP-11/70. This is an
+  exponential moving average with a time constant of 29.66 ms and 29.16 ms. The generator
+  computes both numbers from the time constant of the table.
 - At the first blank line of the picture, the logic copies the brightness of
   all lamps in one sweep. All lamps of a picture are thus of one time.
 
-The PL looks at each lamp about 9200 times for each picture, and the host
-about 17 times. A lamp that is on for a small share of the time has more
+The PL looks at each lamp about 9200 times (KS10) or 18700 times (PDP-11/70) for each picture, and
+the host about 17 times. A lamp that is on for a small share of the time has more
 noise on the host.
 
-The lamps get their signals from these places:
+The lamps of the KS10 get their signals from these places:
 
 | Signals | Source |
 |---|---|
@@ -186,6 +187,23 @@ With `--cpu pl`, `neoks10` takes no samples. It writes `PANEL` when one of
 these lamps changes, and the clients of the control socket get the
 brightness that the PL computed (`PANEL_LAMPS`). `neoks10` turns off the
 lamps of `PANEL` at its end.
+
+The lamps of the PDP-11/70 are those of [`architecture.md`](../pdp11/architecture.md), "Front panel".
+In the PL, they have these sources:
+
+| Lamps | Source |
+|---|---|
+| ADDRESS, DATA, DATA of the space, MASTER | The last load, store or fetch of the core |
+| Mode, ADDRESSING | The registers of the core |
+| ADDRESS SELECT, DATA SELECT, the display register | The register `PANEL`, which `neokb11` writes |
+| All lamps, while the processor is halted or waits | The registers `PANEL_HOLD`, which `neokb11` writes from the same sample as without the PL |
+
+- The core does its loads and stores out of order. So the lamps show the order of the core, and also work
+  that goes away after a wrong guess. The address and the data can be of two references.
+- If a load, a store and a fetch come in one clock, the lamps show the first of these three.
+- The PS does the wait of a `WAIT` instruction, so the core does not see it. The next start of the core
+  ends the hold of the lamps.
+- Without `neokb11`, all lamps are off.
 
 ## Rules of the host panel
 
@@ -249,7 +267,7 @@ The picture is always on the output, also without `neoks10` and without a
 screen. The logic does not read the EDID or the hot plug signal of the
 screen.
 
-The panel uses about 700 LUTs, 560 registers and 8 block RAMs of 36 Kibit.
+The panel of the KS10 uses about 700 LUTs, 560 registers and 8 block RAMs of 36 Kibit.
 
 `make cosim-panel` runs the logic without the core and without the cells of
 the FPGA (`tb/common/panel/`). The testbench decodes the TMDS characters, checks

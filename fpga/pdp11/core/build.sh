@@ -17,6 +17,8 @@ out="${OUT:-$root/build/fpga/kb11-$period}"
 rm -rf "$out"
 mkdir -p "$out"
 cd "$out"
+# The design reads the files of the front panel from this directory.
+cp "$root/rtl/pdp11/gen/panel_map.hex" "$root/rtl/pdp11/gen/panel_tiles.hex" .
 build="$(git -C "$root" rev-parse --short=8 HEAD)"
 if [ -n "$(git -C "$root" status --porcelain -- rtl fpga)" ]; then
     echo "warning: rtl/ or fpga/ has changes that are not committed; BUILD $build does not identify the design" >&2
@@ -28,6 +30,9 @@ fi
     "$root/rtl/pdp11/core/kb11_eis.sv" "$root/rtl/pdp11/core/kb11_fpu.sv" "$root/rtl/pdp11/core/kb11_fetch.sv" \
     "$root/rtl/pdp11/core/kb11_core.sv" "$root/rtl/pdp11/gen/regmap_pkg.sv" \
     "$root/rtl/common/unibus/unibus_cells.sv" "$root/rtl/pdp11/core/kb11_mem.sv" \
+    "$root/rtl/pdp11/gen/panel_pkg.sv" "$root/rtl/pdp11/core/kb11_panel.sv" "$root/rtl/common/panel/panel_lamps.sv" \
+    "$root/rtl/common/panel/panel_video.sv" "$root/rtl/common/panel/panel_tmds.sv" "$root/rtl/common/panel/panel_dvi.sv" \
+    "$root/rtl/common/panel/panel_hdmi.sv" \
     "$root/rtl/pdp11/core/kb11_regs.sv" "$root/rtl/pdp11/core/kb11_pl.sv" \
     "$root/rtl/pdp11/core/kb11_top.sv" \
     >build.out 2>&1 </dev/null || true

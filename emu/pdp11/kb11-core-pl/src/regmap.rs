@@ -10,7 +10,7 @@ pub mod core {
     /// Value of the ID register.
     pub const ID_VALUE: u32 = 0x4b42_3131;
     /// Version of the register map.
-    pub const VERSION_VALUE: u32 = 4;
+    pub const VERSION_VALUE: u32 = 5;
     /// Bus address of the HP memory. The reserved region of the board interface: docs/pl-interface.md of https://github.com/NeoChen1024/PYNQ-Z2, tag pl-interface-v1. A word of the guest memory has 2 bytes, the low byte first.
     pub const HP_BASE: u32 = 0x1f00_0000;
     /// Size of the HP memory in bytes.
@@ -25,7 +25,7 @@ pub mod core {
     /// Version of this register map. Access: ro.
     pub const VERSION: Reg = Reg {
         offset: 0x004,
-        reset: 0x0000_0004,
+        reset: 0x0000_0005,
     };
 
     /// The first 32 bits of the git commit of the build. The Vivado script sets it. Access: ro.
@@ -121,6 +121,24 @@ pub mod core {
     /// Bits 63:32 of the same number. Access: ro.
     pub const WAIT_CLOCKS_HI: Reg = Reg {
         offset: 0x04c,
+        reset: 0x0000_0000,
+    };
+
+    /// The front panel (docs/common/front-panel.md). The core gives the lamps, or PANEL_HOLD does. Access: rw.
+    pub const PANEL: Reg = Reg {
+        offset: 0x050,
+        reset: 0x0000_0001,
+    };
+
+    /// The lamps 0 to 31 of spec/pdp11/panel.toml while PANEL.HOLD is 1: bit n is lamp n. Access: rw.
+    pub const PANEL_HOLD_LO: Reg = Reg {
+        offset: 0x054,
+        reset: 0x0000_0000,
+    };
+
+    /// The lamps 32 to 63 in the same way. Access: rw.
+    pub const PANEL_HOLD_HI: Reg = Reg {
+        offset: 0x058,
         reset: 0x0000_0000,
     };
 
@@ -347,6 +365,35 @@ pub mod core {
         };
     }
 
+    /// Fields of [`PANEL`].
+    pub mod panel {
+        use super::Field;
+
+        /// 1: the lamps are those of PANEL_HOLD, for a processor that is halted or waits. CTRL.RUN makes it 0. Access: rw.
+        pub const HOLD: Field = Field {
+            lsb: 0,
+            width: 1,
+        };
+
+        /// The position of this switch, in the order of its lamps in spec/pdp11/panel.toml. Access: rw.
+        pub const ADDRESS_SELECT: Field = Field {
+            lsb: 4,
+            width: 3,
+        };
+
+        /// The position of this switch, in the order of its lamps. Access: rw.
+        pub const DATA_SELECT: Field = Field {
+            lsb: 8,
+            width: 2,
+        };
+
+        /// The display register, for its position of DATA SELECT. Access: rw.
+        pub const DISPLAY: Field = Field {
+            lsb: 16,
+            width: 16,
+        };
+    }
+
     /// The state of the core. The PS reads it only after a stop, and writes it only while STATUS.STATE is not RUNS. The numbers are those of the port `set_at` of rtl/pdp11/core/kb11_core.sv. Access: rw.
     pub const STATE: Mem = Mem {
         offset: 0x0400,
@@ -357,6 +404,12 @@ pub mod core {
     pub const TRACE: Mem = Mem {
         offset: 0x0800,
         depth: 512,
+    };
+
+    /// The brightness of the lamps of the front panel, from 0 to 255: word n is lamp n of spec/pdp11/panel.toml. Access: ro.
+    pub const PANEL_LAMPS: Mem = Mem {
+        offset: 0x1800,
+        depth: 256,
     };
 
     /// The registers of the devices, for the accesses without an effect. Word n is for the address 2n of the I/O page. Bits 15:0 are the word. Bit 16: a read takes this word, and does not wait for the PS. Bit 17: a write goes to POSTED, and does not wait. If both bits are 1, a write also changes the word here. If they are 0, each access waits for the PS. Write it only while STATUS.STATE is not RUNS. Access: wo.

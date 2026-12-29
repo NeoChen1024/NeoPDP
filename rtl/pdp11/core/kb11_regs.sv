@@ -72,7 +72,17 @@ module kb11_regs #(
     output logic [21:5]       forget_at,
     input  logic [ 1:0]       record,
     input  logic [15:0]       record_ps,
-    input  logic [15:0]       record_pc
+    input  logic [15:0]       record_pc,
+
+    // The front panel: the lamps that the PS gives, its switches, and the brightness of lamp
+    // `lamp_a`, one clock later.
+    output logic              hold,
+    output logic [63:0]       held,  // bit n is lamp n
+    output logic [ 2:0]       address_select,
+    output logic [ 1:0]       data_select,
+    output logic [15:0]       display,
+    output logic [ 7:0]       lamp_a,
+    input  logic [ 7:0]       lamp_q
 );
   localparam int TRACE_LOG2 = $clog2(TRACE_DEPTH);
 
@@ -207,13 +217,24 @@ module kb11_regs #(
         end
         GUEST_BASE_OFFSET: if (halted) base <= s_wdata;
         IRQ_EN_OFFSET: irq_en <= s_wdata[0];
+        PANEL_OFFSET: begin
+          hold <= s_wdata[PANEL_HOLD_LSB];
+          address_select <= s_wdata[PANEL_ADDRESS_SELECT_LSB+:3];
+          data_select <= s_wdata[PANEL_DATA_SELECT_LSB+:2];
+          display <= s_wdata[PANEL_DISPLAY_LSB+:16];
+        end
+        PANEL_HOLD_LO_OFFSET: held[31:0] <= s_wdata;
+        PANEL_HOLD_HI_OFFSET: held[63:32] <= s_wdata;
         default: ;
       endcase
+    if (do_run) hold <= 1'b0;
     irq <= irq_en && code != STATUS_STATE_RUNS;
     if (rst) begin
       ws <= W_ADDR;
       {irq_en, irq, set_valid, cell_set, reply_done} <= '0;
       {limit, base, lines, request} <= '0;
+      hold <= 1'b1;
+      {held, address_select, data_select, display} <= '0;
     end
   end
 
@@ -248,9 +269,11 @@ module kb11_regs #(
   } rs;
   logic [ 3:0] left;
   logic [31:0] own;
-  logic r_state, r_trace;
+  logic r_state, r_trace, r_lamps;
   assign r_state = 32'(ra) >= STATE_OFFSET && 32'(ra) < STATE_OFFSET + 4 * STATE_DEPTH;
   assign r_trace = 32'(ra) >= TRACE_OFFSET && 32'(ra) < TRACE_OFFSET + 4 * TRACE_DEPTH;
+  assign r_lamps = 32'(ra) >= PANEL_LAMPS_OFFSET && 32'(ra) < PANEL_LAMPS_OFFSET + 4 * PANEL_LAMPS_DEPTH;
+  assign lamp_a = ra[9:2];
   assign s_arready = rs == R_ADDR;
   assign s_rvalid = rs == R_DATA;
   assign s_rlast = left == 0;
@@ -275,6 +298,11 @@ module kb11_regs #(
       CLOCKS_HI_OFFSET: own = clocks_hi;
       WAIT_CLOCKS_LO_OFFSET: own = wait_clocks[31:0];
       WAIT_CLOCKS_HI_OFFSET: own = wait_clocks_hi;
+      PANEL_OFFSET:
+      own = 32'(display) << PANEL_DISPLAY_LSB | 32'(data_select) << PANEL_DATA_SELECT_LSB |
+          32'(address_select) << PANEL_ADDRESS_SELECT_LSB | 32'(hold);
+      PANEL_HOLD_LO_OFFSET: own = held[31:0];
+      PANEL_HOLD_HI_OFFSET: own = held[63:32];
       default: own = '0;
     endcase
   always_ff @(posedge clk) begin
@@ -292,10 +320,10 @@ module kb11_regs #(
         if (32'(ra) == CLOCKS_LO_OFFSET) clocks_hi <= clocks[63:32];
         if (32'(ra) == WAIT_CLOCKS_LO_OFFSET) wait_clocks_hi <= wait_clocks[63:32];
         if (32'(ra) == POSTED_OFFSET) posted_next <= posted;
-        rs <= r_state || r_trace ? R_WAIT : R_DATA;
+        rs <= r_state || r_trace || r_lamps ? R_WAIT : R_DATA;
       end
       R_WAIT: begin
-        s_rdata <= r_trace ? trace_q : get_data;
+        s_rdata <= r_lamps ? 32'(lamp_q) : r_trace ? trace_q : get_data;
         rs <= R_DATA;
       end
       default:

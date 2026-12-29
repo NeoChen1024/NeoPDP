@@ -31,6 +31,22 @@ impl Default for Console {
     }
 }
 
+/// The lamps for the core in the PL (docs/common/front-panel.md, "In the PL"): it makes those of a
+/// processor that runs. It cannot see that the processor waits, because the PS does the wait.
+pub fn for_pl(m: &mut kb11_core_pl::Machine, console: &Console, running: bool) {
+    let held = !running || m.cpu.state() == State::Wait;
+    let held = held.then(|| {
+        m.sync();
+        let s = sample(m, console, running);
+        (0..table::LAMPS).fold(0, |v, n| v | u64::from(s.lamp(n)) << n)
+    });
+    m.set_panel(kb11_core_pl::Panel {
+        address_select: console.address_select,
+        data_select: console.data_select,
+        held,
+    });
+}
+
 pub fn sample(m: &Machine, console: &Console, running: bool) -> Sample {
     let mut s = Sample::default();
     let registers = m.cpu.registers();

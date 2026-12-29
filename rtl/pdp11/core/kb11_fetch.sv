@@ -80,6 +80,11 @@ module kb11_fetch
     input  logic [11:0] learn_path,  // `older` of the block
     input  logic        learn_indirect,
     input  link_e       learn_link,
+    // For the front panel: the first word of the block in stage B.
+    output logic        view_valid,
+    output logic [21:0] view_pa,
+    output logic [15:0] view_pc,
+    output logic [15:0] view_word,
     output path_t       ended_path,  // after the last branch that ended
     // A store looks for its line, and removes it.
     input  logic [21:5] look_at,
@@ -298,6 +303,11 @@ module kb11_fetch
       b_need[k] = b_error ? ONE_PLACE : need_of(b_from[k]);
     end
   end
+
+  assign view_valid = b_valid && b_hit;
+  assign view_pa = {b_pa[21:3], b_pc[2:0]};
+  assign view_pc = b_pc;
+  assign view_word = b_from[0];
 
   // A buffer of 16 words, without gaps.
   typedef struct packed {

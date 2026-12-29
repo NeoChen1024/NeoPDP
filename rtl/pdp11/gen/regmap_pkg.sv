@@ -6,7 +6,7 @@
 package core_regmap_pkg;
   localparam [31:0] WINDOW_BYTES = 32'h00100000;
   localparam [31:0] ID_VALUE = 32'h4B423131;
-  localparam [31:0] VERSION_VALUE = 32'h00000004;
+  localparam [31:0] VERSION_VALUE = 32'h00000005;
   // The reserved region of the board interface: docs/pl-interface.md of https://github.com/NeoChen1024/PYNQ-Z2, tag pl-interface-v1. A word of the guest memory has 2 bytes, the low byte first.
   localparam [31:0] HP_BASE = 32'h1F000000;
   localparam [31:0] HP_SIZE = 32'h01000000;
@@ -19,7 +19,7 @@ package core_regmap_pkg;
 
   // VERSION (ro): Version of this register map.
   localparam [31:0] VERSION_OFFSET = 32'h00000004;
-  localparam [31:0] VERSION_RESET = 32'h00000004;
+  localparam [31:0] VERSION_RESET = 32'h00000005;
   localparam [31:0] VERSION_MASK = 32'hFFFFFFFF;
 
   // BUILD (ro): The first 32 bits of the git commit of the build. The Vivado script sets it.
@@ -191,6 +191,33 @@ package core_regmap_pkg;
   localparam [31:0] WAIT_CLOCKS_HI_RESET = 32'h00000000;
   localparam [31:0] WAIT_CLOCKS_HI_MASK = 32'hFFFFFFFF;
 
+  // PANEL (rw): The front panel (docs/common/front-panel.md). The core gives the lamps, or PANEL_HOLD does.
+  localparam [31:0] PANEL_OFFSET = 32'h00000050;
+  localparam [31:0] PANEL_RESET = 32'h00000001;
+  localparam [31:0] PANEL_MASK = 32'hFFFF0371;
+  localparam [31:0] PANEL_HOLD_LSB = 32'd0;
+  localparam [31:0] PANEL_HOLD_WIDTH = 32'd1;
+  localparam [31:0] PANEL_HOLD_MASK = 32'h00000001;
+  localparam [31:0] PANEL_ADDRESS_SELECT_LSB = 32'd4;
+  localparam [31:0] PANEL_ADDRESS_SELECT_WIDTH = 32'd3;
+  localparam [31:0] PANEL_ADDRESS_SELECT_MASK = 32'h00000070;
+  localparam [31:0] PANEL_DATA_SELECT_LSB = 32'd8;
+  localparam [31:0] PANEL_DATA_SELECT_WIDTH = 32'd2;
+  localparam [31:0] PANEL_DATA_SELECT_MASK = 32'h00000300;
+  localparam [31:0] PANEL_DISPLAY_LSB = 32'd16;
+  localparam [31:0] PANEL_DISPLAY_WIDTH = 32'd16;
+  localparam [31:0] PANEL_DISPLAY_MASK = 32'hFFFF0000;
+
+  // PANEL_HOLD_LO (rw): The lamps 0 to 31 of spec/pdp11/panel.toml while PANEL.HOLD is 1: bit n is lamp n.
+  localparam [31:0] PANEL_HOLD_LO_OFFSET = 32'h00000054;
+  localparam [31:0] PANEL_HOLD_LO_RESET = 32'h00000000;
+  localparam [31:0] PANEL_HOLD_LO_MASK = 32'hFFFFFFFF;
+
+  // PANEL_HOLD_HI (rw): The lamps 32 to 63 in the same way.
+  localparam [31:0] PANEL_HOLD_HI_OFFSET = 32'h00000058;
+  localparam [31:0] PANEL_HOLD_HI_RESET = 32'h00000000;
+  localparam [31:0] PANEL_HOLD_HI_MASK = 32'hFFFFFFFF;
+
   // STATE (rw): The state of the core. The PS reads it only after a stop, and writes it only while STATUS.STATE is not RUNS. The numbers are those of the port `set_at` of rtl/pdp11/core/kb11_core.sv.
   localparam [31:0] STATE_OFFSET = 32'h00000400;
   localparam [31:0] STATE_DEPTH = 32'd128;
@@ -200,6 +227,11 @@ package core_regmap_pkg;
   localparam [31:0] TRACE_OFFSET = 32'h00000800;
   localparam [31:0] TRACE_DEPTH = 32'd512;
   localparam [31:0] TRACE_WIDTH = 32'd32;
+
+  // PANEL_LAMPS (ro): The brightness of the lamps of the front panel, from 0 to 255: word n is lamp n of spec/pdp11/panel.toml.
+  localparam [31:0] PANEL_LAMPS_OFFSET = 32'h00001800;
+  localparam [31:0] PANEL_LAMPS_DEPTH = 32'd256;
+  localparam [31:0] PANEL_LAMPS_WIDTH = 32'd32;
 
   // CELLS (wo): The registers of the devices, for the accesses without an effect. Word n is for the address 2n of the I/O page. Bits 15:0 are the word. Bit 16: a read takes this word, and does not wait for the PS. Bit 17: a write goes to POSTED, and does not wait. If both bits are 1, a write also changes the word here. If they are 0, each access waits for the PS. Write it only while STATUS.STATE is not RUNS.
   localparam [31:0] CELLS_OFFSET = 32'h00004000;

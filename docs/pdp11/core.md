@@ -2,7 +2,7 @@
 
 State (2026-12-28): the core runs RT-11, Unix V5 and 2.11BSD on the board at 100 MHz, with the
 devices on the PS ("What is built", "The core and the PS"). "Points decided" is decided, and "The
-timing experiment" is done. The front panel is proposed.
+timing experiment" is done. The front panel on HDMI is built.
 
 The core is a PDP-11/70 of its own design. It starts two instructions in each clock, out of
 order, and ends them in order. Its reference is `kb11-core-soft`. The numbers of its speed are
@@ -79,6 +79,7 @@ the caches and the window.
 | `kb11_fpu.sv` | The floating point |
 | `kb11_mem.sv` | The lines of the caches and the stores on the memory port of the PS |
 | `kb11_regs.sv` | The registers for the PS, and the accesses to the devices |
+| `kb11_panel.sv` | The signals of the lamps of the front panel |
 | `rtl/common/unibus/unibus_cells.sv` | The copy of the registers of the devices |
 | `kb11_pl.sv`, `kb11_top.sv` | All parts together, without and with the cells of the FPGA |
 
@@ -218,7 +219,7 @@ register on the PS:
 
 | | Unix V5 | 2.11BSD |
 |---|---|---|
-| Instructions for each clock | 0.803 | 0.748 |
+| Instructions for each clock | 0.817 | 0.748 |
 | An earlier form with one instruction in each clock (`WIDTH` = 1), caches of 32 KiB and no floating point | 0.579 | 0.494 |
 | The performance model with the simplifications of the core, two instructions in each clock, caches of 32 KiB | 0.963 | 0.922 |
 | Stops in 1000 instructions | 0.03 | 0.20 |
@@ -235,15 +236,15 @@ the last one, these changes show what is not the main reason:
 | A memory that answers after 1 clock and not 20 | +5 % | +5 % |
 
 Two kinds of work are not in the model. After a wrong guess of a branch, the places after it go away. And a
-load can start more than one time. **[measured]** 2026-12-29, for each 1000 instructions of the samples: 16 and 15
-wrong guesses, 9 and 6 new starts of the front end by R, and 73 and 36 loads that start again.
+load can start more than one time. **[measured]** 2026-12-29, for each 1000 instructions of the samples: 16 and 14
+wrong guesses, 7 and 6 new starts of the front end by R, and 73 and 37 loads that start again.
 
 **The clock.** **[measured]** 2026-12-28, Vivado 2025.2.1, the core alone, one build for each of two
 strategies of the placement: the setup slack at 10 ns is 0.15 ns (`ExtraTimingOpt`) and 0.03 ns
 (`Explore`). The core uses 24300 LUTs, 10700 registers, 21 RAMB36 and 16 RAMB18. This was before the
-floating point. The complete design of `make synth-pdp11` with the floating point has a setup slack
-of 0.015 ns at 10 ns. It uses 30351 LUTs, 13997 registers, 39 RAMB36, 19 RAMB18 and 4 DSP blocks,
-without a front panel.
+floating point. **[measured]** 2026-12-29: the complete design of `make synth-pdp11` with the floating point and the
+front panel has a setup slack of 0.018 ns at 10 ns. It uses 30784 LUTs, 14523 registers, 44 RAMB36, 23 RAMB18
+and 4 DSP blocks. The front panel is 666 of these LUTs.
 
 These rules keep the clock:
 
@@ -345,11 +346,11 @@ the instructions of a complete run, with the work of the PS, for each second:
 
 | Script | `kb11-core-soft` on the board | The core in the PL | Instructions for each clock, without the waits for the PS |
 |---|---|---|---|
-| RT-11, `files` | 1.73 MIPS | 15.7 MIPS | 0.64 |
-| Unix V5, `session` | 1.20 MIPS | 60.8 MIPS | 0.92 |
-| Unix V5, `kernel` | 1.18 MIPS | 49.8 MIPS | 0.78 |
-| 2.11BSD, `tape` | 1.14 MIPS | 46.7 MIPS | 0.74 |
-| 2.11BSD, `session` | 1.13 MIPS | 40.9 MIPS | 0.79 |
+| RT-11, `files` | 1.73 MIPS | 16.4 MIPS | 0.74 |
+| Unix V5, `session` | 1.20 MIPS | 64.3 MIPS | 1.00 |
+| Unix V5, `kernel` | 1.18 MIPS | 54.1 MIPS | 0.89 |
+| 2.11BSD, `tape` | 1.14 MIPS | 46.8 MIPS | 0.74 |
+| 2.11BSD, `session` | 1.13 MIPS | 41.1 MIPS | 0.79 |
 
 A loop of a C program on 2.11BSD, with 3 million passes of additions, multiplications and one
 division in the double precision, takes 6.4 s on the core and 64.9 s on `kb11-core-soft` on the board.
@@ -485,4 +486,4 @@ Without the guess of the hit, the core has only 2 % more than a core in order on
 | 3b. Done | Two instructions in each clock | The same |
 | 4a. Done | The registers of the PS, the caches with the DDR memory, `neokb11` with the core | RT-11, Unix V5 and 2.11BSD on the Verilator model, then on the board |
 | 4b. Done | The floating point in the logic | `EFPA` and `EFPB`, random programs |
-| 4c | The front panel of the 11/70 on HDMI | The picture against that of `front-panel` |
+| 4c. Done | The front panel of the 11/70 on HDMI ([`front-panel.md`](../common/front-panel.md)) | The picture against that of `front-panel`, and the lamps of short programs with the driver of the PS |

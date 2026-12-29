@@ -1,4 +1,4 @@
-// The core of the PDP-11 with its memory and its registers, without the cells of the FPGA
+// The core of the PDP-11 with its memory, its registers and the lamps of its front panel, without the cells of the FPGA
 // (docs/pdp11/core.md). tb/common/pl/tb_pl.cpp and rtl/pdp11/core/kb11_top.sv use it.
 module kb11_pl
   import kb11_pkg::*;
@@ -48,7 +48,13 @@ module kb11_pl
     output logic [63:0] wdata,
     output logic [ 7:0] wstrb,
     input  logic        bvalid,
-    input  logic [ 1:0] bresp
+    input  logic [ 1:0] bresp,
+
+    // The brightness of the lamps, for the picture (panel_lamps.sv).
+    input  logic       pix_clk,
+    input  logic       pix_blank,
+    input  logic [7:0] pix_a,
+    output logic [7:0] pix_q
 );
   logic rst_core, error;
   logic [31:0] base;
@@ -70,6 +76,13 @@ module kb11_pl
   logic [15:0] write_data;
   logic [1:0] write_bytes, record;
   logic [15:0] record_ps, record_pc;
+  view_t view;
+  logic hold;
+  logic [63:0] held;
+  logic [2:0] address_select;
+  logic [1:0] data_select;
+  logic [15:0] display;
+  logic [7:0] lamp_a, lamp_q;
   // Two ways for each set.
   kb11_regs #(.BUILD(BUILD), .CLK_MHZ(CLK_MHZ), .LINES_LOG2(SET_BITS + 1)) regs (.*);
   kb11_mem mem (.*);
@@ -81,4 +94,11 @@ module kb11_pl
       .record_ac(),
       .*
   );
+
+  /* verilator lint_off ASCRANGE */  // lamp 0 is the first one
+  logic [0:panel_pkg::LAMPS-1] lamps, held_lamps;
+  /* verilator lint_on ASCRANGE */
+  always_comb for (int n = 0; n < panel_pkg::LAMPS; n++) held_lamps[n] = held[n];
+  kb11_panel signals (.held(held_lamps), .*);
+  panel_lamps brightness (.a(lamp_a), .q(lamp_q), .*);
 endmodule

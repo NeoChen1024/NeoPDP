@@ -8,6 +8,10 @@ read_verilog -sv $sources
 synth_design -top kb11_top -part $part -generic "BUILD=32'h$build"
 read_xdc $xdc
 create_clock -name fclk0 -period $period [get_pins ps7_i/FCLKCLK[0]]
+# The clocks of the HDMI output. Between them and the clock of the core there are
+# a memory with two clocks and one synchronizer (rtl/common/panel/panel_lamps.sv).
+set_clock_groups -asynchronous -group fclk0 \
+    -group [get_clocks -of_objects [get_pins {hdmi/mmcm/CLKOUT0 hdmi/mmcm/CLKOUT1}]]
 opt_design
 # Most of the delay of the longest paths is in the wires, so the placement
 # decides the slack.
@@ -22,6 +26,7 @@ if {[get_property SLACK [get_timing_paths]] < 0} {
 report_timing_summary -max_paths 20 -file timing.rpt
 report_clocks -file clocks.rpt
 report_utilization -hierarchical -file utilization.rpt
+report_cdc -details -file cdc.rpt
 
 report_timing -max_paths 200 -nworst 1 -unique_pins -path_type summary -file paths.rpt
 # FCLK0 has 100 MHz. Another period is only for the timing.

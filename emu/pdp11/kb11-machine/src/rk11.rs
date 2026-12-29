@@ -7,6 +7,9 @@ use std::os::unix::fs::FileExt;
 use crate::devregs::rk11::{
     RKBA, RKCS, RKDA, RKDS, RKER, RKWC, VECTOR, rkcs, rkcs_function as function, rkda, rkds, rker,
 };
+use unibus_devices::Memory as _;
+
+use crate::memory::UnibusMemory;
 use crate::{Memory, Time};
 
 pub const DRIVES: usize = 8;
@@ -110,29 +113,21 @@ impl Rk11 {
         &self,
         n: usize,
         block: u64,
-        words: &mut [u16; WORDS],
+        data: &mut [u8; 2 * WORDS],
     ) -> io::Result<()> {
         let file = self.drives.get(n).and_then(|d| d.file.as_ref());
         let file = file.ok_or(io::Error::other("no disk"))?;
-        let mut bytes = [0; 2 * WORDS];
-        match file.read_exact_at(&mut bytes, block * BLOCK) {
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => bytes.fill(0),
+        match file.read_exact_at(data, block * BLOCK) {
+            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => data.fill(0),
             other => other?,
-        }
-        for (w, b) in words.iter_mut().zip(bytes.as_chunks().0) {
-            *w = u16::from_le_bytes(*b);
         }
         Ok(())
     }
 
-    fn write_block(&self, n: usize, block: u64, words: &[u16; WORDS]) -> io::Result<()> {
+    fn write_block(&self, n: usize, block: u64, data: &[u8; 2 * WORDS]) -> io::Result<()> {
         let file = self.drives[n].file.as_ref();
         let file = file.ok_or(io::Error::other("no disk"))?;
-        let mut bytes = [0; 2 * WORDS];
-        for (b, w) in bytes.as_chunks_mut().0.iter_mut().zip(words) {
-            *b = w.to_le_bytes();
-        }
-        file.write_all_at(&bytes, block * BLOCK)
+        file.write_all_at(data, block * BLOCK)
     }
 
     // ---- The time ----------------------------------------------------------------------
@@ -325,14 +320,17 @@ impl Rk11 {
         u32::from(self.cs & rkcs::MEX) << (16 - rkcs::MEX_LSB) | u32::from(self.ba)
     }
 
-    fn next_address(&mut self) {
-        if self.cs & rkcs::INHBA == 0 {
-            self.ba = self.ba.wrapping_add(2);
-            if self.ba == 0 {
-                let mex = self.cs.wrapping_add(1 << rkcs::MEX_LSB) & rkcs::MEX;
-                self.cs = self.cs & !rkcs::MEX | mex;
-            }
-        }
+    /// What the address counts for each word.
+    fn step(&self) -> u32 {
+        if self.cs & rkcs::INHBA == 0 { 2 } else { 0 }
+    }
+
+    /// `words` words went to or from the memory.
+    fn moved(&mut self, words: usize) {
+        let address = self.address() + self.step() * words as u32;
+        self.ba = address as u16;
+        let mex = (address >> (16 - rkcs::MEX_LSB)) as u16 & rkcs::MEX;
+        self.cs = self.cs & !rkcs::MEX | mex;
     }
 
     /// The next sector. False after the last one.
@@ -381,41 +379,42 @@ impl Rk11 {
         let drive = self.selected();
         let track = u64::from((self.da & (rkda::CYLINDER | rkda::SURFACE)) >> 4);
         let block = track * u64::from(SECTORS) + u64::from(self.da & rkda::SECTOR);
-        let mut words = [0; WORDS];
-        let mut count = WORDS;
+        let mut data = [0; 2 * WORDS];
+        // A word count of 0 is 65536 words.
+        let mut count = WORDS.min(0x1_0000 - usize::from(self.wc));
         if self.cs & rkcs::FMT != 0 && function == function::READ {
             // The header of the sector is the only word.
-            words[0] = self.da & rkda::CYLINDER;
+            data[..2].copy_from_slice(&(self.da & rkda::CYLINDER).to_le_bytes());
             count = 1;
         } else if function != function::WRITE {
-            self.read_block(drive, block, &mut words)
+            self.read_block(drive, block, &mut data)
                 .map_err(|_| rker::CSE)?;
         }
+        let (address, step) = (self.address(), self.step());
+        let mut memory = UnibusMemory(memory);
         let mut result = Ok(());
-        for word in &mut words[..count] {
-            if function != function::READ_CHECK {
-                let address = self.address();
-                if function == function::READ {
-                    memory
-                        .write_unibus(address, *word, 0o177777)
-                        .ok_or(rker::NXM)?;
-                } else {
-                    let place = memory.read_unibus(address).ok_or(rker::NXM)?;
-                    if function == function::WRITE {
-                        *word = place;
-                    } else if place != *word {
-                        result = Err(rker::WCE);
-                    }
+        let done = match function {
+            function::READ => memory.store(address, step, &data, count),
+            function::WRITE => memory.load(address, step, &mut data, count),
+            function::WRITE_CHECK => {
+                let mut other = [0; 2 * WORDS];
+                let n = memory.load(address, step, &mut other, count);
+                if other[..2 * n] != data[..2 * n] {
+                    result = Err(rker::WCE);
                 }
-                self.next_address();
+                n
             }
-            self.wc = self.wc.wrapping_add(1);
-            if self.wc == 0 {
-                break;
-            }
+            _ => count,
+        };
+        if function != function::READ_CHECK {
+            self.moved(done);
+        }
+        self.wc = self.wc.wrapping_add(done as u16);
+        if done < count {
+            return Err(rker::NXM);
         }
         if function == function::WRITE {
-            self.write_block(drive, block, &words)
+            self.write_block(drive, block, &data)
                 .map_err(|_| rker::DRE)?;
         }
         result

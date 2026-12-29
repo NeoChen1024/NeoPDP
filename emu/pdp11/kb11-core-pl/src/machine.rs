@@ -432,8 +432,8 @@ impl Machine {
             let v = line << map::forget::LINE.lsb | count << map::forget::LINES.lsb;
             self.write(map::FORGET, v);
         }
-        for n in self.m.bus.take_changed() {
-            let cell = self.m.bus.cell(n);
+        let (cells, regs) = (&mut self.cells, &mut self.regs);
+        self.m.bus.changed_cells(|n, cell| {
             // Without `plain`, the word after a write is not that of the write. So a read waits for
             // the PS, until the word is here again.
             let new = match cell.word {
@@ -444,10 +444,10 @@ impl Machine {
                 _ if cell.posts => CELL_POST,
                 _ => 0,
             };
-            if std::mem::replace(&mut self.cells[n], new) != new {
-                self.write_cell(QUIET[n].0, new);
+            if std::mem::replace(&mut cells[n], new) != new {
+                regs.write32(cell_at(QUIET[n].0), new);
             }
-        }
+        });
         let switches = CELL_READ | u32::from(self.m.cpu.switches);
         if std::mem::replace(&mut self.switches, switches) != switches {
             self.write_cell(SWITCHES, switches);
@@ -455,8 +455,7 @@ impl Machine {
     }
 
     fn write_cell(&mut self, address: u32, word: u32) {
-        let n = (address - IO_PAGE) as usize / 2;
-        self.regs.write32(map::CELLS.offset + 4 * n, word);
+        self.regs.write32(cell_at(address), word);
     }
 
     /// Does the writes that did not wait.
@@ -726,6 +725,11 @@ impl Machine {
         let (run_0, wait_0) = self.clocks_at_start;
         (run - run_0, wait - wait_0)
     }
+}
+
+/// The offset of the word of CELLS for the register at `address`.
+fn cell_at(address: u32) -> usize {
+    map::CELLS.offset + 4 * ((address - IO_PAGE) as usize / 2)
 }
 
 /// The pages with the bit W.

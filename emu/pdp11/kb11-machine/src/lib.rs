@@ -180,14 +180,13 @@ impl Machine {
     /// number of the drive and R1 the address of a register of the controller
     /// **[emulator]** (SIMH 87eb7d5e, PDP11/pdp11_rk.c, `boot_rom`).
     fn boot_rk05(&mut self, drive: usize) -> Result<(), String> {
-        let mut block = [0; 256];
+        let mut block = [0; 512];
         self.bus
             .disk
             .read_block(drive, 0, &mut block)
             .map_err(|e| format!("disk {drive}: {e}"))?;
         self.start(0);
-        let bytes: Vec<u8> = block.iter().flat_map(|w| w.to_le_bytes()).collect();
-        unibus_devices::Memory::store(&mut self.bus.memory, 0, 2, &bytes, block.len());
+        unibus_devices::Memory::store(&mut self.bus.memory, 0, 2, &block, block.len() / 2);
         self.cpu.set_register(0, drive as u16);
         self.cpu.set_register(1, devregs::rk11::RKCS as u16);
         Ok(())

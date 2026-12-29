@@ -10,6 +10,9 @@ use unibus_devices::tape::{Record, Tape};
 use crate::devregs::tm11::{
     MTBRC, MTC, MTCMA, MTD, MTRD, MTS, VECTOR, mtc, mtc_function as function, mtrd, mts,
 };
+use unibus_devices::Memory as _;
+
+use crate::memory::UnibusMemory;
 use crate::{Memory, Time};
 
 pub const UNITS: usize = 8;
@@ -255,10 +258,10 @@ impl Tm11 {
         u32::from(self.command & mtc::XBA) << (16 - mtc::XBA_LSB) | u32::from(self.address)
     }
 
-    /// The byte at the bus address went to or from the memory.
-    fn count_byte(&mut self) {
-        self.count = self.count.wrapping_add(1);
-        let address = self.bus_address() + 1;
+    /// `bytes` bytes from the bus address on went to or from the memory.
+    fn moved(&mut self, bytes: usize) {
+        self.count = self.count.wrapping_add(bytes as u16);
+        let address = self.bus_address() + bytes as u32;
         self.address = address as u16;
         let high = (address >> (16 - mtc::XBA_LSB)) as u16 & mtc::XBA;
         self.command = self.command & !mtc::XBA | high;
@@ -284,31 +287,45 @@ impl Tm11 {
         if frames as usize > most {
             self.errors |= mts::RLE;
         }
-        for byte in data {
+        // Whole words together, and a byte alone at each end.
+        let mut left = &data[..];
+        while let [byte, ..] = left {
             let address = self.bus_address();
-            let shift = 8 * (address & 1);
-            let word = u16::from(byte) << shift;
-            if memory.write_unibus(address, word, 0o377 << shift).is_none() {
+            let words = left.len() / 2;
+            let (done, all) = if address & 1 == 0 && words != 0 {
+                let words = UnibusMemory(memory).store(address, 2, left, words);
+                (2 * words, left.len() & !1)
+            } else {
+                let shift = 8 * (address & 1);
+                let word = u16::from(*byte) << shift;
+                let done = memory.write_unibus(address, word, 0o377 << shift);
+                (usize::from(done.is_some()), 1)
+            };
+            self.moved(done);
+            if done < all {
                 self.errors |= mts::NXM;
                 return;
             }
-            self.count_byte();
+            left = &left[done..];
         }
     }
 
     fn write_record(&mut self, memory: &mut Memory) {
-        let mut data = Vec::new();
-        for _ in 0..0x1_0000 - usize::from(self.count) {
-            let address = self.bus_address();
-            let Some(word) = memory.read_unibus(address) else {
-                self.errors |= mts::NXM;
-                break;
-            };
-            data.push((word >> (8 * (address & 1))) as u8);
-            self.count_byte();
+        let bytes = 0x1_0000 - usize::from(self.count);
+        // The words with these bytes, and the first byte can be the second one of its word.
+        let address = self.bus_address();
+        let odd = (address & 1) as usize;
+        let words = (odd + bytes).div_ceil(2);
+        let mut data = vec![0; 2 * words];
+        let done = UnibusMemory(memory).load(address & !1, 2, &mut data, words);
+        let bytes = (2 * done).saturating_sub(odd).min(bytes);
+        if done < words {
+            self.errors |= mts::NXM;
         }
+        self.moved(bytes);
+        let data = &data[odd..][..bytes];
         let selected = self.selected();
-        if !data.is_empty() && !self.units[selected].tape.put(&data) {
+        if !data.is_empty() && !self.units[selected].tape.put(data) {
             self.errors |= mts::PAE;
         }
     }

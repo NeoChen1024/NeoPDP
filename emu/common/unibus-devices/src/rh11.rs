@@ -143,6 +143,10 @@ impl DriveType {
         }
     }
 
+    const fn all_sectors(self, words: Words) -> u64 {
+        (self.cylinders() * self.tracks() * self.sectors(words)) as u64
+    }
+
     const fn sectors(self, words: Words) -> u32 {
         (match (self, words) {
             (DriveType::Rp06, Words::Bits16) => rp06::SECTORS_16,
@@ -283,9 +287,9 @@ impl Drive {
         }
     }
 
-    fn read_sector(&self, sector: u64, data: &mut [u8]) -> io::Result<()> {
+    /// The sectors from byte `place` of the image on. After the end of the image, they have words of 0.
+    fn read_sectors(&self, mut place: u64, data: &mut [u8]) -> io::Result<()> {
         let file = self.file.as_ref().ok_or(io::Error::other("no disk"))?;
-        let mut place = sector * data.len() as u64;
         let mut rest = data;
         while !rest.is_empty() {
             match file.read_at(rest, place) {
@@ -304,9 +308,9 @@ impl Drive {
         Ok(())
     }
 
-    fn write_sector(&self, sector: u64, data: &[u8]) -> io::Result<()> {
+    fn write_sectors(&self, place: u64, data: &[u8]) -> io::Result<()> {
         let file = self.file.as_ref().ok_or(io::Error::other("no disk"))?;
-        file.write_all_at(data, sector * data.len() as u64)
+        file.write_all_at(data, place)
     }
 }
 
@@ -327,6 +331,9 @@ pub struct Rh11 {
     /// The errors, DBL and IPCK of CS3.
     cs3: u16,
     buffer: VecDeque<u16>,
+    /// The room for the sectors of a transfer. It has no meaning between two of them.
+    #[serde(skip)]
+    data: Vec<u8>,
     pub drives: [Option<Drive>; DRIVES],
     /// The flip-flop INTR: the end of a transfer, or RDY and IE from the program.
     interrupt: bool,
@@ -348,6 +355,7 @@ impl Rh11 {
             cs2: 0,
             cs3: 0,
             buffer: VecDeque::new(),
+            data: Vec::new(),
             drives: Default::default(),
             interrupt: false,
             irq: false,
@@ -467,12 +475,27 @@ impl Rh11 {
     /// If a read and a write of a register have no effect on another one now. A register of a
     /// drive needs the drive, and a write needs one that is not busy.
     pub fn quiet(&self, offset: u32) -> (bool, bool) {
+        Self::quiet_with(self.drives[self.unit()].as_ref(), offset)
+    }
+
+    #[inline]
+    fn quiet_with(drive: Option<&Drive>, offset: u32) -> (bool, bool) {
         let controller = matches!(offset, r::WC | r::BA | r::CS2 | r::AS | r::BAE | r::CS3);
-        let drive = self.drives[self.unit()].as_ref();
         (
             controller || drive.is_some(),
             controller || drive.is_some_and(|d| !d.busy()),
         )
+    }
+
+    /// The word of a register other than DB, if a read has no effect, and if a write has none on
+    /// another one ([`Rh11::quiet`]). The selected drive is the same for all calls of the function.
+    #[inline]
+    pub fn look(&self, now: u64) -> impl Fn(u32) -> (Option<u16>, bool) {
+        let drive = self.drives[self.unit()].as_ref();
+        move |offset| {
+            let (reads, writes) = Self::quiet_with(drive, offset);
+            (reads.then(|| self.peek(drive, offset, now)), writes)
+        }
     }
 
     /// If a write of `bits` to CS1 has no command, and the drive takes the write.
@@ -488,9 +511,25 @@ impl Rh11 {
 
     /// `offset` is less than [`Model::size`].
     pub fn read(&mut self, offset: u32, now: u64) -> u16 {
+        if offset == r::DB {
+            return self.buffer.pop_front().unwrap_or_else(|| {
+                self.data_late();
+                0
+            });
+        }
+        if !self.quiet(offset).0 {
+            // The error of a drive that is not there.
+            self.selected();
+        }
+        self.peek(self.drives[self.unit()].as_ref(), offset, now)
+    }
+
+    /// A register other than DB, with the selected drive. The state stays the same.
+    #[inline]
+    fn peek(&self, drive: Option<&Drive>, offset: u32, now: u64) -> u16 {
         match offset {
             r::CS1 => {
-                let drive = self.selected().map_or(0, |d| {
+                let drive = drive.map_or(0, |d| {
                     cs1::DVA | d.function | if d.busy() { cs1::GO } else { 0 }
                 });
                 let sum = if self.special() { cs1::SC } else { 0 };
@@ -507,17 +546,9 @@ impl Rh11 {
             r::AS => (0..DRIVES)
                 .filter(|&n| self.drives[n].as_ref().is_some_and(|d| d.attention))
                 .fold(0, |sum, n| sum | 1 << n),
-            r::DB => self.buffer.pop_front().unwrap_or_else(|| {
-                self.data_late();
-                0
-            }),
             r::BAE => self.bae,
             r::CS3 => self.cs3 | self.cs1 & cs1::IE,
-            _ => {
-                let (words, second) = (self.words, self.second);
-                self.selected()
-                    .map_or(0, |d| d.read(offset, words, second, now))
-            }
+            _ => drive.map_or(0, |d| d.read(offset, self.words, self.second, now)),
         }
     }
 
@@ -691,32 +722,52 @@ impl Rh11 {
         // A word count of 0 is 65536 words.
         let mut count = 0x1_0000 - usize::from(self.wc);
         let mut double = false;
-        let mut buffers = [[0; SECTOR_MAX]; 2];
-        let [disk, other] = &mut buffers;
-        let disk = &mut disk[..words.sector_bytes()];
-        let other = &mut other[..words.sector_bytes()];
+        let bytes = words.sector_bytes();
+        let mut data = std::mem::take(&mut self.data);
+        // The sectors in one access to the image. After an error of the host, each one alone shows
+        // which one has it.
+        let mut most = if check { 1 } else { usize::MAX };
         loop {
             // The start of the transfer checks the first sector.
             let Some(sector) = d.sector(words) else {
                 d.er1 |= er1::AOE;
                 break;
             };
-            d.cc = d.dc;
-            let n = count.min(WORDS);
+            let left = (d.kind.all_sectors(words) - sector) as usize;
+            let run = count.div_ceil(WORDS).min(most).min(left);
+            let n = count.min(run * WORDS);
+            if data.len() < run * bytes {
+                data.resize(run * bytes, 0);
+            }
+            let disk = &mut data[..run * bytes];
             let mut moved;
             if write {
                 // The disk gets words of 0 after the last word.
-                disk.fill(0);
+                disk[(run - 1) * bytes..].fill(0);
                 moved = memory.load(address, step, disk, n);
-                if moved == n && d.write_sector(sector, disk).is_err() {
+                // A sector whose words are not all there stays as it was.
+                let whole = if moved == n { run } else { moved / WORDS };
+                if d.write_sectors(sector * bytes as u64, &disk[..whole * bytes])
+                    .is_err()
+                {
+                    if run > 1 {
+                        most = 1;
+                        continue;
+                    }
                     d.er1 |= er1::UNS;
                 }
-            } else if d.read_sector(sector, disk).is_err() {
+            } else if d.read_sectors(sector * bytes as u64, disk).is_err() {
+                if run > 1 {
+                    most = 1;
+                    continue;
+                }
                 d.er1 |= er1::UNS;
+                d.cc = d.dc;
                 break;
             } else if check {
-                moved = memory.load(address, step, other, n);
-                let differs = |&n: &usize| words.word(disk, n) != words.word(other, n);
+                let mut other = [0; SECTOR_MAX];
+                moved = memory.load(address, step, &mut other[..bytes], n);
+                let differs = |&n: &usize| words.word(disk, n) != words.word(&other, n);
                 if let Some(first) = (0..moved).find(differs) {
                     self.cs2 |= cs2::WCE;
                     let odd = (address + step * first as u32) & 2 != 0;
@@ -734,14 +785,19 @@ impl Rh11 {
             }
             // The last cycle of the memory had two words (RH70, page 4-16).
             let last = address + step * (moved as u32).saturating_sub(1);
-            double = self.model == Model::Rh70 && step != 0 && moved > 1 && last & 2 != 0;
+            let alone = moved % WORDS == 1;
+            double = self.model == Model::Rh70 && step != 0 && !alone && last & 2 != 0;
             address = (address + step * moved as u32) & mask;
             count -= moved;
-            d.next_sector(words);
+            for _ in 0..moved.div_ceil(WORDS) {
+                d.cc = d.dc;
+                d.next_sector(words);
+            }
             if count == 0 || d.error() || self.cs2 & CS2_ERRORS != 0 {
                 break;
             }
         }
+        self.data = data;
         d.last_sector = u32::from(d.dc) == d.kind.cylinders();
         self.cs3 |= if double { cs3::DBL } else { 0 };
         self.wc = (0x1_0000 - count) as u16;
@@ -955,6 +1011,109 @@ mod tests {
             (b.memory.words[place - 1], b.memory.words[place + 300]),
             (0, 0)
         );
+    }
+
+    // One transfer of many sectors is the same as one for each sector: the memory, the image, the
+    // registers and the errors. Some transfers go past the end of the memory or of the pack, and some
+    // have an image that the host does not write.
+    #[test]
+    fn many_sectors_at_once() {
+        let mut seed = 7_u64;
+        let mut next = |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            ((seed >> 20) % n) as u16
+        };
+        let mut errors = [0; 3];
+        for trial in 0..600 {
+            let mut two = [Bench::new("many"), Bench::new("each")];
+            let write = next(2) == 0;
+            let (code, stays) = (
+                [command::READ, command::WRITE][usize::from(write)],
+                next(8) == 0,
+            );
+            let closed = write && next(10) == 0;
+            // The last sector often has only one or two words.
+            let words = match next(3) {
+                0 => next(7) * WORDS as u16 + 1 + next(2),
+                _ => 1 + next(1700),
+            };
+            let ba = 2 * next(0o3600);
+            // The image has 4 sectors, and the last cylinder is far after them.
+            let (dc, da) = match next(4) {
+                0 => (
+                    rp06::CYLINDERS - 1,
+                    ((rp06::TRACKS - 1) << r::da::TRK_LSB) + 16 + next(6),
+                ),
+                _ => (0, next(3)),
+            };
+            for (n, b) in two.iter_mut().enumerate() {
+                for (n, w) in b.memory.words.iter_mut().enumerate() {
+                    *w = 0o50000 + n as u16;
+                }
+                if closed {
+                    let path = std::env::temp_dir().join(format!("rh-{}-{n}", std::process::id()));
+                    std::fs::write(&path, [1; 4096]).unwrap();
+                    b.rh.attach(0, DriveType::Rp06, File::open(&path).unwrap(), false);
+                    std::fs::remove_file(&path).unwrap();
+                    b.put(&[(r::CS1, command::PRESET), (r::OF, of::FMT16)]);
+                }
+                let bai = if stays { cs2::BAI } else { 0 };
+                b.put(&[(r::CS2, bai), (r::DC, dc), (r::DA, da), (r::BA, ba)]);
+            }
+            let start = two[0].rh.drives[0]
+                .as_ref()
+                .unwrap()
+                .sector(Words::Bits16)
+                .unwrap();
+            let [many, each] = &mut two;
+            many.put(&[(r::WC, words.wrapping_neg()), (r::CS1, code)]);
+            many.wait();
+            let mut left = words;
+            let mut past = false;
+            while left != 0 && each.errors() == (0, 0) {
+                past = each.rh.drives[0]
+                    .as_ref()
+                    .unwrap()
+                    .sector(Words::Bits16)
+                    .is_none();
+                if past {
+                    break;
+                }
+                let n = left.min(WORDS as u16);
+                each.put(&[(r::WC, n.wrapping_neg()), (r::CS1, code)]);
+                each.wait();
+                left -= n - each.get(r::WC).wrapping_neg();
+            }
+            assert_eq!(many.get(r::WC).wrapping_neg(), left, "trial {trial}");
+            // A new command with an address after the pack has another error, so there is none here.
+            let end = if past { er1::AOE } else { 0 };
+            let (a, b) = (many.errors(), each.errors());
+            assert_eq!(a, (b.0, b.1 | end), "trial {trial}");
+            for register in [r::BA, r::BAE, r::DA, r::DC, r::CC, r::CS3] {
+                assert_eq!(
+                    many.get(register),
+                    each.get(register),
+                    "{trial}: {register:o}"
+                );
+            }
+            assert!(many.memory.words == each.memory.words, "trial {trial}");
+            let images = [&*many, &*each].map(|b| {
+                let mut data = vec![0; 8 * 2 * WORDS];
+                let d = b.rh.drives[0].as_ref().unwrap();
+                d.read_sectors(start * 2 * WORDS as u64, &mut data).unwrap();
+                data
+            });
+            assert!(images[0] == images[1], "trial {trial}");
+            for (n, e) in [a.0 & cs2::NEM, a.1 & er1::AOE, a.1 & er1::UNS]
+                .iter()
+                .enumerate()
+            {
+                errors[n] += u32::from(*e != 0);
+            }
+        }
+        assert!(errors.iter().all(|&n| n > 10), "{errors:?}");
     }
 
     // RH70, page 4-39, "Zero Filling the Sector": the words after the last one are 0. The

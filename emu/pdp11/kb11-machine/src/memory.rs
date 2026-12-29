@@ -163,11 +163,6 @@ impl Memory {
         Some((base + (address & 0o17777)) & 0o17_777_777)
     }
 
-    /// The word at an address of the Unibus.
-    pub(crate) fn read_unibus(&self, address: u32) -> Option<u16> {
-        self.read(self.unibus_address(address)?)
-    }
-
     pub(crate) fn write_unibus(&mut self, address: u32, word: u16, mask: u16) -> Option<()> {
         self.write(self.unibus_address(address)?, word, mask)
     }
@@ -198,29 +193,45 @@ impl Memory {
 /// The memory for a device that puts addresses of 18 bits on the Unibus.
 pub(crate) struct UnibusMemory<'a>(pub &'a mut Memory);
 
+impl UnibusMemory<'_> {
+    /// The physical address of the word at `address`, and how many of `words` words come after each other
+    /// from there on: an entry of the map is for 8 KiB. `None`: nothing answers.
+    fn run(&self, address: u32, step: u32, words: usize) -> Option<(u32, usize)> {
+        let physical = self.0.unibus_address(address)?;
+        let room = (0o20000 - (address & 0o17776)) as usize / 2;
+        Some((physical, words.min(if step == 2 { room } else { 1 })))
+    }
+}
+
 impl unibus_devices::Memory for UnibusMemory<'_> {
     fn load(&mut self, address: u32, step: u32, data: &mut [u8], words: usize) -> usize {
-        let places = data.as_chunks_mut::<2>().0.iter_mut().take(words);
+        let words = words.min(data.len() / 2);
         let mut n = 0;
-        for (bytes, address) in places.zip((address..).step_by(step as usize)) {
-            let Some(word) = self.0.read_unibus(address) else {
+        while n < words {
+            let Some((from, run)) = self.run(address + step * n as u32, step, words - n) else {
                 break;
             };
-            *bytes = word.to_le_bytes();
-            n += 1;
+            let moved = self.0.load(from, 2, &mut data[2 * n..], run);
+            n += moved;
+            if moved < run {
+                break;
+            }
         }
         n
     }
 
     fn store(&mut self, address: u32, step: u32, data: &[u8], words: usize) -> usize {
-        let values = data.as_chunks::<2>().0.iter().take(words);
+        let words = words.min(data.len() / 2);
         let mut n = 0;
-        for (bytes, address) in values.zip((address..).step_by(step as usize)) {
-            let word = u16::from_le_bytes(*bytes);
-            if self.0.write_unibus(address, word, 0o177777).is_none() {
+        while n < words {
+            let Some((to, run)) = self.run(address + step * n as u32, step, words - n) else {
+                break;
+            };
+            let moved = self.0.store(to, 2, &data[2 * n..], run);
+            n += moved;
+            if moved < run {
                 break;
             }
-            n += 1;
         }
         n
     }
@@ -230,10 +241,12 @@ impl unibus_devices::Memory for UnibusMemory<'_> {
 /// has 22 bits.
 impl unibus_devices::Memory for Memory {
     fn load(&mut self, address: u32, step: u32, data: &mut [u8], words: usize) -> usize {
-        let mut n = 0;
-        if let Some(o) = &self.outside {
-            n = self.run(address, step, words);
-            o.region.load(address as usize & !1, &mut data[..2 * n]);
+        let mut n = self.run(address, step, words);
+        match &self.outside {
+            Some(o) if n != 0 => {
+                o.region.load(address as usize & !1, &mut data[..2 * n]);
+            }
+            _ => n = 0,
         }
         for bytes in data.as_chunks_mut::<2>().0.iter_mut().take(words).skip(n) {
             let Some(word) = self.read((address + step * n as u32) & 0o17_777_777) else {
@@ -289,6 +302,76 @@ mod tests {
         fn store(&mut self, address: usize, data: &[u8]) {
             self.0[address..][..data.len()].copy_from_slice(data);
         }
+    }
+
+    /// The blocks of a device on the Unibus are the same as one word after the other through the map.
+    #[test]
+    fn blocks_through_the_map() {
+        const BYTES: usize = 0o200000;
+        let mut m = [Memory::new(BYTES), Memory::new(BYTES), Memory::new(BYTES)];
+        m[1].move_to(Box::new(Bytes(vec![0; BYTES])));
+        let mut seed = 1_u32;
+        let mut next = |n: u32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) % n
+        };
+        let mut short = 0;
+        for trial in 0..4000 {
+            if trial % 16 == 0 {
+                let on = next(4) != 0;
+                for register in 0..62 {
+                    // Most bases are in the memory, and some at its end or in the I/O page.
+                    let word = match (register % 2, next(8)) {
+                        (0, _) => next(0x1_0000),
+                        (_, 0) => next(0o100),
+                        _ => 0,
+                    };
+                    for m in &mut m {
+                        m.set_map(on);
+                        m.write_map(MAP + 2 * register, word as u16, 0o177777);
+                    }
+                }
+            }
+            let address = 2 * next(0o400000);
+            let step = if next(8) == 0 { 0 } else { 2 };
+            let words = next(9000) as usize;
+            let mut data: Vec<u8> = (0..2 * words).map(|_| next(256) as u8).collect();
+            let [a, b, one] = &mut m;
+            if next(2) == 0 {
+                let mut done = 0;
+                for two in data.as_chunks::<2>().0 {
+                    let place = one.unibus_address(address + step * done as u32);
+                    let word = u16::from_le_bytes(*two);
+                    if place.and_then(|p| one.write(p, word, 0o177777)).is_none() {
+                        break;
+                    }
+                    done += 1;
+                }
+                for m in [a, b] {
+                    assert_eq!(UnibusMemory(m).store(address, step, &data, words), done);
+                }
+                short += u32::from(done < words);
+            } else {
+                let read = |n: usize| one.read(one.unibus_address(address + step * n as u32)?);
+                let right: Vec<u16> = (0..words).map_while(read).collect();
+                for m in [a, b] {
+                    assert_eq!(
+                        UnibusMemory(m).load(address, step, &mut data, words),
+                        right.len()
+                    );
+                    let got = data
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|b| u16::from_le_bytes(*b));
+                    assert!(got.take(right.len()).eq(right.iter().copied()));
+                }
+            }
+            if trial % 64 == 0 {
+                assert!(m[0].copy() == m[2].copy() && m[1].copy() == m[2].copy());
+            }
+        }
+        assert!(short > 100, "{short}");
     }
 
     /// The same accesses to a memory in the process and to one outside give the same words,

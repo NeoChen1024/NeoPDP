@@ -358,11 +358,22 @@ the instructions of a complete run, with the work of the PS, for each second:
 
 | Script | `kb11-core-soft` on the board | The core in the PL | Instructions for each clock, without the waits for the PS |
 |---|---|---|---|
-| RT-11, `files` | 1.73 MIPS | 16.4 MIPS | 0.74 |
-| Unix V5, `session` | 1.20 MIPS | 64.3 MIPS | 1.00 |
-| Unix V5, `kernel` | 1.18 MIPS | 54.1 MIPS | 0.89 |
-| 2.11BSD, `tape` | 1.14 MIPS | 46.8 MIPS | 0.74 |
-| 2.11BSD, `session` | 1.13 MIPS | 41.1 MIPS | 0.79 |
+| RT-11, `files` | 1.73 MIPS | 16.1 MIPS | 0.74 |
+| Unix V5, `session` | 1.20 MIPS | 71.5 MIPS | 1.00 |
+| Unix V5, `kernel` | 1.18 MIPS | 65.1 MIPS | 0.89 |
+| 2.11BSD, `tape` | 1.14 MIPS | 48.1 MIPS | 0.74 |
+| 2.11BSD, `session` | 1.13 MIPS | 44.8 MIPS | 0.79 |
+
+Where the time of the 2.11BSD session goes, **[measured]** 2026-12-29, of 9.0 s:
+
+| Part | Time | Number |
+|---|---|---|
+| The core works | 5.1 s | 402 million instructions |
+| An access waits for the PS | 1.7 s | 539000, and 435000 of them are writes to the RH70 |
+| The core is stopped: the events of the devices, the transfers of the disk, and the starts | 2.2 s | 105000 |
+
+The PS needs 0.15 µs for a read of a register of the PL and 0.12 µs for a write. A simple access takes about 2.2 µs
+to 2.8 µs, and a command of the RH70 about 7 µs to 10 µs.
 
 A loop of a C program on 2.11BSD, with 3 million passes of additions, multiplications and one
 division in the double precision, takes 6.4 s on the core and 64.9 s on `kb11-core-soft` on the board.

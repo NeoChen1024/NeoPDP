@@ -27,6 +27,20 @@ pub struct Cell {
     pub plain: bool,
 }
 
+impl Cell {
+    /// The cell of entry `n` of [`QUIET`]. `word` is that of a read without an effect, and `writes` tells
+    /// if a write has none on another register.
+    #[inline]
+    fn of(n: usize, word: Option<u16>, writes: bool) -> Self {
+        let (_, read, write, plain) = QUIET[n];
+        Self {
+            word: word.filter(|_| read),
+            posts: write && writes,
+            plain: plain && write && writes,
+        }
+    }
+}
+
 /// The entries of [`QUIET`] whose cell can be another one, a bit for each.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Changed(u64);
@@ -46,6 +60,9 @@ impl Changed {
         }
         Self::NONE
     }
+
+    /// The entries of the RH70.
+    const MASSBUS: Self = Self::BLOCKS[(rh11::CS1 - IO_PAGE) as usize / 64];
 
     /// The entries of each block of 64 bytes of the I/O page. A device has its registers in one.
     const BLOCKS: [Self; 128] = {
@@ -77,6 +94,54 @@ impl Iterator for Changed {
     }
 }
 
+/// The devices with events or interrupts, for [`Plan`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Device {
+    Console,
+    Serial,
+    Clock,
+    Disk,
+    Massbus,
+    Tape,
+    Ethernet,
+    Multiplexer,
+}
+
+impl Device {
+    const ALL: [Self; 8] = [
+        Self::Console,
+        Self::Serial,
+        Self::Clock,
+        Self::Disk,
+        Self::Massbus,
+        Self::Tape,
+        Self::Ethernet,
+        Self::Multiplexer,
+    ];
+
+    /// The device with the register at `address`.
+    fn at(address: u32) -> Option<Self> {
+        Some(match address {
+            rh11::CS1..=rh11::CS3 => Self::Massbus,
+            dl11::RCSR..=dl11::XBUF => Self::Console,
+            kw11l::LKS => Self::Clock,
+            rk11::RKDS..=rk11::RKDB => Self::Disk,
+            tm11::MTS..=tm11::MTRD => Self::Tape,
+            dl11_line::RCSR..=dl11_line::XBUF => Self::Serial,
+            deuna::PCSR0..=deuna::PCSR3 => Self::Ethernet,
+            dz11::CSR..=dz11::MSR => Self::Multiplexer,
+            _ => return None,
+        })
+    }
+}
+
+/// What each device needs next: the time of its event, and the level of its interrupt or 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Plan {
+    next: [Time; Device::ALL.len()],
+    level: [u8; Device::ALL.len()],
+}
+
 /// One access of the processor to the bus.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Cycle {
@@ -89,10 +154,11 @@ pub struct Cycle {
 pub struct Unibus {
     pub memory: Memory,
     pub(crate) now: Time,
+    /// The devices change it only in an event, in an access to a register and in an acknowledge.
+    plan: Plan,
     /// The time of the next event of a device.
     next: Time,
-    /// The highest level at which a device requests an interrupt. The devices change it
-    /// only in an event, in an access to a register and in an acknowledge.
+    /// The highest level at which a device requests an interrupt.
     request: u8,
     pub console: Dl11,
     /// The second DL11, if the machine has one, with a serial line to another computer.
@@ -119,6 +185,10 @@ impl Unibus {
         let mut bus = Self {
             memory: Memory::new(memory),
             now: 0,
+            plan: Plan {
+                next: [0; _],
+                level: [0; _],
+            },
             next: 0,
             request: 0,
             console: Dl11::default(),
@@ -242,9 +312,25 @@ impl Unibus {
         }
     }
 
+    /// The cells of the devices that changed since the last call. Most of them are those of the RH70.
+    pub fn changed_cells(&mut self, mut tell: impl FnMut(usize, Cell)) {
+        let changed = self.take_changed();
+        let massbus = Changed(changed.0 & Changed::MASSBUS.0);
+        if massbus != Changed::NONE {
+            let look = self.massbus.look(self.now);
+            for n in massbus {
+                let (word, writes) = look(QUIET[n].0 - rh11::CS1);
+                tell(n, Cell::of(n, word, writes));
+            }
+        }
+        for n in Changed(changed.0 & !Changed::MASSBUS.0) {
+            tell(n, self.cell(n));
+        }
+    }
+
     /// What a processor can do with entry `n` of [`QUIET`] without the devices.
     pub fn cell(&mut self, n: usize) -> Cell {
-        let (address, read, write, plain) = QUIET[n];
+        let (address, read, ..) = QUIET[n];
         // The conditions of the devices, for a read and for a write.
         let (reads, writes) = match address {
             dl11::RCSR..=dl11::XBUF => (self.console.is_quiet(), false),
@@ -259,11 +345,7 @@ impl Unibus {
             dl11::RCSR..=dl11::XBUF => Some(self.console.read(address, self.now)),
             _ => self.read_register(address),
         };
-        Cell {
-            word,
-            posts: write && writes,
-            plain: plain && write && writes,
-        }
+        Cell::of(n, word, writes)
     }
 
     /// A word of the memory, and not of the I/O page.
@@ -276,6 +358,7 @@ impl Unibus {
 
     pub(crate) fn wake(&mut self) {
         self.changed = Changed::ALL;
+        self.plan();
         self.next = self.now;
     }
 
@@ -283,7 +366,7 @@ impl Unibus {
     pub(crate) fn line_tick(&mut self) {
         self.clock.tick();
         self.touch(kw11l::LKS);
-        self.request = self.requests();
+        self.plan_level(Device::Clock);
     }
 
     #[inline]
@@ -329,18 +412,69 @@ impl Unibus {
         self.plan();
     }
 
+    /// Asks all devices for their next events and their interrupts.
     fn plan(&mut self) {
-        self.next = self
-            .console
-            .next()
-            .min(self.serial.as_ref().map_or(Time::MAX, Dl11::next))
-            .min(self.clock.next())
-            .min(self.disk.next())
-            .min(self.massbus.next())
-            .min(self.tape.next())
-            .min(self.ethernet.as_ref().map_or(Time::MAX, Deuna::next))
-            .min(self.multiplexer.next());
+        for device in Device::ALL {
+            self.ask(device);
+        }
+        self.add_up();
+    }
+
+    /// Asks one device, after an access to it.
+    fn plan_one(&mut self, device: Device) {
+        self.ask(device);
+        self.add_up();
+        debug_assert!(Device::ALL.iter().all(|&d| self.plan_of(d) == {
+            let n = d as usize;
+            (self.plan.next[n], self.plan.level[n])
+        }));
+    }
+
+    /// Asks one device, after work that can change its interrupt. The next event of the machine stays as it
+    /// is until the next plan.
+    fn plan_level(&mut self, device: Device) {
+        self.ask(device);
         self.request = self.requests();
+    }
+
+    fn ask(&mut self, device: Device) {
+        let n = device as usize;
+        (self.plan.next[n], self.plan.level[n]) = self.plan_of(device);
+    }
+
+    fn add_up(&mut self) {
+        self.next = self.plan.next.iter().copied().min().unwrap_or(Time::MAX);
+        self.request = self.requests();
+    }
+
+    /// The highest level at which a device requests an interrupt.
+    fn requests(&self) -> u8 {
+        self.plan.level.iter().copied().max().unwrap_or(0)
+    }
+
+    /// The time of the next event of a device, and the level at which it requests an interrupt.
+    fn plan_of(&self, device: Device) -> (Time, u8) {
+        let (next, request, level) = match device {
+            Device::Console => (self.console.next(), self.console.request(), dl11::LEVEL),
+            Device::Serial => match &self.serial {
+                Some(line) => (line.next(), line.request(), dl11::LEVEL),
+                None => (Time::MAX, false, 0),
+            },
+            Device::Clock => (self.clock.next(), self.clock.request(), kw11l::LEVEL),
+            Device::Disk => (self.disk.next(), self.disk.request(), rk11::LEVEL),
+            Device::Massbus => (self.massbus.next(), self.massbus.irq, rh11::LEVEL),
+            Device::Tape => (self.tape.next(), self.tape.request(), tm11::LEVEL),
+            Device::Ethernet => match &self.ethernet {
+                Some(d) => (d.next(), d.irq, deuna::LEVEL),
+                None => (Time::MAX, false, 0),
+            },
+            Device::Multiplexer => (
+                self.multiplexer.next(),
+                self.multiplexer.rx_irq || self.multiplexer.tx_irq,
+                dz11::LEVEL,
+            ),
+        };
+        (next, if request { level as u8 } else { 0 })
     }
 
     fn read_register(&mut self, address: u32) -> Option<u16> {
@@ -348,13 +482,13 @@ impl Unibus {
             dl11::RCSR..=dl11::XBUF => {
                 let word = self.console.read(address, self.now);
                 // After a read of RBUF, the next character can come.
-                self.plan();
+                self.plan_one(Device::Console);
                 word
             }
             dl11_line::RCSR..=dl11_line::XBUF => {
                 let address = address - dl11_line::RCSR + dl11::RCSR;
                 let word = self.serial.as_mut()?.read(address, self.now);
-                self.plan();
+                self.plan_one(Device::Serial);
                 word
             }
             kw11l::LKS => self.clock.read(),
@@ -419,7 +553,10 @@ impl Unibus {
             memory::MAINTENANCE => self.cache_maintenance = merge(self.cache_maintenance) & !1,
             _ => return None,
         }
-        self.plan();
+        match Device::at(address) {
+            Some(device) => self.plan_one(device),
+            None => self.add_up(),
+        }
         Some(())
     }
 
@@ -453,7 +590,9 @@ impl Unibus {
             if !quiet {
                 self.touch(address);
             }
-            self.request = self.requests();
+            if let Some(device) = Device::at(address) {
+                self.plan_level(device);
+            }
             word
         } else {
             self.word(address)
@@ -464,27 +603,6 @@ impl Unibus {
             no_answer: answer.is_none(),
         };
         answer
-    }
-
-    /// The highest level at which a device requests an interrupt.
-    fn requests(&self) -> u8 {
-        let level = |request: bool, level: u16| if request { level as u8 } else { 0 };
-        level(self.clock.request(), kw11l::LEVEL)
-            .max(level(self.disk.request(), rk11::LEVEL))
-            .max(level(self.massbus.irq, rh11::LEVEL))
-            .max(level(self.tape.request(), tm11::LEVEL))
-            .max(level(
-                self.ethernet.as_ref().is_some_and(|d| d.irq),
-                deuna::LEVEL,
-            ))
-            .max(level(
-                self.multiplexer.rx_irq || self.multiplexer.tx_irq,
-                dz11::LEVEL,
-            ))
-            .max(level(
-                self.console.request() || self.serial.as_ref().is_some_and(Dl11::request),
-                dl11::LEVEL,
-            ))
     }
 }
 
@@ -557,6 +675,12 @@ impl Bus for Unibus {
                 _ => self.console.acknowledge(),
             },
         };
+        // One of the devices with this level took it.
+        for device in Device::ALL {
+            if self.plan.level[device as usize] == level {
+                self.ask(device);
+            }
+        }
         self.request = self.requests();
         vector
     }

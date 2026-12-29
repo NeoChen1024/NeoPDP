@@ -80,10 +80,20 @@ module kb11_fpu
   assign {f, g} = part.word[11:6];
   assign memory = part.word[5:3] != '0;
   // The result, and what it changes. MODF also has a second one.
+  // What an instruction gives. In F_OP it comes from the operands (`simple`), and later from `kept`.
+  typedef struct packed {
+    logic [63:0] number;
+    logic [15:0] status;
+    logic        writes, writes_low;
+    logic [2:0]  writes_at;
+  } given_t;
+  given_t gives, kept;
+  logic quick;  // the instruction ends in F_OP
   logic [63:0] result, result_second;
   logic [15:0] new_status;
   logic writes, writes_low, writes_second;
   logic [2:0] writes_at;
+  assign {result, new_status, writes, writes_low, writes_at} = gives;
   // The end of an instruction: its result goes to the second copy and to those that wait. The next
   // one can start in the same clock.
   logic start, push, push_second, leaves;
@@ -270,7 +280,7 @@ module kb11_fpu
   assign start = (state == F_IDLE || leaves) && count != '0 && !flush && !repair && !(first.loads && !arrived) &&
       !(first.pair && !pair_ready);
   logic [15:0] status_now;
-  assign push = (state == F_DONE && !fail || state == F_SECOND) && !wait_count[WAIT];
+  assign push = (quick || state == F_DONE && !fail || state == F_SECOND) && !wait_count[WAIT];
   assign status_now = leaves ? new_status : status;
   always_ff @(posedge clk) begin
     give <= leaves && part.gives && !flush && !reset;
@@ -420,42 +430,61 @@ module kb11_fpu
   function automatic logic [3:0] codes_of(input logic [63:0] w, input logic v);
     codes_of = {w[63], w[62:55] == '0, v, 1'b0};
   endfunction
+  // An instruction whose result is `simple` ends in its first clock, if it has no exception.
+  assign quick = state == F_OP && (f == 4'h0 && g != 2'd1 || f inside {4'h8, 4'ha} || f inside {4'h1, 4'h5, 4'h7} && !undefined);
+  always_comb begin
+    gives = kept;
+    if (state == F_OP) begin
+      gives = '{simple, status, 1'b0, status[DOUBLE], {1'b0, part.word[7:6]}};
+      unique case (f)
+        // Outside of the kernel mode, the maintenance mode stays off.
+        4'h0:
+        if (g == 2'd1) gives.status = b[63:48] & USED & ~(16'd1 << MAINTENANCE);
+        else if (g == 2'd0 && part.word[1:0] != 2'd0) gives.status[part.word[1]?LONG : DOUBLE] = part.word[3];
+        4'h1: begin
+          gives.status[3:0] = codes_of(simple, 1'b0);
+          if (g != 2'd1) {gives.writes, gives.writes_at} = {!memory, part.word[2:0]};
+        end
+        4'h5: begin
+          gives.status[3:0] = codes_of(b, 1'b0);
+          gives.writes = 1'b1;
+        end
+        4'h7: begin
+          gives.status[3:0] = {c_less, c_equal, 2'b00};
+          gives.writes = a_zero && b_zero;
+        end
+        4'h8: {gives.writes, gives.writes_at} = {!memory, part.word[2:0]};
+        4'ha: gives.status[3:0] = {simple[63], simple[63:48] == '0, 2'b00};
+        4'hb: ;
+        // The accumulator gets both halves.
+        4'hc: {gives.writes, gives.writes_low, gives.writes_at} = {!memory, 1'b1, part.word[2:0]};
+        4'hd: begin
+          gives.status[3:0] = codes_of(simple, too_large);
+          gives.writes = 1'b1;
+        end
+        default: gives.writes = 1'b1;
+      endcase
+    end
+  end
   always_ff @(posedge clk) begin
     fail <= 1'b0;
     unique case (state)
       F_OP: begin
         steps <= steps + 6'd1;
         single <= !status[DOUBLE];
-        new_status <= status;
-        result <= simple;
-        {writes, writes_second} <= '0;
-        writes_low <= status[DOUBLE];
-        writes_at <= {1'b0, part.word[7:6]};
+        kept <= gives;
+        writes_second <= 1'b0;
         xs <= a[63];
         xe <= {2'b00, ae};
         xf <= {af, 8'd0};
-        // Most instructions end here.
-        state <= F_DONE;
+        state <= quick && push ? F_IDLE : F_DONE;
         unique case (f)
-          4'h0:
-          if (g == 2'd1) begin
-            // The PS turns the maintenance mode on. Outside of the kernel mode, it stays off.
-            new_status <= b[63:48] & USED & ~(16'd1 << MAINTENANCE);
-            if (kernel && b[48+MAINTENANCE]) fail <= 1'b1;
-          end
-          else if (g == 2'd0 && part.word[1:0] != 2'd0) new_status[part.word[1]?LONG : DOUBLE] <= part.word[3];
-          4'h1: begin
-            new_status[3:0] <= codes_of(simple, 1'b0);
-            if (g != 2'd1) {writes, writes_at} <= {!memory, part.word[2:0]};
-            else if (undefined) fail <= 1'b1;
-          end
-          4'h8: {writes, writes_at} <= {!memory, part.word[2:0]};
-          4'ha: new_status[3:0] <= {simple[63], simple[63:48] == '0, 2'b00};
-          4'hd: begin
-            new_status[3:0] <= codes_of(simple, too_large);
-            writes <= 1'b1;
-            if (too_large && status[OVERFLOW] || too_small && status[UNDERFLOW]) fail <= 1'b1;
-          end
+          // The PS turns the maintenance mode on.
+          4'h0: fail <= g == 2'd1 && kernel && b[48+MAINTENANCE];
+          4'h1: fail <= g == 2'd1 && undefined;
+          4'h5, 4'h7: fail <= undefined;
+          4'h8, 4'ha: ;
+          4'hd: fail <= too_large && status[OVERFLOW] || too_small && status[UNDERFLOW];
           4'hb: begin
             // The magnitude has the bits before the binary point.
             state <= F_ALIGN;
@@ -466,26 +495,17 @@ module kb11_fpu
           end
           4'he: begin
             state <= F_COUNT;
-            writes <= 1'b1;
             xs <= whole[31];
             xe <= 10'sd160;
             xf <= {magnitude, 32'd0};
           end
           4'hc: begin
-            // The accumulator gets both halves.
             state <= F_ROUND;
             single <= status[DOUBLE];
-            {writes, writes_low, writes_at} <= {!memory, 1'b1, part.word[2:0]};
             zero <= a_zero;
           end
           default: begin
-            writes <= 1'b1;
             unique case (f)
-              4'h5: new_status[3:0] <= codes_of(b, 1'b0);
-              4'h7: begin
-                new_status[3:0] <= {c_less, c_equal, 2'b00};
-                writes <= a_zero && b_zero;
-              end
               4'hf: begin
                 state <= F_ROUND;
                 {xs, xe, xf} <= {b[63], 2'b00, be, bf, 8'd0};
@@ -544,8 +564,8 @@ module kb11_fpu
         state <= F_COUNT;
       end
       F_INTEGER: begin
-        result <= {integer_value, 32'd0};
-        new_status[3:0] <= {integer_value[31], integer_value == '0, 1'b0, integer_large};
+        kept.number <= {integer_value, 32'd0};
+        kept.status[3:0] <= {integer_value[31], integer_value == '0, 1'b0, integer_large};
         state <= F_DONE;
         fail <= integer_large && status[CONVERSION];
       end
@@ -618,8 +638,8 @@ module kb11_fpu
       end
       // F_PACK is for a result that is 0.
       F_ROUND, F_PACK: begin
-        result <= no_number ? '0 : {xs, exponent, fraction[54:0]};
-        new_status[3:0] <= {!no_number && xs, no_number, over || over_parts, 1'b0};
+        kept.number <= no_number ? '0 : {xs, exponent, fraction[54:0]};
+        kept.status[3:0] <= {!no_number && xs, no_number, over || over_parts, 1'b0};
         state <= F_DONE;
         fail <= over && status[OVERFLOW] || under && status[UNDERFLOW];
       end

@@ -183,16 +183,16 @@ NeoKS10:
 
 NeoKB11, on the board at 100 MHz:
 
-* 71 MIPS in a session of Unix V5, and 65 MIPS while it compiles its own kernel, which takes 2 seconds.
-* 44 MIPS in a session of 2.11BSD that compiles `ls` and copies files. Its disk driver waits for a platter that
+* 72 MIPS in a session of Unix V5, and 66 MIPS while it compiles its own kernel, which takes 2 seconds.
+* 46 MIPS in a session of 2.11BSD that compiles `ls` and copies files. Its disk driver waits for a platter that
   isn't there, so `make bsd-install` patches that out, which makes it 53.
 * 56 MIPS while RT-11 works with files.
-* 149,000 Dhrystones a second in 2.11BSD. A [real 11/44](https://github.com/davepl/pdpsrc/blob/403fa682942882b6c35775e90aeb99845af52c02/bsd/BENCHMARK-RESULTS-20261019.txt)
+* 154,000 Dhrystones a second in 2.11BSD. A [real 11/44](https://github.com/davepl/pdpsrc/blob/403fa682942882b6c35775e90aeb99845af52c02/bsd/BENCHMARK-RESULTS-20261019.txt)
   gets 738 from the same source.
-* About 22 MIPS in a loop that is mostly double precision, 21 times the interpreter below. Floating point is still the
-  weak spot: 0.252 MWIPS in Whetstone, only just ahead of the interpreter on my PC with 0.247.
+* About 23 MIPS in a loop that is mostly double precision, 21 times the interpreter below. Floating point is still the
+  weak spot: 0.269 MWIPS in Whetstone, only just ahead of the interpreter on my PC with 0.247.
 * The Rust interpreter on the ARM core of the same board gets 2.1 to 2.7 MIPS, and 1.1 in that loop.
-* Being out of order isn't free: about 32,000 LUTs with its front panel, more than twice the PDP-10 with its own.
+* Being out of order isn't free: about 33,000 LUTs with its front panel, more than twice the PDP-10 with its own.
 
 ## Docs and roadmap
 

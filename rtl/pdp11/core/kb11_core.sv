@@ -133,7 +133,13 @@ module kb11_core
   flags_t x_flags[2], x_flags_q[2];
 
   // A stage uses these before the part of the file that makes them.
-  logic eis_busy, eis_hold, eis_lane;
+  // Two copies of kb11_eis.sv take the instructions in turn. An instruction of the floating point that uses one
+  // is alone: kb11_fpu.sv does not know which one it is.
+  logic eis_busy;
+  logic [1:0] unit_busy, unit_hold;
+  logic unit_next, unit_now, unit_fp;  // for the next instruction, of the last one, of the floating point
+  logic fp_alone, r_fp_unit;  // the last instruction with a unit is one of the floating point; that in R is
+  logic [1:0] r_unit, q_unit;
   logic x_taken[2], x_wrong[2], x_ok[2];
   logic m_error, m_unknown, m_hit0, m_hit1, m_ok, m_miss, m_any, m_forward;
   logic m_many;
@@ -784,6 +790,7 @@ module kb11_core
         end
       end
       q_place <= r_place;
+      q_unit <= r_unit;
       q_num <= r_num;
       q_lane <= r_lane;
       q_store <= r_store;
@@ -959,8 +966,9 @@ module kb11_core
   end
 
   // MUL, DIV, ASH and ASHC.
-  logic [15:0] eis_high, eis_low;
-  flags_t eis_flags;
+  logic [31:0] unit_pair[2];
+  logic [15:0] unit_high[2], unit_low[2];
+  flags_t unit_flags[2];
   logic [1:0] eis_pair, eis_start, eis_take_high, eis_take_low;
   always_comb begin
     for (int g = 0; g < 2; g++) begin
@@ -969,32 +977,54 @@ module kb11_core
       eis_take_high[g] = x_ok[g] && x_part[g].op == OP_HIGH;
       eis_take_low[g] = x_ok[g] && x_part[g].op == OP_LOW;
     end
-    eis_lane = eis_start[1];
   end
-  kb11_eis eis (
-      .clk(clk),
-      .clear(flush || reset),
-      .claim(r_fire && r_place[0].eis),
-      .busy(eis_busy),
-      .hold(eis_hold),
-      .put_pair(eis_pair != '0),
-      .new_pair(eis_pair[1] ? {x_a[1], x_b[1]} : {x_a[0], x_b[0]}),
-      .start(eis_start != '0),
-      .start_op(x_part[eis_lane].op),
-      .start_source(x_a[eis_lane]),
-      .start_register(x_b[eis_lane]),
-      .pair(eis_register),
-      .fp_put(fp_done && fp_part.claims),
-      .fp_word(fp_result),
-      .fp_flags(fp_flags),
-      .fp_end(fp_claim_end),
-      .high_comes(r_go[0] && r_place[0].alu && r_place[0].op == OP_HIGH || r_go[1] && r_place[1].alu && r_place[1].op == OP_HIGH),
-      .take_high(eis_take_high != '0),
-      .take_low(eis_take_low != '0),
-      .high(eis_high),
-      .low(eis_low),
-      .flags(eis_flags)
-  );
+  assign r_fp_unit = r_place[0].fp || r_place[0].fp_claims;
+  assign eis_busy = r_fp_unit || fp_alone ? unit_busy != '0 : unit_busy[unit_next];
+  assign r_unit = {2{r_place[0].eis ? unit_next : unit_now}};
+  always_ff @(posedge clk) begin
+    if (r_fire && r_place[0].eis) begin
+      {unit_now, unit_next} <= {unit_next, !unit_next};
+      fp_alone <= r_fp_unit;
+      if (r_fp_unit) unit_fp <= unit_next;
+    end
+    if (reset) {unit_now, unit_next, unit_fp, fp_alone} <= '0;
+  end
+  assign eis_register = unit_pair[unit_fp];
+  for (genvar u = 0; u < 2; u++) begin : g_unit
+    logic [1:0] x_here, high_here;
+    logic from, for_fp;
+    always_comb
+      for (int i = 0; i < 2; i++) begin
+        x_here[i] = x_part[i].unit == 1'(u);
+        high_here[i] = r_go[i] && r_unit[i] == 1'(u) && r_place[i].alu && r_place[i].op == OP_HIGH;
+      end
+    assign from = eis_start[1] && x_here[1];
+    assign for_fp = unit_fp == 1'(u);
+    kb11_eis eis (
+        .clk(clk),
+        .clear(flush || reset),
+        .claim(r_fire && r_place[0].eis && unit_next == 1'(u)),
+        .busy(unit_busy[u]),
+        .hold(unit_hold[u]),
+        .put_pair((eis_pair & x_here) != '0),
+        .new_pair(eis_pair[1] && x_here[1] ? {x_a[1], x_b[1]} : {x_a[0], x_b[0]}),
+        .start((eis_start & x_here) != '0),
+        .start_op(x_part[from].op),
+        .start_source(x_a[from]),
+        .start_register(x_b[from]),
+        .pair(unit_pair[u]),
+        .fp_put(fp_done && fp_part.claims && for_fp),
+        .fp_word(fp_result),
+        .fp_flags(fp_flags),
+        .fp_end(fp_claim_end && for_fp),
+        .high_comes(high_here != '0),
+        .take_high((eis_take_high & x_here) != '0),
+        .take_low((eis_take_low & x_here) != '0),
+        .high(unit_high[u]),
+        .low(unit_low[u]),
+        .flags(unit_flags[u])
+    );
+  end
 
   // The floating point. One place of R at most has an instruction for it.
   logic fp_lane;
@@ -1059,6 +1089,7 @@ module kb11_core
     logic        c_done;
     logic [1:0]  flow;
     logic [15:0] imm;
+    logic        unit;  // the copy of kb11_eis.sv
   } alu_part_t;
   typedef struct packed {
     num_t              num;
@@ -1111,7 +1142,8 @@ module kb11_core
     assign i = !(q_alu[0] && q_lane[0] == 1'(g));
     logic [15:0] x_same, x_carry;
     logic start;
-    logic [ALUQ-1:0] start_at, put_at[1], takes;
+    logic [ALUQ-1:0] start_at, put_at[1];
+    logic [ALUQ-1:0] takes[2];  // the parts that wait for a result, for each copy of kb11_eis.sv
     assign put_part[0] = '{
         num: q_num[i],
         op: q_place[i].op,
@@ -1119,7 +1151,8 @@ module kb11_core
         imm_of: {q_place[i].b == FROM_IMM, q_place[i].a == FROM_IMM},
         c_done: q_c[i].done,
         flow: q_place[i].flow,
-        imm: q_place[i].imm
+        imm: q_place[i].imm,
+        unit: q_unit[i]
     };
     assign put_tag[0] = '{q_a[i], q_b[i], q_c[i]};
     assign put_ready[0] = {is_ready(q_c[i], busy, wake), is_ready(q_b[i], busy, wake), is_ready(q_a[i], busy, wake)};
@@ -1137,7 +1170,7 @@ module kb11_core
         .put_ready(put_ready),
         .put_data(put_part),
         .put_at(put_at),
-        .hold(eis_hold ? takes : '0),
+        .hold(takes[0] & {ALUQ{unit_hold[0]}} | takes[1] & {ALUQ{unit_hold[1]}}),
         .start(start),
         .start_at(start_at),
         .start_tag(start_tag),
@@ -1150,7 +1183,8 @@ module kb11_core
     // The parts that wait for the result of kb11_eis.sv or kb11_fpu.sv.
     always_ff @(posedge clk)
       for (int k = 0; k < ALUQ; k++)
-        if (put_at[0][k]) takes[k] <= q_place[i].op inside {OP_HIGH, OP_LOW};
+        if (put_at[0][k])
+          for (int u = 0; u < 2; u++) takes[u][k] <= q_place[i].op inside {OP_HIGH, OP_LOW} && q_unit[i] == 1'(u);
     always_ff @(posedge clk) begin
       wake[g] <= '{start && !flush, start_part.num};
       g_valid[g] <= start && !flush && !reset;
@@ -1183,9 +1217,9 @@ module kb11_core
         .b(x_b[g]),
         .imm(x_part[g].imm),
         .old(x_old[g]),
-        .eis_high(eis_high),
-        .eis_low(eis_low),
-        .eis_flags(eis_flags),
+        .eis_high(unit_high[x_part[g].unit]),
+        .eis_low(unit_low[x_part[g].unit]),
+        .eis_flags(unit_flags[x_part[g].unit]),
         .result(x_result[g]),
         .flags(x_new[g]),
         .taken(x_taken[g])

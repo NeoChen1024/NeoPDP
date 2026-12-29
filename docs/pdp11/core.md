@@ -120,9 +120,10 @@ makes. If the guess of the front end after the first one was wrong, the second o
 the end, two places go in each clock, but only one branch, because the front end learns from one
 branch in each clock.
 
-**MUL, DIV, ASH and ASHC** have their own unit (`kb11_eis.sv`) for one instruction at a time. The
-ALUs give it the operands and take its result, so it needs no register bank. An ALU can use the
-result 3 clocks after the start of the unit, and that of DIV 19 clocks after it.
+**MUL, DIV, ASH and ASHC** have two units of their own (`kb11_eis.sv`), each for one instruction at a time.
+The instructions take the units in turn. If the next unit is busy, R waits. The ALUs give a unit the operands
+and take its result, so it needs no register bank. An ALU can use the result 3 clocks after the start of the
+unit, and that of DIV 11 clocks after it. DIV makes two bits of the quotient in each clock.
 
 **The previous mode.** MFPI and MTPI are `MOV X,-(SP)` and `MOV (SP)+,X`, with X in other pages.
 Each address in a queue has the number of its pages.
@@ -249,15 +250,15 @@ wrong guesses, 7 and 6 new starts of the front end by R, and 73 and 37 loads tha
 **The clock.** **[measured]** 2026-12-28, Vivado 2025.2.1, the core alone, one build for each of two
 strategies of the placement: the setup slack at 10 ns is 0.15 ns (`ExtraTimingOpt`) and 0.03 ns
 (`Explore`). The core uses 24300 LUTs, 10700 registers, 21 RAMB36 and 16 RAMB18. This was before the
-floating point. **[measured]** 2026-12-29: the complete design of `make synth-pdp11` with the floating point and the
-front panel has a setup slack of 0.014 ns at 10 ns for the speed grade -1. It uses 32210 LUTs, 14839 registers, 44 RAMB36, 23 RAMB18
-and 7 DSP blocks. The front panel is 665 of these LUTs.
+floating point. **[measured]** 2026-12-30: the complete design of `make synth-pdp11` with the floating point and the
+front panel has a setup slack of 0.017 ns at 10 ns for the speed grade -1. It uses 33159 LUTs, 15596 registers, 44 RAMB36, 23 RAMB18
+and 8 DSP blocks. The front panel is 666 of these LUTs.
 
 **The speed grade.** The chip of the board has the speed grade -1. Design decision, 2026-12-29: Vivado builds the
 design for -1, but the setup time must only be right for -2. This gives room for more logic, and a path becomes
 slower than -1 permits only if it must. The hold time must be right for -1. `build.sh` prints the slacks for both.
 
-- **[measured]** 2026-12-29: the same design has a setup slack of 0.014 ns for -1 and of 1.761 ns for -2.
+- **[measured]** 2026-12-30: the same design has a setup slack of 0.017 ns for -1 and of 1.706 ns for -2.
 - The setup slack of Vivado is for the slow corner of the chip. **[measured]** 2026-12-29, `xadc` of Linux: the chip has
   53 °C to 55 °C and a core voltage of 1.02 V during the tests.
 - **[measured]** 2026-12-29: a build for -2 with 1.95 ns too much for -1, and a build for -3 with 3.30 ns too much, did
@@ -290,7 +291,8 @@ one instruction at a time, in the order of the program, and gives the numbers of
   and reads the FPS.
 - **The start and the end.** An instruction starts when it is the first one in the queue of
   `kb11_fpu.sv` and has its operands. This can be before a branch is certain. The next one can start in
-  the last clock of the one before.
+  the last clock of the one before. If the operands already give the result, the instruction ends in its first
+  clock.
 - **Two copies of the accumulators and the FPS.** The first copy has the results of the instructions
   that are certain to end: `safe` is after their last place. The second copy also has the results before that,
   and each instruction takes its operands from there. Up to 4 results wait for the first copy. After a new
@@ -308,7 +310,8 @@ one instruction at a time, in the order of the program, and gives the numbers of
   ring. The word must have the same number in the two operands. If not, the load waits for the store.
 - **A result for a register or the flags of the processor** (CFCC, STCFI, STEXP, STFPS) goes through the registers
   of `kb11_eis.sv` and an ALU. The instruction holds these registers until it is certain to end, so the next
-  one of this kind waits for that.
+  one of this kind waits for that. No other instruction uses the second unit in this time, because
+  `kb11_fpu.sv` works with one pair of registers only.
 - **CLRF in the memory** gives the words of its stores at once. Only its condition codes need
   `kb11_fpu.sv`. 2.11BSD clears its memory with it.
 
@@ -316,7 +319,8 @@ The clocks in `kb11_fpu.sv`, from the start to the result, counted in random pro
 
 | Instruction | Clocks |
 |---|---|
-| LDF, STF, CMPF, the modes | 2 |
+| LDF, STF, CMPF, CLRF, TSTF, ABSF, NEGF, STEXP, STFPS, the modes | 1 |
+| LDEXP, LDFPS | 2 |
 | ADDF, SUBF | 6, 7 if the difference has two zeros or more before its first bit, or 3 if one number is 0 |
 | MULF | 7, or 3 if one number is 0 |
 | MODF | 9, 11 to 13 if the product has an integer part, or 4 if one number is 0 |
@@ -372,17 +376,17 @@ the pages and the memory many times. `make rt11-boot-pl`, `make unix-boot-pl` an
 the sessions of `make rt11-boot` and the others on both. The output, the disks and the last state
 must be the same.
 
-**The speed on the board.** **[measured]** 2026-12-29, the core at 100 MHz, `--pace fast`, the
+**The speed on the board.** **[measured]** 2026-12-30, the core at 100 MHz, `--pace fast`, the
 scripts of `tests/pdp11/`. The last state is that of `kb11-core-soft` in each case. The rates are
 the instructions of a complete run, with the work of the PS, for each second:
 
 | Script | `kb11-core-soft` on the board | The core in the PL | Instructions for each clock, without the waits for the PS |
 |---|---|---|---|
-| RT-11, `files` | 1.73 MIPS | 56.2 MIPS | 0.73 |
-| Unix V5, `session` | 1.20 MIPS | 71.8 MIPS | 1.00 |
-| Unix V5, `kernel` | 1.18 MIPS | 65.3 MIPS | 0.89 |
-| 2.11BSD, `tape` | 1.14 MIPS | 50.3 MIPS | 0.74 |
-| 2.11BSD, `session` | 1.13 MIPS | 44.5 MIPS | 0.79 |
+| RT-11, `files` | 1.73 MIPS | 56.0 MIPS | 0.73 |
+| Unix V5, `session` | 1.20 MIPS | 72.0 MIPS | 1.01 |
+| Unix V5, `kernel` | 1.18 MIPS | 66.3 MIPS | 0.91 |
+| 2.11BSD, `tape` | 1.14 MIPS | 50.8 MIPS | 0.75 |
+| 2.11BSD, `session` | 1.13 MIPS | 46.1 MIPS | 0.82 |
 
 Where the time of the 2.11BSD session goes, **[measured]** 2026-12-29, of 9.0 s:
 
@@ -400,24 +404,24 @@ registers for a transfer ([2.11BSD](architecture.md#211bsd)). **[measured]** 202
 the same session takes 7.7 s there, and 9.5 s to 9.7 s with the same kernel and the driver of the distribution.
 
 **Benchmarks.** These programs measure their time with the line clock, so they need `--pace normal`.
-**[measured]** 2026-12-29, 2.11BSD on `net.dsk`, `cc -O`, the middle of three runs. The programs are
+**[measured]** 2026-12-30 (the PC: 2026-12-29), 2.11BSD on `net.dsk`, `cc -O`, the middle of three runs. The programs are
 those of <https://github.com/davepl/pdpsrc/tree/403fa682942882b6c35775e90aeb99845af52c02/bsd>: `dry/dry.c`,
 `whetstone/whetstone.c` in the double precision, and `mnist` on the 10000 images of the test set.
 
 | Program | The core in the PL | `kb11-core-soft` on a PC (Ryzen 7 5700X3D) | A real PDP-11 |
 |---|---|---|---|
-| Dhrystone 2.2, 500000 passes | 149254 in each second | 60120 in each second | PDP-11/44: 738 in each second (`BENCHMARK-RESULTS-20261019.txt`) |
-| Whetstone, 100 loops, or 1000 if these take too short a time | 252.0 KWIPS | 246.7 KWIPS | PDP-11/73: approximately 11 KWIPS (`whetstone/README.md`) |
-| `mnist test`, 9855 of 10000 correct | 18.3 s | 22.3 s | Not known |
+| Dhrystone 2.2, 500000 passes | 153846 in each second | 60120 in each second | PDP-11/44: 738 in each second (`BENCHMARK-RESULTS-20261019.txt`) |
+| Whetstone, 100 loops, or 1000 if these take too short a time | 269.1 KWIPS | 246.7 KWIPS | PDP-11/73: approximately 11 KWIPS (`whetstone/README.md`) |
+| `mnist test`, 9855 of 10000 correct | 12.4 s | 22.3 s | Not known |
 
 The numbers of the real machines are from the author of the programs. 9855 is also the number that the author gives.
-Dhrystone has 1.17 instructions in each clock, Whetstone 0.38 and `mnist` 0.60. In samples of Whetstone, `kb11_fpu.sv`
-works in more than half of the clocks. In samples of `mnist`, 41 % of the clocks wait in R because an instruction
-before uses `kb11_eis.sv`: the program has many MUL, DIV and ASH.
+Dhrystone has 1.2 instructions in each clock, Whetstone 0.41 and `mnist` 0.88. In samples of Whetstone, `kb11_fpu.sv`
+works in more than half of the clocks. `mnist` has 80 MUL, DIV and ASH in 1000 instructions. With one unit for these,
+41 % of the clocks in the samples wait in R for it, so the core has two.
 
 A loop of a C program on 2.11BSD, with 3 million passes of additions, multiplications and one
-division in the double precision, takes 2.9 s on the core and 59.8 s on `kb11-core-soft` on the board.
-The core then does 0.22 instructions in each clock.
+division in the double precision, takes 2.8 s on the core and 59.8 s on `kb11-core-soft` on the board.
+The core then does 0.23 instructions in each clock.
 
 
 ## The parts of the design

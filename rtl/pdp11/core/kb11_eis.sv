@@ -1,7 +1,7 @@
 // MUL, DIV, ASH and ASHC. One instruction is here at a time: its operands come from the ALUs
 // in one or two parts, and one or two parts take the result.
 //
-// The result is there 3 clocks after the start, and that of DIV after 19 clocks. `hold` ends
+// The result is there 3 clocks after the start, and that of DIV after 11 clocks. `hold` ends
 // 2 clocks before, because a part needs this time from its queue to its ALU.
 module kb11_eis
   import kb11_pkg::*;
@@ -34,7 +34,7 @@ module kb11_eis
   logic [31:0] value;
   logic [15:0] source;
   op_e op;
-  logic [4:0] step;  // 0: nothing to do
+  logic [3:0] step;  // 0: nothing to do
   // The two parts are in the queues of different ALUs, so they can go in any order.
   logic high_waits, low_taken;
 
@@ -66,14 +66,17 @@ module kb11_eis
   // MUL.
   logic signed [31:0] product;
 
-  // DIV: the magnitudes, one bit in each clock.
+  // DIV: the magnitudes, two bits in each clock.
   logic [16:0] divisor;
   logic [31:0] rest_quotient;  // the remainder, and the quotient behind it
-  logic [16:0] difference;
   logic over;
   logic quotient_sign, fits;
   logic [15:0] quotient;
-  assign difference = rest_quotient[31:15] - divisor;
+  function automatic logic [31:0] one_bit(input logic [31:0] w);
+    logic [16:0] difference;
+    difference = w[31:15] - divisor;
+    one_bit = {difference[16] ? w[30:15] : difference[15:0], w[14:0], !difference[16]};
+  endfunction
   assign quotient_sign = pair[31] ^ source[15];
   assign quotient = quotient_sign ? -rest_quotient[15:0] : rest_quotient[15:0];
   assign fits = !over && (!rest_quotient[15] || quotient_sign && rest_quotient[14:0] == '0);
@@ -87,9 +90,9 @@ module kb11_eis
       {busy, hold} <= '1;
       {high_waits, low_taken} <= '0;
     end
-    if (step != '0) step <= step + 5'd1;
+    if (step != '0) step <= step + 4'd1;
     if (start) begin
-      step <= 5'd1;
+      step <= 4'd1;
       op <= start_op;
       source <= start_source;
       value <= start_op == OP_ASHC ? pair : {start_register, 16'd0};
@@ -100,17 +103,16 @@ module kb11_eis
     part_q <= part;
     rest <= ~source[2:0];
     product <= $signed(value[31:16]) * $signed(source);
-    if (step == 5'd1) begin
+    if (step == 4'd1) begin
       divisor <= {1'b0, source[15] ? -source : source};
       rest_quotient <= pair[31] ? -pair : pair;
     end else begin
-      if (step == 5'd2) over <= rest_quotient[31:16] >= divisor[15:0];
-      rest_quotient <= {difference[16] ? rest_quotient[30:15] : difference[15:0],
-                        rest_quotient[14:0], !difference[16]};
+      if (step == 4'd2) over <= rest_quotient[31:16] >= divisor[15:0];
+      rest_quotient <= one_bit(one_bit(rest_quotient));
     end
     if (op == OP_DIV) begin
-      if (step == 5'd16) hold <= 1'b0;
-      if (step == 5'd18) begin
+      if (step == 4'd8) hold <= 1'b0;
+      if (step == 4'd10) begin
         step <= '0;
         {high, low} <= pair;
         flags <= '{n: 1'b0, z: source == '0, v: 1'b1, c: source == '0};
@@ -120,7 +122,7 @@ module kb11_eis
           flags <= '{n: quotient[15], z: quotient == '0, v: 1'b0, c: 1'b0};
         end
       end
-    end else if (step == 5'd2) begin
+    end else if (step == 4'd2) begin
       step <= '0;
       if (op == OP_MUL) begin
         {high, low} <= product;

@@ -41,3 +41,6 @@ large 255 137 137
 # A place that waited in Q lost its source: the number 32 after the source set the same busy bit, and the
 # place waited without an end.
 small 113 60 60
+# STCFI of a number that is too large, to two words of the memory: the core waited for the data of the
+# first store, and the mark of the error was at the second one.
+large 114 32 32

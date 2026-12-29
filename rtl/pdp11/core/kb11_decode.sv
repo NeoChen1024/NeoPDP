@@ -325,8 +325,9 @@ module kb11_decode
       {place.fp_double, place.fp_long} = {fp_double, fp_long};
       place.fp_pair = shape.pair;
       place.fp_constant = shape.constant;
-      // CLRF gives its words at once, and has no result.
-      place.fp_claims = shape.pair || shape.result || shape.store && shape.memory && w[11:8] != 4'h1;
+      place.fp_claims = shape.pair || shape.result;
+      place.fp_at = fp_at;
+      place.fp_back = fp_before[1:0];
       place.imm = word[1];
       if (!shape.known) begin
         place.stop = 1'b1;
@@ -348,7 +349,7 @@ module kb11_decode
       end else if (now == 3'd5) begin
         place.fp = 1'b1;
         place.eis = shape.result;
-        place.fp_ahead = {2'd0, shape.result};
+        place.fp_ahead = shape.result;
       end else if (shape.pair) begin
         place.eis = 1'b1;
         place.alu = 1'b1;
@@ -360,21 +361,17 @@ module kb11_decode
         place.load_at = fp_address;
         place.fp = fp_last;
         place.fp_loads = 1'b1;
-        place.fp_back = fp_before[1:0];
       end else begin
         place.store = 1'b1;
         place.store_at = fp_address;
-        if (place.fp_claims) begin
-          place.alu = 1'b1;
-          place.a = FROM_IMM;
-          place.fp_word = 1'b1;
-          place.imm = {14'd0, fp_at};
-          place.fp = fp_left[0];
-          place.eis = fp_left[0];
-          place.fp_ahead = fp_before + 3'(shape.result);
-        end else begin
+        place.fp = fp_last;
+        // CLRF gives its words at once, and has no result.
+        if (w[11:8] == 4'h1) begin
           place.data = FROM_IMM;
-          place.fp = fp_last;
+        end else begin
+          place.fp_gives = 1'b1;
+          place.eis = fp_last && shape.result;
+          place.fp_ahead = shape.result;
         end
       end
     end else if (is_trap || is_return) begin

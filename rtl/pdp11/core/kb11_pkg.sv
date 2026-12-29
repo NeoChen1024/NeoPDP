@@ -281,11 +281,12 @@ package kb11_pkg;
     logic        eis;          // the first part of MUL, DIV, ASH or ASHC in kb11_eis.sv, or of
                                // a floating point instruction that uses the registers there
     logic        fp;           // the work of kb11_fpu.sv. `target` has the instruction
-    logic        fp_word;      // A is a word of its result: `imm` has the number of the word
+    logic        fp_gives;     // kb11_fpu.sv gives the data of the store
+    logic [1:0]  fp_at;        // the word of the operand that the load or the store has
     logic        fp_double, fp_long;  // the modes of the instruction
     logic        fp_loads;     // the operand is in this load and in the `fp_back` places before
-    logic [1:0]  fp_back;
-    logic [2:0]  fp_ahead;     // the places of the instruction after this one
+    logic [1:0]  fp_back;      // ... or the result goes to this store and to the ones before
+    logic        fp_ahead;     // a place of the instruction comes after this one
     logic        fp_pair;      // the operand is the register in kb11_eis.sv
     logic        fp_constant;  // the operand is `imm`
     logic        fp_claims;    // the instruction has kb11_eis.sv up to its end
@@ -296,8 +297,10 @@ package kb11_pkg;
     num_t        num;
     logic [11:0] word;
     logic        loads;
+    logic        gives;  // the result goes to the stores up to `store`
+    ring_t       store;
     logic [1:0]  back;
-    logic [2:0]  ahead;
+    logic        ahead;
     logic        pair, constant, claims;
     logic        waits;  // the place has no other work: it ends with that of kb11_fpu.sv
     logic [15:0] imm;

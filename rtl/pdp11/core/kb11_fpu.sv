@@ -36,20 +36,27 @@ module kb11_fpu
     input  num_t               next[2],
     input  wake_t              load,
     input  logic        [15:0] load_word,
+    input  logic               load_own,  // the word is a result of this unit: `load_word` has its place in the ring
     // The word of an integer register.
     input  logic               pair_claim,
     input  logic               pair_put,
     input  logic        [15:0] pair_word,
-    // The result: `done` with `words` and `flags`, or `fail` if the PS must do the instruction.
+    // The result: `done` with `result_word` and `flags`, or `fail` if the PS must do the instruction.
     output logic               done,
     output logic               fail,
     output fp_part_t           part,
-    output logic        [15:0] words[4],  // one clock after `done`, for the stores
     output logic        [15:0] result_word,
     output flags_t             flags,
     // The places before `safe` are certain to end.
     input  num_t               safe,
     output logic               claim_end,  // an instruction with `claims` is certain to end
+    // The words for the stores, one clock after `done`: the last one goes to `give_store`, and the
+    // `give_back` ones before it to the stores before that.
+    output logic               give,
+    output ring_t              give_store,
+    output num_t               give_num,
+    output logic        [ 1:0] give_back,
+    output logic        [15:0] words[4],
     // The state after the instructions that ended, for the comparison in the simulation.
     input  logic        [ 1:0] ended,
     input  num_t               ended_num[2],
@@ -79,12 +86,9 @@ module kb11_fpu
   logic [2:0] writes_at;
   // The end of an instruction: its result goes to the second copy and to those that wait. The next
   // one can start in the same clock.
-  logic start, push, push_second, leaves, stores;
+  logic start, push, push_second, leaves;
   logic [2:0] to_at;
   logic [63:0] to_data;
-  // STF, STCFD, STCFI, STEXP and STFPS give words to stores. All of them have `claims`, so the next one
-  // comes only after the end of this one, and the words can stay until then.
-  assign stores = memory && (f inside {4'h8, 4'ha, 4'hb, 4'hc} || f == 4'h0 && g[1]);
   assign push_second = state == F_DONE && writes_second;
   assign leaves = push && !push_second;
   assign done = leaves;
@@ -112,17 +116,31 @@ module kb11_fpu
   logic [63:0] loaded;
   logic pair_ready;
   num_t from;
-  logic [15:0] bank_word[4];
+  logic [16:0] bank_word[4];
   logic [3:0] there;
   logic [63:0] from_loads;
   assign from = first.num - 6'(first.back);
   for (genvar b = 0; b < 4; b++) begin : g_bank
-    (* ram_style = "distributed" *) logic [15:0] ram[16];
+    (* ram_style = "distributed" *) logic [16:0] ram[16];
     logic [3:0] row;
-    always_ff @(posedge clk) if (load.valid && load.num[1:0] == 2'(b)) ram[load.num[5:2]] <= load_word;
+    always_ff @(posedge clk) if (load.valid && load.num[1:0] == 2'(b)) ram[load.num[5:2]] <= {load_own, load_word};
     assign row = from[5:2] + 4'(3'(b) < {1'b0, from[1:0]});
     assign bank_word[b] = ram[row];
     assign there[b] = loaded[{row, 2'(b)}];
+  end
+  // A load can need the word that an instruction before this one gives to a store. It does not wait for
+  // that: this unit does the instructions in their order, so it has the word when it needs it. Each word
+  // is at the place of its store in the ring.
+  logic [15:0] own_word[4];
+  logic [3:0] given;  // the words that the instruction has for stores
+  assign given = part.gives ? 4'd15 >> ~part.back : '0;
+  for (genvar k = 0; k < 4; k++) begin : g_own
+    (* ram_style = "distributed" *) logic [15:0] ram[STORES];
+    ring_t put_at, get_from;
+    assign put_at = part.store - ring_t'(part.back) + ring_t'(k);
+    assign get_from = ring_t'(bank_word[from[1:0]+2'(k)]);
+    always_ff @(posedge clk) if (leaves && given[k]) ram[put_at] <= result[63-16*k-:16];
+    assign own_word[k] = leaves && given[k] && put_at == get_from ? result[63-16*k-:16] : ram[get_from];
   end
   logic arrived;
   always_comb begin
@@ -130,7 +148,7 @@ module kb11_fpu
     from_loads = '0;
     for (int k = 0; k < 4; k++)
       if (2'(k) <= first.back) begin
-        from_loads[63-16*k-:16] = bank_word[from[1:0]+2'(k)];
+        from_loads[63-16*k-:16] = bank_word[from[1:0]+2'(k)][16] ? own_word[k] : 16'(bank_word[from[1:0]+2'(k)]);
         if (!there[from[1:0]+2'(k)]) arrived = 1'b0;
       end
   end
@@ -255,10 +273,9 @@ module kb11_fpu
   assign push = (state == F_DONE && !fail || state == F_SECOND) && !wait_count[WAIT];
   assign status_now = leaves ? new_status : status;
   always_ff @(posedge clk) begin
-    if (leaves && stores) begin
-      for (int k = 0; k < 4; k++) words[k] <= result[63-16*k-:16];
-      assert (part.claims || reset);
-    end
+    give <= leaves && part.gives && !flush && !reset;
+    {give_store, give_num, give_back} <= {part.store, part.num, part.back};
+    for (int k = 0; k < 4; k++) words[k] <= result[63-16*k-:16];
   end
   function automatic logic [63:0] newest(input logic [2:0] n);
     newest = {next_high[n], next_low[n]};

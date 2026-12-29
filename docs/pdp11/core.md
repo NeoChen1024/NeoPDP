@@ -250,14 +250,14 @@ wrong guesses, 7 and 6 new starts of the front end by R, and 73 and 37 loads tha
 strategies of the placement: the setup slack at 10 ns is 0.15 ns (`ExtraTimingOpt`) and 0.03 ns
 (`Explore`). The core uses 24300 LUTs, 10700 registers, 21 RAMB36 and 16 RAMB18. This was before the
 floating point. **[measured]** 2026-12-29: the complete design of `make synth-pdp11` with the floating point and the
-front panel has a setup slack of 0.004 ns at 10 ns for the speed grade -1. It uses 31935 LUTs, 14991 registers, 44 RAMB36, 23 RAMB18
-and 7 DSP blocks. The front panel is 666 of these LUTs.
+front panel has a setup slack of 0.014 ns at 10 ns for the speed grade -1. It uses 32210 LUTs, 14839 registers, 44 RAMB36, 23 RAMB18
+and 7 DSP blocks. The front panel is 665 of these LUTs.
 
 **The speed grade.** The chip of the board has the speed grade -1. Design decision, 2026-12-29: Vivado builds the
 design for -1, but the setup time must only be right for -2. This gives room for more logic, and a path becomes
 slower than -1 permits only if it must. The hold time must be right for -1. `build.sh` prints the slacks for both.
 
-- **[measured]** 2026-12-29: the same design has a setup slack of 0.004 ns for -1 and of 1.671 ns for -2.
+- **[measured]** 2026-12-29: the same design has a setup slack of 0.014 ns for -1 and of 1.761 ns for -2.
 - The setup slack of Vivado is for the slow corner of the chip. **[measured]** 2026-12-29, `xadc` of Linux: the chip has
   53 °C to 55 °C and a core voltage of 1.02 V during the tests.
 - **[measured]** 2026-12-29: a build for -2 with 1.95 ns too much for -1, and a build for -3 with 3.30 ns too much, did
@@ -282,11 +282,12 @@ one instruction at a time, in the order of the program, and gives the numbers of
 `kb11-core-soft`.
 
 - **The operands.** K divides an instruction into its places: the pointer, one load or store for
-  each word, and the operation in the last load. So the pages, the caches and the errors of the
+  each word, and the operation in the last one of these. So the pages, the caches and the errors of the
   memory need no other logic. The loads can come in any order.
 - **The number of the places** needs the modes D and L of the FPS. K has a copy of these modes. SETD
-  and the three like it change the copy at once. After LDFPS and after a new start of the front end,
-  K waits until no floating point instruction is before it, and reads the FPS.
+  and the three like it change the copy at once, and an instruction behind them waits for one clock. After
+  LDFPS and after a new start of the front end, K waits until no floating point instruction is before it,
+  and reads the FPS.
 - **The start and the end.** An instruction starts when it is the first one in the queue of
   `kb11_fpu.sv` and has its operands. This can be before a branch is certain. The next one can start in
   the last clock of the one before.
@@ -299,9 +300,15 @@ one instruction at a time, in the order of the program, and gives the numbers of
 - **An exception.** `kb11_fpu.sv` marks the place as an error, and the core stops before the
   instruction. The PS does it, with the FEC, the FEA and the trap to 244. If the trap for an underflow
   or an overflow is off, the result is 0 and the logic has it.
-- **The words for the processor** go through an ALU: STF, STCFI, STEXP, STFPS and CFCC use the
-  registers of `kb11_eis.sv`. The words of a store stay in 4 registers of `kb11_fpu.sv`. An instruction holds
-  these registers until it is certain to end, so the next one of this kind waits for that.
+- **The words of a store** go from `kb11_fpu.sv` to the places of the stores in the ring, all in one clock.
+  They need no ALU and no place in the queue for the data.
+- **A load of a result that is on its way to a store.** `kb11_fpu.sv` does the instructions in their order, so
+  it has this result before the instruction that needs it. The load then gives only the place of the
+  store in the ring, and does not wait for the word. `kb11_fpu.sv` keeps its last word for each place of the
+  ring. The word must have the same number in the two operands. If not, the load waits for the store.
+- **A result for a register or the flags of the processor** (CFCC, STCFI, STEXP, STFPS) goes through the registers
+  of `kb11_eis.sv` and an ALU. The instruction holds these registers until it is certain to end, so the next
+  one of this kind waits for that.
 - **CLRF in the memory** gives the words of its stores at once. Only its condition codes need
   `kb11_fpu.sv`. 2.11BSD clears its memory with it.
 
@@ -400,16 +407,17 @@ those of <https://github.com/davepl/pdpsrc/tree/403fa682942882b6c35775e90aeb9984
 | Program | The core in the PL | `kb11-core-soft` on a PC (Ryzen 7 5700X3D) | A real PDP-11 |
 |---|---|---|---|
 | Dhrystone 2.2, 500000 passes | 149254 in each second | 60120 in each second | PDP-11/44: 738 in each second (`BENCHMARK-RESULTS-20261019.txt`) |
-| Whetstone, 100 loops | 196.7 KWIPS | 246.7 KWIPS | PDP-11/73: approximately 11 KWIPS (`whetstone/README.md`) |
+| Whetstone, 100 loops, or 1000 if these take too short a time | 252.0 KWIPS | 246.7 KWIPS | PDP-11/73: approximately 11 KWIPS (`whetstone/README.md`) |
 | `mnist test`, 9855 of 10000 correct | 18.3 s | 22.3 s | Not known |
 
 The numbers of the real machines are from the author of the programs. 9855 is also the number that the author gives.
-Dhrystone has 1.17 instructions in each clock, and Whetstone 0.30: one unit does all the floating point, and a
-number in the double precision needs 4 loads or 4 stores.
+Dhrystone has 1.17 instructions in each clock, Whetstone 0.38 and `mnist` 0.60. In samples of Whetstone, `kb11_fpu.sv`
+works in more than half of the clocks. In samples of `mnist`, 41 % of the clocks wait in R because an instruction
+before uses `kb11_eis.sv`: the program has many MUL, DIV and ASH.
 
 A loop of a C program on 2.11BSD, with 3 million passes of additions, multiplications and one
-division in the double precision, takes 3.5 s on the core and 59.8 s on `kb11-core-soft` on the board.
-The core then does 0.18 instructions in each clock.
+division in the double precision, takes 2.9 s on the core and 59.8 s on `kb11-core-soft` on the board.
+The core then does 0.22 instructions in each clock.
 
 
 ## The parts of the design

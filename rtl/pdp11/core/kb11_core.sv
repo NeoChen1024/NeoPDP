@@ -735,8 +735,10 @@ module kb11_core
     end
     for (int b = 0; b < BANKS; b++) if (wake[b].valid) busy[b][wake[b].num[4:0]] <= 1'b0;
     s_unknown <= still(s_unknown, store_wake);
-    // The numbers at `tail` are free if the window has room: these need no decision of R.
-    if (window_room)
+    // The numbers at `tail` are free if the window has room, so the other decisions of R are not necessary.
+    // But a number has the same bit as the number 32 before it, and a place that waits in Q can have that
+    // one as a source. So the bits change only when the places in Q leave.
+    if (window_room && (q_valid == '0 || q_fire))
       for (int i = 0; i < 2; i++) begin
         if (r_place[i].alu) busy[{2'd0, r_lane[i]}][r_num[i][4:0]] <= 1'b1;
         if (r_place[i].load) begin

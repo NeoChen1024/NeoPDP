@@ -38,3 +38,6 @@ large 231 273 273
 # MFPI went into the core together with a MOV before it, and did not wait for a store to the PS before
 # both: it used the old previous mode.
 large 255 137 137
+# A place that waited in Q lost its source: the number 32 after the source set the same busy bit, and the
+# place waited without an end.
+small 113 60 60

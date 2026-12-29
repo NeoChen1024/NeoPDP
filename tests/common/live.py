@@ -72,7 +72,17 @@ def read_until(s, text):
     return data
 
 
+# The ports that this program gave already. Nobody has them until the machine starts, so the host can
+# give one of them again.
+given = set()
+
+
 def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """A port that nobody has, and another one for each call."""
+    while True:
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        if port not in given:
+            given.add(port)
+            return port

@@ -25,7 +25,7 @@ from pathlib import Path
 SOURCE = Path(__file__).resolve().parent
 sys.path.insert(0, str(SOURCE.parents[1] / "common"))
 
-from live import TIMEOUT, Live, fail, free_port, read_until  # noqa: E402
+from live import TIMEOUT, Live, fail, free_port, given, read_until  # noqa: E402
 
 # The ports of the services of ITS that the NAT forwards.
 SERVICES = {"ftp": 21, "telnet": 23, "smtp": 25, "finger": 79}
@@ -41,6 +41,7 @@ def free_ports(count):
             for port in range(first + 1, first + count):
                 sockets.append(socket.socket())
                 sockets[-1].bind(("127.0.0.1", port))
+            given.update(range(first, first + count))
             return first
         except (OSError, OverflowError):
             continue

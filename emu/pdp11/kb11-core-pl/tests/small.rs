@@ -324,6 +324,7 @@ fn small() {
     }
     memory_management(&model);
     flags_after_status(&model);
+    other_code_at_a_branch(&model);
     let mut posted = 0;
     for seed in seeds[0]..=seeds[1] {
         match run(&model, seed) {
@@ -442,4 +443,50 @@ fn flags_after_status(model: &std::ffi::OsString) {
         p.soft.cpu.registers()[7],
         MAIN + 2 * (code.len() as u16 - 1)
     );
+}
+
+/// A loop, and then another program at the same addresses, as after an `exec` of Unix. The front end must
+/// forget the branch of the first program, or it goes the wrong way in each pass.
+fn other_code_at_a_branch(model: &std::ffi::OsString) {
+    const LOOP: u16 = 0o4000;
+    const OTHER: u16 = 0o4100;
+    const PASSES: u16 = 3000;
+    // DEC R1; NOP; BR to the next block of 8 bytes, which has BNE to the DEC; RTS PC. The BR is the third
+    // word, and the only branch of its block, so the table of targets has room for the next one.
+    let first = [0o005301, 0o000240, 0o000401, 0, 0o001373, 0o000207];
+    // MOV @#1200,R3; NOP; SOB to the MOV; RTS PC. The third word is a complete instruction.
+    let complete = [0o013703, SAVE, 0o000240, 0o077104, 0o000207, 0];
+    // NOP; NOP; MOV @#1200,R3; SOB to the first NOP; RTS PC. It is the start of an instruction.
+    let start = [0o000240, 0o000240, 0o013703, SAVE, 0o077105, 0o000207];
+    for other in [complete, start] {
+        let mut code = vec![0o012706, 0o1776, 0o012701, PASSES, 0o004737, LOOP];
+        code.extend([
+            0o012702,
+            LOOP,
+            0o012704,
+            OTHER,
+            0o012701,
+            other.len() as u16,
+        ]);
+        // MOV (R4)+,(R2)+ and SOB.
+        code.extend([0o012422, 0o077102]);
+        code.extend([0o012701, PASSES, 0o004737, LOOP, 0o000777]);
+        let mut p = Pair::new(model, || {
+            let mut m = kb11_machine::Machine::new(0o1_000_000);
+            let words = m.bus.memory.words_mut();
+            words[usize::from(MAIN) / 2..][..code.len()].copy_from_slice(&code);
+            words[usize::from(LOOP) / 2..][..first.len()].copy_from_slice(&first);
+            words[usize::from(OTHER) / 2..][..other.len()].copy_from_slice(&other);
+            m
+        });
+        p.both(|m| m.start(MAIN));
+        // The PS does some hundred instructions of each loop itself, to look for an idle loop.
+        let end = 100 + (4 + 3) * u64::from(PASSES);
+        while p.pl.time() < end {
+            p.run(end - p.pl.time()).unwrap();
+        }
+        // A new start in each pass of the second loop costs about 5 clocks.
+        let clocks = p.pl.clocks().0;
+        assert!(clocks < 5 * u64::from(PASSES), "{clocks} clocks");
+    }
 }

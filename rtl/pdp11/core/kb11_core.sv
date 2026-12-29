@@ -191,6 +191,7 @@ module kb11_core
     special_e    special;
     logic [2:0]  level;
     logic        flow, condition, taken, fresh;
+    logic        gone;  // the table of targets has a branch here, and there is none
     logic [1:0]  counter;
     logic [15:0] follow;
     logic [15:0] next;
@@ -218,7 +219,7 @@ module kb11_core
   logic [5:0] f_page_at[4];
   page_t f_page[4];
   always_comb for (int k = 0; k < 4; k++) f_page[k] = '{page_rule[f_page_at[k]], page_base[f_page_at[k]]};
-  logic learn, learn_condition, learn_taken, learn_new;
+  logic learn, learn_condition, learn_taken, learn_new, learn_gone;
   logic [15:0] learn_pc, learn_target;
   logic [1:0] learn_counter;
   logic look_hit, look_busy, code_remove, i_in_line;
@@ -284,6 +285,7 @@ module kb11_core
       .learn_condition(learn_condition),
       .learn_taken(learn_taken),
       .learn_new(learn_new),
+      .learn_gone(learn_gone),
       .learn_counter(learn_counter),
       .learn_target(learn_target),
       .learn_path(c_ended[c_flow].path),
@@ -651,10 +653,11 @@ module kb11_core
           store: p.store,
           special: p.special,
           level: p.target[2:0],
-          flow: p.flow != FLOW_NONE,
+          flow: p.flow != FLOW_NONE || r_late[i],
           condition: p.flow == FLOW_CONDITION,
           taken: r_taken[i],
           fresh: r_late[i],
+          gone: p.flow == FLOW_NONE,
           counter: r_counter[i],
           follow: r_follow[i],
           next: r_next[i],
@@ -2378,8 +2381,9 @@ module kb11_core
     learn = c_last[c_flow] && e.flow;
     learn_pc = e.follow - 16'd2;
     learn_condition = e.condition;
-    learn_taken = !e.condition || e.taken ^ c_wrong[c_flow];
+    learn_taken = !e.condition && !e.gone || e.taken ^ c_wrong[c_flow];
     learn_new = e.fresh || c_wrong[c_flow];
+    learn_gone = e.gone;
     learn_counter = e.counter;
     learn_target = c_next[c_flow];
   end

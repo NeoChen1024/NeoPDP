@@ -72,6 +72,7 @@ module kb11_fetch
     input  logic        learn_condition,
     input  logic        learn_taken,
     input  logic        learn_new,   // the table of targets did not have it
+    input  logic        learn_gone,  // the table has a branch here, and there is none
     input  logic [1:0]  learn_counter,
     input  logic [15:0] learn_target,
     input  logic        learn_wrong,
@@ -449,12 +450,14 @@ module kb11_fetch
 
   // The tables learn from the branches that end: the kind and the physical addresses (1), the
   // counters and the indirect jumps (2), and then the table of targets, which must first know
-  // if it has the branch already (3).
+  // if it has the branch already (3). If other code came to the memory, an entry can be for a word that is
+  // not a branch. It goes away, or each pass over this word starts the front end again.
   typedef struct packed {
     logic        valid;
     logic        condition;
     logic        taken;
     logic        fresh;
+    logic        gone;
     logic [1:0]  counter;
     logic [15:0] pc;
     logic [15:0] target;
@@ -465,6 +468,9 @@ module kb11_fetch
     link_e       link;
   } learn_t;
   learn_t l1, l2;
+  // Such an entry in the middle of an instruction. The buffer finds it.
+  logic torn, torn_waits;
+  logic [15:0] torn_at, torn_pc;
   logic [21:0] l2_pa;
   logic [21:6] l2_page;
   // The C compilers call `csv` with JSR R5 at the start of a function, and `csv` goes back with
@@ -501,20 +507,21 @@ module kb11_fetch
     end
     if (reset) ended_path <= '0;
     l2_new <= l1_new;
-    l3_valid <= l2.valid && l2.taken && l2.fresh && !l3_valid && !reset;
+    l3_valid <= l2.valid && (l2.taken && l2.fresh || l2.gone) && !l3_valid && !reset;
     l3_new <= l2_new;
+    l3_new.valid <= !l2.gone;
     l3_new.tag <= l2_pa[21:13];
     l3_new.goal <= '{l2_page, l2.target};
     l3_at <= l2_pa[12:3];
-    if (l3_valid) turn[l3_at] <= !l3_way;
+    if (l3_valid) turn[l3_at] <= l3_way ^ l3_new.valid;
   end
   always_ff @(posedge clk)
     if (l3_valid) begin
-      if (!l3_way) targets0[l3_at] <= l3_new;
+      if (!l3_way && (l3_new.valid || l3_has[0])) targets0[l3_at] <= l3_new;
     end else l3_old[0] <= targets0[l2_pa[12:3]];
   always_ff @(posedge clk)
     if (l3_valid) begin
-      if (l3_way) targets1[l3_at] <= l3_new;
+      if (l3_way && (l3_new.valid || l3_has[1])) targets1[l3_at] <= l3_new;
     end else l3_old[1] <= targets1[l2_pa[12:3]];
   logic [1:0] l2_counter;
   logic [21:0] l1_goal;
@@ -527,8 +534,15 @@ module kb11_fetch
     if (!l2.taken && l2.counter != 2'd0) l2_counter = l2.counter - 2'd1;
   end
   always_ff @(posedge clk) begin
-    l1 <= '{learn, learn_condition, learn_taken, learn_new, learn_counter, learn_pc, learn_target,
+    l1 <= '{learn, learn_condition, learn_taken, learn_new, learn_gone, learn_counter, learn_pc, learn_target,
             learn_path, learn_wrong, learn_trail, learn_indirect, learn_link};
+    if (torn) {torn_waits, torn_pc} <= {1'b1, torn_at};
+    else if (!learn) torn_waits <= 1'b0;
+    if (torn_waits && !learn) begin
+      {l1.valid, l1.gone, l1.pc} <= {2'b11, torn_pc};
+      {l1.condition, l1.taken, l1.indirect} <= '0;
+      l1.link <= LINK_NONE;
+    end
     l2 <= l1;
     l2_pa <= physical(page[2], l1.pc[12:0], wide);
     l2_page <= l1_goal[21:6];
@@ -540,7 +554,7 @@ module kb11_fetch
     end
     if (l2.valid && l2_new.kind == KIND_INDIRECT)
       indirect[l2_pa[12:3]^l2.path[9:0]] <= {l2_page, l2.target};
-    if (reset) {l1.valid, l2.valid} <= '0;
+    if (reset) {l1.valid, l2.valid, torn_waits} <= '0;
   end
 
   // Counters for longer paths, with a tag. The one with the longest path wins, and the counters without
@@ -667,6 +681,8 @@ module kb11_fetch
     valid[1] = valid[0] && there[1] && !broken[1] && !error[0] && WIDTH == 2;
   end
   assign head_path = paths[first[0].block];
+  assign torn = broken[0] && !go;
+  assign torn_at = first[0].taken ? head_pc : head_pc + 16'd2;
 
   // If a new line waits for the empty core, the buffer can have the first words of an
   // instruction. They go away too, and come again after the line.

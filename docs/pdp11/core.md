@@ -161,6 +161,10 @@ for R5, or a table of indirect jumps. The address of the counters and that of th
 indirect jumps have the last taken branches in them. If a jump goes to the last link of R5, it is
 a return: the C compilers leave `csv` in this way.
 
+An entry has the physical address of the last word of its branch. If other code comes to this address, the entry
+is wrong: Unix does this at each `exec`. An entry for a word that does not end a branch goes away. The end of the
+instruction tells this to the table, or the buffer, if the word is in the middle of an instruction.
+
 Two tables of 2 Ki counters are for longer paths, of the last 8 and 32 taken branches. Their entries have a tag, the
 place of the branch in the 8 bytes, and a mark for how often the entry was better than the others. The entry with the
 longest path wins, and the counters without a tag are for the rest. After a wrong guess, the branch gets

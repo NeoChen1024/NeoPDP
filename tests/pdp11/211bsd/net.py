@@ -80,8 +80,10 @@ def telnet(port, name):
         s.sendall(b"root\r")
         read_until(s, b"# ")
         s.sendall(f"stty -echo; netstat -in | grep {name}; tty\r".encode())
-        read_until(s, b"10.0.2.15")
-        read_until(s, b"/dev/ttyp")
+        # One read can have the output of both programs.
+        text = read_until(s, b"/dev/ttyp")
+        if b"10.0.2.15" not in text:
+            fail(f"netstat does not show the address: {text!r}")
 
 
 class Ftp(ftplib.FTP):

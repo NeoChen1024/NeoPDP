@@ -9,8 +9,13 @@ expect "Boot from xp(0,0,0) at 0176700" --steps 100000000
 expect ": " --steps 100000000
 cty send "\r" --when-quiet
 expect "\r\n# " --steps 3000000000
-cty send "PS1=ok:; mount /usr; cp /unix /genunix; cd /usr/src/sys/conf\r"
+cty send "PS1=ok:; mount /usr; cp /unix /genunix; cd /usr/src/sys/pdpuba\r"
 expect "\r\nok:" --steps 1000000000
+# In a kernel for more than one drive, the driver of the RP06 first searches for the sector, and an
+# interrupt starts the transfer. This helps only a disk that turns. Without it, a transfer has one
+# interrupt.
+cty send "mv xp.c xp.c.dist; sed 's/^#if NXPD > 1/#if 0/' xp.c.dist > xp.c; cd ../conf\r"
+expect "\r\nok:" --steps 100000000
 cty send "echo '/^PDP11/s/73/70/' > /tmp/s; echo '/^IDENT/s/EXAMPLE/NEOKB11/' >> /tmp/s\r"
 expect "\r\nok:" --steps 100000000
 cty send "for i in NTMSCP NTMS NQE NRL; do echo \"/^$i[^A-Z]/s/[0-9]/0/\"; done >> /tmp/s\r"
@@ -28,7 +33,7 @@ expect "\r\nok:" --steps 100000000
 cty send "mv Makefile M; sed -f /tmp/s M > Makefile; make > /tmp/out 2>&1; echo status $?\r"
 expect "\r\nstatus 0\r\nok:" --steps 20000000000
 cty send "size unix netnix; make install\r"
-expect "\r\n52800   6418    37394   96612   17964   unix" --steps 1000000000
+expect "\r\n52544   6418    37394   96356   17864   unix" --steps 1000000000
 expect "overlays: 8128,7552,7488,7296,8192,7808,5440,6656,3200\r\n" --steps 100000000
 expect "63424   2788    37988   104200  19708   netnix\r\n" --steps 1000000000
 expect "\r\nok:" --steps 1000000000

@@ -8,7 +8,7 @@ points" lists what must be decided before the step that needs it.
 
 ## Decisions
 
-All are of 2026-12-27.
+All are of 2026-12-27, apart from those with another date.
 
 1. The second machine is a PDP-11/70. The layout of its front panel exists
    (`spec/pdp11/panel.toml`).
@@ -36,6 +36,9 @@ All are of 2026-12-27.
 10. Each instruction takes the same time, 1 µs. A table with the time of each
     instruction also needs a model of the cache, and no system needs it. `--pace normal`
     gives the clock of the host to the line clock only ([Time](#time)).
+11. The logic has no part for work of a driver that helps only the hardware of its time. If this
+    work costs much time, the installation script changes the driver (2026-12-29).
+    `make bsd-boot` tests the distribution without this change.
 
 ## The program
 
@@ -170,7 +173,15 @@ directory.
 
 `kernel.script` takes the configuration `EXAMPLE` of the distribution and changes the devices.
 With the overlays that `config` gives, the kernel is too big, so the script moves some files to
-other overlays. It also writes these files:
+other overlays.
+
+The script also changes the driver of the RP06, `sys/pdpuba/xp.c`. If the kernel has more than one
+drive, the driver first searches for the sector, and the interrupt at its end starts the transfer.
+This lets a real disk turn while another drive works. Here a transfer needs no time for the disk, so
+the script removes the search. Then each transfer has one interrupt, not two. `xp.c.dist` is
+the file of the distribution.
+
+The script also writes these files:
 
 - `/etc/dtab` has the second DL11, at the vector 310.
 - `/etc/rc.conf` and `/etc/hosts` have the addresses.

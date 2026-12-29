@@ -88,7 +88,7 @@ module kb11_fpu
     logic [2:0]  writes_at;
   } given_t;
   given_t gives, kept;
-  logic quick;  // the instruction ends in F_OP
+  logic at_once;  // the instruction ends in F_OP or in F_ROUND
   logic [63:0] result, result_second;
   logic [15:0] new_status;
   logic writes, writes_low, writes_second;
@@ -280,7 +280,7 @@ module kb11_fpu
   assign start = (state == F_IDLE || leaves) && count != '0 && !flush && !repair && !(first.loads && !arrived) &&
       !(first.pair && !pair_ready);
   logic [15:0] status_now;
-  assign push = (quick || state == F_DONE && !fail || state == F_SECOND) && !wait_count[WAIT];
+  assign push = (at_once || state == F_DONE && !fail || state == F_SECOND) && !wait_count[WAIT];
   assign status_now = leaves ? new_status : status;
   always_ff @(posedge clk) begin
     give <= leaves && part.gives && !flush && !reset;
@@ -371,16 +371,63 @@ module kb11_fpu
     sum <= (steps < 6'd3 ? '0 : 84'(sum[83:28])) + product1;
   end
 
-  // DIVF: two bits in each clock. The rest is less than 4 times B, so the digit is 0 to 3.
-  logic [57:0] thrice;
-  logic [58:0] rest, less1, less2, less3;
-  logic [1:0] quotient;
-  assign rest = {1'b0, y[56:0], 1'b0};
-  assign less1 = rest - {3'd0, bf};
-  assign less2 = rest - {2'd0, bf, 1'b0};
-  assign less3 = rest - {1'b0, thrice};
-  assign quotient = !less2[58] ? {1'b1, !less3[58]} : {1'b0, !less1[58]};
-  always_ff @(posedge clk) thrice <= {2'd0, bf} + {1'b0, bf, 1'b0};
+  // DIVF: four bits in each clock, from 15 subtractions at the same time. The first digit has the 2 bits that
+  // A < 2 * B can give. 11 and 13 times B are not there yet in its clock, but any B makes them more than 4 * B,
+  // so they do not fit.
+  logic [59:0] times3, times5, times7, times9, times11, times13, times15;
+  logic [59:0] times[16];
+  logic [60:0] rest, after[16];
+  logic [15:0] fits;
+  logic [3:0] quotient;
+  always_ff @(posedge clk) begin
+    times3 <= {4'd0, bf} + {3'd0, bf, 1'b0};
+    times5 <= {4'd0, bf} + {2'd0, bf, 2'd0};
+    times7 <= {1'd0, bf, 3'd0} - {4'd0, bf};
+    times9 <= {1'd0, bf, 3'd0} + {4'd0, bf};
+    times15 <= {bf, 4'd0} - {4'd0, bf};
+    times11 <= {1'd0, bf, 3'd0} + times3;
+    times13 <= {bf, 4'd0} - times3;
+    rest <= state == F_OP ? {4'd0, af, 1'b0} : {after[quotient][56:0], 4'd0};
+  end
+  always_comb begin
+    times = '{
+        '0,
+        {4'd0, bf},
+        {3'd0, bf, 1'b0},
+        times3,
+        {2'd0, bf, 2'd0},
+        times5,
+        times3 << 1,
+        times7,
+        {1'd0, bf, 3'd0},
+        times9,
+        times5 << 1,
+        times11,
+        times3 << 2,
+        times13,
+        times7 << 1,
+        times15
+    };
+    for (int k = 0; k < 16; k++) begin
+      after[k] = rest - {1'b0, times[k]};
+      fits[k] = !after[k][60];
+    end
+    // If a multiple fits, those before it fit too.
+    quotient[3] = fits[8];
+    quotient[2] = fits[{quotient[3], 3'd4}];
+    quotient[1] = fits[{quotient[3:2], 2'd2}];
+    quotient[0] = fits[{quotient[3:1], 1'd1}];
+  end
+
+  // Random programs find an error in the last bit of a multiple only with luck.
+  always_ff @(posedge clk)
+    if (state == F_DIVIDE && !reset)
+      for (int k = 0; k < 16; k++)
+        assert (times[k] == 60'(k) * {4'd0, bf} || steps == 6'd1 && k inside {11, 13} && !fits[k]);
+
+  // ADDF and SUBF.
+  logic [59:0] total;
+  assign total = subtract ? {1'b0, xf[63:5]} - {1'b0, y} : {1'b0, xf[63:5]} + {1'b0, y};
 
   // The integer part of a product: the bits before the binary point.
   logic [63:0] whole_bits;
@@ -416,7 +463,7 @@ module kb11_fpu
   end
 
   // The end of a number: the fraction gets its last bit, and a carry changes the exponent.
-  logic over, under, no_number, carry;
+  logic over, under, no_number, carry, rounds, trap;
   logic [55:0] fraction;
   logic [7:0] exponent;
   assign carry = state == F_ROUND && rounded[56];
@@ -430,10 +477,18 @@ module kb11_fpu
   function automatic logic [3:0] codes_of(input logic [63:0] w, input logic v);
     codes_of = {w[63], w[62:55] == '0, v, 1'b0};
   endfunction
-  // An instruction whose result is `simple` ends in its first clock, if it has no exception.
-  assign quick = state == F_OP && (f == 4'h0 && g != 2'd1 || f inside {4'h8, 4'ha} || f inside {4'h1, 4'h5, 4'h7} && !undefined);
+  // An instruction whose result is `simple` ends in its first clock, and one with a number in F_ROUND, if it has
+  // no exception and no second result.
+  assign rounds = state inside {F_ROUND, F_PACK};
+  assign trap = over && status[OVERFLOW] || under && status[UNDERFLOW];
+  assign at_once = rounds && !trap && !writes_second ||
+      state == F_OP && (f == 4'h0 && g != 2'd1 || f inside {4'h8, 4'ha} || f inside {4'h1, 4'h5, 4'h7} && !undefined);
   always_comb begin
     gives = kept;
+    if (rounds) begin
+      gives.number = no_number ? '0 : {xs, exponent, fraction[54:0]};
+      gives.status[3:0] = {!no_number && xs, no_number, over || over_parts, 1'b0};
+    end
     if (state == F_OP) begin
       gives = '{simple, status, 1'b0, status[DOUBLE], {1'b0, part.word[7:6]}};
       unique case (f)
@@ -477,7 +532,7 @@ module kb11_fpu
         xs <= a[63];
         xe <= {2'b00, ae};
         xf <= {af, 8'd0};
-        state <= quick && push ? F_IDLE : F_DONE;
+        state <= at_once && push ? F_IDLE : F_DONE;
         unique case (f)
           // The PS turns the maintenance mode on.
           4'h0: fail <= g == 2'd1 && kernel && b[48+MAINTENANCE];
@@ -560,8 +615,16 @@ module kb11_fpu
         state <= f == 4'hb ? F_INTEGER : F_ADD;
       end
       F_ADD: begin
-        xf <= {subtract ? {1'b0, xf[63:5]} - {1'b0, y} : {1'b0, xf[63:5]} + {1'b0, y}, 4'd0};
+        // Most results need a shift of one bit at most.
+        xf <= {total, 4'd0};
         state <= F_COUNT;
+        if (total[59:58] != '0) begin
+          if (!total[59]) begin
+            xf <= {total[58:0], 5'd0};
+            xe <= xe - 10'sd1;
+          end
+          state <= F_ROUND;
+        end
       end
       F_INTEGER: begin
         kept.number <= {integer_value, 32'd0};
@@ -580,14 +643,8 @@ module kb11_fpu
       end
       F_DIVIDE: begin
         steps <= steps + 6'd1;
-        unique case (quotient)
-          2'd0: y <= {2'd0, rest[55:0], 1'b0};
-          2'd1: y <= {2'd0, less1[55:0], 1'b0};
-          2'd2: y <= {2'd0, less2[55:0], 1'b0};
-          default: y <= {2'd0, less3[55:0], 1'b0};
-        endcase
-        xf <= {xf[61:6], quotient, 6'd0};
-        if (steps == (status[DOUBLE] ? 6'd29 : 6'd13)) state <= F_COUNT;
+        xf <= {xf[59:6], quotient, 6'd0};
+        if (steps == (status[DOUBLE] ? 6'd15 : 6'd7)) state <= F_COUNT;
       end
       F_COUNT: begin
         amount <= zeros(xf);
@@ -638,10 +695,9 @@ module kb11_fpu
       end
       // F_PACK is for a result that is 0.
       F_ROUND, F_PACK: begin
-        kept.number <= no_number ? '0 : {xs, exponent, fraction[54:0]};
-        kept.status[3:0] <= {!no_number && xs, no_number, over || over_parts, 1'b0};
-        state <= F_DONE;
-        fail <= over && status[OVERFLOW] || under && status[UNDERFLOW];
+        kept <= gives;
+        state <= at_once && push ? F_IDLE : F_DONE;
+        fail <= trap;
       end
       F_DONE: begin
         if (push) state <= push_second ? F_SECOND : F_IDLE;

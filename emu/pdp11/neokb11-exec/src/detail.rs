@@ -17,7 +17,7 @@ use kb11_mca::trace::Trace;
 
 use crate::process::Process;
 use crate::space::Space;
-use crate::symbols::Symbols;
+use crate::symbols::{Library, Symbols};
 
 #[derive(Clone)]
 pub struct Options {
@@ -116,6 +116,7 @@ enum Phase {
 pub struct Recorder {
     pub options: Options,
     pub programs: Vec<Program>,
+    library: Library,
     phase: Phase,
     time: u64,
     parts: Vec<Part>,
@@ -127,7 +128,7 @@ pub struct Recorder {
 }
 
 impl Recorder {
-    pub fn new(options: Options) -> Self {
+    pub fn new(options: Options, library: Library) -> Self {
         // Each worker has work for two processors: the model and the thread that reads its output.
         let threads = std::thread::available_parallelism()
             .map_or(2, usize::from)
@@ -143,6 +144,7 @@ impl Recorder {
             workers: workers.collect(),
             options,
             programs: Vec::new(),
+            library,
             phase: Phase::Rests(0),
             time: 0,
             parts: Vec::new(),
@@ -167,7 +169,7 @@ impl Recorder {
         self.programs.push(Program {
             name: name.into(),
             hash,
-            symbols: Symbols::new(file),
+            symbols: Symbols::new(file, &self.library),
         });
         self.programs.len() - 1
     }

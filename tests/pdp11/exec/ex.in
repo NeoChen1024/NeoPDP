@@ -1,0 +1,8 @@
+g/int/s//long/g
+1,200s/^/    /
+/typedef/,$g/^$/d
+1,$p
+%s/char/byte/
+g/struct/m0
+w text3
+q

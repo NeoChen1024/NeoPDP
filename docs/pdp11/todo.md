@@ -20,20 +20,43 @@ The goal is a 2.11BSD that uses the core in the PL as well as possible. The gues
 
 The number of instructions is a bad measure: `bcopy` has a third of the instructions of `strlen`, but 61 % of its clocks.
 
-**[measured]** 2026-12-30, `kb11-core-soft`: in a build of the 2.11BSD kernel, 82 % of the instructions are in user
-mode, and 17 % are in the kernel. Of those in the kernel, 30 % copy or clear memory, 14 % are the entry and exit of C
-functions and the change of overlays, and 14 % look up file names.
+**[measured]** 2026-12-30, `make perf-exec-pdp11`: the part of the functions of the libraries in the clocks of the user mode,
+as the mean of 19 workloads with the same weight, and the workloads in which a function has 1 % or more:
+
+| Function | Mean | Workloads | Largest part |
+|---|---|---|---|
+| `__svfprintf`, the work of `printf` | 12.7 % | 12 | `ls -lR` 47 %, `wc` and `od` 41 % |
+| `cret` and `csv` | 14.4 % | 19 | `nroff` 25 %, `sh` 25 %, `csh` 23 % |
+| The divisions of `long`, such as `ulrem` and `uldiv` | 4.3 % | 12 | `diff` 22 % |
+| `fputc` | 2.7 % | 9 | `find` 12 % |
+| `fgets` | 1.8 % | 3 | `sort` 30 % |
+| `strlen` | 0.7 % | 3 | `sort` 8 % |
+| `memcpy` and `bcopy` | 1.1 % | 5 | `spell` 8 % |
+
+**[measured]** 2026-12-30, `time` in 2.11BSD on the emulator, where each instruction takes 1 µs: the kernel has 24 % of the
+time as the mean of the same workloads. It has less than 10 % for `sort`, `sed`, `awk` and `diff`, and more than 60 % for
+`sh`, `tar` and `find`.
 
 ### 1. `libc`
 
-- `memcpy` can use the word loop of `bcopy`.
+The order is that of the table.
+
+- `printf` compares each character of the format, also of normal text, with a table from its start. This loop has almost
+  half of the clocks of `__svfprintf` in `ls -lR`. It writes normal text character by character, and it does two
+  divisions of `long` for each digit.
+- A division of `long` can use `DIV` if the numbers are small enough.
+- `fgets` can look for the end of the line in the buffer, and copy the line in one part.
+- `csv` and `cret` have 19 instructions for each call of a function. A program needs them because `cc` calls them.
 - [`libfm`](libfm.md) has the faster functions of `libm`. `gamma`, `erf` and the Bessel functions are still those of the
   system.
 
+A program of the system gets a faster function only if it is linked again.
+
 ### 2. The kernel
 
-The candidates are `copy`, `fmove` and `clear`, `csv` and `cret`, and `namei`. The gain is limited: the kernel has 17 % of
-the instructions of a build. The patch of the disk driver in `tests/pdp11/211bsd/kernel.script` is an example.
+The candidates are `copy`, `fmove` and `clear`, `csv` and `cret`, and `namei`. **[measured]** 2026-12-30, `kb11-core-soft`: in
+a build of the 2.11BSD kernel, 17 % of the instructions are in the kernel. Of those, 30 % copy or clear memory, 14 % are
+the entry and exit of C functions and the change of overlays, and 14 % look up file names. The patch of the disk driver in `tests/pdp11/211bsd/kernel.script` is an example.
 
 ### 3. Ports
 
@@ -49,7 +72,8 @@ mode of a build is the compiler and its tools, so a compiler that compiles itsel
 ### Open questions
 
 - Where the patches and the ports are: in this repository, or in a separate repository for 2.11BSD.
-- Whether the new `libm` replaces that of the system, or is a second library.
+- Whether faster functions of `libc` replace those in `libc.a`, or are in a second library as `libfm`. Which programs of the
+  system are then linked again.
 - Which ports are first.
 
 ## The core

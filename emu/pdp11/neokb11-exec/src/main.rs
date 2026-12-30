@@ -19,6 +19,7 @@ use std::time::Instant;
 
 use detail::Recorder;
 use names::Names;
+use symbols::Library;
 use system::System;
 
 const USAGE: &str = "usage: neokb11-exec [OPTION...] PROGRAM [ARGUMENT...]
@@ -37,6 +38,16 @@ PROGRAM is the name of an executable file in the root directory, or a name witho
                     instructions after the start of the last one (default 150000,150000,2000000)
   --lines N         the lines of each table of the report (default 20)
   --testbench FILE  (default build/tb/kb11/tb_mca)";
+
+/// The code of these is known in the programs without names.
+const LIBRARIES: [&str; 6] = [
+    "/lib/libc.a",
+    "/usr/lib/libm.a",
+    "/usr/lib/libvmf.a",
+    "/usr/lib/libtermcap.a",
+    "/usr/lib/libcurses.a",
+    "/usr/lib/libstubs.a",
+];
 
 /// The directory of the host in the names of the program.
 const WORK: &str = "/work";
@@ -135,6 +146,15 @@ fn run(mut arguments: std::iter::Peekable<impl Iterator<Item = String>>) -> Resu
             options.testbench
         ));
     }
+    let mut library = Library::default();
+    for name in LIBRARIES {
+        let file = names.find("/".as_ref(), name.as_bytes(), true);
+        library.add(
+            &file
+                .map(|(_, host)| std::fs::read(host).unwrap_or_default())
+                .unwrap_or_default(),
+        );
+    }
     // Each run has its own /tmp, because two runs can have a process with the same number.
     let temporary = std::env::temp_dir().join(format!("neokb11-exec-{}", std::process::id()));
     // A run that was killed can have left the directory of this number.
@@ -143,7 +163,7 @@ fn run(mut arguments: std::iter::Peekable<impl Iterator<Item = String>>) -> Resu
     names.mount("/tmp", temporary.clone());
     let mut system = System::new(names);
     if detail || options.function.is_some() {
-        system.detail = Some(Recorder::new(options));
+        system.detail = Some(Recorder::new(options, library));
     }
     let bytes = |list: Vec<String>| list.into_iter().map(String::into_bytes).collect();
     let start = Instant::now();

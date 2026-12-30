@@ -92,7 +92,7 @@ check-gcc-pdp11: $(BSD_ROOT).stamp $(GCC_PDP11)/bin/pdp11-aout-gcc neokb11 neokb
 	$(bench) random $(BENCH_SEEDS)
 
 # The files of 2.11BSD, as the root directory of neokb11-exec (docs/pdp11/exec.md)
-.PHONY: exec-pdp11 cosim-exec-pdp11
+.PHONY: exec-pdp11 cosim-exec-pdp11 perf-exec-pdp11
 $(BSD_ROOT).stamp: $(BSD)/net.dsk tests/pdp11/211bsd/guest.py | neokb11
 	$(NICE) $(PYTHON) tests/pdp11/211bsd/guest.py root $(BIN)/neokb11 $< $(BSD_ROOT)
 	touch $@
@@ -102,6 +102,8 @@ exec-pdp11: $(BSD_ROOT).stamp neokb11 neokb11-exec ## Programs of 2.11BSD in neo
 	    --disk $(BSD)/net.dsk --root $(BSD_ROOT)
 cosim-exec-pdp11: $(BSD_ROOT).stamp $(TB_KB11_MCA) neokb11-exec ## All instructions of some programs of 2.11BSD on the core of the PDP-11
 	$(NICE) sh tests/pdp11/exec/rtl.sh $(BIN)/neokb11-exec $(BSD_ROOT) $(TB_KB11_MCA) $(OUT)/exec-rtl
+perf-exec-pdp11: $(BSD_ROOT).stamp $(TB_KB11_MCA) neokb11-exec ## The clocks of common programs of 2.11BSD on the core, by function (WORKLOADS)
+	$(NICE) $(PYTHON) tests/pdp11/exec/perf.py --out $(OUT)/perf-exec --exec $(BIN)/neokb11-exec --root $(BSD_ROOT) $(WORKLOADS)
 
 # The faster mathematical functions for 2.11BSD (docs/pdp11/libfm.md)
 .PHONY: libfm-pdp11 libfm-clocks-pdp11

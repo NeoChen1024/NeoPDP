@@ -1,0 +1,23 @@
+# The workloads of perf.py, for `make perf-exec-pdp11`: a name, and commands for the shell of 2.11BSD. `text` has 200 KB of C
+# headers, `text2` is the same with some other lines, and `words` is the dictionary. The commands of a workload are typical
+# for its name. Programs that only calculate are in tests/pdp11/bench/ and tests/pdp11/libfm/.
+
+compile: cc -O -o signals signals.c; make -f mk all
+yacc: yacc y.y; lex l.l
+sort: sort text; sort -n +1 text; sort words | uniq -c
+grep: grep -n define text; egrep 'int|char|long' text; fgrep struct text; grep '^[a-c].*ing$' words
+sed: sed -e 's/int/long/g' -e '/^#/d' -e 's/[ 	][ 	]*/ /g' text
+awk: awk '{ n[$1]++; l += length } END { for (i in n) print i, n[i]; print NR, l }' text
+count: wc text words; tr A-Z a-z <text | sum; od -c text | tail -1; fold -60 text | expand | wc
+diff: sed 1500q text >t1; sed 1500q text2 >t2; diff t1 t2; comm -12 words words | tail -1; cmp -l t1 t2 | wc
+ls: ls -lR /usr/include /usr/share; ls /usr/bin /usr/ucb
+find: find /usr -name '*.h' -print; du -a /usr/share
+tar: cd /usr/include; tar cf /work/t.tar . ; cd /work; tar tvf t.tar; mkdir u; cd u; tar xf ../t.tar
+shell: i=0; while test $i -lt 60; do i=`expr $i + 1`; case $i in *7) echo seven;; *) n="$n $i";; esac; done; echo $n; sed 1500q words | while read w; do case $w in z*) echo $w;; esac; done
+csh: csh -f csh.csh
+nroff: nroff -man /usr/src/man/man1/csh.1; nroff -man /usr/src/man/man1/a*.1 | col -b
+tbl: tbl table | nroff | cat -s
+ex: ex - text <ex.in
+compress: compress <text >t.Z; uncompress <t.Z | cmp - text
+bc: echo 'scale=60; e(1); l(2); sqrt(2)' | bc -l; echo '2^300; 100000 000 000 001 / 7' | bc
+spell: spell /usr/src/man/man1/ls.1; deroff -w /usr/src/man/man1/sh.1 | sort -u | wc

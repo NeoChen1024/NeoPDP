@@ -76,10 +76,19 @@ there. If one result is different, the program stops with an error, as `kb11-cos
 - The instructions of the kernel of 2.11BSD are not there, so the report has only the work of the user mode.
 
 The report has the reasons of `kb11-mca`, and then the parts of each program, of each function and of the instructions
-with the most clocks. The names of the functions come from the executable file. The programs of 2.11BSD have no names.
+with the most clocks. The names of the functions come from the executable file. The programs of 2.11BSD have no names. In
+such a file, `neokb11-exec` looks for the code of the libraries in `/lib` and `/usr/lib`, and gives it the names of the
+library. `no name` is then the code of the program itself.
 
 For Whetstone from GCC (`-O2`), the samples give 0.49 instructions for each clock **[measured]** (2026-12-30). The board
 gives the same number ([`benchmarks.md`](benchmarks.md)).
+
+## The workloads
+
+`make perf-exec-pdp11` runs the 19 workloads of `tests/pdp11/exec/workloads` with samples: compilers, tools for text and
+files, the shells, `nroff`, `ex`, `compress` and `bc`. It prints the instructions for each clock of each one. Then it
+prints the functions of the libraries, with the mean of their part of the clocks. All workloads have the same weight in
+this mean. The work of the kernel is not in these numbers.
 
 ## The terminal
 

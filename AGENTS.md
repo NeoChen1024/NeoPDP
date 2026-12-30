@@ -242,6 +242,8 @@ and `make bsd-install` makes the disks from it. The other targets do this if it 
   (`docs/pdp11/libfm.md`). Run it after a change there. `make libfm-clocks-pdp11` gives their clocks on the core.
 - `make exec-pdp11` runs programs of 2.11BSD in `neokb11-exec` and in 2.11BSD on the emulator. Their outputs and files must be
   the same (`docs/pdp11/exec.md`).
+- `make perf-exec-pdp11` gives the clocks of the user mode of 19 common workloads of 2.11BSD on the core, by function. Give its
+  output before and after a change of a library of 2.11BSD that is for speed. `WORKLOADS` selects some of them.
 - `make cross` builds the programs of `emu/`, without those with a window, for the board
   (armv7, musl, static), and runs their lint and unit tests for that target (qemu-arm).
 - `make cosim` has seven parts. `cosim-core` compares the pipelined core with

@@ -1,0 +1,67 @@
+.TS
+box;
+c c c c
+l n n l.
+Name	Clocks	Time	What it is
+_
+program 1	37	1.1	the text of row 1
+program 2	74	4.2	the text of row 2
+program 3	10	9.3	the text of row 3
+program 4	47	16.4	the text of row 4
+program 5	84	25.5	the text of row 5
+program 6	20	36.6	the text of row 6
+program 7	57	49.7	the text of row 7
+program 8	94	64.8	the text of row 8
+program 9	30	81.9	the text of row 9
+program 10	67	100.0	the text of row 10
+program 11	3	121.1	the text of row 11
+program 12	40	144.2	the text of row 12
+program 13	77	169.3	the text of row 13
+program 14	13	196.4	the text of row 14
+program 15	50	225.5	the text of row 15
+program 16	87	256.6	the text of row 16
+program 17	23	289.7	the text of row 17
+program 18	60	324.8	the text of row 18
+program 19	97	361.9	the text of row 19
+program 20	33	400.0	the text of row 20
+program 21	70	441.1	the text of row 21
+program 22	6	484.2	the text of row 22
+program 23	43	529.3	the text of row 23
+program 24	80	576.4	the text of row 24
+program 25	16	625.5	the text of row 25
+program 26	53	676.6	the text of row 26
+program 27	90	729.7	the text of row 27
+program 28	26	784.8	the text of row 28
+program 29	63	841.9	the text of row 29
+program 30	100	900.0	the text of row 30
+program 31	36	961.1	the text of row 31
+program 32	73	47.2	the text of row 32
+program 33	9	112.3	the text of row 33
+program 34	46	179.4	the text of row 34
+program 35	83	248.5	the text of row 35
+program 36	19	319.6	the text of row 36
+program 37	56	392.7	the text of row 37
+program 38	93	467.8	the text of row 38
+program 39	29	544.9	the text of row 39
+program 40	66	623.0	the text of row 40
+program 41	2	704.1	the text of row 41
+program 42	39	787.2	the text of row 42
+program 43	76	872.3	the text of row 43
+program 44	12	959.4	the text of row 44
+program 45	49	71.5	the text of row 45
+program 46	86	162.6	the text of row 46
+program 47	22	255.7	the text of row 47
+program 48	59	350.8	the text of row 48
+program 49	96	447.9	the text of row 49
+program 50	32	546.0	the text of row 50
+program 51	69	647.1	the text of row 51
+program 52	5	750.2	the text of row 52
+program 53	42	855.3	the text of row 53
+program 54	79	962.4	the text of row 54
+program 55	15	94.5	the text of row 55
+program 56	52	205.6	the text of row 56
+program 57	89	318.7	the text of row 57
+program 58	25	433.8	the text of row 58
+program 59	62	550.9	the text of row 59
+program 60	99	669.0	the text of row 60
+.TE

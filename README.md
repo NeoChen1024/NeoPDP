@@ -1,72 +1,70 @@
 # NeoPDP
 
-DEC's PDP computers, built again from scratch, as fast as I can make them go. There are two machines so far:
+My own implementations of two DEC PDP computers, built from scratch in SystemVerilog and Rust to run real operating
+systems on a [PYNQ-Z2](https://github.com/NeoChen1024/PYNQ-Z2) FPGA board or on a Linux PC.
 
-| | What | Runs | State |
+| Machine | Architecture | Runs | FPGA core (100 MHz) |
 |---|---|---|---|
-| **NeoKS10** | A KS10-compatible PDP-10 | [ITS](https://github.com/PDP-10/its), the Incompatible Timesharing System | In an FPGA, and as an emulator on a PC |
-| **NeoKB11** | A PDP-11/70 | RT-11, Unix V5 and 2.11BSD | In an FPGA too, but still young, and as an emulator on a PC |
+| **NeoKS10** | PDP-10 (KS10) | [ITS](https://github.com/PDP-10/its) | 6-stage pipelined |
+| **NeoKB11** | PDP-11/70 | RT-11, Unix V5, 2.11BSD | 2-wide out-of-order |
 
-NeoKS10 lives on a [PYNQ-Z2](https://github.com/NeoChen1024/PYNQ-Z2) board: a pipelined processor of my own design in the
-programmable logic, and a Rust program on the ARM cores next to it that plays the rest of the machine (disks, tapes,
-terminals, network, console).
+On the PYNQ-Z2, each CPU runs in the programmable logic while a Rust program on the ARM cores handles devices (disks,
+tapes, terminals, networking, console) and rare instructions. On a PC without a board, the same Rust program runs with
+a software CPU backend instead.
 
-These are not museum replicas. Nothing here copies the speed or the timing of the real machines, and quirks that no software
-needs are not reproduced bug for bug. What counts is that the software is happy: ITS boots on the board, talks TELNET and FTP,
-compiles MUDDLE, and rebuilds itself from source.
+These are not cycle-accurate museum replicas. Nothing here copies the original speeds or timings, and hardware quirks
+that no software depends on are left out. The goal is to run the real operating systems cleanly and as fast as the
+Zynq-7020 allows.
 
-![The front panel of the PDP-10 while MacLisp runs a loop under ITS](docs/pdp10/images/front-panel.png)
+![The front panel of NeoKS10 while MacLisp runs a loop under ITS](docs/pdp10/images/front-panel.png)
 
-No board? The same Rust program is also a complete PDP-10 emulator that runs on a Linux PC.
-
-NeoKB11 has an out-of-order core that starts two instructions in each clock, which no real PDP-11 ever did. The middle of
-its panel is the console of a real 11/70. The rest is what DEC forgot, like lamps for the instruction window:
-
-![The front panel of the PDP-11/70 while 2.11BSD compiles](docs/pdp11/images/front-panel.png)
+![The front panel of NeoKB11 while 2.11BSD compiles](docs/pdp11/images/front-panel.png)
 
 ## What's in here
 
-* `neoks10` ([docs](docs/pdp10/emulator.md)): the emulator, and the program that runs on the board. One machine with three
-  interchangeable processors:
-  * `--cpu soft`: a fast interpreter in Rust, and the reference that everything else is compared with.
-  * `--cpu pl`: the pipelined core in the FPGA.
-  * `--cpu uop`: a model of the KS10 data path that runs the real microcode, one microinstruction at a time.
-* The core ([docs](docs/pdp10/core.md)): 6 stages at 100 MHz, in SystemVerilog, with paging, a 16 Ki-word cache, a table of
-  jump targets and floating point in hardware. The ARM side does the devices and the rare instructions.
-* Networking ([Chaosnet](docs/pdp10/emulator.md#chaosnet), [TCP/IP](docs/pdp10/emulator.md#tcpip)): Chaosnet over UDP, and TCP/IP
-  through a user-mode NAT like the one in QEMU, so it needs no root and no TUN device. TELNET, FTP, SMTP and FINGER
-  work.
-* The front panel ([docs](docs/common/front-panel.md)): blinkenlights in the style of the KI10, in a window on your desktop
-  or straight from the FPGA over HDMI. The real KS10 has three lamps, which is no way to live. Both machines also get a
-  MIPS counter in red LED digits, because of course they do.
-* `neokb11` ([docs](docs/pdp11/architecture.md)): the PDP-11/70. It boots RT-11 and plays Dungeon, and it boots Unix V5,
-  which can compile its own kernel and boot that too. 2.11BSD installs itself from its original
-  distribution tape onto an RP06, the way you would have done it back then.
-  It also has TCP/IP, over an emulated Ethernet card, or over a serial line like it's 1988.
-  It has its own front panel, on HDMI too, with an 11/70 console in the middle. `--cpu pl` runs all of this on the core in
-  the FPGA.
-* The PDP-11 core ([docs](docs/pdp11/core.md)): two instructions in each clock, out of order, with a window of 32, at
-  100 MHz, with floating point and EIS in hardware. The ARM side does the devices and the rare instructions.
-* Tools for when things go wrong: record and replay of a complete run, checkpoints, breakpoints, scripts, and a control
-  socket ([docs](docs/pdp10/emulator.md#operator-console)).
-* [`archive/`](archive): things that ended. The big one is my [first core](archive/ucode-core/README.md), which ran the
-  original microcode on the original data path. It was faithful, and much too slow.
+* **NeoKS10** (`neoks10`, [emulator](docs/pdp10/emulator.md), [core](docs/pdp10/core.md)): a KS10-compatible PDP-10
+  that boots ITS, talks TELNET, FTP, SMTP, and FINGER over [Chaosnet](docs/pdp10/emulator.md#chaosnet) (UDP) or
+  user-mode NAT [TCP/IP](docs/pdp10/emulator.md#tcpip) (no root or TUN device), compiles MUDDLE, and rebuilds ITS from
+  source. Three interchangeable CPU backends:
+  * `--cpu soft`: Rust interpreter, also used as the verification reference.
+  * `--cpu pl`: 6-stage pipelined 100 MHz FPGA core with paging, a 16 Ki-word cache, a branch target table, and
+    hardware floating point.
+  * `--cpu uop`: KS10 data-path model that executes the real microcode, one microinstruction at a time.
+* **NeoKB11** (`neokb11`, [architecture](docs/pdp11/architecture.md), [core](docs/pdp11/core.md)): a PDP-11/70 with
+  3840 KiB of memory, full MMU, hardware EIS and FP11-C floating point, RK11/RH70 disks, TM11 tapes, a DZ11 terminal
+  multiplexer, and TCP/IP over DEUNA Ethernet or SLIP through the same user-mode NAT. Runs `--cpu soft` (Rust
+  interpreter) or `--cpu pl` (2-wide out-of-order 100 MHz FPGA core with a 32-entry window). Boots RT-11, Unix V5
+  (including self-hosted kernel builds), and 2.11BSD installed from its original distribution tape.
+* **Front panel** ([docs](docs/common/front-panel.md)): desktop windows (`neoks10-panel`, `neokb11-panel`) or direct
+  1280x720 HDMI output from the FPGA. NeoKS10 uses a KI10-style layout (the real KS10 only had three lamps); NeoKB11
+  places an 11/70 console in the center surrounded by pipeline and window status lamps. Both include a red LED MIPS
+  counter.
+* **Shared engine and tools** ([engine](docs/common/engine.md), [PDP-10 console](docs/pdp10/console.md),
+  [PDP-11 console](docs/pdp11/console.md)): deterministic record and replay of full sessions, checkpoints, breakpoints,
+  automation scripts, and a Unix control socket.
+* [`archive/`](archive): earlier experiments that are no longer maintained, including my
+  [first FPGA KS10 core](archive/ucode-core/README.md) that ran the original microcode on the original data path
+  (faithful, but too slow).
 
 ## Quickstart
 
-### The PDP-10 on a PC
-
-You need Rust, Python 3 and the build tools of [PDP-10/its](https://github.com/PDP-10/its). ITS has to be built once,
-which takes a while:
+You need Rust and Python 3. Building ITS also requires the build tools of [PDP-10/its](https://github.com/PDP-10/its).
 
 ```shell
 git clone --recursive https://github.com/NeoChen1024/NeoPDP
 cd NeoPDP
+```
+
+### PDP-10 (ITS) on a PC
+
+ITS has to be built once from the submodule, which takes a while:
+
+```shell
 make -C 3rdparty/its EMULATOR=pdp10-ks
 (cd emu && cargo build --release -p neoks10 -p neoks10-panel)
 ```
 
-Work on a copy of the disk, and describe the machine in a small file:
+Work on a copy of the disk and write a small config file:
 
 ```shell
 mkdir ~/its && cp 3rdparty/its/out/pdp10-ks/rp0.dsk ~/its/
@@ -74,7 +72,7 @@ cat > ~/its/its.toml <<'END'
 [disk.0]
 image = "rp0.dsk"
 
-[chaosnet]          # alone, this gives ITS the date
+[chaosnet]          # gives ITS the date
 
 [imp.forward]
 10023 = 23          # telnet localhost 10023, then Ctrl-Z
@@ -82,152 +80,159 @@ END
 emu/target/release/neoks10 run ~/its/its.toml
 ```
 
-Your terminal is now the console terminal of the KS10. To boot:
+Your terminal is now the KS10 console:
 
-1. `Ctrl-]` opens the operator console. Type `boot disk`, then an empty line to go back.
-2. At `DSKDMP`, type `its` and Return, then `ESC` and `g`.
-3. Wait until ITS is up and prints the time (`IT IS NOW ...`), press `Ctrl-Z`, and log in with `:login yourname`.
+1. Press `Ctrl-]` to open the operator console, type `boot disk`, then press Enter on an empty line to return.
+2. At `DSKDMP`, type `its` and Enter, then `ESC` and `g`.
+3. Wait until ITS prints the time (`IT IS NOW ...`), press `Ctrl-Z`, and log in with `:login yourname`.
 
-`Ctrl-]` and `quit` ends it; [docs/pdp10/console.md](docs/pdp10/console.md) has the other commands. For the lamps, run this in
-another terminal:
+`Ctrl-]` followed by `quit` exits ([docs/pdp10/console.md](docs/pdp10/console.md) lists all commands). To open the
+front panel in another terminal:
 
 ```shell
 emu/target/release/neoks10-panel --control ~/its/neoks10.sock
 ```
 
-### The PDP-10 on the board
-
-The PYNQ-Z2 needs the Linux system from [its own repository](https://github.com/NeoChen1024/PYNQ-Z2), which is also the
-submodule `3rdparty/PYNQ-Z2`. You also need Vivado for the bitstream, the USB cable of the board to load it, and the
-Rust target `armv7-unknown-linux-musleabihf`:
-
-```shell
-make synth                                                      # writes build/fpga/core-10/core.bit
-sh 3rdparty/PYNQ-Z2/jtag/load.sh build/fpga/core-10/core.bit    # gone at power-off, flash is not touched
-(cd emu && cargo build --release -p neoks10 --target armv7-unknown-linux-musleabihf)
-```
-
-Copy `emu/target/armv7-unknown-linux-musleabihf/release/neoks10` to the board with your disk and `its.toml`, then:
-
-```shell
-sudo ./neoks10 run its.toml --cpu pl
-```
-
-The front panel comes up on HDMI by itself (1280×720).
-
-### The PDP-11 on a PC
-
-Bring your own disk image of RT-11 or Unix V5 (RK05), because I can't give you one:
+### PDP-11 (2.11BSD, RT-11, Unix V5) on a PC
 
 ```shell
 (cd emu && cargo build --release -p neokb11 -p neokb11-panel)
-emu/target/release/neokb11 rt11.dsk     # writes to the image, so give it a copy
-emu/target/release/neokb11-panel        # the lamps, in another terminal
 ```
 
-`Ctrl-]` opens the operator console here too, and `help` lists its commands. Unix V5 greets you with a bare `@`: type
-`unix`, then log in as `root`.
-
-2.11BSD needs nothing from you, because its installation tape is public. This gets the tape, boots it, installs the
-system and compiles a kernel with a network, which takes a few minutes:
+2.11BSD can be installed directly from its public distribution tape. `make bsd-install` fetches the tape, installs the
+system onto an RP06 image, and builds a kernel with networking enabled (takes a few minutes):
 
 ```shell
-make references                         # also gets the manuals
+make references                         # also downloads the DEC manuals
 make bsd-install
 cp build/211bsd-install/net.dsk bsd.dsk
-printf '[disk.0]\nimage = "bsd.dsk"\n[boot]\ndevice = "disk"\nunit = 0\n[deuna.forward]\n10023 = 23\n' > bsd.toml
+cat > bsd.toml <<'END'
+[disk.0]
+image = "bsd.dsk"
+
+[boot]
+device = "disk"
+unit = 0
+
+[deuna.forward]
+10023 = 23                              # telnet localhost 10023
+END
 emu/target/release/neokb11 run bsd.toml
 ```
 
-Press Enter at the `:`, then Ctrl-D at the `#`, and log in as `root`. From another terminal, `telnet 127.0.0.1 10023`
-gets you in through the emulated Ethernet. For a proper roomful of terminals, add a `[dz11]` section with
-`listen = "127.0.0.1:10100"`: that is eight serial lines with a login on each, on the ports 10100 to 10107. It has
-all the memory that an 11/70 can have, 3840 KiB.
+Press Enter at `:`, `Ctrl-D` at `#`, and log in as `root`. To expose eight serial login lines (ports 10100 to 10107),
+add a `[dz11]` section with `listen = "127.0.0.1:10100"`.
 
-The board works like the one above: `make synth-pdp11`, load the bitstream, and run `neokb11` there with `--cpu pl`. The
-11/70 gets its own panel on HDMI.
+For RT-11 or Unix V5, bring your own RK05 disk image (I cannot distribute those):
 
-## Does it actually work?
+```shell
+emu/target/release/neokb11 rt11.dsk     # writes to the image, so use a copy
+emu/target/release/neokb11-panel        # front panel in another terminal
+```
 
-I don't trust a processor just because it boots, so there is a lot of machinery to catch it lying:
+Unix V5 starts at an `@` prompt: type `unix`, then log in as `root`. `Ctrl-]` opens the operator console (`help` lists
+commands).
 
-* The emulator runs the DEC KS10 processor diagnostics, and random instructions against two other emulators, SIMH
-  `pdp10-ks` and KLH10. Every disagreement is fixed or written down in [docs/pdp10/discrepancies.md](docs/pdp10/discrepancies.md).
-* The FPGA core runs in Verilator next to the emulator, which checks each instruction: random programs, the DEC
-  diagnostics that need no paging, and a boot of ITS with a login and an assembly.
-* A run on the board can be recorded and replayed on a PC. The final state, the output and the disk must be the same.
-* The PDP-11 core gets the same treatment: random programs with disk transfers and interrupts, the DEC diagnostics, and whole
-  sessions of RT-11, Unix V5 and 2.11BSD that must end in the same state as in the emulator, bit for bit.
-* The PDP-11 runs the DEC diagnostics of the 11/70 processor and its memory management, and random programs against SIMH.
-  After the same work with files, its RT-11 disk is the same as the one from SIMH, and so are the checksums of a Unix
-  kernel that Unix V5 builds on it.
-* The microcode model boots ITS on the ITS microcode. With DEC's microcode, it gets the TOPS-10 7.04 tape as far as the
-  monitor.
+### Running on a PYNQ-Z2 board
 
-Not everything is perfect: some of the DEC device diagnostics still find faults in my device model.
-[docs/pdp10/verification.md](docs/pdp10/verification.md) has the full list, including what fails.
+The board runs the Linux image from [PYNQ-Z2](https://github.com/NeoChen1024/PYNQ-Z2) (pinned in `3rdparty/PYNQ-Z2`).
+You need Vivado for synthesis, a USB cable for JTAG, and the Rust target `armv7-unknown-linux-musleabihf`:
+
+```shell
+# NeoKS10
+make synth                                                      # build/fpga/core-10/core.bit
+sh 3rdparty/PYNQ-Z2/jtag/load.sh build/fpga/core-10/core.bit    # volatile load, flash is not touched
+(cd emu && cargo build --release -p neoks10 --target armv7-unknown-linux-musleabihf)
+
+# NeoKB11
+make synth-pdp11                                                # build/fpga/kb11-10/core.bit
+sh 3rdparty/PYNQ-Z2/jtag/load.sh build/fpga/kb11-10/core.bit
+(cd emu && cargo build --release -p neokb11 --target armv7-unknown-linux-musleabihf)
+```
+
+Copy the ARM binary, disk image, and config file to the board, then start it with `--cpu pl`:
+
+```shell
+sudo ./neoks10 run its.toml --cpu pl    # or: sudo ./neokb11 run bsd.toml --cpu pl
+```
+
+The HDMI front panel (1280x720) comes up automatically.
+
+## Verification
+
+Booting an operating system hides a lot of CPU bugs, so both machines are tested against diagnostics, reference
+emulators, and each other:
+
+* **Reference emulators**: random programs are compared against SIMH `pdp10-ks` and KLH10 for NeoKS10 (every difference
+  is fixed or recorded in [docs/pdp10/discrepancies.md](docs/pdp10/discrepancies.md)), and against SIMH PDP-11 for
+  NeoKB11 (including output disk and compiled kernel checksums for RT-11, Unix V5, and 2.11BSD).
+* **Co-simulation**: both SystemVerilog cores emit a retirement record per instruction and are checked
+  instruction-by-instruction against the Rust interpreters in Verilator across random programs, DEC diagnostics, and
+  full OS sessions (ITS, RT-11, Unix V5, and 2.11BSD).
+* **DEC diagnostics**: processor, memory management, and floating-point diagnostics run on both the software processors
+  and the FPGA cores. Some device diagnostics still expose faults in the device models;
+  [docs/pdp10/verification.md](docs/pdp10/verification.md) has the full list, including failures.
+* **Record and replay**: board runs can be recorded and replayed on a PC; the final processor state, console output,
+  and disk image must match bit for bit.
+* **Microcode model**: `neoks10 --cpu uop` boots ITS on the ITS microcode and brings the TOPS-10 7.04 tape up to the
+  monitor on DEC's microcode.
 
 ## Rough numbers
 
-NeoKS10:
+Board numbers are at 100 MHz on a PYNQ-Z2; PC reference numbers are `--cpu soft` on a Ryzen 7 5700X3D.
 
-* On the board, at 100 MHz: about 35 MIPS in a MacLisp floating point loop. An instruction takes 2 to 3 clocks,
-  depending on the work.
-* For scale, Foonly, Inc. gave 0.4 MIPS for a real KS10, 1.5 MIPS for a KL10, and
+### NeoKS10
+
+* ~35 MIPS in a MacLisp floating-point loop on the board (2 to 3 clocks per instruction), vs. ~25 MIPS in `make mips`
+  on the PC. For scale, Foonly, Inc. quoted 0.4 MIPS for a real KS10, 1.5 MIPS for a KL10, and
   [3.5](https://bitsavers.trailing-edge.com/pdf/dec/pdp10/KC10_Jupiter/memos/foonly_19840410.pdf) to
-  [4.5 MIPS](https://bitsavers.trailing-edge.com/pdf/foonly/Foonly_Product_Overview.pdf) for their own F1, the one-off
-  ECL machine that rendered parts of *Tron*, and in their words the fastest PDP-10 type machine available. So the board
-  is roughly 90 times a KS10, and 8 to 10 times an F1. They do not say what programs they ran, so take that with a
-  grain of salt.
-* On a PC (`--cpu soft`, Ryzen 7 5700X3D): about 25 MIPS in `make mips`.
-* Boot to login: about 5 seconds on the board, if it does not wait for the real time (`--pace fast`).
-* ITS rebuilds itself from source in 33 minutes on the board, and in 22 minutes on the PC.
-* The core and the front panel take about 12,000 LUTs, 48 block RAMs and 18 DSP blocks of the Zynq-7020.
+  [4.5 MIPS](https://bitsavers.trailing-edge.com/pdf/foonly/Foonly_Product_Overview.pdf) for their ECL F1.
+* Boots ITS to login in ~5 seconds on the board (`--pace fast`), and rebuilds ITS from source in 33 minutes on the
+  board (22 minutes on the PC).
+* Resource usage (core + HDMI front panel): ~12,000 LUTs, 48 block RAMs, and 18 DSP blocks on the Zynq-7020.
 
-NeoKB11, on the board at 100 MHz:
+### NeoKB11
 
-* 72 MIPS in a session of Unix V5, and 66 MIPS while it compiles its own kernel, which takes 2 seconds.
-* 86 MIPS while 2.11BSD compiles its own kernel, network and all: 3.25 billion instructions in 38 seconds. The interpreter
-  on my PC needs 69. A RAM disk for `/tmp` helps a little, and 2.11BSD came with one.
-* 46 MIPS in a session of 2.11BSD that compiles `ls` and copies files. Its disk driver waits for a platter that
-  isn't there, so `make bsd-install` patches that out, which makes it 53.
-* 56 MIPS while RT-11 works with files.
-* 154,000 Dhrystones a second in 2.11BSD. A [real 11/44](https://github.com/davepl/pdpsrc/blob/403fa682942882b6c35775e90aeb99845af52c02/bsd/BENCHMARK-RESULTS-20261019.txt)
-  gets 738 from the same source.
-* 2.36 CoreMark/MHz, once a modern compiler gets a go at it: GCC 16 makes CoreMark run at 236 iterations a second, and the
-  1980s `cc` at 57. GCC's PDP-11 support needed some [bugs fixed](docs/pdp11/benchmarks.md) first. `make bench-pdp11`
-  runs the lot on your own machine.
-* About 30 MIPS in a loop that is mostly double precision, 28 times the interpreter below. Floating point is still the
-  weak spot: 31.5 MWIPS in Whetstone, where the interpreter on my PC gets 26.7.
-* The Rust interpreter on the ARM core of the same board gets 2.2 to 2.9 MIPS, and 1.1 in that loop.
-* Being out of order isn't free: about 34,600 LUTs with its front panel, more than twice the PDP-10 with its own.
+* Real workloads on the board: 72 MIPS in a Unix V5 session (66 MIPS compiling its own kernel in 2 seconds), 56 MIPS on
+  RT-11 file work, and 86 MIPS compiling the 2.11BSD kernel (3.25 billion instructions in 38 seconds, vs. 69 seconds on
+  the PC interpreter).
+* 2.11BSD benchmarks on the board (`cc -O` / patched GCC 16 `pdp11-aout`; full tables and reproduction via
+  `make bench-pdp11` in [docs/pdp11/benchmarks.md](docs/pdp11/benchmarks.md)):
+  * CoreMark: 57.2 / 235.5 iterations/s (2.36 CoreMark/MHz with GCC `-O2`).
+  * Dhrystone 2.2 (`-fno-inline`): 153,453 / 291,262 passes/s (a
+    [real 11/44](https://github.com/davepl/pdpsrc/blob/403fa682942882b6c35775e90aeb99845af52c02/bsd/BENCHMARK-RESULTS-20261019.txt)
+    scores 738 with `cc -O`).
+  * Whetstone (double precision): 31.5 / 52.8 MWIPS (vs. 26.7 / 43.7 MWIPS on the PC interpreter).
+  * `mnist test` (10,000 images, 9855 correct): 12.5 s / 6.5 s (vs. 22.1 s / 14.1 s on the PC interpreter).
+* The Rust interpreter on the board's ARM core runs at 2.2 to 2.9 MIPS.
+* Resource usage (core + HDMI front panel): ~34,600 LUTs on the Zynq-7020.
 
 ## Docs and roadmap
 
-* Start with [docs/pdp10/architecture.md](docs/pdp10/architecture.md) for the PDP-10: the parts, the design decisions, the
-  plan, and an index of everything else. [docs/pdp11/architecture.md](docs/pdp11/architecture.md) is the same for the
-  PDP-11. `emu/`, `rtl/`, `spec/`, `docs/` and the others all have the same three parts: `common/`, `pdp10/`, `pdp11/`.
-* [docs/pdp10/conformance.md](docs/pdp10/conformance.md) says what a core must do to count as a KS10, and what it may ignore.
-* Parked ideas: [two instructions in each clock](docs/pdp10/dual-issue.md), where a first prototype gained only about 1 %,
-  and running TOPS-10 or TOPS-20 on the FPGA core.
-* `make` on its own lists everything you can run; `make check` is the lint, the unit tests and short random runs.
-  [AGENTS.md](AGENTS.md) has the rules of the repository.
+* Architecture, design decisions, and document indexes: [docs/pdp10/architecture.md](docs/pdp10/architecture.md) and
+  [docs/pdp11/architecture.md](docs/pdp11/architecture.md). `emu/`, `rtl/`, `tb/`, `fpga/`, `spec/`, `tests/`, and
+  `docs/` all share the same `common/`, `pdp10/`, and `pdp11/` layout.
+* NeoKS10 conformance levels: [docs/pdp10/conformance.md](docs/pdp10/conformance.md). Parked ideas include
+  [dual-issue for the KS10](docs/pdp10/dual-issue.md) (a prototype gained only ~1%) and running TOPS-10 or TOPS-20 on
+  the FPGA core.
+* Run `make` to list all targets, and `make check` for formatting, lint, unit tests, and short random runs.
+  [AGENTS.md](AGENTS.md) documents the repository workflow and verification rules.
 
-The ITS microcode defines the behaviour, and the DEC manuals and schematics on
-[bitsavers](https://bitsavers.org/pdf/dec/pdp10/KS10) fill the gaps. Manuals, diagnostics and system images are not in
-this repository; `make references` downloads them from the list in [third-party.lock](third-party.lock).
+The ITS microcode defines KS10 behavior, and DEC manuals and schematics on
+[bitsavers](https://bitsavers.org/pdf/dec/pdp10/KS10) fill the gaps. Manuals, diagnostics, and system images are kept
+outside the repo; `make references` downloads them from [third-party.lock](third-party.lock).
 
 ## License
 
-MIT; see [LICENSE](LICENSE). Third-party material keeps its own license: the submodules in `3rdparty/`, the emulators
-that `oracle/` patches, and the files in `third-party.lock`.
+MIT; see [LICENSE](LICENSE). Third-party material keeps its own license: the submodules in `3rdparty/`, the emulator
+patches in `oracle/`, and the files listed in `third-party.lock`.
 
 ## Credits
 
 * [PDP-10/its](https://github.com/PDP-10/its), for keeping ITS and its build alive.
 * [bitsavers](https://bitsavers.org/pdf/dec/pdp10/KS10), for keeping the DEC documents available.
-* [KLH10](https://github.com/PDP-10/klh10) and [SIMH `pdp10-ks`](https://github.com/larsbrinkhoff/ka10-simh), the
-  emulators that mine has to agree with.
-* [KS10FPGA](https://github.com/KS10FPGA/KS10FPGA), a KS10 that runs the DEC microcode in an FPGA, and my reference for
+* [KLH10](https://github.com/PDP-10/klh10), [SIMH `pdp10-ks`](https://github.com/larsbrinkhoff/ka10-simh), and
+  [Open SIMH](https://github.com/open-simh/simh), the reference emulators.
+* [KS10FPGA](https://github.com/KS10FPGA/KS10FPGA), a KS10 that runs the DEC microcode in an FPGA and a reference for
   the data path.
-* [fpdpga](https://github.com/aap/fpdpga), the PDP-6 and the KA10 in an FPGA.
+* [fpdpga](https://github.com/aap/fpdpga), the PDP-6 and KA10 in an FPGA.

@@ -6,6 +6,7 @@ import struct
 import subprocess
 import sys
 import tarfile
+from pathlib import Path
 
 RECORD = 10240  # of a tape
 # The commands to the console of the emulator, up to the first prompt.
@@ -22,8 +23,9 @@ expect "# " --steps 1000000000
 
 
 def commands(lines):
-    """The lines of a script that type each command and wait for the prompt."""
-    return "".join(f'cty send "{c}\\r"\nexpect "\\r\\nok:" --steps 900000000000\n' for c in lines)
+    """The lines of a script that type each command and wait for the prompt. A pair has the keys and the text to wait for."""
+    pairs = [c if isinstance(c, tuple) else (c + "\\r", "\\r\\nok:") for c in lines]
+    return "".join(f'cty send "{keys}"\nexpect "{text}" --steps 900000000000\n' for keys, text in pairs)
 
 
 def write_tape(path, data):
@@ -41,12 +43,13 @@ def read_tape(path):
     return file
 
 
-def run(neokb11, disk, work, lines, files=None, results=None, keep=None, limit=None):
+def run(neokb11, disk, work, lines, files=None, results=None, keep=None, limit=None, links="data"):
     """2.11BSD does the commands on a copy of `disk`, in the new directory `work`. The result is the output.
 
     The directory `files` goes to /usr/b, where the commands run. The commands can write an archive to /dev/rmt0: its
     files go into the new directory `results`. `keep` is the name for the disk after the run.
-    A run ends with an error after `limit` seconds."""
+    A run ends with an error after `limit` seconds. With `links` = "tar", a file of the archive can be a link to an absolute
+    name."""
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
     shutil.copyfile(disk, work / "system.dsk")
@@ -75,10 +78,28 @@ def run(neokb11, disk, work, lines, files=None, results=None, keep=None, limit=N
         part = results.with_name(results.name + ".part")
         shutil.rmtree(part, ignore_errors=True)
         with tarfile.open(fileobj=io.BytesIO(read_tape(work / "new.tap"))) as t:
-            t.extractall(part, filter="data")
+            t.extractall(part, filter=links)
         shutil.rmtree(results, ignore_errors=True)
         part.rename(results)
     if keep:
         (work / "system.dsk").rename(keep)
     shutil.rmtree(work)
     return text[text.index("PS1=ok:") :]
+
+
+def root(neokb11, disk, directory):
+    """The files of 2.11BSD that neokb11-exec needs, in the new directory `directory`."""
+    # /usr/include/sys is a link to /sys/h, and /sys one to /usr/src/sys.
+    headers = "h pdp pdpif pdpuba net netinet netns netimp"
+    names = "bin lib sbin etc usr/bin usr/ucb usr/lib usr/include usr/libexec usr/share usr/local usr/sbin usr/new usr/libdata sys"
+    # A line for the terminal of 2.11BSD has less than 256 characters.
+    lines = ["cd /", f"n='{names}'", f'for i in {headers}; do n=\\"$n usr/src/sys/$i\\"; done', "tar cf /dev/rmt0 $n"]
+    run(neokb11, disk, directory.with_name(directory.name + ".guest"), lines, results=directory, links="tar")
+    for name in "tmp", "usr/tmp", "var/tmp", "dev":
+        (directory / name).mkdir(parents=True, exist_ok=True)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 5 or sys.argv[1] != "root":
+        sys.exit("usage: guest.py root NEOKB11 DISK DIRECTORY")
+    root(*(Path(a).resolve() for a in sys.argv[2:]))

@@ -9,7 +9,7 @@ functions) are not in it.
 
 ## Use
 
-`make libfm-pdp11` builds the library in 2.11BSD on the emulator, tests it, and writes `build/libfm/libfm.tap`. This tape
+`make libfm-pdp11` builds the library in [`neokb11-exec`](exec.md), tests it, and writes `build/libfm/libfm.tap`. This tape
 installs it in another system:
 
 ```
@@ -84,7 +84,7 @@ digits and has no input from another library.
 
 ## Test
 
-`libfm.py` gives the same random arguments to `libfm.a` and to `libm.a` in 2.11BSD. It calculates the exact results with 60
+`libfm.py` gives the same random arguments to `libfm.a` and to `libm.a` of 2.11BSD. It calculates the exact results with 60
 digits, from the `decimal` module of Python and its own series. The test fails in these cases:
 
 - The largest error of `libfm.a` is larger than 3 units of the last bit, or larger than that of `libm.a`.

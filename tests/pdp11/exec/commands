@@ -1,0 +1,108 @@
+# The commands for exec.py: each paragraph is a script for the shell of 2.11BSD. No output has a time, a directory of the
+# system, or a number of a process. A line with # is a comment.
+
+# the shell, pipes and processes
+
+echo a b c | tr a-z A-Z
+
+for i in 1 2 3; do echo $i; done | sort -r | head -2
+
+(echo one; exit 3); echo $?; false; echo $?
+
+cat words | sort | uniq -c | sort -rn | sed 5q
+
+sleep 1 & wait; echo done
+
+trap "echo caught" 15; kill -15 $$; echo after
+
+kill -9 $$
+
+yes | head -1000 | wc
+
+sh script one two; echo $?
+
+./script one two; echo $?
+
+no-such-program; echo $?
+
+x=`cat words | wc -l`; expr $x \* 2; test $x -gt 3 && echo more
+
+cat <<E
+here $PATH
+E
+
+csh -f -c "echo a; foreach i (1 2)
+echo \$i
+end"
+
+# files and directories
+
+mkdir d d/e; echo x >d/f; ln d/f d/g; ln -s f d/s; ls -R d; cat d/s; ls d | wc -l
+
+cp d/f d/h; mv d/h d/i; rm d/g; ls d; rmdir d/e; rmdir d; test -d d; echo $?
+
+cat no-such-file; ls no-such-file; cd no-such-directory
+
+chmod 644 d/f; ls -l d/f | awk "{ print \$1 }"; chmod 4751 d/f; ls -l d/f | awk "{ print \$1 }"
+
+find d -print | sort; rm -r d; ls
+
+cd /usr/include; ls | sed 10q; ls sys | wc -l
+
+tar cf t.tar words script; tar tf t.tar; mkdir u; cd u; tar xf ../t.tar; cmp words ../words; cd ..; rm -r u t.tar
+
+dd if=words of=w2 bs=100 skip=1 count=2 2>&1 | sed -n 1,2p; cmp words w2; rm w2
+
+# tools for text
+
+grep -n e words | sed "s/e/E/g" | sed 8q
+
+awk "{ n += length(\$1) } END { print NR, n, n / NR }" words
+
+awk "BEGIN { for (i = 1; i < 9; i++) printf \"%d %.6f %e\\n\", i, sqrt(i), exp(i) }"
+
+sort words >w1; sort -r words | sort >w2; cmp w1 w2 && echo same; comm -12 w1 w2 | wc -l
+
+diff words w1 | sed 12q; rm w1 w2
+
+ed - words <edits
+
+od -c words | sed 4q; sum words; wc words; fold -20 words | tail -3
+
+echo "2^100; scale=20; 1/7; sqrt(2)" | bc
+
+echo "define(x,3)x+eval(x*x)" | m4
+
+printf "%05d %s %x\n" 42 abc 255; cal 1 1988
+
+# the compilers
+
+cc -o prog prog.c && ./prog 10
+
+cc -O -o prog prog.c && ./prog 12; size prog; nm prog | grep main
+
+cc -S prog.c; cat prog.s; as -o p2.o prog.s; cmp p2.o prog.o; ld -r -o p3.o p2.o; size p3.o
+
+cc -i -o prog prog.c && ./prog 5; file prog
+
+cc -E prog.c | grep -v "^#" | sed -n 1,30p
+
+cc bad.c
+
+# The message of the shell has the number of the process.
+cc -O -o crash crash.c
+for i in 1 2 3; do (./crash $i; exit $?) 2>/dev/null; echo $?; done
+rm -f crash.core core
+
+cc -O -o signals signals.c && ./signals
+
+cc -O -o memory memory.c && ./memory
+
+rm -f prog prog.o; touch prog.c; sleep 1
+make -f mk all; make -f mk all; sleep 1; touch prog.c; make -f mk all; make -f mk clean
+
+ar cr x.a prog.o p2.o; ar t x.a; ranlib x.a; ar t x.a; rm x.a
+
+yacc y.y; cc -O -o y y.tab.c && echo "2+3*4" | ./y
+
+lex l.l; cc -O -o l lex.yy.c -ll && echo "ab 12 c" | ./l

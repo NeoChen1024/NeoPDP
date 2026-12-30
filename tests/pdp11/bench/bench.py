@@ -68,6 +68,7 @@ def source(name):
 class Bench:
     def __init__(self, a):
         self.out, self.neokb11, self.net, self.gcc = a.out.resolve(), a.neokb11.resolve(), a.disk.resolve(), a.gcc.resolve()
+        self.exec = [a.exec.resolve(), "--root", a.root.resolve()]
 
     def guest(self, lines, files=None, **more):
         """2.11BSD does the commands (guest.run)."""
@@ -184,26 +185,30 @@ class Bench:
         shutil.rmtree(sources, ignore_errors=True)
         sources.mkdir()
         functions = 12
+        wrong = []
 
         def one(seed):
             c, here = sources / f"{seed}.c", sources / str(seed)
             c.write_text(random_c.program(seed, functions))
             subprocess.run(["cc", "-w", "-O1", "-fwrapv", "-o", here, c], check=True)
-            (files / f"{seed}.ref").write_bytes(subprocess.run([here], check=True, capture_output=True).stdout)
+            expected = subprocess.run([here], check=True, capture_output=True).stdout.splitlines()
             for level, flag in LEVELS.items():
                 try:
                     self.compile(files / f"{seed}.{level}", [c], flag, "-fwrapv")
                 except RuntimeError:
                     print(f"seed {seed}: GCC {flag} makes no program")
                     shutil.rmtree(files / f"{seed}.{level}.o")
+                    continue
+                command = [*self.exec, "--work", files, f"./{seed}.{level}"]
+                r = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+                found = r.stdout.splitlines()
+                found += [b"(nothing)"] * (len(expected) - len(found))
+                wrong.extend((seed, level, line.split()[0].decode()) for line, own in zip(expected, found) if line != own)
 
         with ThreadPoolExecutor() as pool:
             list(pool.map(one, range(first, last + 1)))
         built = {k: len(list(files.glob(f"*.{k}"))) for k in LEVELS}
-        loop = "for i in *.o[23]; do s=`echo $i | sed 's/.o[23]//'`; ./$i > x 2>&1; diff x $s.ref | sed -n 's/^</DIFF '$i'/p'; done"
-        text = self.guest([loop], files)
-        wrong = re.findall(r"^DIFF (\d+)\.(o\d) (\w+)", text, re.M)
-        for seed, level, function in wrong:
+        for seed, level, function in sorted(wrong):
             print(f"seed {seed}: GCC {LEVELS[level]} gives a wrong result for {function}")
         for level, flag in LEVELS.items():
             print(f"GCC {flag}: {sum(w[1] == level for w in wrong)} of {functions * built[level]} functions are wrong")
@@ -251,7 +256,7 @@ def table(data):
 
 def main():
     p = argparse.ArgumentParser(usage=__doc__)
-    for name in "--out", "--neokb11", "--disk", "--gcc":
+    for name in "--out", "--neokb11", "--disk", "--gcc", "--exec", "--root":
         p.add_argument(name, type=Path, default=Path("."))
     p.add_argument("command", choices=["fetch", "disk", "run", "table", "random"])
     p.add_argument("rest", nargs=argparse.REMAINDER)

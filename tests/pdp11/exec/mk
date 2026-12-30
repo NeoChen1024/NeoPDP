@@ -1,0 +1,7 @@
+all: prog
+prog: prog.o
+	cc -o prog prog.o
+prog.o: prog.c
+	cc -O -c prog.c
+clean:
+	rm -f prog prog.o

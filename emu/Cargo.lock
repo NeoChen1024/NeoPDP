@@ -980,6 +980,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "neokb11-exec"
+version = "0.1.0"
+dependencies = [
+ "crossterm",
+ "kb11-core-soft",
+]
+
+[[package]]
 name = "neokb11-panel"
 version = "0.1.0"
 dependencies = [

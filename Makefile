@@ -84,7 +84,7 @@ check-rust:
 # the output of each job together.
 BSD_TAPE = references/tuhs/Archive/Distributions/UCB/2BSD/2.11BSD-PL500/PL500.tap.bz2
 ROWS_PDP10 = microcode diag-pdp10 its-boot
-ROWS_PDP11 = diag-pdp11 rt11-boot unix-boot bsd-boot bsd-net bsd-lines
+ROWS_PDP11 = diag-pdp11 rt11-boot unix-boot bsd-boot bsd-net bsd-lines exec-pdp11
 NEED_PDP10 = need-KS10_ITS_DISK
 NEED_PDP11 = need-KB11_XXDP need-KB11_RT11 need-KB11_UNIX $(BSD_TAPE)
 .PHONY: verify verify-pdp10 verify-pdp11 verify-build
@@ -94,13 +94,13 @@ verify: $(NEED_PDP10) $(NEED_PDP11) verify-build ## check and the rows of both m
 verify-pdp10: $(NEED_PDP10) verify-build ## check, microcode, diag-pdp10 and its-boot
 	+$(MAKE) -k -Otarget check $(ROWS_PDP10)
 
-verify-pdp11: $(NEED_PDP11) verify-build ## check, diag-pdp11, rt11-boot, unix-boot, bsd-boot, bsd-net and bsd-lines
+verify-pdp11: $(NEED_PDP11) verify-build ## check, diag-pdp11, rt11-boot, unix-boot, bsd-boot, bsd-net, bsd-lines and exec-pdp11
 	+$(MAKE) -k -Otarget check $(ROWS_PDP11)
 
 verify-build:
 	cd emu && $(NICE) $(CARGO) test --locked --no-run
 	cd emu && $(TEST) --no-run -p ks10-core-soft -p ks10-core-uop -p ks10-core-pl -p kb11-core-soft -p kb11-machine
-	cd emu && $(BUILD) -p neoks10 -p ks10-cosim -p neokb11
+	cd emu && $(BUILD) -p neoks10 -p ks10-cosim -p neokb11 -p neokb11-exec
 
 # The programs of emu/ for the board: static armv7 musl binaries in
 # emu/target/armv7-unknown-linux-musleabihf/release/. emu/.cargo/config.toml has the
@@ -117,7 +117,7 @@ cross: ## The programs for the board, with their lint and unit tests
 	cd emu && $(BUILD) $(CROSS_PACKAGES) --target $(CROSS_TARGET)
 
 # The programs of emu/ for this computer. cargo knows if there is something to build.
-PROGRAMS = neoks10 neokb11 ks10-cosim ks10-perf kb11-perf kb11-cosim kb11-mca
+PROGRAMS = neoks10 neokb11 ks10-cosim ks10-perf kb11-perf kb11-cosim kb11-mca neokb11-exec
 .PHONY: $(PROGRAMS)
 $(PROGRAMS):
 	cd emu && $(BUILD) -p $@

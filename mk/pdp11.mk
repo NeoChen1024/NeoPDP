@@ -72,12 +72,13 @@ bsd-lines: $(BSD)/net.dsk neokb11 ## A login on each of the 8 lines of the DZ11 
 # The benchmarks, with the compiler of 2.11BSD and with GCC (docs/pdp11/benchmarks.md). GCC needs some
 # minutes, one time. BENCH_OPTIONS are options of neokb11.
 BENCH         = $(OUT)/pdp11-bench
+BSD_ROOT      = $(OUT)/211bsd-root
 GCC_PDP11     = $(OUT)/pdp11-gcc
 GCC_JOBS     ?= $(shell nproc)
 BENCH_ROUNDS ?= 3
 BENCH_SEEDS  ?= 1 150
 bench = $(NICE) $(PYTHON) tests/pdp11/bench/bench.py --out $(BENCH) --neokb11 $(BIN)/neokb11 --disk $(BSD)/net.dsk \
-    --gcc $(GCC_PDP11)
+    --gcc $(GCC_PDP11) --exec $(BIN)/neokb11-exec --root $(BSD_ROOT)
 .PHONY: gcc-pdp11 bench-pdp11 bench-disk-pdp11 check-gcc-pdp11
 gcc-pdp11: $(GCC_PDP11)/bin/pdp11-aout-gcc ## Get GCC from the network and build it for the PDP-11, with corrections
 $(GCC_PDP11)/bin/pdp11-aout-gcc: tests/pdp11/bench/gcc.patch tests/pdp11/bench/gcc.sh
@@ -87,14 +88,24 @@ bench-disk-pdp11: $(BSD)/net.dsk $(GCC_PDP11)/bin/pdp11-aout-gcc neokb11 ## A di
 	$(bench) disk $(BENCH_ROUNDS)
 bench-pdp11: bench-disk-pdp11 ## CoreMark, Dhrystone, Whetstone and mnist in 2.11BSD, on this computer
 	$(bench) run $(BENCH_OPTIONS)
-check-gcc-pdp11: $(BSD)/net.dsk $(GCC_PDP11)/bin/pdp11-aout-gcc neokb11 ## Random programs against that GCC
+check-gcc-pdp11: $(BSD_ROOT).stamp $(GCC_PDP11)/bin/pdp11-aout-gcc neokb11 neokb11-exec ## Random programs against that GCC
 	$(bench) random $(BENCH_SEEDS)
+
+# The files of 2.11BSD, as the root directory of neokb11-exec (docs/pdp11/exec.md)
+.PHONY: exec-pdp11
+$(BSD_ROOT).stamp: $(BSD)/net.dsk tests/pdp11/211bsd/guest.py | neokb11
+	$(NICE) $(PYTHON) tests/pdp11/211bsd/guest.py root $(BIN)/neokb11 $< $(BSD_ROOT)
+	touch $@
+
+exec-pdp11: $(BSD_ROOT).stamp neokb11 neokb11-exec ## Programs of 2.11BSD in neokb11-exec and in 2.11BSD: the same output
+	$(NICE) $(PYTHON) tests/pdp11/exec/exec.py --out $(OUT)/exec --neokb11 $(BIN)/neokb11 --exec $(BIN)/neokb11-exec \
+	    --disk $(BSD)/net.dsk --root $(BSD_ROOT)
 
 # The faster mathematical functions for 2.11BSD (docs/pdp11/libfm.md)
 .PHONY: libfm-pdp11 libfm-clocks-pdp11
 LIBFM = $(OUT)/libfm
-libfm-pdp11: $(BSD)/net.dsk neokb11 ## A faster libm for 2.11BSD: its tape, and its errors against those of libm
-	$(NICE) $(PYTHON) tests/pdp11/libfm/libfm.py --out $(LIBFM) --neokb11 $(BIN)/neokb11 --disk $<
+libfm-pdp11: $(BSD_ROOT).stamp neokb11-exec ## A faster libm for 2.11BSD: its tape, and its errors against those of libm
+	$(NICE) $(PYTHON) tests/pdp11/libfm/libfm.py --out $(LIBFM) --exec $(BIN)/neokb11-exec --root $(BSD_ROOT)
 libfm-clocks-pdp11: libfm-pdp11 $(TB_KB11_MCA) kb11-mca bench-disk-pdp11 ## The clocks of these functions on the core
 	$(NICE) $(PYTHON) tests/pdp11/libfm/libfm.py --out $(LIBFM) --clocks $(BENCH)/library $(MCA_PDP11)
 

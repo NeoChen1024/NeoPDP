@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Builds libfm.a in 2.11BSD on the emulator, and compares its results with those of 60 digits, for `make libfm-pdp11`.
+"""Builds libfm.a with the assembler of 2.11BSD (neokb11-exec), and compares its results with those of 60 digits, for `make libfm-pdp11`.
 
-Usage: libfm.py [--out DIR] [--neokb11 PROGRAM] [--disk NET.DSK] [--count N] [--seed S]
+Usage: libfm.py [--out DIR] [--exec PROGRAM] [--root DIR] [--count N] [--seed S]
        libfm.py [--out DIR] --clocks LIBRARY KB11-MCA [OPTION...]
 
 The same arguments go to libfm.a and to libm.a of the system. It is an error if the worst result of libfm.a is worse
@@ -283,8 +283,8 @@ args:
 def main():
     p = argparse.ArgumentParser(usage=__doc__)
     p.add_argument("--out", type=Path, default=Path("build/libfm"))
-    p.add_argument("--neokb11", type=Path, default=Path("emu/target/release/neokb11"))
-    p.add_argument("--disk", type=Path, default=Path("build/211bsd-install/net.dsk"))
+    p.add_argument("--exec", type=Path, default=Path("emu/target/release/neokb11-exec"))
+    p.add_argument("--root", type=Path, default=Path("build/211bsd-root"))
     p.add_argument("--count", type=int, default=500)
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--clocks", nargs=argparse.REMAINDER)
@@ -320,27 +320,20 @@ def main():
     for name in EXACT:
         rows = [row[1] for row in [*SPECIAL, *NEAR] if row[0] == name]
         tests.append((name, [[unpack(pack(D(x))) for x in row] for row in rows]))
-    script = ["#!/bin/sh"]
+    script = ["make && cc -O -o new values.c libfm.a -lm && cc -O -o old values.c -lm || exit 1"]
     for n, (name, values) in enumerate(tests):
         (files / f"{n}.in").write_bytes(b"".join(pack(x) for row in values for x in row))
         script += [f"./{v} {name} <{n}.in >{n}.{v} || echo {name}: error" for v in ("new", "old")]
     (files / "run").write_text("\n".join(script) + "\n")
-    build = ["make", "cc -O -o new values.c libfm.a -lm", "cc -O -o old values.c -lm", "sh run"]
-    text = guest.run(
-        a.neokb11.resolve(),
-        a.disk.resolve(),
-        out / "guest",
-        [*build, "tar cf /dev/rmt0 libfm.a *.new *.old"],
-        files,
-        results=out / "results",
-        limit=600,
-    )
-    if "rror" in text or "ndefined" in text or "register" in text:
+    command = [a.exec, "--root", a.root, "--work", files, "sh", "run"]
+    done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=600)
+    text = done.stdout + done.stderr
+    if done.returncode or "rror" in text or "ndefined" in text or "register" in text:
         sys.exit(text)
-    shutil.copy(out / "results/libfm.a", out / "libfm.a")
+    shutil.copy(files / "libfm.a", out / "libfm.a")
 
     def results(n, version):
-        data = (out / f"results/{n}.{version}").read_bytes()
+        data = (files / f"{n}.{version}").read_bytes()
         if len(data) != 10 * len(tests[n][1]):
             sys.exit(f"{tests[n][0]}: {len(data)} bytes of results")
         return [(unpack(data[k : k + 8]), int.from_bytes(data[k + 8 : k + 10], "little")) for k in range(0, len(data), 10)]

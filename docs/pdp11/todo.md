@@ -52,12 +52,12 @@ mode of a build is the compiler and its tools, so a compiler that compiles itsel
 - Whether the new `libm` replaces that of the system, or is a second library.
 - Which ports are first.
 
-## `neokb11-exec`
+## The detailed path of `neokb11-exec`
 
-A program that runs an executable file of 2.11BSD on the host, without the kernel of 2.11BSD: `kb11-core-soft` does the
-instructions of the user mode, and the program does the system calls on the files of the host. A change of a library or of
-a program then needs no boot and no disk image. The scope of the system calls and the place of the root directory are
-open.
+[`neokb11-exec`](exec.md) runs a program on `kb11-core-soft`. Design decision (2026-12-30): it gets a second path, on which
+the RTL of the core does the instructions in Verilator with the observation points of [`kb11-mca`](mca.md). The detailed
+path does about 120,000 instructions each second **[measured]** (2026-12-30, `kb11-mca`). So a run goes to the interesting
+part on the fast path, and changes to the detailed path there: at a function, or for samples.
 
 ## The core
 

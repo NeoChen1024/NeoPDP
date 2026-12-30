@@ -57,7 +57,7 @@ Additional GCC PDP-11 backend bugs remain. `make check-gcc-pdp11` compiles 150 r
 | `make gcc-pdp11` | Downloads and builds `pdp11-aout` GCC and binutils in `build/pdp11-gcc/` (one-time build, ~7 minutes with 24 jobs via `GCC_JOBS`) |
 | `make bench-pdp11` | Runs the suite locally and prints the table (`BENCH_ROUNDS` sets round count; `BENCH_OPTIONS` passes flags to `neokb11`) |
 | `make bench-disk-pdp11` | Builds only `bench.dsk` and `bench.script` in `build/pdp11-bench/` for copying to another host or board |
-| `make check-gcc-pdp11` | Tests GCC-compiled random programs in 2.11BSD against native host execution (`BENCH_SEEDS` sets the seed range) |
+| `make check-gcc-pdp11` | Tests GCC-compiled random programs in [`neokb11-exec`](exec.md) against native host execution (`BENCH_SEEDS` sets the seed range) |
 
 To run on the board, copy `bench.dsk` and `bench.script` to a directory on the board, execute `neokb11`, and format the results on the PC:
 

@@ -13,9 +13,9 @@
 //   vNUM            the operation started, but a load did not give its operand in time: it starts again
 //   sNUM  dNUM      the address of a store, and its word
 //   fNUM  gNUM      kb11_fpu.sv starts an operation, and ends it
-//   zREASON         kb11_fpu.sv has an instruction and does not start it, because: L a word of its operand is not there,
-//                   P the integer is not there, S the state after a wrong branch is not there, E its results wait for the
-//                   end of a branch
+//   zREASON         kb11_fpu.sv could start an instruction that it has, and does not, because: L a word of its operand is not
+//                   there, P the integer is not there, S the state after a wrong branch is not there, E the instruction
+//                   before it is done, but too many results wait for the end of a branch
 //   cNUM            the place ends
 //   xREASON         no place gets a number, because (the first one that is right):
 //                     B a wrong branch waits for its end, N the core starts again for another reason, W the window is
@@ -27,7 +27,8 @@
 //   yREASON         stage K gives one place and not two, because: P the instruction needs more places, E the front end
 //                   gave no second instruction, 1 the second instruction must be the first of two, F both are for
 //                   kb11_fpu.sv, M the second one waits for the modes of the FPS, C the second one is BHI or BLOS and needs the flags of the first one, O another reason
-//   wNUM,KIND       the guess for this branch was wrong. KIND is 0 for a condition, 1 for a jump, 2 for a return
+//   wNUM,KIND       a branch ends, and its guess was wrong. KIND is 0 for a condition, 1 for a jump, 2 for a return with the
+//                   PC, 3 for a return with R5
 //   nNUM            the branch was not in the table of targets
 //   o               the second predictor is of another opinion than the first one
 //   uBITS           busy: 1 kb11_fpu.sv, 2 and 4 the units for MUL, DIV and the shifts, 8 a line of data comes from the
@@ -60,12 +61,18 @@ module kb11_probe
     // The reason is a letter, or 0.
     input logic  [7:0] why,
     input logic  [7:0] single,
-    input wake_t       wrong,
-    input logic  [1:0] wrong_kind,
+    // A wrong guess comes from stage X. An older one can still take its place, so it counts at its end.
+    input logic        found,
+    input logic  [1:0] found_kind,
+    input logic        wrong,
+    input num_t        wrong_num,
     input wake_t       unknown,
     input logic        fix,
     input logic  [4:0] busy
 );
+  logic [1:0] wrong_kind;
+  always_ff @(posedge clk) if (found) wrong_kind <= found_kind;
+
   always_ff @(posedge clk)
     if (runs) begin
       $write("p");
@@ -81,11 +88,12 @@ module kb11_probe
       if (fp_start.valid) $write(" f%x", fp_start.num);
       if (fp_end.valid) $write(" g%x", fp_end.num);
       if (fp_waits) $write(" z%s", fp_why);
+      for (int i = 0; i < 2; i++)
+        if (ends[i] && wrong && wrong_num == head + 6'(i)) $write(" w%x,%x", wrong_num, wrong_kind);
       if (ends[0]) $write(" c%x", head);
       if (ends[1]) $write(" c%x", head + 6'd1);
       if (go == '0) $write(" x%s", why);
       if (single != 8'd0) $write(" y%s", single);
-      if (wrong.valid) $write(" w%x,%x", wrong.num, wrong_kind);
       if (unknown.valid) $write(" n%x", unknown.num);
       if (fix) $write(" o");
       if (busy != '0) $write(" u%x", busy);
@@ -112,8 +120,9 @@ bind kb11_core kb11_probe probe (
     .stored('{xd_valid && xd_good, xd_part.num}),
     .fp_start('{fpu.start, fpu.first.num}),
     .fp_end('{fp_done, fp_part.num}),
-    .fp_waits(!fpu.start && fpu.count != '0 && (!fpu.busy || fpu.wait_count[fpu.WAIT])),
-    .fp_why(fpu.repair ? "S" : fpu.busy ? "E" : fpu.first.loads && !fpu.arrived ? "L" : "P"),
+    // The clock in which the last instruction leaves can already start the next one.
+    .fp_waits(!fpu.start && !flush && fpu.count != '0 && (!fpu.busy || fpu.leaves || (fpu.wait_count[fpu.WAIT] && (fpu.at_once || fpu.state == fpu.F_DONE && !fpu.fail || fpu.state == fpu.F_SECOND)))),
+    .fp_why((fpu.wait_count[fpu.WAIT] && (fpu.at_once || fpu.state == fpu.F_DONE && !fpu.fail || fpu.state == fpu.F_SECOND)) ? "E" : fpu.repair ? "S" : fpu.first.loads && !fpu.arrived ? "L" : "P"),
     .ends(ends),
     .head(head),
     .why(wrong_valid ? "B" : go || flush ? "N" :
@@ -128,8 +137,11 @@ bind kb11_core kb11_probe probe (
     .single(!split.k_go || split.k_pair ? 8'd0 : !split.k_last ? "P" : split.k_at || !split.k_valid[1] ? "E" :
             split.k_flags ? "C" : split.k_is_fp == '1 && split.k_one[1] ? "F" : split.k_first[1] ? "1" :
             split.k_fp[1] ? "M" : "O"),
-    .wrong('{x_any && !flush, x_part[x_first].num}),
-    .wrong_kind(x_part[x_first].flow == FLOW_CONDITION ? 2'd0 : x_branch[x_first].link inside {LINK_POP_PC, LINK_POP_R5} ? 2'd2 : 2'd1),
+    .found(x_any && !flush),
+    .found_kind(x_part[x_first].flow == FLOW_CONDITION ? 2'd0 : x_branch[x_first].link == LINK_POP_PC ? 2'd2 :
+                x_branch[x_first].link == LINK_POP_R5 ? 2'd3 : 2'd1),
+    .wrong(wrong_valid),
+    .wrong_num(wrong_num),
     .unknown('{late_next, r_num[r_go[1]]}),
     .fix(fetch.b_fix),
     .busy({f_busy, !miss_idle, unit_busy, fp_busy})

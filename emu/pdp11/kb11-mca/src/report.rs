@@ -80,16 +80,17 @@ impl Report<'_> {
         let _ = writeln!(
             out,
             "\nThe instructions. `count` is for each iteration, and `clocks` those for which the instruction was the\n\
-             oldest one, also for each iteration. `waits`, `works` and `holds` are clocks for each time: up to the\n\
-             start, up to the end of the work, and up to its place in the order. `again`: the times that a load had to look\n\
-             again. `wrong`: the wrong guesses of a branch.\n\n\
-             {:>8} {:>8} {:>7} {:>7} {:>7} {:>7} {:>7}  address",
-            "clocks", "count", "waits", "works", "holds", "again", "wrong"
+             oldest one, also for each iteration. `waits`, `works`, `looks` and `holds` are clocks for each time: up to the\n\
+             start, of the work, of a load between its first and its last look for its word, and from the end of the work to\n\
+             its place in the order. `again`: the times that a load had to look again. `wrong`: the wrong guesses of a\n\
+             branch.\n\n\
+             {:>8} {:>8} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7}  address",
+            "clocks", "count", "waits", "works", "looks", "holds", "again", "wrong"
         );
         let n = self.iterations as f64;
         for (&address, row) in rows {
             if let Some(label) = self.program.labels.get(&address) {
-                let _ = writeln!(out, "{:57}  {label}:", "");
+                let _ = writeln!(out, "{:65}  {label}:", "");
             }
             let mean = |sum: u64| sum as f64 / row.count as f64;
             let (text, _) = self.program.instruction(address);
@@ -98,9 +99,13 @@ impl Report<'_> {
                 _ => format!("{:.2}", sum as f64 / n),
             };
             let (again, wrong) = (some(row.again), some(row.wrong));
+            let looks = match row.looks {
+                0 => String::new(),
+                sum => format!("{:.1}", mean(sum)),
+            };
             let _ = writeln!(
                 out,
-                "{:8.2} {:8.2} {:7.1} {:7.1} {:7.1} {again:>7} {wrong:>7}  {address:06o}  {text}",
+                "{:8.2} {:8.2} {:7.1} {:7.1} {looks:>7} {:7.1} {again:>7} {wrong:>7}  {address:06o}  {text}",
                 row.lost.all() as f64 / n,
                 row.count as f64 / n,
                 mean(row.waits),
@@ -117,7 +122,7 @@ impl Report<'_> {
         let _ = writeln!(
             out,
             "\nThe first {} instructions, a column for each clock: D it enters the window, = it waits, e a unit works,\n\
-             E the last clock of the work, - it holds its place, R it ends.\n",
+             m a load has no word yet, E the last clock of the work, - it holds its place, R it ends.\n",
             to - self.from
         );
         for k in self.from..to {
@@ -135,6 +140,7 @@ impl Report<'_> {
                     _ if now == times.ends => 'R',
                     _ if now == times.enters => 'D',
                     _ if now < times.starts => '=',
+                    _ if (times.looks.0..times.looks.1).contains(&now) => 'm',
                     _ if now < times.done => 'e',
                     _ if now == times.done => 'E',
                     _ => '-',

@@ -60,6 +60,8 @@ pub struct Row {
     pub count: u64,
     pub waits: u64,
     pub works: u64,
+    /// From the first to the last look of a load for its word. They are not in `works`.
+    pub looks: u64,
     pub holds: u64,
     pub again: u64,
     pub wrong: u64,
@@ -70,7 +72,9 @@ impl Row {
     pub fn add(&mut self, times: &Times, lost: Lost) {
         self.count += 1;
         self.waits += times.starts - times.enters;
-        self.works += times.done - times.starts;
+        let looks = times.looks.1 - times.looks.0;
+        self.works += times.done - times.starts - looks;
+        self.looks += looks;
         self.holds += times.ends - times.done;
         self.again += u64::from(times.again);
         self.wrong += u64::from(times.wrong);
@@ -81,6 +85,7 @@ impl Row {
         self.count += other.count;
         self.waits += other.waits;
         self.works += other.works;
+        self.looks += other.looks;
         self.holds += other.holds;
         self.again += other.again;
         self.wrong += other.wrong;
@@ -128,7 +133,12 @@ const AGAIN: [(char, &str); 5] = [
     ('R', "a register"),
     ('O', "another reason"),
 ];
-const WRONG: [(char, &str); 3] = [('0', "conditions"), ('1', "jumps"), ('2', "returns")];
+const WRONG: [(char, &str); 4] = [
+    ('0', "conditions"),
+    ('1', "jumps"),
+    ('2', "returns with the PC"),
+    ('3', "returns with R5"),
+];
 
 type Counts = BTreeMap<char, u64>;
 

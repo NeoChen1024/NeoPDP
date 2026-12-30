@@ -77,9 +77,11 @@ impl Report<'_> {
         rows.sort_by_key(|r| Reverse(r.1.0.lost.all()));
         let _ = writeln!(
             out,
-            "\nThe instructions with the most clocks. `waits`, `works` and `holds` are clocks for each time. `again` and\n\
-             `wrong` are also for each time.\n\n{:>7} {:>7} {:>7} {:>6} {:>6} {:>6} {:>6} {:>6}",
-            "clocks", "instr", "rate", "waits", "works", "holds", "again", "wrong"
+            "\nThe instructions with the most clocks. The other columns are for each time: the clocks up to\n\
+             the start, of the work, of a load between its first and its last look for its word, and from the end of the\n\
+             work to the place in the order. Then the times that a load looked again, and the wrong guesses.\n\n\
+             {:>7} {:>7} {:>7} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6}",
+            "clocks", "instr", "rate", "waits", "works", "looks", "holds", "again", "wrong"
         );
         for (&place, (row, words)) in rows.into_iter().take(self.lines) {
             let _ = writeln!(
@@ -126,7 +128,7 @@ impl Report<'_> {
                 out,
                 "\nThe function {name} of {}: {calls} calls, {:.1} clocks and {:.1} instructions for each one, without the\n\
                  functions that it calls. `clocks` and `count` are for each call.\n\n\
-                 {:>8} {:>8} {:>6} {:>6} {:>6} {:>6} {:>6}",
+                 {:>8} {:>8} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6}",
                 program.name,
                 each(rows.iter().map(|r| r.1.0.lost.all()).sum()),
                 each(rows.iter().map(|r| r.1.0.count).sum()),
@@ -134,6 +136,7 @@ impl Report<'_> {
                 "count",
                 "waits",
                 "works",
+                "looks",
                 "holds",
                 "again",
                 "wrong"
@@ -155,20 +158,18 @@ impl Report<'_> {
 
 fn mean(row: &Row) -> String {
     let mean = |sum: u64| sum as f64 / row.count.max(1) as f64;
-    let some = |sum: u64| {
-        if sum == 0 {
-            String::new()
-        } else {
-            format!("{:.2}", mean(sum))
-        }
+    let some = |sum: u64, digits| match sum {
+        0 => String::new(),
+        _ => format!("{:.digits$}", mean(sum)),
     };
     format!(
-        "{:6.1} {:6.1} {:6.1} {:>6} {:>6}",
+        "{:6.1} {:6.1} {:>6} {:6.1} {:>6} {:>6}",
         mean(row.waits),
         mean(row.works),
+        some(row.looks, 1),
         mean(row.holds),
-        some(row.again),
-        some(row.wrong)
+        some(row.again, 2),
+        some(row.wrong, 2)
     )
 }
 

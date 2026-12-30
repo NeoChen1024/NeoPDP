@@ -54,8 +54,9 @@ the queue of the floating point unit, and the unit had no other work.
 An operation can also start for a load that then has no word. This operation starts again too.
 
 **The instructions.** `clocks` is the part of an iteration that belongs to the instruction. The sum is the length of the
-iteration. An instruction needs four clocks from stage R to the ALU, so `waits` is at least 4. `again` counts the times
-that a load looked for its word again, and `wrong` the wrong guesses of a branch.
+iteration. An instruction needs four clocks from stage R to the ALU, so `waits` is at least 4. `looks`
+has the clocks between the first and the last look of a load for its word, and `again` counts these looks. `wrong` counts
+the wrong guesses of a branch.
 
 **The timeline.** Each instruction has a line, and each clock has a column.
 

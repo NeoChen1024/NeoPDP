@@ -430,8 +430,12 @@ those of <https://github.com/davepl/pdpsrc/tree/403fa682942882b6c35775e90aeb9984
 | Program | The core in the PL | `kb11-core-soft` on a PC (Ryzen 7 5700X3D) | A real PDP-11 |
 |---|---|---|---|
 | Dhrystone 2.2, 500000 passes | 153846 in each second | 64795 in each second | PDP-11/44: 738 in each second (`BENCHMARK-RESULTS-20261019.txt`) |
-| Whetstone, 100 loops, or 1000 if these take too short a time | 315.1 KWIPS | 267.4 KWIPS | PDP-11/73: approximately 11 KWIPS (`whetstone/README.md`) |
+| Whetstone, 100 loops, or 1000 if these take too short a time | 31.5 MWIPS | 26.7 MWIPS | PDP-11/73: approximately 1.1 MWIPS (`whetstone/README.md`) |
 | `mnist test`, 9855 of 10000 correct | 12.4 s | 22.1 s | Not known |
+
+One loop of `whetstone.c` has the counts of the program of Netlib (<https://www.netlib.org/benchmark/whetstone.c>) with
+`LOOP=10`, which are 1 million Whetstone instructions. `whetstone.c` takes them as 10000 and prints a hundredth of the
+rate: 315.1 KWIPS for the core. The table has the rates of the definition, also for the real machine.
 
 The numbers of the real machines are from the author of the programs. 9855 is also the number that the author gives.
 Dhrystone has 1.2 instructions in each clock, Whetstone 0.48 and `mnist` 0.88. `mnist` has 80 MUL, DIV and ASH in

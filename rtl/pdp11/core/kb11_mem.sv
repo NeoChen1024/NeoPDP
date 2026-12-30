@@ -74,7 +74,7 @@ module kb11_mem (
     logic [15:0] word;
     logic [1:0]  bytes;
   } store_t;
-  (* ram_style = "distributed" *) store_t queue[16];
+  (* ram_style = "distributed" *) logic [$bits(store_t)-1:0] queue[16];
   store_t out;
   logic [3:0] first, next;
   logic [4:0] count;
@@ -91,7 +91,7 @@ module kb11_mem (
   assign loads = (!have || leaves) && count != '0 && !open[5];
   always_ff @(posedge clk) begin
     if (write && write_ready) begin
-      queue[next] <= '{write_at, write_data, write_bytes};
+      queue[next] <= {write_at, write_data, write_bytes};
       next <= next + 4'd1;
     end
     if (loads) begin

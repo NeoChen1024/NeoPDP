@@ -33,6 +33,9 @@ library. Its output is the clocks of each iteration, the use of each unit, a tim
 bottleneck. The clocks come from the RTL in Verilator, not from the performance model. The timeline needs new
 observation points in the testbench.
 
+It can also be the test of the speed: at present, no test finds a change that only makes the core slower, for example
+an error in the branch prediction.
+
 ### 2. `libm` and `libc`
 
 - `libm.a` is the C code of `libom`. The proposal is to write the functions in assembly for the FP11.
@@ -63,3 +66,10 @@ mode of a build is the compiler and its tools, so a compiler that compiles itsel
 - Where the patches and the ports are: in this repository, or in a separate repository for 2.11BSD.
 - Whether the new `libm` replaces that of the system, or is a second library.
 - Which ports are first.
+
+## The core
+
+- **A longer ring for the stores.** With 8 places in place of 16, five of seven small C programs are 4 % to 17 % slower
+  **[measured]** (2026-12-30, Verilator). The effect and the size of 32 places are not known.
+- **The programs of `tests/pdp11/core-seeds.txt`.** A change of the timing can make a program useless: that for `MUL`
+  did not find its error any more after the second integer unit. The other ones need a check with their old errors.

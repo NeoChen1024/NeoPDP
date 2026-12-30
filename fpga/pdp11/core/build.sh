@@ -26,9 +26,9 @@ if [ -n "$(git -C "$root" status --porcelain -- rtl fpga)" ]; then
 fi
 "$vivado" -mode batch -nojournal -log build.log -source "$here/build.tcl" \
     -tclargs xc7z020clg400-1 "$period" "$build" "$here/core.xdc" \
-    "$root/rtl/pdp11/core/kb11_pkg.sv" "$root/rtl/pdp11/core/kb11_decode.sv" \
+    "$root/rtl/pdp11/core/kb11_pkg.sv" "$root/rtl/pdp11/core/kb11_decode.sv" "$root/rtl/pdp11/core/kb11_split.sv" \
     "$root/rtl/pdp11/core/kb11_alu.sv" "$root/rtl/pdp11/core/kb11_queue.sv" \
-    "$root/rtl/pdp11/core/kb11_eis.sv" "$root/rtl/pdp11/core/kb11_fpu.sv" "$root/rtl/pdp11/core/kb11_fetch.sv" \
+    "$root/rtl/pdp11/core/kb11_eis.sv" "$root/rtl/pdp11/core/kb11_fpu.sv" "$root/rtl/pdp11/core/kb11_fetch.sv" "$root/rtl/pdp11/core/kb11_dcache.sv" "$root/rtl/pdp11/core/kb11_banks.sv" \
     "$root/rtl/pdp11/core/kb11_core.sv" "$root/rtl/pdp11/gen/regmap_pkg.sv" \
     "$root/rtl/common/unibus/unibus_cells.sv" "$root/rtl/pdp11/core/kb11_mem.sv" \
     "$root/rtl/pdp11/gen/panel_pkg.sv" "$root/rtl/pdp11/core/kb11_panel.sv" "$root/rtl/common/panel/panel_lamps.sv" \

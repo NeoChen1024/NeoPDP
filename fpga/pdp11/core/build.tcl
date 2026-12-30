@@ -5,8 +5,9 @@
 set sources [lassign $argv part period build xdc]
 
 read_verilog -sv $sources
-# If a name is used before its declaration, Vivado can make a second net without a driver.
-foreach id {{Synth 8-11241} {Synth 8-8895} {Synth 8-6901}} { set_msg_config -id $id -new_severity ERROR }
+# If a name is used before its declaration, Vivado can make a second net without a driver. And it can make registers of
+# an array that has a `ram_style`, if the array has structures and not only bits (Synth 8-7186).
+foreach id {{Synth 8-11241} {Synth 8-8895} {Synth 8-6901} {Synth 8-7186}} { set_msg_config -id $id -new_severity ERROR }
 synth_design -top kb11_top -part $part -generic "BUILD=32'h$build"
 read_xdc $xdc
 create_clock -name fclk0 -period $period [get_pins ps7_i/FCLKCLK[0]]

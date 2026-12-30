@@ -65,7 +65,7 @@ module unibus_cells #(
     logic [15:0]   word;
     logic [1:0]    bytes;
   } post_t;
-  (* ram_style = "distributed" *) post_t posts[POSTS];
+  (* ram_style = "distributed" *) logic [$bits(post_t)-1:0] posts[POSTS];
   logic [POST-1:0] first, next;
   logic [POST:0] count;
   logic full, posts_it;
@@ -87,7 +87,7 @@ module unibus_cells #(
     endcase
     if (state == LOOK) word <= {high_q[7:0], low_q[7:0]};
     if (posts_it) begin
-      posts[next] <= '{at, data, bytes};
+      posts[next] <= {at, data, bytes};
       next <= next + 1'b1;
     end
     if (posted_next) first <= first + 1'b1;

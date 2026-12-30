@@ -48,8 +48,11 @@ An ALU consumer can execute 1 cycle after its producer. Branch misprediction pen
 |---|---|
 | `kb11_pkg.sv` | Shared types, register names, opcodes, and front-panel view struct |
 | `kb11_fetch.sv` | F1, F2/B, and D: BTB, predictors, return stacks, I-cache, and 16-word fetch buffer |
-| `kb11_decode.sv` | K: instruction cracker into ROB slots |
-| `kb11_core.sv` | R, Q, G, X, M, and C, rename table, result banks, D-cache, and store queue |
+| `kb11_split.sv` | K: which instruction gives a slot, dual-issue rules, FPU modes, and interrupts |
+| `kb11_decode.sv` | K: one ROB slot of an instruction |
+| `kb11_core.sv` | R, Q, X, M, and C, rename table, store queue, and MMU registers |
+| `kb11_banks.sv` | G: result banks and forwarding |
+| `kb11_dcache.sv` | M: D-cache arrays and line refill |
 | `kb11_queue.sv` | I: issue queue |
 | `kb11_alu.sv` | Integer ALU |
 | `kb11_eis.sv` | `MUL`, `DIV`, `ASH`, and `ASHC` unit (two instances) |
@@ -137,14 +140,16 @@ Two 2 Ki tagged predictor tables (TAGE-style) track longer histories of the last
 
 **The clock.** **[measured]** 2026-12-30, Vivado 2025.2.1 (`make synth-pdp11`, complete core with FP11-C FPU and HDMI front panel at 100 MHz):
 
-- Utilization: 34,521 LUTs (621 for the HDMI front panel), 16,274 registers, 45 RAMB36, 23 RAMB18, and 8 DSP blocks.
-- Setup slack at 10 ns: `+0.021 ns` for speed grade `-1`, `+1.737 ns` for speed grade `-2`; hold timing passes for `-1`.
+- Utilization: 34,039 LUTs (621 for the HDMI front panel), 14,500 registers, 45 RAMB36, 19 RAMB18, and 8 DSP blocks.
+- Setup slack at 10 ns: `+0.021 ns` for speed grade `-1`, `+1.697 ns` for speed grade `-2`; hold timing passes for `-1`.
 
 **The speed grade.** The PYNQ-Z2 carries a `-1` part. Design decision (2026-12-29): Vivado optimizes for `-1`, hold timing must pass for `-1`, and setup signoff uses `-2`. This preserves timing headroom for microarchitecture features while still keeping paths close to `-1` limits. `build.sh` reports both slacks.
 
 - Vivado's `-1` slack assumes the worst-case slow process/voltage/temperature corner. **[measured]** 2026-12-29 via Linux `xadc`: the board runs at 53 °C–55 °C and 1.02 V core voltage under load.
 - **[measured]** 2026-12-29: builds deliberately timed for `-2` (1.95 ns over `-1`) and `-3` (3.30 ns over `-1`) passed all OS sessions, 401 random programs, and networking without error on this board at that temperature.
 - Negative `-1` slack is not guaranteed across all boards or temperatures. If an unexpected error occurs on a build with negative `-1` slack, rebuild for `-1` and compare.
+
+**Memories.** An array with a `ram_style` attribute has a packed bit vector as its element type, not a structure. With a structure, Vivado can ignore the attribute and build the array from registers and multiplexers. `build.tcl` makes that message an error.
 
 Key RTL timing techniques:
 

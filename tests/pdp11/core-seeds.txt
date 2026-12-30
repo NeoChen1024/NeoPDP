@@ -7,6 +7,8 @@
 large 603 840 848
 # MUL: the low half left its queue before the high half, and the next MUL took the unit.
 small 43 341 341
+# The same error, if the core has two of these units. The program above does not find it then.
+small 1011 103 103
 # If all places for the stores were full, the oldest one had its look in the instruction cache a
 # second time, and new ones had none.
 large 4667 10 10

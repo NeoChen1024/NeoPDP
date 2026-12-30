@@ -72,7 +72,7 @@ COSIM = ROOT / "emu/target/release/ks10-cosim"
 COSIM_SEEDS = (1, 2, 3)
 # 101: floating point, 201: the work of a system, 301: writes into their own instructions
 KB11_SEEDS = (1, 101, 201, 301, 2, 102, 202, 351, 3, 103, 203)
-KB11_RTL = [f"rtl/pdp11/core/kb11_{name}.sv" for name in ("pkg", "decode", "alu", "queue", "eis", "fpu", "fetch", "core")]
+KB11_RTL = [f"rtl/pdp11/core/kb11_{name}.sv" for name in ("pkg", "decode", "split", "alu", "queue", "eis", "fpu", "fetch", "dcache", "banks", "core")]
 KB11_PL_RTL = KB11_RTL + ["rtl/pdp11/gen/regmap_pkg.sv", "rtl/pdp11/gen/panel_pkg.sv", "rtl/common/unibus/unibus_cells.sv",
                           "rtl/common/panel/panel_lamps.sv"] + [f"rtl/pdp11/core/kb11_{name}.sv" for name in ("panel", "mem", "regs", "pl")]
 KB11_COSIM = ROOT / "emu/target/release/kb11-cosim"

@@ -106,7 +106,7 @@ module kb11_fpu
   assign to_data = push_second ? result_second : result;
 
   // -------------------------------------------------------------- the instructions that wait
-  (* ram_style = "distributed" *) fp_part_t queue[4];
+  (* ram_style = "distributed" *) logic [$bits(fp_part_t)-1:0] queue[4];
   fp_part_t first;
   logic [1:0] at, to;
   logic [2:0] count;

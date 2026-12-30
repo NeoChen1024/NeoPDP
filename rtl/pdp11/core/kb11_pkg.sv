@@ -304,6 +304,16 @@ package kb11_pkg;
     logic        fp_claims;    // the instruction has a unit of kb11_eis.sv
   } place_t;
 
+  // What stage K gives to R for a place.
+  typedef struct packed {
+    place_t      place;
+    logic [15:0] store_data, follow, guess;
+    logic [1:0]  counter;
+    path_t       path;
+    logic        names_ps;
+    logic        likely;  // the guess for a branch with a condition
+  } step_t;
+
   // An instruction in the queue of kb11_fpu.sv.
   typedef struct packed {
     num_t        num;

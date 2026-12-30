@@ -205,7 +205,7 @@ Board numbers are at 100 MHz on a PYNQ-Z2; PC reference numbers are `--cpu soft`
   * Whetstone (double precision): 32.1 / 53.7 MWIPS (vs. 26.7 / 43.7 MWIPS on the PC interpreter).
   * `mnist test` (10,000 images, 9855 correct): 12.5 s / 7.1 s (vs. 22.1 s / 14.1 s on the PC interpreter).
 * The Rust interpreter on the board's ARM core runs at 2.2 to 2.9 MIPS.
-* Resource usage (core + HDMI front panel): ~34,500 LUTs on the Zynq-7020.
+* Resource usage (core + HDMI front panel): ~34,000 LUTs on the Zynq-7020.
 
 ## Docs and roadmap
 

@@ -136,7 +136,6 @@ module kb11_fetch
     logic [8:0] tag;
     goal_t      goal;
   } target_t;
-  // An array of structures does not become a block RAM.
   (* ram_style = "block" *) logic [$bits(target_t)-1:0] targets0[1024], targets1[1024];
   (* ram_style = "block" *) logic [$bits(goal_t)-1:0] indirect[1024];
   (* ram_style = "distributed" *) logic [$bits(goal_t)-1:0] stack_pc[RETURNS], stack_r5[RETURNS];
@@ -150,8 +149,8 @@ module kb11_fetch
     logic       valid;
     logic [21:TOP+1] tag;
   } line_t;
-  (* ram_style = "block" *) line_t tags0[1<<SET_BITS];
-  (* ram_style = "block" *) line_t tags1[1<<SET_BITS];
+  (* ram_style = "block" *) logic [$bits(line_t)-1:0] tags0[1<<SET_BITS];
+  (* ram_style = "block" *) logic [$bits(line_t)-1:0] tags1[1<<SET_BITS];
   logic [63:0] f_word0, f_word1;
   line_t f_tag0, f_tag1;
 
@@ -332,7 +331,7 @@ module kb11_fetch
   logic [2:0] goal_count;
   assign room = count <= 5'd12 && goal_count < 3'd4;
   // The path before each block that has words in the buffer.
-  (* ram_style = "distributed" *) path_t paths[16];
+  (* ram_style = "distributed" *) logic [$bits(path_t)-1:0] paths[16];
   logic [3:0] block;
   path_t head_path;
 

@@ -511,3 +511,32 @@ fn a_datagram_replays() {
     assert_eq!(report(&mut b), state);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+// The lamps of the devices, and the number after the first second of the loop.
+#[test]
+fn the_lamps_of_the_devices_and_the_number() {
+    use kb11_panel::table::{ETHERNET, LINES, MIPS, SLIP};
+    let mut e = engine(None, None);
+    let (tx, _rx) = std::sync::mpsc::sync_channel(4);
+    e.feed.connect(tx);
+    e.own_input(Own::Deuna([2, 0, 0, 0, 0, 1])).unwrap();
+    assert!(cmd(&mut e, "mem deposit 0 240 776").ok);
+    assert!(cmd(&mut e, "cpu start 0").ok);
+    let lamps = |e: &mut Engine| {
+        e.panel_tick(true);
+        [LINES, SLIP, ETHERNET].map(|s| e.feed.last().get(s))
+    };
+    assert_eq!(lamps(&mut e), [0; 3]);
+    assert_eq!(e.feed.last().get(MIPS), 0);
+    // The console is the left one of the lines, and RCV of the network.
+    e.input(Input::Cty(b"x".to_vec())).unwrap();
+    e.own_input(Own::Frame(vec![0; 64])).unwrap();
+    assert_eq!(lamps(&mut e), [0o400, 0, 0b10]);
+    std::thread::sleep(Duration::from_millis(1010));
+    for _ in 0..1000 {
+        engine::Machine::step(&mut e.m).unwrap();
+    }
+    assert_eq!(lamps(&mut e), [0; 3]);
+    // 1000 instructions in a second are 0.0 MIPS.
+    assert_eq!(e.feed.last().get(MIPS), front_panel::number(0));
+}

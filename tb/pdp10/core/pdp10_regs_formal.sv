@@ -39,6 +39,7 @@ module pdp10_regs_formal (
   assign st_q = st_a == k ? v : other;
   // One lamp of the front panel. Its brightness comes one clock after the number.
   logic [31:0] panel;
+  logic [22:0] mips;
   logic [7:0] lamp_a, lamp_q;
   (* anyconst *) logic [7:0] lamp_n, lamp_v;
   (* anyseq *) logic [7:0] lamp_other;
@@ -92,11 +93,13 @@ module pdp10_regs_formal (
   always_comb
     if (!init && !rst && s_rvalid && ra_n[19:10] == PANEL_LAMPS_OFFSET[19:10] && ra_n[9:2] == lamp_n)
       assert (s_rdata == 32'(lamp_v));
-  // The lamps of the PS change only with a write of PANEL, to the word of it.
+  // The lamps of the PS change only with a write of their register, to the word of it.
   always_ff @(posedge clk)
     if (!init && !$past(rst) && !rst) begin
       if ($past(s_wvalid && s_wready && f_wa == PANEL_OFFSET[19:0])) assert (panel == ($past(s_wdata) & PANEL_MASK));
       else assert ($stable(panel));
+      if ($past(s_wvalid && s_wready && f_wa == PANEL_MIPS_OFFSET[19:0])) assert (mips == $past(s_wdata[22:0]));
+      else assert ($stable(mips));
     end
 
   // ------------------------------------------------------------- the core

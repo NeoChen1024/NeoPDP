@@ -46,13 +46,40 @@ class TestPanel(unittest.TestCase):
         word = ["instruction", "accumulator", "indirect", "index"]
         self.assertEqual(sum((at[s] for s in word), []), at["memory_data"][:18])
 
-    def test_each_lamp_is_in_two_cells_of_the_map(self):
+    def test_each_round_lamp_is_in_two_cells_of_the_map(self):
         b = gp.build(self.data, FONTS)
-        cols = b["grid"][0]
-        for n, (x, y) in enumerate(b["lamps"]):
+        cols, mips = b["grid"][0], b["groups"][-1]
+        self.assertEqual((mips["signal"], mips["count"]), ("mips", 23))
+        for n, (x, y) in enumerate(b["lamps"][: mips["first"]]):
             k = y // 16 * cols + x // 8
             self.assertEqual(b["cells"][k : k + 2], [0x8000 | n, 0xC000 | n])
-        self.assertEqual(sum(c >> 15 for c in b["cells"]), 2 * len(b["lamps"]))
+        # The others are cells of segments. Their tile is one of the first 63, and not the empty one.
+        segments = [c for c in b["cells"] if c >> 15 and c & 0xFF >= mips["first"]]
+        self.assertTrue(all(c >> 14 == 2 and 0 < c >> 8 & 0x3F for c in segments))
+        self.assertEqual(sum(c >> 15 for c in b["cells"]), 2 * mips["first"] + len(segments))
+
+    def test_the_cells_of_a_number(self):
+        # The number is at the cell 132, 38. A digit has 5 x 4 cells: `a` and `d` have the 3 in the middle of
+        # the first and of the last row, `g` those of the two rows between them, and the others 2 cells at a side.
+        b = gp.build(self.data, FONTS)
+        first, cols = b["groups"][-1]["first"], b["grid"][0]
+        at = {}
+        for k, c in enumerate(b["cells"]):
+            if c >> 15 and c & 0xFF >= first:
+                at.setdefault((c & 0xFF) - first, set()).add((k % cols - 132, k // cols - 38))
+        box = lambda x, y: {(c, r) for c in x for r in y}
+        middle, all_rows = range(1, 4), range(4)
+        digit = [box(middle, [0]), box([4], [0, 1]), box([4], [2, 3]), box(middle, [3])]
+        digit += [box([0], [2, 3]), box([0], [0, 1]), box(middle, [1, 2])]
+        want = [box([0], all_rows)]
+        for x in (2, 8, None, 15):
+            want += [box([13, 14], [3])] if x is None else [{(c + x, r) for c, r in s} for s in digit]
+        self.assertEqual([at[n] for n in range(23)], want)
+        self.data["number"][0]["at"] = [132, 34]
+        self.fails("on something else")
+        self.setUp()
+        self.data["number"][0]["at"] = [141, 38]
+        self.fails("outside")
 
     def test_a_tile_has_the_pixels_of_the_text(self):
         b = gp.build(self.data, FONTS)

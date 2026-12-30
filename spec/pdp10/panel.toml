@@ -22,6 +22,8 @@ tau_ms = 30
 # body, centre.
 off = ["101012", "1e2422", "2c3632", "35403b"]
 on = ["101012", "a01008", "f52014", "ff8a6a"]
+# The colours of a segment of a number, off and on.
+segment = ["26100f", "ff2a18"]
 
 # At most 8 colours.
 [palette]
@@ -82,6 +84,8 @@ text = "PDP-10 COMPATIBLE PROCESSOR"
 #   down     in place of a row with a strip: columns of this many lamps, each
 #            with its label to the right, and `across` lamp columns between them
 #   source   what the lamp shows
+# A [[number]] has seven-segment digits to 199.9 at the cell `at`, with its title over them. Each
+# segment is a lamp.
 [[group]]
 signal = "flags"
 title = "PROGRAM FLAGS"
@@ -333,3 +337,9 @@ first = 0
 colours = ["light", "dark"]
 breaks = [3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33]
 source = "The word at the effective address"
+
+[[number]]
+signal = "mips"
+title = "MIPS"
+at = [132, 38]
+source = "Million instructions in the last second, without those of idle loops that the program skips"

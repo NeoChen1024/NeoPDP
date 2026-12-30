@@ -9,12 +9,12 @@ package panel_pkg;
   localparam int HEIGHT = 720;
   localparam int COLS = 160;
   localparam int ROWS = 45;
-  localparam int TILES = 249;
-  localparam int LAMPS = 64;
+  localparam int TILES = 497;
+  localparam int LAMPS = 159;
   // The filter of the brightness: a look at each lamp every SWEEP clocks, and a
-  // step of 1 / 2**SHIFT. The time constant is 29.16 ms.
-  localparam int SWEEP = 89;
-  localparam int SHIFT = 15;
+  // step of 1 / 2**SHIFT. The time constant is 29.66 ms.
+  localparam int SWEEP = 181;
+  localparam int SHIFT = 14;
 
   // A parity error, an address error.
   localparam int FIRST_ERRORS = 0;
@@ -56,10 +56,80 @@ package panel_pkg;
   localparam int FIRST_DATA_SELECT = 60;
   localparam int COUNT_DATA_SELECT = 4;
 
+  // Bits 11, 7 to 5 and 4 to 0 of the PS: the register set, the priority, the trace bit, the condition codes.
+  localparam int FIRST_STATUS = 64;
+  localparam int COUNT_STATUS = 9;
+
+  // The previous mode.
+  localparam int FIRST_PREVIOUS = 73;
+  localparam int COUNT_PREVIOUS = 3;
+
+  // The modes that have a D space.
+  localparam int FIRST_SPLIT = 76;
+  localparam int COUNT_SPLIT = 3;
+
+  // The highest level at which a device requests an interrupt.
+  localparam int FIRST_REQUEST = 79;
+  localparam int COUNT_REQUEST = 4;
+
+  // An instruction of the floating point processor.
+  localparam int FIRST_FP11 = 83;
+  localparam int COUNT_FP11 = 1;
+
+  // The processor waits for an interrupt.
+  localparam int FIRST_WAIT = 84;
+  localparam int COUNT_WAIT = 1;
+
+  // The drive does a command.
+  localparam int FIRST_DISK_RP = 85;
+  localparam int COUNT_DISK_RP = 8;
+
+  // The drive transfers blocks.
+  localparam int FIRST_DISK_RK = 93;
+  localparam int COUNT_DISK_RK = 8;
+
+  // The TM11 does a function; a tape rewinds.
+  localparam int FIRST_TAPE = 101;
+  localparam int COUNT_TAPE = 2;
+
+  // Characters to or from the console terminal and the DZ11 lines.
+  localparam int FIRST_LINES = 103;
+  localparam int COUNT_LINES = 9;
+
+  // Datagrams from and to the serial line.
+  localparam int FIRST_SLIP = 112;
+  localparam int COUNT_SLIP = 2;
+
+  // Frames from and to the DEUNA.
+  localparam int FIRST_ETHERNET = 114;
+  localparam int COUNT_ETHERNET = 2;
+
+  // The instructions in the window: a lamp is on from this number on.
+  localparam int FIRST_WINDOW = 116;
+  localparam int COUNT_WINDOW = 8;
+
+  // One or two instructions end in this clock.
+  localparam int FIRST_RETIRED = 124;
+  localparam int COUNT_RETIRED = 2;
+
+  // The unit works in this clock; BUS is an access to a device register.
+  localparam int FIRST_UNITS = 126;
+  localparam int COUNT_UNITS = 8;
+
+  // The cache of the instructions or of the data waits for the memory.
+  localparam int FIRST_MISS = 134;
+  localparam int COUNT_MISS = 2;
+
+  // Million instructions in the last second, without those of idle loops that the program skips.
+  localparam int FIRST_MIPS = 136;
+  localparam int COUNT_MIPS = 23;
+
   // The colours of the cells and of the parts of a lamp: red, green, blue.
   localparam logic [23:0] PALETTE[8] = '{24'h101012, 24'he8ece6, 24'hd8d2c4, 24'hb03a5b, 24'h6e2a5e, 24'h000000, 24'h000000, 24'h000000};
   localparam logic [23:0] LAMP_OFF[4] = '{24'h101012, 24'h1e2422, 24'h2c3632, 24'h35403b};
   localparam logic [23:0] LAMP_ON[4] = '{24'h101012, 24'ha01008, 24'hf52014, 24'hff8a6a};
+  // The colours of a segment of a number, off and on.
+  localparam logic [23:0] SEGMENT[2] = '{24'h26100f, 24'hff2a18};
   // The part of the lamp at each of its 16 x 16 pixels.
   localparam logic [1:0] SHAPE[256] = '{
       2'd0, 2'd0, 2'd0, 2'd0, 2'd0, 2'd0, 2'd0, 2'd0, 2'd0, 2'd0, 2'd0, 2'd0, 2'd0, 2'd0, 2'd0, 2'd0,

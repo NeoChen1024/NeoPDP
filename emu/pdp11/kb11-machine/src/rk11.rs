@@ -60,8 +60,8 @@ pub struct Rk11 {
     request: bool,
     /// The drives that completed a seek and did not cause an interrupt.
     seeks: u8,
-    /// The transfers so far, for the front panel and the tests.
-    pub transfers: u64,
+    /// The transfers of each drive so far, for the front panel.
+    pub transfers: [u32; DRIVES],
 }
 
 impl Default for Rk11 {
@@ -77,7 +77,7 @@ impl Default for Rk11 {
             done_at: None,
             request: false,
             seeks: 0,
-            transfers: 0,
+            transfers: [0; DRIVES],
         }
     }
 }
@@ -353,7 +353,8 @@ impl Rk11 {
         if !transfer || self.er & rker::HARD != 0 {
             return;
         }
-        self.transfers += 1;
+        let drive = self.selected();
+        self.transfers[drive] = self.transfers[drive].wrapping_add(1);
         let mut more = true;
         // A word count of 0 is 65536 words.
         loop {

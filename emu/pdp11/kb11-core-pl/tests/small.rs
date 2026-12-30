@@ -568,12 +568,21 @@ fn panel_registers(model: &std::ffi::OsString) {
         false => plio::place::on_model(&DESIGN, model.as_ref(), 0o1_000_000),
     };
     let mut regs = p.unwrap().regs;
-    let all = [map::PANEL, map::PANEL_HOLD_LO, map::PANEL_HOLD_HI].map(|r| r.offset);
+    let all = [
+        map::PANEL,
+        map::PANEL_HOLD_LO,
+        map::PANEL_HOLD_HI,
+        map::PANEL_HOLD_MORE,
+        map::PANEL_DEVICES,
+        map::PANEL_MIPS,
+    ]
+    .map(|r| r.offset);
+    let off = [map::panel::HOLD.mask(), 0, 0, 0, 0, 0];
     // Before the first program, all lamps are off. The board had other programs before.
     if !on_board {
-        assert_eq!(all.map(|r| regs.read32(r)), [map::panel::HOLD.mask(), 0, 0]);
+        assert_eq!(all.map(|r| regs.read32(r)), off);
     }
-    // One bit at a time, in all three.
+    // One bit at a time, in all of them.
     for bit in 0..32 {
         let v = 1 << bit;
         for r in all {
@@ -586,9 +595,13 @@ fn panel_registers(model: &std::ffi::OsString) {
             map::panel::DISPLAY,
         ];
         let panel = fields.iter().fold(0, |all, f| all | f.mask()) & v;
-        assert_eq!(all.map(|r| regs.read32(r)), [panel, v, v]);
+        let more = map::panel_hold_more::LAMPS.mask() & v;
+        let (devices, mips) = (v & !(1 << 31), map::panel_mips::LAMPS.mask() & v);
+        assert_eq!(
+            all.map(|r| regs.read32(r)),
+            [panel, v, v, more, devices, mips]
+        );
     }
-    let off = [map::panel::HOLD.mask(), 0, 0];
     for (r, v) in all.into_iter().zip(off) {
         regs.write32(r, v);
     }
@@ -606,14 +619,17 @@ fn panel(model: &std::ffi::OsString) {
             v << 1 | u64::from(l > lamps[table::CPU.first] / 8)
         })
     }
+    // The lamps of the devices, a bit pattern for each signal, and those of the number.
+    const DEVICES: u32 = 0xb1 << 23 | 0x4d << 15 | 2 << 13 | 0o403 << 4 | 1 << 2 | 2;
+    const MIPS: u32 = 0o25_170_426;
     // The time constant of the filter is 3 million clocks. On the board, the work of the PS takes clocks.
     let count = if model == "board" { 6_000_000 } else { 300_000 };
     let lamps_of =
-        |code: [u16; 4], switches: (usize, usize), set: &dyn Fn(&mut kb11_machine::Machine)| {
+        |code: &[u16], switches: (usize, usize), set: &dyn Fn(&mut kb11_machine::Machine)| {
             let mut p = Pair::new(model, || {
                 let mut m = kb11_machine::Machine::new(0o1_000_000);
                 let words = m.bus.memory.words_mut();
-                words[usize::from(MAIN) / 2..][..4].copy_from_slice(&code);
+                words[usize::from(MAIN) / 2..][..code.len()].copy_from_slice(code);
                 words[0o54320 / 2] = 0o123456;
                 words[0o60100 / 2] = 0o4040;
                 m
@@ -631,6 +647,8 @@ fn panel(model: &std::ffi::OsString) {
                 address_select: switches.0,
                 data_select: switches.1,
                 held: None,
+                devices: DEVICES,
+                mips: MIPS,
             });
             // Without `kb11-core-soft`: on the board, its work takes longer than the lamps are on.
             while p.pl.time() < count {
@@ -644,6 +662,24 @@ fn panel(model: &std::ffi::OsString) {
                 (on(&lamps, table::ERRORS), on(&lamps, table::PARITY)),
                 (0, 0)
             );
+            let devices = [
+                (table::DISK_RP, 0xb1),
+                (table::DISK_RK, 0x4d),
+                (table::TAPE, 0b10),
+                (table::LINES, 0o403),
+                (table::SLIP, 0b01),
+                (table::ETHERNET, 0b10),
+                (table::MIPS, MIPS.into()),
+                (table::WAIT, 0),
+            ];
+            for (s, v) in devices {
+                assert_eq!(on(&lamps, s), v);
+            }
+            // The window has 8 places only if it has 4, and an instruction is the second one only after a
+            // first one.
+            for s in [table::WINDOW, table::RETIRED] {
+                assert!(lamps[s.first..s.first + s.count].is_sorted_by(|a, b| a >= b));
+            }
             (p, lamps)
         };
     let state =
@@ -651,16 +687,64 @@ fn panel(model: &std::ffi::OsString) {
 
     // MOV (R2),R3; ADD R3,R4; BR to the MOV; in the user mode. PROG PHY, DATA PATHS.
     let code = [0o011203, 0o060304, 0o000775, 0];
-    let (_, l) = lamps_of(code, (7, 0), &|m| {
+    let (_, l) = lamps_of(&code, (7, 0), &|m| {
         m.access(0o17_777_776, Some(0o170000));
     });
     assert_eq!(on(&l, table::ADDRESS), 0o3000 | 0o54320);
     assert_eq!(on(&l, table::DATA), 0o011203 | 0o123456);
     assert_eq!(state(&l), [0b100, 0b100, 0, 0b100]);
+    // SET 1, the priority, T; USER; no D space, no request and no floating point.
+    let more =
+        |l: &Lamps| [table::PREVIOUS, table::SPLIT, table::REQUEST, table::FP11].map(|s| on(l, s));
+    assert_eq!(
+        (on(&l, table::STATUS) >> 4, more(&l)),
+        (0, [0b100, 0, 0, 0])
+    );
+    // An ALU and a load. After the first round, all is in the caches.
+    const ALU: u64 = 0b1100_0000;
+    let units = |l: &Lamps| on(l, table::UNITS);
+    assert_eq!(units(&l) & !ALU, 0b0010_0000);
+    assert_ne!(units(&l) & ALU, 0);
+    assert_eq!((on(&l, table::MISS), on(&l, table::RETIRED) >> 1), (0, 1));
+
+    // MOV R3,(R2), two times; BR to the first one.
+    let (_, l) = lamps_of(&[0o010312, 0o010312, 0o000775, 0], (7, 0), &|_| ());
+    assert_eq!(units(&l) & 0b0011_1111, 0b0001_0000);
+    // MUL R3,R4 and MUL R3,R0: each one has another unit.
+    let (_, l) = lamps_of(&[0o070403, 0o070003, 0o000775, 0], (7, 0), &|_| ());
+    assert_eq!(units(&l) & 0b0011_1111, 0b0000_1100);
+    // MULF AC0,AC0, two times.
+    let (_, l) = lamps_of(&[0o171000, 0o171000, 0o000775, 0], (7, 0), &|_| ());
+    assert_eq!((units(&l) & 0b11, on(&l, table::FP11)), (0b10, 1));
+    // TST of the same place in the pages 2, 3 and 4, which are 32 KiB apart. The cache has them all in one
+    // set with two lines, so no word is there when the program comes back to it.
+    // After each one, 38 NOP fill all 32 places of the window while the load waits. The BR has 121 words.
+    let mut code = Vec::new();
+    for address in [0o40000, 0o60000, 0o100000] {
+        code.extend([0o005737, address]);
+        code.extend([0o240; 38]);
+    }
+    code.push(0o000400 | (0o400 - 121));
+    let (_, l) = lamps_of(&code, (7, 0), &|m| {
+        for (page, base) in [(0, 0), (2, 0o600), (3, 0o1600), (4, 0o2600)] {
+            m.access(0o17_772_300 + 2 * page, Some(0o77406));
+            m.access(0o17_772_340 + 2 * page, Some(base));
+        }
+        m.access(0o17_777_572, Some(1));
+    });
+    assert_eq!((on(&l, table::MISS), on(&l, table::WINDOW)), (0b01, 0xff));
+    // MOV R3,(R2) into the line of the program, so the cache of the instructions loses it.
+    let (_, l) = lamps_of(&[0o010312, 0o000776], (7, 0), &|m| {
+        m.cpu.set_register(2, MAIN + 0o20);
+    });
+    assert_eq!(on(&l, table::MISS), 0b10);
+    // NOP, three times, and BR.
+    let (_, l) = lamps_of(&[0o240, 0o240, 0o240, 0o000774], (7, 0), &|_| ());
+    assert_eq!(on(&l, table::RETIRED), 0b11);
 
     // MOV @#177546,R3; ADD R3,R4; BR to the MOV: a register of a device, which the core has.
     let code = [0o013703, 0o177546, 0o060304, 0o000774];
-    let (_, l) = lamps_of(code, (3, 1), &|_| ());
+    let (_, l) = lamps_of(&code, (3, 1), &|_| ());
     assert_eq!(on(&l, table::ADDRESS), 0o3000 | 0o17_777_546);
     assert_eq!(state(&l), [0b101, 0b001, 0, 0b100]);
 
@@ -672,20 +756,26 @@ fn panel(model: &std::ffi::OsString) {
             (0o17_772_364, 0o600),
             (0o17_772_516, 0o24),
             (0o17_777_572, 1),
+            // The second register set, the user mode as the previous one, and the priority 7. So the request
+            // of the line clock waits.
+            (0o17_777_776, 0o034340),
+            (0o17_777_546, 0o100),
         ] {
             m.access(address, Some(word));
         }
         m.cpu.display = 0o1234;
     };
     let code = [0o013703, 0o40100, 0o060304, 0o000774];
-    let (_, l) = lamps_of(code, (7, 1), &mapped);
+    let (_, l) = lamps_of(&code, (7, 1), &mapped);
     assert_eq!(on(&l, table::ADDRESS), 0o3000 | 0o60100);
     assert_eq!(on(&l, table::DATA), 0o013703 | 0o4040);
     assert_eq!(state(&l), [0b100, 0b001, 1, 0b001]);
+    assert_eq!(on(&l, table::STATUS) >> 4, 0b11110);
+    assert_eq!(more(&l), [0b100, 0b001, 0b0100, 0]);
     // The same register of a device with 22 bits. There is no microprogram for the third position of DATA
     // SELECT.
     let code = [0o013703, 0o177546, 0o060304, 0o000774];
-    let (_, l) = lamps_of(code, (7, 2), &|m| {
+    let (_, l) = lamps_of(&code, (7, 2), &|m| {
         for (address, word) in [
             (0o17_772_300, 0o77406),
             (0o17_772_316, 0o77406),
@@ -701,7 +791,7 @@ fn panel(model: &std::ffi::OsString) {
     assert_eq!(state(&l), [0b101, 0b001, 0, 0b001]);
     let code = [0o013703, 0o40100, 0o060304, 0o000774];
     // KERNEL D is a virtual address.
-    let (mut p, l) = lamps_of(code, (2, 3), &mapped);
+    let (mut p, l) = lamps_of(&code, (2, 3), &mapped);
     assert_eq!(on(&l, table::ADDRESS), 0o3000 | 0o40100);
     assert_eq!(on(&l, table::DATA), 0o1234);
 
@@ -710,14 +800,16 @@ fn panel(model: &std::ffi::OsString) {
     let held = Panel {
         address_select: 2,
         data_select: 3,
-        held: Some(3),
+        held: Some(3 | 1 << table::WAIT.first),
+        devices: DEVICES,
+        mips: MIPS,
     };
     p.pl.set_panel(held);
     let mut now = l;
     for _ in 0..20_000 {
         p.pl.brightness(&mut now);
         // The logic changes the lamps one after the other, also between two reads of this one.
-        if now[0] > 50 && now[1] > 50 {
+        if now[0] > 50 && now[1] > 50 && now[table::WAIT.first] > 50 {
             break;
         }
     }
@@ -725,6 +817,9 @@ fn panel(model: &std::ffi::OsString) {
         now[0] > 50 && now[1] > 50 && now[table::CPU.first] < l[table::CPU.first],
         "{now:?}"
     );
+    // The lamps of the core go out, and those of the devices stay.
+    assert!(now[table::WAIT.first] > 50 && now[table::WINDOW.first] < l[table::WINDOW.first]);
+    assert!(now[table::DISK_RP.first] >= l[table::DISK_RP.first]);
     let end = p.pl.time() + count;
     while p.pl.time() < end {
         p.pl.step_idle(end).unwrap();

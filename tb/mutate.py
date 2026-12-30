@@ -147,7 +147,7 @@ def test_panel_mutant(module, text, workdir):
 def driver_test(package, name, env):
     """Run an integration test of emu/ with a model."""
     rc, out = run(["env"] + [f"{k}={v}" for k, v in env.items()] + ["nice", "-n", "19", "cargo", "test", "-q", "--locked",
-                   "--release", "-p", package, "--test", name], ROOT / "emu", 120)
+                   "--release", "-p", package, "--test", name], ROOT / "emu", 400)
     if rc != 0:
         lines = out.splitlines()
         first = next((" ".join(lines[k:k + 2]) for k, l in enumerate(lines) if "panicked" in l), out[-160:])

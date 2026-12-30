@@ -8,9 +8,9 @@
 //! HDMI. It gets the lamps that only the PS knows, and the connections get its
 //! brightness.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use front_panel::{MAX_LAMPS, Sample, Signal};
+use front_panel::{Activity, MAX_LAMPS, Rate, Sample, Signal};
 use ks10_core_soft::flags::Flags;
 use ks10_core_soft::pager;
 use ks10_machine::memory::Memory;
@@ -22,64 +22,39 @@ use pdp10::{Half, W36};
 use crate::cpu;
 use crate::ks10::Engine;
 
-/// A lamp of a device is on for this time after its last work, so that one
-/// short command shows.
-const DEVICE_ON: Duration = Duration::from_millis(40);
 /// The longest chain of indirect words that a sample follows.
 const INDIRECT_WORDS: usize = 8;
 
+#[derive(Default)]
 pub struct Panel {
-    /// The last work of the device of each lamp.
-    work: [Option<Instant>; LAMPS],
-    /// The numbers of the last commands: 8 drives, the tape formatter.
-    serials: Option<[u32; 9]>,
-}
-
-impl Default for Panel {
-    fn default() -> Self {
-        Panel {
-            work: [None; LAMPS],
-            serials: None,
-        }
-    }
+    work: Activity,
+    mips: Rate,
 }
 
 impl Panel {
     /// Lamp `k` of a device signal: the device did something.
     pub fn note(&mut self, s: Signal, k: usize) {
-        self.work[s.first + k] = Some(Instant::now());
+        self.work.note(s, k);
     }
 
     /// The lamps of the devices.
     fn devices(&mut self, s: &mut Sample, io: &Io, now: Instant) {
-        // A command is a new number. The first look has only the numbers.
-        let mut n = [io.tape.serial; 9];
-        for (n, d) in n.iter_mut().zip(&io.disk.drives) {
-            *n = d.as_ref().map_or(0, |d| d.commands);
+        for (k, d) in io.disk.drives.iter().enumerate() {
+            let commands = d.as_ref().map_or(0, |d| d.commands);
+            self.work.count(table::DISK, k, commands);
         }
-        let old = self.serials.replace(n).unwrap_or(n);
-        for k in (0..9).filter(|&k| n[k] != old[k]) {
-            match k {
-                8 => self.note(table::TAPE, 0),
-                _ => self.note(table::DISK, k),
-            }
-        }
+        self.work.count(table::TAPE, 0, io.tape.serial);
         if io.tape.slaves.iter().any(|s| s.rewinding) {
             self.note(table::TAPE, 1);
         }
-        for d in [
+        let signals = [
             table::DISK,
             table::TAPE,
             table::LINES,
             table::CHAOS,
             table::IMP,
-        ] {
-            let on = (d.first..d.first + d.count).fold(0, |v, n| {
-                let on = self.work[n].is_some_and(|t| now.duration_since(t) < DEVICE_ON);
-                v << 1 | u64::from(on)
-            });
-            s.set(d, on);
-        }
+        ];
+        self.work.show(&signals, s, now);
     }
 }
 
@@ -123,8 +98,10 @@ pub fn lamps(e: &mut Engine, now: Instant) {
     );
     s.set(table::RUN, u64::from(e.running));
     s.set(table::POWER, 1);
+    let (count, skipped) = e.counts();
+    s.set(table::MIPS, e.m.panel.mips.show(count - skipped, now));
     if let Some(m) = e.m.pl() {
-        m.set_panel(register(&s));
+        m.set_panel(register(&s), s.get(table::MIPS) as u32);
         if e.feed.frame_due(now) {
             let mut f = [0; MAX_LAMPS];
             m.brightness(&mut f[..LAMPS]);

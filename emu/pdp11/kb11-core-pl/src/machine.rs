@@ -66,9 +66,12 @@ pub struct Panel {
     /// The positions of the two rotary switches, in the order of their lamps.
     pub address_select: usize,
     pub data_select: usize,
-    /// For a processor that is halted or waits: all lamps, bit n for lamp n. The next start of the
-    /// core ends this.
-    pub held: Option<u64>,
+    /// For a processor that is halted or waits: the lamps before those of the devices, bit n for
+    /// lamp n. The next start of the core ends this.
+    pub held: Option<u128>,
+    /// The registers PANEL_DEVICES and PANEL_MIPS.
+    pub devices: u32,
+    pub mips: u32,
 }
 
 pub struct Machine {
@@ -91,8 +94,9 @@ pub struct Machine {
     /// The answers for the instruction that the core does now, and its number since the start.
     answers: Vec<Answer>,
     answers_for: u32,
-    /// The registers PANEL and PANEL_HOLD.
-    panel: (u32, u64),
+    /// The last values of the registers of the panel: PANEL, the three of PANEL_HOLD, PANEL_DEVICES
+    /// and PANEL_MIPS.
+    panel: [u32; 6],
     pub counts: Counts,
     clocks_at_start: (u64, u64),
 }
@@ -221,7 +225,8 @@ impl Machine {
             switches: 0,
             answers: Vec::new(),
             answers_for: 0,
-            panel: (0, !0),
+            // No value of the registers, so the first call writes all.
+            panel: [!0; 6],
             counts: Counts::default(),
             clocks_at_start: (0, 0),
         };
@@ -323,19 +328,30 @@ impl Machine {
     /// Shows this on the front panel, with the display register.
     pub fn set_panel(&mut self, p: Panel) {
         use map::panel as f;
-        let held = p.held.unwrap_or(self.panel.1);
-        if held != self.panel.1 {
-            self.write(map::PANEL_HOLD_LO, held as u32);
-            self.write(map::PANEL_HOLD_HI, (held >> 32) as u32);
-        }
+        let [_, low, high, more, ..] = self.panel;
+        let held = match p.held {
+            Some(v) => [v as u32, (v >> 32) as u32, (v >> 64) as u32],
+            None => [low, high, more],
+        };
         let v = u32::from(p.held.is_some()) << f::HOLD.lsb
             | (p.address_select as u32) << f::ADDRESS_SELECT.lsb
             | (p.data_select as u32) << f::DATA_SELECT.lsb
             | u32::from(self.m.cpu.display) << f::DISPLAY.lsb;
-        if v != self.panel.0 {
-            self.write(map::PANEL, v);
+        // The lamps that are held come before HOLD.
+        let new = [v, held[0], held[1], held[2], p.devices, p.mips];
+        let old = std::mem::replace(&mut self.panel, new);
+        for (n, register) in [
+            (1, map::PANEL_HOLD_LO),
+            (2, map::PANEL_HOLD_HI),
+            (3, map::PANEL_HOLD_MORE),
+            (4, map::PANEL_DEVICES),
+            (5, map::PANEL_MIPS),
+            (0, map::PANEL),
+        ] {
+            if new[n] != old[n] {
+                self.write(register, new[n]);
+            }
         }
-        self.panel = (v, held);
     }
 
     /// The brightness of the first lamps of the front panel, from 0 to 255.
@@ -573,7 +589,7 @@ impl Machine {
         let level = u32::from(self.m.bus.request()) << map::ctrl::LEVEL.lsb;
         let most = limit << map::ctrl::LIMIT.lsb;
         self.write(map::CTRL, map::ctrl::RUN.mask() | level | most);
-        self.panel.0 &= !map::panel::HOLD.mask();
+        self.panel[0] &= !map::panel::HOLD.mask();
         self.counts.starts += 1;
         let mut vector = None;
         let (s, data) = loop {

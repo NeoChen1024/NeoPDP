@@ -6,10 +6,12 @@
 //! picture has only cells, as the one that the PL makes.
 
 mod feed;
+mod work;
 
 use std::time::Duration;
 
 pub use feed::Feed;
+pub use work::{Activity, Rate, number};
 
 /// The picture in pixels, for each layout: the video mode of the PL.
 pub const WIDTH: usize = 1280;
@@ -36,6 +38,8 @@ pub struct Layout {
     /// The colours of the parts of a lamp (`shape`), off and on.
     pub lamp_off: [u32; 4],
     pub lamp_on: [u32; 4],
+    /// The colours of a segment of a number, off and on.
+    pub segment: [u32; 2],
     /// The part of the lamp at each of its 16 × 16 pixels: outside, rim,
     /// body, centre.
     pub shape: [u8; 256],
@@ -187,10 +191,19 @@ impl Brightness {
 pub struct Picture {
     layout: &'static Layout,
     pixels: Vec<u32>,
-    /// The place of the left upper pixel of each lamp.
-    lamps: Vec<usize>,
+    /// The cells of each lamp.
+    lamps: Vec<Vec<Cell>>,
     /// The level that each lamp shows.
     shown: Vec<Option<u8>>,
+}
+
+/// A cell of a lamp.
+struct Cell {
+    /// The place of its left upper pixel.
+    at: usize,
+    /// The part of the lamp at each of its pixels, as in [`Layout::shape`], or 4 for a pixel
+    /// of a segment.
+    parts: [u8; 128],
 }
 
 /// The numbers of a file in the form of `$readmemh`.
@@ -214,13 +227,16 @@ impl Picture {
         let tiles: Vec<usize> = hex(layout.tiles).collect();
         assert_eq!(map.len(), COLS * ROWS, "a generated file");
         let mut pixels = vec![0; WIDTH * HEIGHT];
-        let mut lamps = vec![0; layout.lamps];
+        let mut lamps: Vec<Vec<Cell>> = (0..layout.lamps).map(|_| Vec::new()).collect();
         for (k, &c) in map.iter().enumerate() {
             let at = (k / COLS) * 16 * WIDTH + (k % COLS) * 8;
             if c & 0x8000 != 0 {
-                if c & 0x4000 == 0 {
-                    lamps[c & 0xff] = at;
-                }
+                let (right, tile) = (c >> 14 & 1, c >> 8 & 0x3f);
+                let parts = std::array::from_fn(|k| match tile {
+                    0 => layout.shape[k / 8 * 16 + 8 * right + k % 8],
+                    n => (tiles[n * 16 + k / 8] >> (7 - k % 8) & 1) as u8 * 4,
+                });
+                lamps[c & 0xff].push(Cell { at, parts });
                 continue;
             }
             let (fore, back) = (layout.palette[c >> 12 & 7], layout.palette[c >> 9 & 7]);
@@ -251,10 +267,14 @@ impl Picture {
                 continue;
             }
             changed = true;
-            let colours: [u32; 4] =
-                std::array::from_fn(|k| mix(l.lamp_off[k], l.lamp_on[k], level));
-            for (k, &part) in l.shape.iter().enumerate() {
-                self.pixels[self.lamps[n] + k / 16 * WIDTH + k % 16] = colours[usize::from(part)];
+            let colours: [u32; 5] = std::array::from_fn(|k| match k {
+                4 => mix(l.segment[0], l.segment[1], level),
+                _ => mix(l.lamp_off[k], l.lamp_on[k], level),
+            });
+            for cell in &self.lamps[n] {
+                for (k, &part) in cell.parts.iter().enumerate() {
+                    self.pixels[cell.at + k / 8 * WIDTH + k % 8] = colours[usize::from(part)];
+                }
             }
         }
         changed

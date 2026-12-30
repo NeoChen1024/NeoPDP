@@ -10,7 +10,7 @@ pub mod core {
     /// Value of the ID register.
     pub const ID_VALUE: u32 = 0x4b42_3131;
     /// Version of the register map.
-    pub const VERSION_VALUE: u32 = 6;
+    pub const VERSION_VALUE: u32 = 7;
     /// Bus address of the HP memory. The reserved region of the board interface: docs/pl-interface.md of https://github.com/NeoChen1024/PYNQ-Z2, tag pl-interface-v1. A word of the guest memory has 2 bytes, the low byte first.
     pub const HP_BASE: u32 = 0x1f00_0000;
     /// Size of the HP memory in bytes.
@@ -25,7 +25,7 @@ pub mod core {
     /// Version of this register map. Access: ro.
     pub const VERSION: Reg = Reg {
         offset: 0x004,
-        reset: 0x0000_0006,
+        reset: 0x0000_0007,
     };
 
     /// The first 32 bits of the git commit of the build. The Vivado script sets it. Access: ro.
@@ -139,6 +139,24 @@ pub mod core {
     /// The lamps 32 to 63 in the same way. Access: rw.
     pub const PANEL_HOLD_HI: Reg = Reg {
         offset: 0x058,
+        reset: 0x0000_0000,
+    };
+
+    /// The next lamps, from lamp 64, in the same way. Access: rw.
+    pub const PANEL_HOLD_MORE: Reg = Reg {
+        offset: 0x05c,
+        reset: 0x0000_0000,
+    };
+
+    /// The lamps of the devices. In each field, the most significant bit is the left lamp of the signal in spec/pdp11/panel.toml. Access: rw.
+    pub const PANEL_DEVICES: Reg = Reg {
+        offset: 0x060,
+        reset: 0x0000_0000,
+    };
+
+    /// The number of the front panel. Access: rw.
+    pub const PANEL_MIPS: Reg = Reg {
+        offset: 0x064,
         reset: 0x0000_0000,
     };
 
@@ -397,6 +415,69 @@ pub mod core {
         pub const DISPLAY: Field = Field {
             lsb: 16,
             width: 16,
+        };
+    }
+
+    /// Fields of [`PANEL_HOLD_MORE`].
+    pub mod panel_hold_more {
+        use super::Field;
+
+        /// The lamps 64 to 84: the signals status to wait. The lamps of the core are off while PANEL.HOLD is 1. Access: rw.
+        pub const LAMPS: Field = Field {
+            lsb: 0,
+            width: 21,
+        };
+    }
+
+    /// Fields of [`PANEL_DEVICES`].
+    pub mod panel_devices {
+        use super::Field;
+
+        /// The signal ethernet. Access: rw.
+        pub const ETHERNET: Field = Field {
+            lsb: 0,
+            width: 2,
+        };
+
+        /// The signal slip. Access: rw.
+        pub const SLIP: Field = Field {
+            lsb: 2,
+            width: 2,
+        };
+
+        /// The signal lines. Access: rw.
+        pub const LINES: Field = Field {
+            lsb: 4,
+            width: 9,
+        };
+
+        /// The signal tape. Access: rw.
+        pub const TAPE: Field = Field {
+            lsb: 13,
+            width: 2,
+        };
+
+        /// The signal disk_rk. Access: rw.
+        pub const DISK_RK: Field = Field {
+            lsb: 15,
+            width: 8,
+        };
+
+        /// The signal disk_rp. Access: rw.
+        pub const DISK_RP: Field = Field {
+            lsb: 23,
+            width: 8,
+        };
+    }
+
+    /// Fields of [`PANEL_MIPS`].
+    pub mod panel_mips {
+        use super::Field;
+
+        /// The signal mips of spec/pdp11/panel.toml, with its left lamp in the most significant bit. Access: rw.
+        pub const LAMPS: Field = Field {
+            lsb: 0,
+            width: 23,
         };
     }
 

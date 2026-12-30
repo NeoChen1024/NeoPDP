@@ -251,14 +251,14 @@ wrong guesses, 7 and 6 new starts of the front end by R, and 73 and 37 loads tha
 strategies of the placement: the setup slack at 10 ns is 0.15 ns (`ExtraTimingOpt`) and 0.03 ns
 (`Explore`). The core uses 24300 LUTs, 10700 registers, 21 RAMB36 and 16 RAMB18. This was before the
 floating point. **[measured]** 2026-12-30: the complete design of `make synth-pdp11` with the floating point and the
-front panel has a setup slack of 0.006 ns at 10 ns for the speed grade -1. It uses 34480 LUTs, 15825 registers, 44 RAMB36, 23 RAMB18
-and 8 DSP blocks. The front panel is 665 of these LUTs.
+front panel has a setup slack of -0.059 ns at 10 ns for the speed grade -1. It uses 34582 LUTs, 16297 registers, 45 RAMB36, 23 RAMB18
+and 8 DSP blocks. The front panel is 718 of these LUTs.
 
 **The speed grade.** The chip of the board has the speed grade -1. Design decision, 2026-12-29: Vivado builds the
 design for -1, but the setup time must only be right for -2. This gives room for more logic, and a path becomes
 slower than -1 permits only if it must. The hold time must be right for -1. `build.sh` prints the slacks for both.
 
-- **[measured]** 2026-12-30: the same design has a setup slack of 0.006 ns for -1 and of 1.777 ns for -2.
+- **[measured]** 2026-12-30: the same design has a setup slack of -0.059 ns for -1 and of 1.617 ns for -2.
 - The setup slack of Vivado is for the slow corner of the chip. **[measured]** 2026-12-29, `xadc` of Linux: the chip has
   53 °C to 55 °C and a core voltage of 1.02 V during the tests.
 - **[measured]** 2026-12-29: a build for -2 with 1.95 ns too much for -1, and a build for -3 with 3.30 ns too much, did

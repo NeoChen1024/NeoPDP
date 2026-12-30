@@ -171,7 +171,7 @@ module kb11_core
   logic page_clear;
   logic [15:0] reg_word, page_pdr;
   logic [4:0] s_at, s_at1;
-  logic fp_full, fp_empty, fp_quiet, fp_done, fp_fail, fp_claim_end;
+  logic fp_full, fp_empty, fp_busy, fp_quiet, fp_done, fp_fail, fp_claim_end;
   fp_part_t fp_part;
   logic [15:0] fp_words[4], fp_result, fps;
   logic m_own_q;  // the load of the clock before has the place of a word of kb11_fpu.sv
@@ -1053,6 +1053,7 @@ module kb11_core
           fp_place.fp_ahead, fp_place.fp_pair, fp_place.fp_constant, fp_place.fp_claims, !fp_place.alu, fp_place.imm}),
       .full(fp_full),
       .empty(fp_empty),
+      .busy(fp_busy),
       .quiet(fp_quiet),
       .next_free(window_room),
       .next(r_num),
@@ -2521,7 +2522,14 @@ module kb11_core
   // that are in registers, and the two can be of different references. A load or a store is more
   // important than the fetch of an instruction. Work that goes away later also shows.
   always_ff @(posedge clk) begin
-    {view.mode, view.relocate, view.wide} <= {status.mode, relocate, wide};
+    {view.status, view.flags, view.relocate, view.wide, view.spaces} <= {status, flags, relocate, wide, spaces};
+    view.request <= request;
+    view.fp <= !fp_empty;
+    view.window <= tail - head;
+    view.retired <= c_last_place;
+    view.units <= {x_valid[0], x_valid[1], m_valid, ms_valid, unit_busy[0], unit_busy[1], fp_busy, reg_valid};
+    view.i_miss <= f_busy;
+    view.d_miss <= miss != M_NO;
     if (m_valid && m_good) {view.pa, view.va, view.d_space} <= {m_pa, m_va, m_load.map[0]};
     else if (ms_valid) {view.pa, view.va, view.d_space} <= {ms_pa, ms_va, ms_store.map[0]};
     else if (f_view_valid) {view.pa, view.va, view.d_space} <= {f_view_pa, f_view_pc, 1'b0};

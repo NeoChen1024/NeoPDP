@@ -12,7 +12,9 @@ repository, or to that of --root. The outputs are:
   DIR/panel_tiles.hex   one byte for each line of each tile
 
 A word of the map is {0, colour of the 1 pixels [2:0], colour of the 0 pixels
-[2:0], tile [8:0]} for a text cell, or {1, right half, 6'b0, lamp [7:0]}. The
+[2:0], tile [8:0]} for a text cell, or {1, right half, tile [5:0], lamp [7:0]}.
+A lamp with the tile 0 is round. With another tile, the lamp is a segment of a
+number, and the tile has its part in this cell. The
 generator draws the text and the frames, and each different pattern of a cell
 is one tile. The most significant bit of a tile byte is the left pixel.
 
@@ -34,6 +36,8 @@ CELL_W, CELL_H = 8, 16
 LAMP_CELLS = 4  # the width of a lamp column
 LAMP_SIZE = 16  # a lamp is two cells wide, in the middle of its column
 MAX_TILES, MAX_LAMPS, MAX_COLOURS = 512, 256, 8
+MAX_SEGMENT_TILES = 63
+DIGIT = (5, 4)  # the cells of a digit with seven segments
 CLOCK_NS = 10  # of the core in the PL
 SWEEP_MORE = 4  # the least clocks of a sweep after those of the lamps
 
@@ -141,6 +145,7 @@ PLATE = {
     "D": (13, [[(0, 20), (0, 0), (5, 0)] + arc(5, 10, 8, 10, -90, 90) + [(0, 20)]]),
     "-": (7, [[(0, 11), (7, 11)]]),
     "/": (8, [[(0, 20), (8, 0)]]),
+    "B": (13, [[(0, 20), (0, 0), (7, 0)] + arc(7, 5, 5, 5, -90, 90) + [(0, 10)], [(7, 10)] + arc(7, 15, 6, 5, -90, 90) + [(0, 20)]]),
     "1": (5, [[(0, 4), (5, 0), (5, 20)]]),
     "7": (11, [[(0, 0), (11, 0), (3, 20)]]),
     "0": (12, [arc(6, 6, 6, 6, 180, 360) + arc(6, 14, 6, 6, 0, 180) + [(0, 6)]]),
@@ -168,6 +173,42 @@ def plate(pic, text, box, colour):
                         if math.hypot(dx - t * (bx - ax), dy - t * (by - ay)) <= half:
                             pic.dot(px, py, colour)
         x += scale * (cw + gap)
+
+
+def segments() -> list:
+    """The segments a to g of a digit: for each one, its tile in each of its cells (column, row).
+    A cell has the pixels of one segment, so one lamp gives the brightness of a cell."""
+    right, top, middle, bottom = DIGIT[0] * CELL_W - 5, 3, 31, 59
+    flat = lambda y0: lambda x, y: abs(y - y0) <= 3 and 8 + abs(y - y0) <= x < DIGIT[0] * CELL_W - 8 - abs(y - y0)
+    tall = lambda x0, y0, y1: lambda x, y: abs(x - x0) <= 3 and y0 + 1 + abs(x - x0) <= y < y1 - abs(x - x0)
+    parts = [flat(top), tall(right, top, middle), tall(right, middle, bottom), flat(bottom)]
+    parts += [tall(4, middle, bottom), tall(4, top, middle), flat(middle)]
+    out, seen = [], set()
+    for inside in parts:
+        cells = {}
+        for c in range(DIGIT[0]):
+            for r in range(DIGIT[1]):
+                pixel = lambda x, y: inside(c * CELL_W + x, r * CELL_H + y)
+                tile = bytes(sum(pixel(x, y) << (CELL_W - 1 - x) for x in range(CELL_W)) for y in range(CELL_H))
+                if any(tile):
+                    if (c, r) in seen:
+                        raise PanelError(f"two segments in the cell {c}, {r} of a digit")
+                    seen.add((c, r))
+                    cells[c, r] = tile
+        out.append(cells)
+    return out
+
+
+def number(at) -> list:
+    """The lamps of a number to 199.9 from the cell `at`: the 1 of the hundreds, the segments a to g of the
+    tens and of the ones, the point, and those of the tenths. For each one, its tile in each of its cells."""
+    digit, (c0, r0) = segments(), at
+    move = lambda cells, dc: {(r0 + r, c0 + dc + c): tile for (c, r), tile in cells.items()}
+    # The point is in the middle of its two cells.
+    left, right = (bytes([0] * 9 + rows + [0]) for rows in ([3, 7, 7, 7, 7, 3], [0xC0, 0xE0, 0xE0, 0xE0, 0xE0, 0xC0]))
+    one = move(digit[1], 1 - DIGIT[0]) | move(digit[2], 1 - DIGIT[0])
+    tens, ones, tenths = ([move(s, dc) for s in digit] for dc in (2, 8, 15))
+    return [one, *tens, *ones, move({(0, 3): left, (1, 3): right}, 13), *tenths]
 
 
 def rgb(text) -> int:
@@ -265,10 +306,28 @@ def build(data: dict, fonts: dict) -> dict:
             for half in (0, 1):
                 if (r, c + half) in pic.lamp or any(pic.ink[r * CELL_H + d][(c + half) * CELL_W] for d in range(CELL_H)):
                     raise PanelError(f"{g['signal']}: a lamp at {(r, c + half)} is on something else")
-                pic.lamp[r, c + half] = (len(lamps), half)
+                pic.lamp[r, c + half] = half << 14 | len(lamps)
             lamps.append((c * CELL_W, r * CELL_H))
         if g["title"]:
             pic.text(fonts["title"], g["title"], (col * CELL_W, row * CELL_H, wide, CELL_H), 2, white)
+    tiles = {bytes(CELL_H): 0}
+    for g in data.get("number", []):
+        parts = number(g["at"])
+        groups.append({"signal": g["signal"], "first": len(lamps), "count": len(parts), "source": g["source"]})
+        for part in parts:
+            for (r, c), tile in part.items():
+                if not (0 <= r < pic.rows and 0 <= c < pic.cols):
+                    raise PanelError(f"{g['signal']}: the number is outside")
+                if (r, c) in pic.lamp or any(any(row[c * CELL_W : (c + 1) * CELL_W]) for row in pic.ink[r * CELL_H : (r + 1) * CELL_H]):
+                    raise PanelError(f"{g['signal']}: a segment at {(r, c)} is on something else")
+                pic.lamp[r, c] = tiles.setdefault(tile, len(tiles)) << 8 | len(lamps)
+            (r, c), *_ = part
+            lamps.append((c * CELL_W, r * CELL_H))
+        wide = max(c for part in parts for _, c in part) + 1 - g["at"][0]
+        box = (g["at"][0] * CELL_W, (g["at"][1] - 1) * CELL_H, wide * CELL_W, CELL_H)
+        pic.text(fonts["title"], g["title"], box, 2, white)
+    if len(tiles) > MAX_SEGMENT_TILES + 1:
+        raise PanelError(f"{len(tiles)} tiles of segments")
     if len(lamps) > MAX_LAMPS:
         raise PanelError(f"{len(lamps)} lamps")
     for t in data["text"]:
@@ -278,12 +337,11 @@ def build(data: dict, fonts: dict) -> dict:
         else:
             pic.text(fonts[t["font"]], t["text"], box, 2, white)
 
-    tiles, cells = {bytes(CELL_H): 0}, []
+    cells = []
     for r in range(pic.rows):
         for c in range(pic.cols):
             if (r, c) in pic.lamp:
-                n, half = pic.lamp[r, c]
-                cells.append(0x8000 | half << 14 | n)
+                cells.append(0x8000 | pic.lamp[r, c])
                 continue
             tile = bytes(
                 sum(pic.ink[r * CELL_H + y][c * CELL_W + x] << (CELL_W - 1 - x) for x in range(CELL_W))
@@ -300,6 +358,7 @@ def build(data: dict, fonts: dict) -> dict:
         "tau_ms": data["lamp"]["tau_ms"],
         "off": [rgb(v) for v in data["lamp"]["off"]],
         "on": [rgb(v) for v in data["lamp"]["on"]],
+        "segment": [rgb(v) for v in data["lamp"]["segment"]],
         "groups": groups,
         "lamps": lamps,
         "cells": cells,
@@ -356,6 +415,7 @@ def render_rs(b: dict, source: str, files: str) -> str:
         f"    palette: &[{hexed(v for _, v in b['palette'])}],",
         f"    lamp_off: [{hexed(b['off'])}],",
         f"    lamp_on: [{hexed(b['on'])}],",
+        f"    segment: [{hexed(b['segment'])}],",
         "    shape: [",
         *rust_list(shape(), str, LAMP_SIZE),
         "    ],",
@@ -414,6 +474,8 @@ def render_sv(b: dict, source: str) -> str:
         + table([v for _, v in b["palette"]] + [0] * (MAX_COLOURS - len(b["palette"])), colour) + ";",
         f"  localparam logic [23:0] LAMP_OFF[4] = '{table(b['off'], colour)};",
         f"  localparam logic [23:0] LAMP_ON[4] = '{table(b['on'], colour)};",
+        "  // The colours of a segment of a number, off and on.",
+        f"  localparam logic [23:0] SEGMENT[2] = '{table(b['segment'], colour)};",
         "  // The part of the lamp at each of its 16 x 16 pixels.",
         f"  localparam logic [1:0] SHAPE[{LAMP_SIZE * LAMP_SIZE}] = '{{",
         rows_of(shape(), lambda v: f"2'd{v}", LAMP_SIZE),

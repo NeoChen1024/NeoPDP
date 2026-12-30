@@ -78,7 +78,9 @@ module kb11_pl
   logic [15:0] record_ps, record_pc;
   view_t view;
   logic hold;
-  logic [63:0] held;
+  logic [84:0] held;
+  logic [30:0] devices;
+  logic [22:0] mips;
   logic [2:0] address_select;
   logic [1:0] data_select;
   logic [15:0] display;
@@ -96,9 +98,8 @@ module kb11_pl
   );
 
   /* verilator lint_off ASCRANGE */  // lamp 0 is the first one
-  logic [0:panel_pkg::LAMPS-1] lamps, held_lamps;
+  logic [0:panel_pkg::LAMPS-1] lamps;
   /* verilator lint_on ASCRANGE */
-  always_comb for (int n = 0; n < panel_pkg::LAMPS; n++) held_lamps[n] = held[n];
-  kb11_panel signals (.held(held_lamps), .*);
+  kb11_panel signals (.*);
   panel_lamps brightness (.a(lamp_a), .q(lamp_q), .*);
 endmodule

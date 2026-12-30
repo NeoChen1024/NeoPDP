@@ -73,6 +73,7 @@ module pdp10_pl
   record_t rec;
   view_t view;
   logic [31:0] panel;
+  logic [22:0] mips;
   logic [7:0] lamp_a, lamp_q;
   logic [0:panel_pkg::LAMPS-1] lamps;
   pdp10_panel signals (.ps(panel), .*);

@@ -10,15 +10,15 @@ use engine::config::Interface;
 use engine::ethernet::Action;
 use engine::nat::{self, Nat, Network};
 use engine::terminal::ESCAPE;
-use engine::{Dz11, Kind, Reply};
+use engine::{Dz11, Kind, Reply, Work};
 use front_panel::{Layout, MAX_LAMPS};
 use kb11_machine::{Cycle, DiskType, INSTRUCTION, LINE, MEMORY_MAX, State};
-use kb11_panel::table::{LAMPS, LAYOUT};
+use kb11_panel::table::{ETHERNET, LAMPS, LAYOUT, LINES, SLIP};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::cmd::{Cmd, TABLE};
-use crate::panel::{Console, for_pl, sample};
+use crate::panel::{Console, Panel, for_pl, sample};
 use crate::processor::{Choice, Processor};
 use crate::slip::{self, Decoder, Slip};
 
@@ -76,6 +76,7 @@ pub struct Kb11 {
     /// Its processor, for a machine with another memory.
     choice: Choice,
     pub console: Console,
+    panel: Panel,
     /// `--pace normal`: the line clock follows the clock of the host.
     clock: Option<LineClock>,
     /// The network on the second DL11.
@@ -110,6 +111,7 @@ impl Kb11 {
             machine: Processor::new(&choice, kb11_machine::MEMORY)?,
             choice,
             console: Console::default(),
+            panel: Panel::default(),
             clock: None,
             slip: None,
             ethernet: None,
@@ -169,6 +171,7 @@ impl Kb11 {
         };
         let mut answers = Vec::new();
         for frame in frames {
+            self.panel.note(ETHERNET, 1);
             match network.arrives(&frame) {
                 Action::Send(datagram) => nat.send(datagram),
                 Action::Answer(frame) => answers.push(frame),
@@ -476,10 +479,12 @@ impl engine::Machine for Kb11 {
                 Ok("a DEUNA".into())
             }
             Own::Frame(frame) => {
+                e.m.panel.note(ETHERNET, 0);
                 e.m.machine.bus.ethernet_input(frame);
                 Ok(String::new())
             }
             Own::Slip(datagram) => {
+                e.m.panel.note(SLIP, 0);
                 let bus = &mut e.m.machine.bus;
                 if bus
                     .serial
@@ -532,6 +537,7 @@ impl engine::Machine for Kb11 {
         if let (Some(line), Some(s)) = (&mut e.m.machine.bus.serial, &mut e.m.slip) {
             let output = std::mem::take(&mut line.output);
             for d in output.into_iter().filter_map(|c| s.decoder.take(c)) {
+                e.m.panel.note(SLIP, 1);
                 s.nat.send(d);
             }
         }
@@ -552,13 +558,25 @@ impl engine::Machine for Kb11 {
         [state].into_iter().chain(self.machine.pl_stats()).collect()
     }
 
+    fn note(&mut self, work: Work) {
+        self.panel.note(
+            LINES,
+            match work {
+                Work::Console => 0,
+                Work::Line(n) => n + 1,
+            },
+        );
+    }
+
     fn own_lamps(&self) -> bool {
         matches!(self.machine, Processor::Pl(_))
     }
 
     fn lamps(e: &mut Engine, now: Instant) {
+        let (count, skipped) = e.counts();
+        let done = count - skipped;
         if let Processor::Pl(m) = &mut e.m.machine {
-            for_pl(m, &e.m.console, e.running);
+            for_pl(m, &mut e.m.panel, &e.m.console, e.running, done, now);
             if e.feed.frame_due(now) {
                 let mut f = [0; MAX_LAMPS];
                 m.brightness(&mut f[..LAMPS]);
@@ -566,7 +584,8 @@ impl engine::Machine for Kb11 {
             }
             return;
         }
-        let s = sample(&e.m.machine, &e.m.console, e.running);
+        let mut s = sample(&e.m.machine, &e.m.console, e.running);
+        e.m.panel.show(&mut s, &e.m.machine, done, now);
         e.feed.sample(s, now);
     }
 }

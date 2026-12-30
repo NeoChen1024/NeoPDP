@@ -50,6 +50,8 @@ pub struct Tm11 {
     /// The end of the function. Without one, the control unit is ready.
     done_at: Option<Time>,
     request: bool,
+    /// The functions so far, for the front panel.
+    pub functions: u32,
 }
 
 impl Tm11 {
@@ -67,6 +69,11 @@ impl Tm11 {
         if let Some(unit) = self.units.get_mut(n) {
             *unit = Unit::default();
         }
+    }
+
+    /// A tape rewinds.
+    pub fn rewinding(&self) -> bool {
+        self.units.iter().any(|u| u.rewind_at.is_some())
     }
 
     // ---- The time and the interrupt ----------------------------------------------------
@@ -193,6 +200,7 @@ impl Tm11 {
         self.errors = 0;
         // A unit that rewinds takes the function when it is at the start.
         self.done_at = Some(unit.rewind_at.unwrap_or(now).max(now) + FUNCTION);
+        self.functions = self.functions.wrapping_add(1);
     }
 
     // ---- The functions -----------------------------------------------------------------

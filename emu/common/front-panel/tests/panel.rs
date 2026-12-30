@@ -1,11 +1,12 @@
 //! The tests of the crate, with the layout of the PDP-11/70.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use front_panel::{
-    Brightness, HEIGHT, Layout, MAX_LAMPS, Meter, Picture, Sample, Shares, Signal, WIDTH,
+    Activity, Brightness, HEIGHT, Layout, MAX_LAMPS, Meter, Picture, Rate, Sample, Shares, Signal,
+    WIDTH, number,
 };
-use table::{ADDRESS, ADDRESS_SELECT, D_SPACE, DATA, DATA_SELECT, LAMPS, LAYOUT};
+use table::{ADDRESS, ADDRESS_SELECT, D_SPACE, DATA, DATA_SELECT, LAMPS, LAYOUT, MIPS, SLIP, TAPE};
 
 #[allow(dead_code)]
 #[rustfmt::skip]
@@ -115,4 +116,90 @@ fn a_lamp_changes_only_its_own_pixels() {
     // SUPER I is the second position of the second column, 6 lamp columns on.
     changes_only(ADDRESS_SELECT.first + 5, 8 + 4 * 30 + 1, 17);
     changes_only(DATA_SELECT.first, 8 + 4 * 24 + 1, 29);
+}
+
+// The segments of the number 47.2: the tens are b c f g, the ones a b c, the tenths a b d e g.
+#[test]
+fn a_number_has_its_segments() {
+    let segments = |n: u64| {
+        let v = number(n);
+        (v >> 22, v >> 15 & 0x7f, v >> 8 & 0x7f, v >> 7 & 1, v & 0x7f)
+    };
+    let (four, seven, two) = (0b0110011, 0b1110000, 0b1101101);
+    assert_eq!(segments(472), (0, four, seven, 1, two));
+    // No 0 before the ones.
+    assert_eq!(segments(2), (0, 0, 0b1111110, 1, two));
+    assert_eq!(segments(1888), (1, 0x7f, 0x7f, 1, 0x7f));
+    assert_eq!((number(1888), number(5000)), ((1 << 23) - 1, number(1999)));
+}
+
+#[test]
+fn the_rate_changes_once_in_a_second() {
+    let start = Instant::now();
+    let at = |ms: u64| start + Duration::from_millis(ms);
+    let mut r = Rate::default();
+    // 47.2 million in 1 s, then 11.8 million in 2 looks of the next one.
+    let looks = [
+        (0, 0, 0),
+        (999, 47_000_000, 0),
+        (1000, 47_200_000, number(472)),
+        (1500, 59_000_000, number(472)),
+        (2000, 59_000_000, number(118)),
+        // No looks for a long time, and a smaller count.
+        (9000, 60_000_000, 0),
+        (10_000, 61_000_000, number(10)),
+        (11_000, 1000, 0),
+    ];
+    for (ms, count, lamps) in looks {
+        assert_eq!(r.show(count, at(ms)), lamps, "after {ms} ms");
+    }
+}
+
+#[test]
+fn a_lamp_of_a_device_is_on_for_40_ms() {
+    let mut w = Activity::default();
+    let show = |w: &Activity, ms: u64| {
+        let mut s = Sample::default();
+        w.show(
+            &[TAPE, SLIP],
+            &mut s,
+            Instant::now() + Duration::from_millis(ms),
+        );
+        (s.get(TAPE), s.get(SLIP))
+    };
+    // The first count is only the start.
+    w.count(TAPE, 1, 5);
+    w.count(TAPE, 1, 5);
+    assert_eq!(show(&w, 0), (0, 0));
+    w.count(TAPE, 1, 6);
+    w.note(SLIP, 0);
+    assert_eq!((show(&w, 0), show(&w, 60)), ((0b01, 0b10), (0, 0)));
+}
+
+/// The number is at the cell 132, 38. Its digits have 40 x 64 pixels, and each lamp changes only its own.
+#[test]
+fn a_segment_changes_only_its_own_pixels() {
+    let dark = Picture::new(&LAYOUT);
+    let mut seen = vec![false; WIDTH * HEIGHT];
+    for n in MIPS.first..MIPS.first + MIPS.count {
+        let mut on: Shares = [0; MAX_LAMPS];
+        on[n] = 255;
+        let mut p = Picture::new(&LAYOUT);
+        assert!(p.show(&on));
+        let mut count = 0;
+        for k in (0..WIDTH * HEIGHT).filter(|&k| p.pixels()[k] != dark.pixels()[k]) {
+            let (x, y) = (k % WIDTH, k / WIDTH);
+            assert!((132 * 8..152 * 8).contains(&x) && (38 * 16..42 * 16).contains(&y));
+            assert!(
+                !std::mem::replace(&mut seen[k], true),
+                "lamp {n} at {x}, {y}"
+            );
+            assert_eq!(
+                (dark.pixels()[k], p.pixels()[k]),
+                (LAYOUT.segment[0], LAYOUT.segment[1])
+            );
+            count += 1;
+        }
+        assert!(count >= 32, "lamp {n} has {count} pixels");
+    }
 }

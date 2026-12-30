@@ -9,14 +9,14 @@ the start of the register window on M_AXI_GP0.
 
 The core of the PDP-11 with its memory bridge (docs/pdp11/core.md). The PS gives it the state and a limit, does the accesses to the devices that have an effect, and does the instructions that the logic does not have.
 
-- ID: 0x4B423131. Version: 6.
+- ID: 0x4B423131. Version: 7.
 - Window: 0x100000 bytes.
 - HP memory: 0x1F000000, 0x1000000 bytes. The reserved region of the board interface: docs/pl-interface.md of https://github.com/NeoChen1024/PYNQ-Z2, tag pl-interface-v1. A word of the guest memory has 2 bytes, the low byte first.
 
 | Offset | Name | Access | Reset | Description |
 |---|---|---|---|---|
 | 0x000 | ID | ro | 0x4B423131 | Constant. Identifies the design. Read it before any other register. |
-| 0x004 | VERSION | ro | 0x00000006 | Version of this register map. |
+| 0x004 | VERSION | ro | 0x00000007 | Version of this register map. |
 | 0x008 | BUILD | ro | 0x00000000 | The first 32 bits of the git commit of the build. The Vivado script sets it. |
 | 0x00C | CAPS | ro | 0x00000000 | The sizes of this bitstream. |
 | 0x010 | CTRL | wo | 0x00000000 | Commands. |
@@ -36,6 +36,9 @@ The core of the PDP-11 with its memory bridge (docs/pdp11/core.md). The PS gives
 | 0x050 | PANEL | rw | 0x00000001 | The front panel (docs/common/front-panel.md). The core gives the lamps, or PANEL_HOLD does. |
 | 0x054 | PANEL_HOLD_LO | rw | 0x00000000 | The lamps 0 to 31 of spec/pdp11/panel.toml while PANEL.HOLD is 1: bit n is lamp n. |
 | 0x058 | PANEL_HOLD_HI | rw | 0x00000000 | The lamps 32 to 63 in the same way. |
+| 0x05C | PANEL_HOLD_MORE | rw | 0x00000000 | The next lamps, from lamp 64, in the same way. |
+| 0x060 | PANEL_DEVICES | rw | 0x00000000 | The lamps of the devices. In each field, the most significant bit is the left lamp of the signal in spec/pdp11/panel.toml. |
+| 0x064 | PANEL_MIPS | rw | 0x00000000 | The number of the front panel. |
 | 0x400 | STATE | rw | | 128 words of 32 bits. The state of the core. The PS reads it only after a stop, and writes it only while STATUS.STATE is not RUNS. The numbers are those of the port `set_at` of rtl/pdp11/core/kb11_core.sv. |
 | 0x800 | TRACE | ro | | 512 words of 32 bits. The last ends of instructions, in a ring: the PC in the bits 15:0, and the PS in the bits 31:16. One word is for one or two instructions. |
 | 0x1800 | PANEL_LAMPS | ro | | 256 words of 32 bits. The brightness of the lamps of the front panel, from 0 to 255: word n is lamp n of spec/pdp11/panel.toml. |
@@ -122,3 +125,26 @@ The core of the PDP-11 with its memory bridge (docs/pdp11/core.md). The PS gives
 | 6:4 | ADDRESS_SELECT | rw | The position of this switch, in the order of its lamps in spec/pdp11/panel.toml. |
 | 9:8 | DATA_SELECT | rw | The position of this switch, in the order of its lamps. |
 | 31:16 | DISPLAY | rw | The display register, for its position of DATA SELECT. |
+
+### PANEL_HOLD_MORE
+
+| Bits | Name | Access | Description |
+|---|---|---|---|
+| 20:0 | LAMPS | rw | The lamps 64 to 84: the signals status to wait. The lamps of the core are off while PANEL.HOLD is 1. |
+
+### PANEL_DEVICES
+
+| Bits | Name | Access | Description |
+|---|---|---|---|
+| 1:0 | ETHERNET | rw | The signal ethernet. |
+| 3:2 | SLIP | rw | The signal slip. |
+| 12:4 | LINES | rw | The signal lines. |
+| 14:13 | TAPE | rw | The signal tape. |
+| 22:15 | DISK_RK | rw | The signal disk_rk. |
+| 30:23 | DISK_RP | rw | The signal disk_rp. |
+
+### PANEL_MIPS
+
+| Bits | Name | Access | Description |
+|---|---|---|---|
+| 22:0 | LAMPS | rw | The signal mips of spec/pdp11/panel.toml, with its left lamp in the most significant bit. |

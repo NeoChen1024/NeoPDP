@@ -28,7 +28,7 @@ The pipelined core with its memory bridge (docs/pdp10/core.md, "Step P6"). The P
 gives it the state and a limit, does the I/O instructions, and does the \
 instructions that the logic does not have."""
 id = 0x5044_5058       # "PDPX"
-version = 2
+version = 3
 window_bytes = 0x10_0000
 
 [block.hp]
@@ -50,7 +50,7 @@ description = "Constant. Identifies the design. Read it before any other registe
 name = "VERSION"
 offset = 0x004
 access = "ro"
-reset = 2
+reset = 3
 description = "Version of this register map."
 
 [[block.register]]
@@ -374,6 +374,19 @@ name = "IMP"
 lsb = 0
 width = 2
 description = "The signal imp."
+
+[[block.register]]
+name = "PANEL_MIPS"
+offset = 0x05C
+access = "rw"
+reset = 0
+description = "The number of the front panel."
+
+[[block.register.field]]
+name = "LAMPS"
+lsb = 0
+width = 23
+description = "The signal mips of spec/pdp10/panel.toml, with its left lamp in the most significant bit."
 
 [[block.memory]]
 name = "STATE"

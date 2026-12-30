@@ -34,16 +34,18 @@ module panel_lamps
     shown = '{default: '0};
   end
 
-  logic [7:0] n0, n1, n2;
+  localparam int CLOCKS = $clog2(SWEEP);
+  logic [CLOCKS-1:0] n0;
+  logic [7:0] n1, n2;
   logic v1, v2, on;
   logic [BITS-1:0] old, sum;
   always_ff @(posedge clk) begin
-    n0 <= n0 == 8'(SWEEP - 1) ? '0 : n0 + 8'd1;
+    n0 <= n0 == CLOCKS'(SWEEP - 1) ? '0 : n0 + 1'b1;
 
-    n1 <= n0;
-    v1 <= n0 < 8'(LAMPS);
-    on <= n0 < 8'(LAMPS) && lamps[n0];
-    old <= sums[n0];
+    n1 <= 8'(n0);
+    v1 <= n0 < CLOCKS'(LAMPS);
+    on <= n0 < CLOCKS'(LAMPS) && lamps[8'(n0)];
+    old <= sums[8'(n0)];
 
     n2 <= n1;
     v2 <= v1;
@@ -59,7 +61,7 @@ module panel_lamps
     blank <= sync[1];
     if (sync[1] && !blank) wants <= 1'b1;
     // The last clocks of a sweep have no lamp.
-    if (n0 == 8'(SWEEP - 1)) begin
+    if (n0 == CLOCKS'(SWEEP - 1)) begin
       copies <= wants;
       wants <= 1'b0;
     end

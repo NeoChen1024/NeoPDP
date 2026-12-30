@@ -255,6 +255,25 @@ those of the handbook (chapter 11) **[manual]**:
   lamps are always off.
 - MASTER is on if the last cycle went to the I/O page.
 
+The areas over the console and below it have lamps that the 11/70 does not have:
+
+| Lamps | What they show |
+|---|---|
+| PROCESSOR STATUS | The PS without the two modes: the second register set, the priority, T, N, Z, V, C |
+| PREV MODE | The previous mode |
+| SPLIT I-D | The modes that have a D space |
+| BUS REQUEST | The highest level at which a device requests an interrupt |
+| FP11 | The next instruction is one of the floating point. With the core in the PL: the floating point has one |
+| WAIT | The processor waits for an interrupt |
+| RP06 RP07 DISK, RK05 DISK, TAPE | A drive does a command; a tape rewinds |
+| TERMINAL LINES, SLIP, ETHERNET | Characters, datagrams or frames |
+| INSTRUCTION WINDOW | The places in the window of the core: a lamp is on from its number on |
+| RETIRED | One or two instructions end in a clock. The brightness of the two lamps together is the number of instructions in each clock |
+| UNITS | The two ALUs, a load, a store, the two units for MUL, DIV and ASH, the floating point, an access to a register of a device |
+| MISS | A line of the instructions or of the data comes from the memory |
+
+The last four are from the core in the PL ([`core.md`](core.md)). With the software processor, they are off.
+
 ## What the first systems need
 
 The simulator PDP-11 of SIMH (<https://github.com/open-simh/simh>, commit

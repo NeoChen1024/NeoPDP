@@ -5,14 +5,14 @@
 /* The pipelined core with its memory bridge (docs/pdp10/core.md, "Step P6"). The PS gives it the state and a limit, does the I/O instructions, and does the instructions that the logic does not have. */
 #define CORE_WINDOW_BYTES 0x00100000u
 #define CORE_ID_VALUE 0x50445058u
-#define CORE_VERSION_VALUE 2u
+#define CORE_VERSION_VALUE 3u
 #define CORE_HP_BASE 0x1F000000u
 #define CORE_HP_SIZE 0x01000000u
 #define CORE_ID_OFFSET 0x000u
 #define CORE_ID_RESET 0x50445058u
 #define CORE_ID_MASK 0xFFFFFFFFu
 #define CORE_VERSION_OFFSET 0x004u
-#define CORE_VERSION_RESET 0x00000002u
+#define CORE_VERSION_RESET 0x00000003u
 #define CORE_VERSION_MASK 0xFFFFFFFFu
 #define CORE_BUILD_OFFSET 0x008u
 #define CORE_BUILD_RESET 0x00000000u
@@ -168,6 +168,12 @@
 #define CORE_PANEL_RUN_LSB 25u
 #define CORE_PANEL_RUN_WIDTH 1u
 #define CORE_PANEL_RUN_MASK 0x02000000u
+#define CORE_PANEL_MIPS_OFFSET 0x05Cu
+#define CORE_PANEL_MIPS_RESET 0x00000000u
+#define CORE_PANEL_MIPS_MASK 0x007FFFFFu
+#define CORE_PANEL_MIPS_LAMPS_LSB 0u
+#define CORE_PANEL_MIPS_LAMPS_WIDTH 23u
+#define CORE_PANEL_MIPS_LAMPS_MASK 0x007FFFFFu
 #define CORE_STATE_OFFSET 0x0800u
 #define CORE_STATE_DEPTH 512u
 #define CORE_STATE_WIDTH 32u

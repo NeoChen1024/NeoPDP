@@ -10,7 +10,7 @@ pub mod core {
     /// Value of the ID register.
     pub const ID_VALUE: u32 = 0x5044_5058;
     /// Version of the register map.
-    pub const VERSION_VALUE: u32 = 2;
+    pub const VERSION_VALUE: u32 = 3;
     /// Bus address of the HP memory. The reserved region of the board interface: docs/pl-interface.md of https://github.com/NeoChen1024/PYNQ-Z2, tag pl-interface-v1. A word of the guest memory has 8 bytes (docs/pdp10/memory-word.md).
     pub const HP_BASE: u32 = 0x1f00_0000;
     /// Size of the HP memory in bytes.
@@ -25,7 +25,7 @@ pub mod core {
     /// Version of this register map. Access: ro.
     pub const VERSION: Reg = Reg {
         offset: 0x004,
-        reset: 0x0000_0002,
+        reset: 0x0000_0003,
     };
 
     /// The first 32 bits of the git commit of the build. The Vivado script sets it. Access: ro.
@@ -151,6 +151,12 @@ pub mod core {
     /// The lamps of the front panel that the PS knows (docs/common/front-panel.md). In each field, the most significant bit is the left lamp of the signal in spec/pdp10/panel.toml. Access: rw.
     pub const PANEL: Reg = Reg {
         offset: 0x058,
+        reset: 0x0000_0000,
+    };
+
+    /// The number of the front panel. Access: rw.
+    pub const PANEL_MIPS: Reg = Reg {
+        offset: 0x05c,
         reset: 0x0000_0000,
     };
 
@@ -383,6 +389,17 @@ pub mod core {
         pub const RUN: Field = Field {
             lsb: 25,
             width: 1,
+        };
+    }
+
+    /// Fields of [`PANEL_MIPS`].
+    pub mod panel_mips {
+        use super::Field;
+
+        /// The signal mips of spec/pdp10/panel.toml, with its left lamp in the most significant bit. Access: rw.
+        pub const LAMPS: Field = Field {
+            lsb: 0,
+            width: 23,
         };
     }
 

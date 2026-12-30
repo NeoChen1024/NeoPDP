@@ -75,6 +75,10 @@ module panel_video
   logic [15:0] map_q, cell3;
   // Of a text cell: 0, the colours of the 1 pixels and of the 0 pixels.
   logic [6:0] kind4, kind5, kind6;
+  // Of a lamp cell, if it is not 0: the tile with the pixels of a segment.
+  logic [5:0] segment3;
+  logic segment4, segment5, pixel5;
+  assign segment3 = cell3[13:8];
   always_ff @(posedge clk) begin
     map_a <= {v[9:4], 7'd0} + {2'd0, v[9:4], 5'd0} + {5'd0, h[10:3]};
     map_q <= map[map_a];
@@ -91,17 +95,20 @@ module panel_video
   logic [23:0] off, on;
   logic one, lamp7;
   assign lamp = cell3[7:0];
+  assign pixel5 = tile_q[~p[5].x];
   always_ff @(posedge clk) begin
-    tile_a <= TILE_BITS'({cell3[8:0], p[3].y});
+    tile_a <= TILE_BITS'({cell3[15] ? {3'd0, segment3} : cell3[8:0], p[3].y});
+    segment4 <= segment3 != '0;
+    segment5 <= segment4;
     part4 <= SHAPE[{p[3].y, cell3[14], p[3].x}];
 
     tile_q <= tiles[tile_a];
     part5 <= part4;
     level5 <= LEVEL[bright];
 
-    one <= tile_q[~p[5].x];
-    off <= LAMP_OFF[part5];
-    on <= LAMP_ON[part5];
+    one <= pixel5;
+    off <= !segment5 ? LAMP_OFF[part5] : pixel5 ? SEGMENT[0] : LAMP_OFF[0];
+    on <= !segment5 ? LAMP_ON[part5] : pixel5 ? SEGMENT[1] : LAMP_ON[0];
     level6 <= level5;
     rest6 <= ~level5;
   end

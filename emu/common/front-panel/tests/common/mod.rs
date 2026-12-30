@@ -22,6 +22,25 @@ fn lamps(count: u32) -> Vec<(u32, u32)> {
         .collect()
 }
 
+/// The least and the largest brightness that a filter without rounding has for such a lamp, after its
+/// start. It looks at the lamp once in a sweep. If some sweeps are almost some periods, the looks go
+/// slowly through the period, and with the short time constant of the simulation the brightness goes
+/// up and down.
+fn brightness(period: u32, on: u32, sweep: usize) -> (f64, f64) {
+    // The step of the filter in panel_sim.sv, and enough sweeps for each place of the looks.
+    const STEP: f64 = 1.0 / 256.0;
+    let share = 255.0 * f64::from(on) / f64::from(period);
+    let (mut b, mut least, mut most) = (share, share, share);
+    for k in 0..8 * 1024 {
+        let lit = k * sweep as u64 % u64::from(period) < u64::from(on);
+        b += (if lit { 255.0 } else { 0.0 } - b) * STEP;
+        if k > 2048 {
+            (least, most) = (least.min(b), most.max(b));
+        }
+    }
+    (least, most)
+}
+
 pub fn the_picture_of_the_pl_is_the_picture_of_the_host(layout: &'static Layout) {
     let Some(model) = std::env::var_os("PANEL_MODEL") else {
         eprintln!("SKIPPED: PANEL_MODEL is not set (make cosim-panel)");
@@ -45,16 +64,15 @@ pub fn the_picture_of_the_pl_is_the_picture_of_the_host(layout: &'static Layout)
         String::from_utf8_lossy(&run.stderr)
     );
 
-    // The brightness is the share of time, with an error of the filter: its
-    // step in the simulation is 1/256.
+    // The brightness is the share of time that the filter gives. The logic rounds.
     let text = std::fs::read_to_string(file("bright.txt")).unwrap();
     let bright: Vec<u8> = text.lines().map(|l| l.parse().unwrap()).collect();
     assert_eq!(bright.len(), layout.lamps);
     for (n, (&b, (period, on))) in bright.iter().zip(lamps).enumerate() {
-        let want = 255.0 * f64::from(on) / f64::from(period);
+        let (least, most) = brightness(period, on, layout.sweep);
         assert!(
-            (f64::from(b) - want).abs() <= 4.0,
-            "lamp {n}: {b}, not {want}"
+            (least - 1.5..=most + 1.5).contains(&f64::from(b)),
+            "lamp {n}: {b}, not {least} to {most}"
         );
         assert!(on != 0 || b == 0, "lamp {n} is off");
         assert!(on != period || b == 255, "lamp {n} is on");

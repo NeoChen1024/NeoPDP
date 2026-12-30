@@ -12,7 +12,7 @@ The core of the PDP-11 with its memory bridge (docs/pdp11/core.md). The PS gives
 state and a limit, does the accesses to the devices that have an effect, and does the \
 instructions that the logic does not have."""
 id = 0x4B42_3131       # "KB11"
-version = 6
+version = 7
 window_bytes = 0x10_0000
 
 [block.hp]
@@ -34,7 +34,7 @@ description = "Constant. Identifies the design. Read it before any other registe
 name = "VERSION"
 offset = 0x004
 access = "ro"
-reset = 6
+reset = 7
 description = "Version of this register map."
 
 [[block.register]]
@@ -363,6 +363,75 @@ offset = 0x058
 access = "rw"
 reset = 0
 description = "The lamps 32 to 63 in the same way."
+
+[[block.register]]
+name = "PANEL_HOLD_MORE"
+offset = 0x05C
+access = "rw"
+reset = 0
+description = "The next lamps, from lamp 64, in the same way."
+
+[[block.register.field]]
+name = "LAMPS"
+lsb = 0
+width = 21
+description = "The lamps 64 to 84: the signals status to wait. The lamps of the core are off while PANEL.HOLD is 1."
+
+[[block.register]]
+name = "PANEL_DEVICES"
+offset = 0x060
+access = "rw"
+reset = 0
+description = "The lamps of the devices. In each field, the most significant bit is the left lamp of the signal in spec/pdp11/panel.toml."
+
+[[block.register.field]]
+name = "DISK_RP"
+lsb = 23
+width = 8
+description = "The signal disk_rp."
+
+[[block.register.field]]
+name = "DISK_RK"
+lsb = 15
+width = 8
+description = "The signal disk_rk."
+
+[[block.register.field]]
+name = "TAPE"
+lsb = 13
+width = 2
+description = "The signal tape."
+
+[[block.register.field]]
+name = "LINES"
+lsb = 4
+width = 9
+description = "The signal lines."
+
+[[block.register.field]]
+name = "SLIP"
+lsb = 2
+width = 2
+description = "The signal slip."
+
+[[block.register.field]]
+name = "ETHERNET"
+lsb = 0
+width = 2
+description = "The signal ethernet."
+
+[[block.register]]
+name = "PANEL_MIPS"
+offset = 0x064
+access = "rw"
+reset = 0
+description = "The number of the front panel."
+
+[[block.register.field]]
+name = "LAMPS"
+lsb = 0
+width = 23
+description = "The signal mips of spec/pdp11/panel.toml, with its left lamp in the most significant bit."
 
 [[block.memory]]
 name = "STATE"

@@ -29,7 +29,7 @@ pub use unibus_devices::rh11::DriveType;
 use unibus_devices::rh11::Words;
 
 pub use dl11::Dl11;
-pub use kb11_core_soft::{Cpu, Fpp, Mapping, State};
+pub use kb11_core_soft::{Bus, Cpu, Fpp, Mapping, State};
 pub use kw11l::{Kw11l, LINE};
 pub use memory::{Memory, Region};
 pub use rk11::{DRIVES, Rk11};

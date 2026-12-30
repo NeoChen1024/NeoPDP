@@ -15,14 +15,14 @@ These are not museum replicas. Nothing here copies the speed or the timing of th
 needs are not reproduced bug for bug. What counts is that the software is happy: ITS boots on the board, talks TELNET and FTP,
 compiles MUDDLE, and rebuilds itself from source.
 
-![The front panel of the PDP-10 while ITS runs the MUDDLE compiler](docs/pdp10/images/front-panel.png)
+![The front panel of the PDP-10 while MacLisp runs a loop under ITS](docs/pdp10/images/front-panel.png)
 
 No board? The same Rust program is also a complete PDP-10 emulator that runs on a Linux PC.
 
-NeoKB11 has an out-of-order core that starts two instructions in each clock, which no real PDP-11 ever did. Its lamps are
-only on the desktop for now, but it already has the right face:
+NeoKB11 has an out-of-order core that starts two instructions in each clock, which no real PDP-11 ever did. The middle of
+its panel is the console of a real 11/70. The rest is what DEC forgot, like lamps for the instruction window:
 
-![The front panel of the PDP-11/70 while RT-11 assembles FORTH](docs/pdp11/images/front-panel.png)
+![The front panel of the PDP-11/70 while 2.11BSD compiles](docs/pdp11/images/front-panel.png)
 
 ## What's in here
 
@@ -37,12 +37,14 @@ only on the desktop for now, but it already has the right face:
   through a user-mode NAT like the one in QEMU, so it needs no root and no TUN device. TELNET, FTP, SMTP and FINGER
   work.
 * The front panel ([docs](docs/common/front-panel.md)): blinkenlights in the style of the KI10, in a window on your desktop
-  or straight from the FPGA over HDMI. The real KS10 has three lamps, which is no way to live.
+  or straight from the FPGA over HDMI. The real KS10 has three lamps, which is no way to live. Both machines also get a
+  MIPS counter in red LED digits, because of course they do.
 * `neokb11` ([docs](docs/pdp11/architecture.md)): the PDP-11/70. It boots RT-11 and plays Dungeon, and it boots Unix V5,
   which can compile its own kernel and boot that too. 2.11BSD installs itself from its original
   distribution tape onto an RP06, the way you would have done it back then.
   It also has TCP/IP, over an emulated Ethernet card, or over a serial line like it's 1988.
-  It has its own front panel, on HDMI too. `--cpu pl` runs all of this on the core in the FPGA.
+  It has its own front panel, on HDMI too, with an 11/70 console in the middle. `--cpu pl` runs all of this on the core in
+  the FPGA.
 * The PDP-11 core ([docs](docs/pdp11/core.md)): two instructions in each clock, out of order, with a window of 32, at
   100 MHz, with floating point and EIS in hardware. The ARM side does the devices and the rare instructions.
 * Tools for when things go wrong: record and replay of a complete run, checkpoints, breakpoints, scripts, and a control
@@ -196,7 +198,7 @@ NeoKB11, on the board at 100 MHz:
 * About 30 MIPS in a loop that is mostly double precision, 28 times the interpreter below. Floating point is still the
   weak spot: 31.5 MWIPS in Whetstone, where the interpreter on my PC gets 26.7.
 * The Rust interpreter on the ARM core of the same board gets 2.2 to 2.9 MIPS, and 1.1 in that loop.
-* Being out of order isn't free: about 34,000 LUTs with its front panel, more than twice the PDP-10 with its own.
+* Being out of order isn't free: about 34,600 LUTs with its front panel, more than twice the PDP-10 with its own.
 
 ## Docs and roadmap
 

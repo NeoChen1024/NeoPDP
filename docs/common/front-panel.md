@@ -45,6 +45,14 @@ The system gets a front panel with lamps, in two forms:
    position of a switch with lamps. Only a command of the operator console
    changes the position.
 
+2026-12-30:
+
+9. Each panel has a number with the million instructions in the last second
+   ("The number").
+10. The panel of the PDP-11/70 also shows what its console does not: the rest of
+    the processor status, the devices, and the work of the core in the PL. These
+    lamps are over and below the console, which keeps its own lamps.
+
 Rules that exist:
 
 - The front panel is a display only. It must not change the state of the
@@ -90,6 +98,19 @@ The differences from the KI10:
 instruction show the instruction at the PC, before the processor does it.
 In the PL, they show the instruction in progress.
 
+## The number
+
+The number at the right lower corner shows the million instructions in the last second, from 0.0 to 199.9. If a
+machine does more, it shows 199.9.
+
+- The emulator does an idle loop of the guest at once, and the number does not count these instructions. So a system
+  that has no work shows almost 0.
+- The number changes once in a second. In the first second, all its segments are off.
+- Each digit has seven segments, and each segment is a lamp. The hundreds have only a 1. A segment that is off stays
+  visible as a dark one.
+- The program computes the number on the host and also for the PL, from the count of the instructions that it has for
+  `--stats`.
+
 ## One definition
 
 `spec/pdp10/panel.toml` has the lamps, their places and labels, the colours and
@@ -120,9 +141,12 @@ So the picture is a grid of 160 × 45 cells of 8 × 16 pixels:
   different pattern. Text can thus start at any pixel.
 - Two lamp cells show one lamp: a fixed shape of 16 × 16 pixels, with a
   brightness.
+- A segment cell shows the pixels of one tile with the brightness of one lamp. The other pixels are black.
+  So a cell has a part of one segment only. A digit has 5 × 4 cells, and a segment has 2 to 6 of them.
 
 The PL has the map (7200 words of 16 bits) and the tiles (at most 512, of 16
-bytes) in block RAM.
+bytes) in block RAM. The word of a segment cell has 6 bits for its tile, so the tiles of the segments are the first
+ones.
 
 The host program draws with this model only. A layout that the host can
 draw is then a layout that the PL can draw.
@@ -161,16 +185,16 @@ screen follows the share of time.
 core:
 
 - In each sweep, the logic looks at each lamp once. The clocks of a sweep are a
-  prime number, so a loop of a program does not run in step with it. This is 181 for the
-  KS10 and 89 for the PDP-11/70.
+  prime number, so a loop of a program does not run in step with it. This is 367 for the
+  KS10 and 181 for the PDP-11/70.
 - At each look, the brightness moves by a fixed share of its distance to 0 or to
-  the full brightness: 1/16384 for the KS10, 1/32768 for the PDP-11/70. This is an
-  exponential moving average with a time constant of 29.66 ms and 29.16 ms. The generator
+  the full brightness: 1/8192 for the KS10, 1/16384 for the PDP-11/70. This is an
+  exponential moving average with a time constant of 30.06 ms and 29.66 ms. The generator
   computes both numbers from the time constant of the table.
 - At the first blank line of the picture, the logic copies the brightness of
   all lamps in one sweep. All lamps of a picture are thus of one time.
 
-The PL looks at each lamp about 9200 times (KS10) or 18700 times (PDP-11/70) for each picture, and
+The PL looks at each lamp about 4500 times (KS10) or 9200 times (PDP-11/70) for each picture, and
 the host about 17 times. A lamp that is on for a small share of the time has more
 noise on the host.
 
@@ -182,11 +206,12 @@ The lamps of the KS10 get their signals from these places:
 | Instruction, address | The instruction in the stage X of the core. An indirect word shows its own address |
 | Memory data | The last word that an instruction read or wrote at its address |
 | Run, stop, devices | The register `PANEL`, which `neoks10` writes |
+| The number | The register `PANEL_MIPS`, which `neoks10` writes |
 
-With `--cpu pl`, `neoks10` takes no samples. It writes `PANEL` when one of
-these lamps changes, and the clients of the control socket get the
+With `--cpu pl`, `neoks10` takes no samples. It writes these registers when one of
+their lamps changes, and the clients of the control socket get the
 brightness that the PL computed (`PANEL_LAMPS`). `neoks10` turns off the
-lamps of `PANEL` at its end.
+lamps of both registers at its end.
 
 The lamps of the PDP-11/70 are those of [`architecture.md`](../pdp11/architecture.md), "Front panel".
 In the PL, they have these sources:
@@ -196,7 +221,12 @@ In the PL, they have these sources:
 | ADDRESS, DATA, DATA of the space, MASTER | The last load, store or fetch of the core |
 | Mode, ADDRESSING | The registers of the core |
 | ADDRESS SELECT, DATA SELECT, the display register | The register `PANEL`, which `neokb11` writes |
-| All lamps, while the processor is halted or waits | The registers `PANEL_HOLD`, which `neokb11` writes from the same sample as without the PL |
+| PROCESSOR STATUS, PREV MODE, SPLIT I-D, BUS REQUEST | The registers of the core, and the level that the PS gives |
+| FP11 | The floating point has an instruction |
+| The lamps of the console and of the processor status, while the processor is halted or waits | The registers `PANEL_HOLD`, which `neokb11` writes from the same sample as without the PL |
+| WAIT | The same registers: the PS does the wait |
+| The devices, the number | The registers `PANEL_DEVICES` and `PANEL_MIPS`, which `neokb11` writes |
+| INSTRUCTION WINDOW, RETIRED, UNITS, MISS | The core. They are off while the processor is halted or waits |
 
 - The core does its loads and stores out of order. So the lamps show the order of the core, and also work
   that goes away after a wrong guess. The address and the data can be of two references.
@@ -267,7 +297,7 @@ The picture is always on the output, also without `neoks10` and without a
 screen. The logic does not read the EDID or the hot plug signal of the
 screen.
 
-The panel of the KS10 uses about 700 LUTs, 560 registers and 8 block RAMs of 36 Kibit.
+The panel of the KS10 uses about 740 LUTs, 610 registers and 8 block RAMs of 36 Kibit.
 
 `make cosim-panel` runs the logic without the core and without the cells of
 the FPGA (`tb/common/panel/`). The testbench decodes the TMDS characters, checks

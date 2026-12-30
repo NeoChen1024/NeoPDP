@@ -9,12 +9,12 @@ package panel_pkg;
   localparam int HEIGHT = 720;
   localparam int COLS = 160;
   localparam int ROWS = 45;
-  localparam int TILES = 381;
-  localparam int LAMPS = 171;
+  localparam int TILES = 404;
+  localparam int LAMPS = 194;
   // The filter of the brightness: a look at each lamp every SWEEP clocks, and a
-  // step of 1 / 2**SHIFT. The time constant is 29.66 ms.
-  localparam int SWEEP = 181;
-  localparam int SHIFT = 14;
+  // step of 1 / 2**SHIFT. The time constant is 30.06 ms.
+  localparam int SWEEP = 367;
+  localparam int SHIFT = 13;
 
   // Bits 0, 1, 2, 3, 11, 12, 4, 6, 9 and 10 of a PC word.
   localparam int FIRST_FLAGS = 0;
@@ -120,10 +120,16 @@ package panel_pkg;
   localparam int FIRST_MEMORY_DATA = 135;
   localparam int COUNT_MEMORY_DATA = 36;
 
+  // Million instructions in the last second, without those of idle loops that the program skips.
+  localparam int FIRST_MIPS = 171;
+  localparam int COUNT_MIPS = 23;
+
   // The colours of the cells and of the parts of a lamp: red, green, blue.
   localparam logic [23:0] PALETTE[8] = '{24'h101012, 24'he8ece6, 24'hb9b1a2, 24'h4aa7a8, 24'h1d5566, 24'h77783a, 24'h000000, 24'h000000};
   localparam logic [23:0] LAMP_OFF[4] = '{24'h101012, 24'h1e2422, 24'h2c3632, 24'h35403b};
   localparam logic [23:0] LAMP_ON[4] = '{24'h101012, 24'ha01008, 24'hf52014, 24'hff8a6a};
+  // The colours of a segment of a number, off and on.
+  localparam logic [23:0] SEGMENT[2] = '{24'h26100f, 24'hff2a18};
   // The part of the lamp at each of its 16 x 16 pixels.
   localparam logic [1:0] SHAPE[256] = '{
       2'd0, 2'd0, 2'd0, 2'd0, 2'd0, 2'd0, 2'd0, 2'd0, 2'd0, 2'd0, 2'd0, 2'd0, 2'd0, 2'd0, 2'd0, 2'd0,

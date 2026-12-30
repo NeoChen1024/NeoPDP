@@ -5,7 +5,7 @@
 use front_panel::{Layout, Signal};
 
 /// The number of lamps.
-pub const LAMPS: usize = 171;
+pub const LAMPS: usize = 194;
 
 /// Bits 0, 1, 2, 3, 11, 12, 4, 6, 9 and 10 of a PC word.
 pub const FLAGS: Signal = Signal { first: 0, count: 10 };
@@ -85,10 +85,13 @@ pub const ADDRESS: Signal = Signal { first: 117, count: 18 };
 /// The word at the effective address.
 pub const MEMORY_DATA: Signal = Signal { first: 135, count: 36 };
 
+/// Million instructions in the last second, without those of idle loops that the program skips.
+pub const MIPS: Signal = Signal { first: 171, count: 23 };
+
 pub static LAYOUT: Layout = Layout {
     lamps: LAMPS,
     tau_ms: 30,
-    sweep: 181,
+    sweep: 367,
     signals: &[
         ("flags", FLAGS),
         ("apr_flags", APR_FLAGS),
@@ -116,10 +119,12 @@ pub static LAYOUT: Layout = Layout {
         ("index", INDEX),
         ("address", ADDRESS),
         ("memory_data", MEMORY_DATA),
+        ("mips", MIPS),
     ],
     palette: &[0x101012, 0xe8ece6, 0xb9b1a2, 0x4aa7a8, 0x1d5566, 0x77783a],
     lamp_off: [0x101012, 0x1e2422, 0x2c3632, 0x35403b],
     lamp_on: [0x101012, 0xa01008, 0xf52014, 0xff8a6a],
+    segment: [0x26100f, 0xff2a18],
     shape: [
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
         0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0,

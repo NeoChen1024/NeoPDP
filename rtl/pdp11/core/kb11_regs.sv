@@ -77,7 +77,9 @@ module kb11_regs #(
     // The front panel: the lamps that the PS gives, its switches, and the brightness of lamp
     // `lamp_a`, one clock later.
     output logic              hold,
-    output logic [63:0]       held,  // bit n is lamp n
+    output logic [84:0]       held,  // bit n is lamp n
+    output logic [30:0]       devices,
+    output logic [22:0]       mips,
     output logic [ 2:0]       address_select,
     output logic [ 1:0]       data_select,
     output logic [15:0]       display,
@@ -226,6 +228,9 @@ module kb11_regs #(
         end
         PANEL_HOLD_LO_OFFSET: held[31:0] <= s_wdata;
         PANEL_HOLD_HI_OFFSET: held[63:32] <= s_wdata;
+        PANEL_HOLD_MORE_OFFSET: held[84:64] <= s_wdata[PANEL_HOLD_MORE_LAMPS_LSB+:21];
+        PANEL_DEVICES_OFFSET: devices <= s_wdata[30:0];
+        PANEL_MIPS_OFFSET: mips <= s_wdata[PANEL_MIPS_LAMPS_LSB+:23];
         default: ;
       endcase
     if (do_run) hold <= 1'b0;
@@ -235,7 +240,7 @@ module kb11_regs #(
       {irq_en, irq, set_valid, cell_set, reply_done} <= '0;
       {limit, base, lines, request} <= '0;
       hold <= 1'b1;
-      {held, address_select, data_select, display} <= '0;
+      {held, devices, mips, address_select, data_select, display} <= '0;
     end
   end
 
@@ -304,6 +309,9 @@ module kb11_regs #(
           32'(address_select) << PANEL_ADDRESS_SELECT_LSB | 32'(hold);
       PANEL_HOLD_LO_OFFSET: own = held[31:0];
       PANEL_HOLD_HI_OFFSET: own = held[63:32];
+      PANEL_HOLD_MORE_OFFSET: own = 32'(held[84:64]);
+      PANEL_DEVICES_OFFSET: own = 32'(devices);
+      PANEL_MIPS_OFFSET: own = 32'(mips);
       default: own = '0;
     endcase
   always_ff @(posedge clk) begin

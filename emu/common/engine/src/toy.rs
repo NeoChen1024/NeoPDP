@@ -87,6 +87,7 @@ static LAYOUT: Layout = Layout {
     palette: &[],
     lamp_off: [0; 4],
     lamp_on: [0; 4],
+    segment: [0; 2],
     shape: [0; 256],
     level: [0; 256],
     map: "",

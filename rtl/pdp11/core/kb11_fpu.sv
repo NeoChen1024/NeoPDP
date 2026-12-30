@@ -30,6 +30,7 @@ module kb11_fpu
     input  fp_part_t           put_part,
     output logic               full,
     output logic               empty,
+    output logic               busy,   // it does the steps of an instruction
     output logic               quiet,  // the state is complete
     // The words of the loads, and the numbers that R gives next.
     input  logic               next_free,
@@ -113,6 +114,7 @@ module kb11_fpu
   assign first = queue[at];
   assign full = count[2];
   assign empty = count == '0 && state == F_IDLE && quiet;
+  assign busy = state != F_IDLE;
   always_ff @(posedge clk) begin
     if (put) queue[to] <= put_part;
     if (put) to <= to + 2'd1;

@@ -47,17 +47,6 @@ package kb11_pkg;
 
   typedef struct packed {logic n, z, v, c;} flags_t;
 
-  // What the front panel shows of the core: the last reference of the memory and its word.
-  typedef struct packed {
-    logic [1:0]  mode;
-    logic        relocate;
-    logic        wide;      // addresses of 22 bits
-    logic        d_space;   // of the reference
-    logic [21:0] pa;
-    logic [15:0] va;
-    logic [15:0] word;
-  } view_t;
-
   // The processor status word, without the flags and the bits that do not exist.
   typedef struct packed {
     logic [1:0] mode;
@@ -72,6 +61,27 @@ package kb11_pkg;
   function automatic status_t status_of(input logic [15:0] w);
     status_of = '{w[15:14], w[13:12], w[11], w[7:5], w[4]};
   endfunction
+
+  // What the front panel shows of the core: its state, the last reference of the memory and its
+  // word, and the work in this clock.
+  typedef struct packed {
+    status_t     status;
+    flags_t      flags;
+    logic        relocate;
+    logic        wide;      // addresses of 22 bits
+    logic [2:0]  spaces;    // the kernel, the supervisor and the user have a D space
+    logic [2:0]  request;   // the level of the devices
+    logic        d_space;   // of the reference
+    logic [21:0] pa;
+    logic [15:0] va;
+    logic [15:0] word;
+    logic        fp;        // there is an instruction of the floating point
+    num_t        window;    // the places in use
+    logic [1:0]  retired;   // the instructions that end, one bit for each
+    logic [7:0]  units;     // the two ALUs, a load, a store, the two of MUL, the FPU, a device register
+    logic        i_miss;
+    logic        d_miss;
+  } view_t;
 
   typedef enum logic [5:0] {
     OP_MOV,

@@ -7,6 +7,9 @@
 # The lamps of a rotary switch show its position, as on the console. The switch
 # register, the keys and the power switch are not here. Some labels are
 # shorter, to fit over a lamp. The colours are by eye.
+#
+# The panel of the PDP-11/70 is the area in the middle. The areas over it and below it have what
+# that console does not show: more of the processor status, the devices, and the core in the PL.
 
 [picture]
 left = 8
@@ -15,6 +18,7 @@ left = 8
 tau_ms = 30
 off = ["101012", "1e2422", "2c3632", "35403b"]
 on = ["101012", "a01008", "f52014", "ff8a6a"]
+segment = ["26100f", "ff2a18"]
 
 [palette]
 black = "101012"
@@ -29,9 +33,41 @@ size = [160, 45]
 colour = "frame"
 
 [[area]]
-at = [2, 10]
-size = [156, 25]
+at = [2, 11]
+size = [156, 23]
 colour = "black"
+
+[[area]]
+at = [2, 1]
+size = [156, 9]
+colour = "black"
+
+[[area]]
+at = [2, 35]
+size = [156, 9]
+colour = "black"
+
+[[area]]
+at = [8, 37]
+size = [44, 4]
+colour = "magenta"
+
+[[area]]
+at = [8, 41]
+size = [44, 1]
+colour = "rose"
+
+[[text]]
+at = [8, 37]
+size = [44, 4]
+font = "plate"
+text = "NeoKB11"
+
+[[text]]
+at = [8, 41]
+size = [44, 1]
+font = "title"
+text = "PDP-11/70 COMPATIBLE PROCESSOR"
 
 [[text]]
 at = [7, 12]
@@ -136,3 +172,163 @@ down = 2
 across = 6
 labels = ["DATA PATHS", "BUS REG", "µADRS FPP/CPU", "DISPLAY REGISTER"]
 source = "The position of the data select switch"
+
+# Over the panel: the rest of the processor status, then the devices.
+
+[[group]]
+signal = "status"
+title = "PROCESSOR STATUS"
+row = 2
+column = 0
+labels = ["SET 1", "PR 4", "PR 2", "PR 1", "T", "N", "Z", "V", "C"]
+colours = ["magenta", "rose"]
+breaks = [1, 4, 5]
+source = "Bits 11, 7 to 5 and 4 to 0 of the PS: the register set, the priority, the trace bit, the condition codes"
+
+[[group]]
+signal = "previous"
+title = "PREV MODE"
+row = 2
+column = 10
+labels = ["USER", "SUPER", "KERN"]
+colours = ["magenta"]
+source = "The previous mode"
+
+[[group]]
+signal = "split"
+title = "SPLIT I-D"
+row = 2
+column = 14
+labels = ["USER", "SUPER", "KERN"]
+colours = ["rose"]
+source = "The modes that have a D space"
+
+[[group]]
+signal = "request"
+title = "BUS REQUEST"
+row = 2
+column = 18
+labels = ["7", "6", "5", "4"]
+colours = ["magenta"]
+source = "The highest level at which a device requests an interrupt"
+
+[[group]]
+signal = "fp11"
+title = ""
+row = 2
+column = 23
+labels = ["FP11"]
+colours = ["rose"]
+source = "An instruction of the floating point processor"
+
+[[group]]
+signal = "wait"
+title = ""
+row = 2
+column = 25
+labels = ["WAIT"]
+colours = ["rose"]
+source = "The processor waits for an interrupt"
+
+[[group]]
+signal = "disk_rp"
+title = "RP06 RP07 DISK"
+row = 6
+column = 0
+labels = ["0", "1", "2", "3", "4", "5", "6", "7"]
+colours = ["magenta"]
+source = "The drive does a command"
+
+[[group]]
+signal = "disk_rk"
+title = "RK05 DISK"
+row = 6
+column = 9
+labels = ["0", "1", "2", "3", "4", "5", "6", "7"]
+colours = ["rose"]
+source = "The drive transfers blocks"
+
+[[group]]
+signal = "tape"
+title = "TAPE"
+row = 6
+column = 18
+labels = ["RUN", "REW"]
+colours = ["magenta"]
+source = "The TM11 does a function; a tape rewinds"
+
+[[group]]
+signal = "lines"
+title = "TERMINAL LINES"
+row = 6
+column = 21
+labels = ["CTY", "0", "1", "2", "3", "4", "5", "6", "7"]
+colours = ["rose", "magenta"]
+breaks = [1]
+source = "Characters to or from the console terminal and the DZ11 lines"
+
+[[group]]
+signal = "slip"
+title = "SLIP"
+row = 6
+column = 31
+labels = ["RCV", "XMT"]
+colours = ["rose"]
+source = "Datagrams from and to the serial line"
+
+[[group]]
+signal = "ethernet"
+title = "ETHERNET"
+row = 6
+column = 34
+labels = ["RCV", "XMT"]
+colours = ["magenta"]
+source = "Frames from and to the DEUNA"
+
+# Below the panel: the core in the PL. The software processor has none of these.
+
+[[group]]
+signal = "window"
+title = "INSTRUCTION WINDOW"
+row = 36
+column = 13
+labels = ["4", "8", "12", "16", "20", "24", "28", "32"]
+colours = ["magenta", "rose"]
+breaks = [4]
+source = "The instructions in the window: a lamp is on from this number on"
+
+[[group]]
+signal = "retired"
+title = "RETIRED"
+row = 36
+column = 22
+labels = ["1", "2"]
+colours = ["magenta", "rose"]
+breaks = [1]
+source = "One or two instructions end in this clock"
+
+[[group]]
+signal = "units"
+title = "UNITS"
+row = 40
+column = 13
+labels = ["ALU 0", "ALU 1", "LOAD", "STORE", "MUL 0", "MUL 1", "FPU", "BUS"]
+colours = ["magenta", "rose"]
+breaks = [2, 4, 6, 7]
+source = "The unit works in this clock; BUS is an access to a device register"
+
+[[group]]
+signal = "miss"
+title = "MISS"
+row = 40
+column = 22
+labels = ["I", "D"]
+colours = ["magenta", "rose"]
+breaks = [1]
+source = "The cache of the instructions or of the data waits for the memory"
+
+[[number]]
+signal = "mips"
+title = "MIPS"
+at = [132, 38]
+source = "Million instructions in the last second, without those of idle loops that the program skips"

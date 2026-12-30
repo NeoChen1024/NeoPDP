@@ -76,6 +76,7 @@ module pdp10_regs #(
     // The front panel: the lamps of the PS, and the brightness of lamp
     // `lamp_a`, one clock later.
     output logic [31:0] panel,
+    output logic [22:0] mips,
     output logic [ 7:0] lamp_a,
     input  logic [ 7:0] lamp_q
 `ifdef FORMAL
@@ -172,6 +173,7 @@ module pdp10_regs #(
         GUEST_PAGES_OFFSET: if (halted) mem_pages <= s_wdata[11:0];
         IRQ_EN_OFFSET: irq_en <= s_wdata[0];
         PANEL_OFFSET: panel <= s_wdata & PANEL_MASK;
+        PANEL_MIPS_OFFSET: mips <= s_wdata[PANEL_MIPS_LAMPS_LSB+:23];
         default: ;
       endcase
       if (w_state) begin
@@ -183,7 +185,7 @@ module pdp10_regs #(
     if (rst) begin
       ws <= W_ADDR;
       {io_done, clears, clr, irq_en, run, irq} <= '0;
-      {limit, base, mem_pages, hi, panel} <= '0;
+      {limit, base, mem_pages, hi, panel, mips} <= '0;
     end
   end
 
@@ -251,6 +253,7 @@ module pdp10_regs #(
       IO_CLOCKS_LO_OFFSET: own = io_clocks[31:0];
       IO_CLOCKS_HI_OFFSET: own = io_clocks_hi;
       PANEL_OFFSET: own = panel;
+      PANEL_MIPS_OFFSET: own = 32'(mips);
       default: own = '0;
     endcase
   end

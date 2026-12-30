@@ -91,8 +91,8 @@ pub struct Machine {
     pub patience: u64,
     /// The counters of the clocks before this machine.
     clocks_at_start: (u64, u64),
-    /// The register PANEL.
-    panel: u32,
+    /// The registers PANEL and PANEL_MIPS.
+    panel: (u32, u32),
     /// The most instructions of the next start, after the idle loop ([`FIRST`]).
     first: u64,
 }
@@ -101,7 +101,7 @@ pub struct Machine {
 /// not say that the processor runs.
 impl Drop for Machine {
     fn drop(&mut self) {
-        self.set_panel(0);
+        self.set_panel(0, 0);
     }
 }
 
@@ -157,7 +157,7 @@ impl Machine {
             counts: Counts::default(),
             patience: 20_000_000,
             clocks_at_start: (0, 0),
-            panel: 0,
+            panel: (0, 0),
             first: u64::MAX,
         };
         let (stopped, _) = m.wait().map_err(|e| format!("{e:?}"))?;
@@ -166,6 +166,7 @@ impl Machine {
         }
         m.write(map::IRQ_EN, 1);
         m.write(map::PANEL, 0);
+        m.write(map::PANEL_MIPS, 0);
         m.write(map::GUEST_BASE, map::HP_BASE);
         m.write(map::GUEST_PAGES, (m.m.mem.len() / 512) as u32);
         m.clear(0, LINES);
@@ -308,11 +309,14 @@ impl Machine {
     }
 
     /// Show the lamps of the front panel that the PS knows. `v` is the register
-    /// PANEL.
-    pub fn set_panel(&mut self, v: u32) {
-        if v != self.panel {
-            self.panel = v;
+    /// PANEL, and `mips` the register PANEL_MIPS.
+    pub fn set_panel(&mut self, v: u32, mips: u32) {
+        let old = std::mem::replace(&mut self.panel, (v, mips));
+        if v != old.0 {
             self.write(map::PANEL, v);
+        }
+        if mips != old.1 {
+            self.write(map::PANEL_MIPS, mips);
         }
     }
 

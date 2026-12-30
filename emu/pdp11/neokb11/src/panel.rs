@@ -3,8 +3,10 @@
 //!
 //! "Handbook" is the PDP-11/70 Processor Handbook of 1977-78.
 
-use front_panel::Sample;
-use kb11_machine::{Cycle, Machine, Mapping, State};
+use std::time::Instant;
+
+use front_panel::{Activity, Rate, Sample, Signal};
+use kb11_machine::{Bus, Cycle, Machine, Mapping, State};
 use kb11_panel::table;
 
 /// The first address of the I/O page.
@@ -31,19 +33,75 @@ impl Default for Console {
     }
 }
 
+/// The lamps that need more than one look at the machine.
+#[derive(Default)]
+pub struct Panel {
+    work: Activity,
+    mips: Rate,
+}
+
+impl Panel {
+    /// Lamp `k` of a device signal: the device did something.
+    pub fn note(&mut self, s: Signal, k: usize) {
+        self.work.note(s, k);
+    }
+
+    /// The lamps of the devices, and the rate of the instructions, of which `done` are done.
+    pub fn show(&mut self, s: &mut Sample, m: &Machine, done: u64, now: Instant) {
+        for (k, d) in m.bus.massbus.drives.iter().enumerate() {
+            let commands = d.as_ref().map_or(0, |d| d.commands);
+            self.work.count(table::DISK_RP, k, commands);
+        }
+        for (k, &n) in m.bus.disk.transfers.iter().enumerate() {
+            self.work.count(table::DISK_RK, k, n);
+        }
+        self.work.count(table::TAPE, 0, m.bus.tape.functions);
+        if m.bus.tape.rewinding() {
+            self.note(table::TAPE, 1);
+        }
+        let signals = [
+            table::DISK_RP,
+            table::DISK_RK,
+            table::TAPE,
+            table::LINES,
+            table::SLIP,
+            table::ETHERNET,
+        ];
+        self.work.show(&signals, s, now);
+        s.set(table::MIPS, self.mips.show(done, now));
+    }
+}
+
 /// The lamps for the core in the PL (docs/common/front-panel.md, "In the PL"): it makes those of a
-/// processor that runs. It cannot see that the processor waits, because the PS does the wait.
-pub fn for_pl(m: &mut kb11_core_pl::Machine, console: &Console, running: bool) {
+/// processor that runs. It cannot see that the processor waits, because the PS does the wait. The PS
+/// always gives the lamps of the devices and the number.
+pub fn for_pl(
+    m: &mut kb11_core_pl::Machine,
+    panel: &mut Panel,
+    console: &Console,
+    running: bool,
+    done: u64,
+    now: Instant,
+) {
+    let mut s = Sample::default();
+    panel.show(&mut s, m, done, now);
+    let first = table::DISK_RP.first;
+    let devices = Signal {
+        first,
+        count: table::ETHERNET.first + table::ETHERNET.count - first,
+    };
     let held = !running || m.cpu.state() == State::Wait;
     let held = held.then(|| {
         m.sync();
         let s = sample(m, console, running);
-        (0..table::LAMPS).fold(0, |v, n| v | u64::from(s.lamp(n)) << n)
+        (0..first).fold(0, |v, n| v | u128::from(s.lamp(n)) << n)
     });
     m.set_panel(kb11_core_pl::Panel {
         address_select: console.address_select,
         data_select: console.data_select,
         held,
+        devices: s.get(devices) as u32,
+        mips: s.get(table::MIPS) as u32,
     });
 }
 
@@ -118,7 +176,36 @@ pub fn sample(m: &Machine, console: &Console, running: bool) -> Sample {
             Mapping::Bits22 => 0b001,
         },
     );
+    let ps = m.cpu.ps();
+    s.set(table::STATUS, u64::from(ps >> 3 & 0o400 | ps & 0o377));
+    s.set(table::PREVIOUS, modes(1 << (ps >> 12 & 3)));
+    s.set(table::SPLIT, modes(data_spaces(m)));
+    let level = usize::from(m.bus.request());
+    if level != 0 {
+        s.set(table::REQUEST, 1 << (level - 4));
+    }
+    let next = m.cpu.next_address().and_then(|a| m.bus.memory.read(a));
+    s.set(
+        table::FP11,
+        u64::from(next.is_some_and(|w| w >> 12 == 0o17)),
+    );
+    s.set(
+        table::WAIT,
+        u64::from(running && m.cpu.state() == State::Wait),
+    );
     s
+}
+
+/// The modes with a D space: bit n is the mode n of the PS.
+fn data_spaces(m: &Machine) -> u16 {
+    // MMR3 has the user mode in bit 0, the supervisor mode in bit 1 and the kernel mode in bit 2.
+    let bits = m.cpu.data_spaces();
+    bits >> 2 & 1 | bits & 2 | (bits & 1) << 3
+}
+
+/// The lamps USER, SUPER and KERN for a bit for each mode of the PS.
+fn modes(bits: u16) -> u64 {
+    u64::from(bits >> 3 & 1) << 2 | u64::from(bits & 2) | u64::from(bits & 1)
 }
 
 #[cfg(test)]
@@ -142,6 +229,7 @@ mod tests {
             (0o166667, 0o32316)
         );
         assert_eq!((s.get(table::CPU), s.get(table::MODE)), (0b100, 0b001));
+        assert_eq!((s.get(table::WAIT), s.get(table::FP11)), (1, 0));
     }
 
     /// The kernel D space is on, and its page 2 is at 60000.
@@ -176,12 +264,36 @@ mod tests {
                 (address, 0o1234)
             );
             assert_eq!((s.get(table::ADDRESSING), s.get(table::D_SPACE)), (1, 1));
+            assert_eq!(s.get(table::SPLIT), 0b001);
         }
         m.step(m.time() + 1);
         assert_eq!(sample(&m, &Console::default(), true).get(table::D_SPACE), 0);
         m.start(0o1000);
         let s = sample(&m, &Console::default(), true);
         assert_eq!((s.get(table::ADDRESSING), s.get(table::D_SPACE)), (4, 0));
+    }
+
+    /// The PS 034357: the second register set, the priority 7, N Z V C, and the user mode as the
+    /// previous one. The line clock requests the level 6. The next instruction is MULF AC0,AC0.
+    #[test]
+    fn the_rest_of_the_processor_status() {
+        let mut m = Machine::new(0o100000);
+        m.bus.memory.words_mut()[0o1000 / 2..][..2].copy_from_slice(&[0o000240, 0o171000]);
+        m.start(0o1000);
+        m.access(0o17_777_776, Some(0o034357));
+        m.access(0o17_777_546, Some(0o100));
+        m.line_tick();
+        m.step(1);
+        let s = sample(&m, &Console::default(), true);
+        let got = [
+            table::STATUS,
+            table::PREVIOUS,
+            table::SPLIT,
+            table::REQUEST,
+            table::FP11,
+            table::WAIT,
+        ];
+        assert_eq!(got.map(|x| s.get(x)), [0o757, 0b100, 0, 0b0100, 1, 0]);
     }
 
     #[test]

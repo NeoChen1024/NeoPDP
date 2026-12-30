@@ -10,6 +10,7 @@ module pdp10_panel
     input  logic [30:0]      pc_word,  // the flags and the PC
     input  view_t            view,
     input  logic [31:0]      ps,       // the register PANEL
+    input  logic [22:0]      mips,     // the register PANEL_MIPS
     output logic [0:LAMPS-1] lamps
 );
   // Bit n of a PC word.
@@ -45,5 +46,6 @@ module pdp10_panel
      lamps[FIRST_INDIRECT], lamps[FIRST_INDEX+:COUNT_INDEX]} <= view.word[35:18];
     lamps[FIRST_ADDRESS+:COUNT_ADDRESS] <= view.e;
     lamps[FIRST_MEMORY_DATA+:COUNT_MEMORY_DATA] <= view.data;
+    lamps[FIRST_MIPS+:COUNT_MIPS] <= mips;
   end
 endmodule

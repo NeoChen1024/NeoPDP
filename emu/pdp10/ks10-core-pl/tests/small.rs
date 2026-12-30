@@ -114,8 +114,9 @@ fn the_lamps_of_the_panel() {
         (STOP, panel::STOP, 1),
     ];
     let v = ps.iter().fold(0, |v, &(_, f, x)| v | x << f.lsb);
+    let mips = 0o25_170_426;
     let first = lamps_after(&mut b, 1_000_000, |b| {
-        b.set_panel(v);
+        b.set_panel(v, mips);
         b.flags = Flags(Flags::CRY0 | Flags::FXU | Flags::USERIO | Flags::USER);
         // Flag 30 is that of the interval timer, which comes on by itself.
         b.apr.flags = 0o203;
@@ -125,6 +126,7 @@ fn the_lamps_of_the_panel() {
     for (s, _, x) in ps {
         assert_eq!(on(&first, s), u64::from(x));
     }
+    assert_eq!(on(&first, MIPS), u64::from(mips));
     // OV CRY0 CRY1 FOV FXU DCK FPD UIO TR2 TR1
     assert_eq!(on(&first, FLAGS), 0b01_0010_0100);
     let got = [MODE, APR_FLAGS, AC_BLOCK, PAGING, POWER].map(|s| on(&first, s));
@@ -144,7 +146,7 @@ fn the_lamps_of_the_panel() {
     let e = |k| first[ADDRESS.first + k - 18];
     assert!(e(26) > 0 && e(28) > 0 && e(18) == 0, "the address");
     // The lamps go out slowly.
-    let later = lamps_after(&mut b, 500_000, |b| b.set_panel(0));
+    let later = lamps_after(&mut b, 500_000, |b| b.set_panel(0, 0));
     assert!(later[RUN.first] < first[RUN.first] && later[RUN.first] > 0);
     assert!(later[POWER.first] >= first[POWER.first]);
 }
@@ -165,7 +167,7 @@ fn the_pi_lamps_of_the_panel() {
             return;
         };
         let lamps = lamps_after(&mut b, 1_000_000, |b| {
-            b.set_panel(panel::RUN.mask());
+            b.set_panel(panel::RUN.mask(), 0);
             b.pi.in_progress = in_progress;
             b.ubr = W36::wrap(block << 27);
         });

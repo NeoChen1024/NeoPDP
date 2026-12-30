@@ -5,7 +5,7 @@
 use front_panel::{Layout, Signal};
 
 /// The number of lamps.
-pub const LAMPS: usize = 64;
+pub const LAMPS: usize = 159;
 
 /// A parity error, an address error.
 pub const ERRORS: Signal = Signal { first: 0, count: 2 };
@@ -37,10 +37,61 @@ pub const ADDRESS_SELECT: Signal = Signal { first: 52, count: 8 };
 /// The position of the data select switch.
 pub const DATA_SELECT: Signal = Signal { first: 60, count: 4 };
 
+/// Bits 11, 7 to 5 and 4 to 0 of the PS: the register set, the priority, the trace bit, the condition codes.
+pub const STATUS: Signal = Signal { first: 64, count: 9 };
+
+/// The previous mode.
+pub const PREVIOUS: Signal = Signal { first: 73, count: 3 };
+
+/// The modes that have a D space.
+pub const SPLIT: Signal = Signal { first: 76, count: 3 };
+
+/// The highest level at which a device requests an interrupt.
+pub const REQUEST: Signal = Signal { first: 79, count: 4 };
+
+/// An instruction of the floating point processor.
+pub const FP11: Signal = Signal { first: 83, count: 1 };
+
+/// The processor waits for an interrupt.
+pub const WAIT: Signal = Signal { first: 84, count: 1 };
+
+/// The drive does a command.
+pub const DISK_RP: Signal = Signal { first: 85, count: 8 };
+
+/// The drive transfers blocks.
+pub const DISK_RK: Signal = Signal { first: 93, count: 8 };
+
+/// The TM11 does a function; a tape rewinds.
+pub const TAPE: Signal = Signal { first: 101, count: 2 };
+
+/// Characters to or from the console terminal and the DZ11 lines.
+pub const LINES: Signal = Signal { first: 103, count: 9 };
+
+/// Datagrams from and to the serial line.
+pub const SLIP: Signal = Signal { first: 112, count: 2 };
+
+/// Frames from and to the DEUNA.
+pub const ETHERNET: Signal = Signal { first: 114, count: 2 };
+
+/// The instructions in the window: a lamp is on from this number on.
+pub const WINDOW: Signal = Signal { first: 116, count: 8 };
+
+/// One or two instructions end in this clock.
+pub const RETIRED: Signal = Signal { first: 124, count: 2 };
+
+/// The unit works in this clock; BUS is an access to a device register.
+pub const UNITS: Signal = Signal { first: 126, count: 8 };
+
+/// The cache of the instructions or of the data waits for the memory.
+pub const MISS: Signal = Signal { first: 134, count: 2 };
+
+/// Million instructions in the last second, without those of idle loops that the program skips.
+pub const MIPS: Signal = Signal { first: 136, count: 23 };
+
 pub static LAYOUT: Layout = Layout {
     lamps: LAMPS,
     tau_ms: 30,
-    sweep: 89,
+    sweep: 181,
     signals: &[
         ("errors", ERRORS),
         ("cpu", CPU),
@@ -52,10 +103,28 @@ pub static LAYOUT: Layout = Layout {
         ("data", DATA),
         ("address_select", ADDRESS_SELECT),
         ("data_select", DATA_SELECT),
+        ("status", STATUS),
+        ("previous", PREVIOUS),
+        ("split", SPLIT),
+        ("request", REQUEST),
+        ("fp11", FP11),
+        ("wait", WAIT),
+        ("disk_rp", DISK_RP),
+        ("disk_rk", DISK_RK),
+        ("tape", TAPE),
+        ("lines", LINES),
+        ("slip", SLIP),
+        ("ethernet", ETHERNET),
+        ("window", WINDOW),
+        ("retired", RETIRED),
+        ("units", UNITS),
+        ("miss", MISS),
+        ("mips", MIPS),
     ],
     palette: &[0x101012, 0xe8ece6, 0xd8d2c4, 0xb03a5b, 0x6e2a5e],
     lamp_off: [0x101012, 0x1e2422, 0x2c3632, 0x35403b],
     lamp_on: [0x101012, 0xa01008, 0xf52014, 0xff8a6a],
+    segment: [0x26100f, 0xff2a18],
     shape: [
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
         0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0,

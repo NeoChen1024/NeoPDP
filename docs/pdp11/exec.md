@@ -24,6 +24,7 @@ neokb11-exec vi hello.c
 - `--env NAME=TEXT` sets a variable. The environment of the host does not go to the program. `TERM` is `vt100`.
 - The exit status is that of the program. If a signal ends the program, the status is 128 and the number of the signal.
 - `--stats` prints the number of the instructions and their rate.
+- `--detail` gives the clocks on the core in the PL ("The clocks on the core").
 
 ## Memory
 
@@ -52,6 +53,34 @@ instructions. Then the next one runs. The number of the first process is 2.
 These parts of 2.11BSD do not exist: the network, `ptrace`, core files, the signals that stop a process, the timers for the
 time of the processor, and the files of `/dev` other than `null` and `tty`.
 
+## The clocks on the core
+
+With `--detail`, the program gives a report like that of [`kb11-mca`](mca.md) for a complete run:
+
+```sh
+neokb11-exec --detail cc -O -c hello.c
+neokb11-exec --function sqrt ./hello
+neokb11-exec --detail --sample 0,100000,100000 ./hello
+```
+
+The program always runs on `kb11-core-soft`. In a sample, `neokb11-exec` records the state of the processor, and what the
+system calls change in the memory. Other threads do the instructions of the sample again on the RTL in Verilator, one
+sample in each thread. So the report does not change what the program does. `kb11-core-soft` does the same instructions
+there. If one result is different, the program stops with an error, as `kb11-cosim` does.
+
+- A sample starts with 150,000 instructions that fill the caches and the predictors. They are not in the result. The next
+  150,000 instructions count. The next sample starts 2,000,000 instructions after the start of the last one.
+- `--sample W,N,P` changes these three numbers. If `W` is 0 and `N` is `P`, all instructions count.
+- If a run is so short that no sample gets to the instructions that count, all of them count. The report says this.
+- With `--function NAME`, a sample starts at a call of this function. The report has all instructions of the function.
+- The instructions of the kernel of 2.11BSD are not there, so the report has only the work of the user mode.
+
+The report has the reasons of `kb11-mca`, and then the parts of each program, of each function and of the instructions
+with the most clocks. The names of the functions come from the executable file. The programs of 2.11BSD have no names.
+
+For Whetstone from GCC (`-O2`), the samples give 0.49 instructions for each clock **[measured]** (2026-12-30). The board
+gives the same number ([`benchmarks.md`](benchmarks.md)).
+
 ## The terminal
 
 If the standard input is a terminal, the program gets a terminal of 2.11BSD. The host gives each key at once, and
@@ -67,3 +96,6 @@ and text, `cc`, `as`, `ld`, `make`, `lex` and `yacc`, and programs that test sig
 keys in both systems.
 
 `make libfm-pdp11` and `make check-gcc-pdp11` use `neokb11-exec`.
+
+`make cosim-exec-pdp11` is a part of `make cosim`. It runs `sh`, `cc`, `m4`, `sort` and `awk` with samples that have no gap.
+So the RTL does each of their 6 million instructions, with the comparison of each result.

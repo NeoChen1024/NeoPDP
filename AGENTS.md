@@ -244,7 +244,7 @@ and `make bsd-install` makes the disks from it. The other targets do this if it 
   the same (`docs/pdp11/exec.md`).
 - `make cross` builds the programs of `emu/`, without those with a window, for the board
   (armv7, musl, static), and runs their lint and unit tests for that target (qemu-arm).
-- `make cosim` has six parts. `cosim-core` compares the pipelined core with
+- `make cosim` has seven parts. `cosim-core` compares the pipelined core with
   `ks10-core-soft` on random programs (`CORE_RECORDS` instructions for each seed of
   `COSIM_SEEDS`). `cosim-pl` runs short programs with the driver of the PS on the
   Verilator model of the core with its registers. `cosim-panel` compares the picture
@@ -254,7 +254,8 @@ and `make bsd-install` makes the disks from it. The other targets do this if it 
   `tests/pdp11/core-seeds.txt`, which found an error before. `cosim-pl-pdp11` runs random programs
   with devices with the driver of the PS on the Verilator model of the PDP-11 core with its
   registers. `clocks-pdp11` compares the clocks of the programs in `tests/pdp11/clocks/` with `clocks.txt`. It needs the
-  assembler of `make gcc-pdp11`, and prints SKIPPED without it.
+  assembler of `make gcc-pdp11`, and prints SKIPPED without it. `cosim-exec-pdp11` runs all instructions of some programs of
+  2.11BSD, for example of its C compiler, with `neokb11-exec` on the core, with the same comparison.
 - `make rt11-boot-pl`, `make unix-boot-pl` and `make bsd-boot-pl` run the sessions of the PDP-11 on that
   model and on the emulator. The last one takes about an hour.
 - `make formal MODULE=<name>` runs `tb/pdp10/core/<name>.sby`: `pdp10_mem` and

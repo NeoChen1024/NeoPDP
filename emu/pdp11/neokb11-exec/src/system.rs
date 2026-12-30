@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kb11_core_soft::State as Processor;
 
+use crate::detail::{Recorder, steps};
 use crate::error::*;
 use crate::files::{Files, Object, Transfer, directory};
 use crate::image::{self, Wrong};
@@ -56,6 +57,8 @@ pub struct System {
     /// The messages of calls that this program does not have.
     told: Vec<u16>,
     pub instructions: u64,
+    /// The samples for the core in the PL.
+    pub detail: Option<Recorder>,
 }
 
 fn long(value: u32) -> [u16; 2] {
@@ -76,6 +79,7 @@ impl System {
             numbers: HashMap::new(),
             told: Vec::new(),
             instructions: 0,
+            detail: None,
         }
     }
 
@@ -88,10 +92,11 @@ impl System {
         at: &str,
     ) -> Result<u16, String> {
         let error = |e: u16| format!("{name}: error {e} of 2.11BSD");
-        let (image, name) = self
+        let (image, name, program) = self
             .program(Path::new(at), name.as_bytes(), arguments, &environment)
             .map_err(error)?;
         let mut process = Process::new(FIRST, name, image, at.into());
+        process.program = program;
         self.last = FIRST;
         self.files.terminal = Terminal::open(FIRST);
         // A standard file that is a terminal is that of the host. The others go to the files of this program.
@@ -206,15 +211,15 @@ impl System {
                 return;
             }
             let p = &mut self.processes[n];
-            let before = left;
-            while left != 0 {
-                left -= 1;
-                if p.cpu.step(&mut p.space) == Processor::Halt {
-                    break;
-                }
-            }
-            p.instructions += before - left;
-            self.instructions += before - left;
+            let start = Instant::now();
+            let done = match &mut self.detail {
+                Some(detail) => detail.steps(p, left),
+                None => steps(p, left),
+            };
+            left -= done;
+            p.time += start.elapsed();
+            p.instructions += done;
+            self.instructions += done;
             if p.cpu.state() == Processor::Halt {
                 self.trap(n);
             }
@@ -508,7 +513,11 @@ impl System {
                     }
                 }))
             }
-            117 => done(self.give(n, a[1], &[0; 72])),
+            117 => {
+                let p = &self.processes[n];
+                let time = if a[0] == 0 { p.time } else { p.children };
+                done(self.set_usage(n, a[1], time))
+            }
             128 => done(
                 self.two(n, a[0], a[1], false)
                     .and_then(|(old, new)| host(fs::rename(old, new))),
@@ -619,6 +628,12 @@ impl System {
                 .flat_map(|w| w.to_le_bytes())
                 .collect::<Vec<_>>(),
         )
+    }
+
+    /// `struct rusage`: only the time of the user mode.
+    fn set_usage(&mut self, n: usize, address: u16, time: Duration) -> Result<(), u16> {
+        self.give(n, address, &[0; 72])?;
+        self.set_time(n, address, time)
     }
 
     // ---- The files -------------------------------------------------------------------
@@ -984,6 +999,8 @@ impl System {
             alarm: None,
             pending: 0,
             instructions: 0,
+            time: Duration::ZERO,
+            children: Duration::ZERO,
             ..self.processes[n].clone()
         };
         for d in child.files.iter().flatten() {
@@ -1070,8 +1087,10 @@ impl System {
         {
             return Done::Error(e);
         }
+        let time = self.processes[k].time + self.processes[k].children;
+        self.processes[n].children += time;
         if usage != 0
-            && let Err(e) = self.give(n, usage, &[0; 72])
+            && let Err(e) = self.set_usage(n, usage, time)
         {
             return Done::Error(e);
         }
@@ -1181,7 +1200,7 @@ impl System {
         name: &[u8],
         mut arguments: Vec<Vec<u8>>,
         environment: &[Vec<u8>],
-    ) -> Result<(image::Image, String), u16> {
+    ) -> Result<(image::Image, String, usize), u16> {
         let mut name = name.to_vec();
         for script in [true, false] {
             let (_, path) = self.names.find(at, &name, true)?;
@@ -1214,8 +1233,9 @@ impl System {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
+            let program = self.detail.as_mut().map_or(0, |d| d.program(&short, &file));
             return match image::load(&file, &arguments, environment) {
-                Ok(image) => Ok((image, short)),
+                Ok(image) => Ok((image, short, program)),
                 Err(Wrong::Size) => Err(E2BIG),
                 Err(Wrong::Format) => Err(ENOEXEC),
             };
@@ -1242,7 +1262,7 @@ impl System {
             let at = self.processes[n].directory.clone();
             self.program(&at, &name, arguments, &environment)
         });
-        let (image, name) = match result {
+        let (image, name, program) = match result {
             Ok(result) => result,
             Err(e) => return Done::Error(e),
         };
@@ -1253,7 +1273,7 @@ impl System {
             }
         }
         let p = &mut self.processes[n];
-        (p.cpu, p.space, p.name) = (image.cpu, image.space, name);
+        (p.cpu, p.space, p.name, p.program) = (image.cpu, image.space, name, program);
         for action in &mut p.actions {
             if action.handler > 1 {
                 *action = Action::default();

@@ -4,7 +4,6 @@
 
 mod program;
 mod report;
-mod trace;
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -14,10 +13,10 @@ use kb11_core_soft::Cpu;
 use kb11_cosim::bench::{Bench, R, Times};
 use kb11_cosim::compare::{Counts, Stop, compare};
 use kb11_cosim::machine::{MEMORY, Machine, Small, Words};
+use kb11_mca::trace::Trace;
 
 use program::{Program, STACK};
 use report::Report;
-use trace::Trace;
 
 const USAGE: &str = "usage: kb11-mca [OPTION...] FILE.s [LIBRARY.a|OBJECT.o...]
        kb11-mca [OPTION...] --call 'NAME(ARGUMENT, ...)' LIBRARY.a...

@@ -52,13 +52,6 @@ mode of a build is the compiler and its tools, so a compiler that compiles itsel
 - Whether the new `libm` replaces that of the system, or is a second library.
 - Which ports are first.
 
-## The detailed path of `neokb11-exec`
-
-[`neokb11-exec`](exec.md) runs a program on `kb11-core-soft`. Design decision (2026-12-30): it gets a second path, on which
-the RTL of the core does the instructions in Verilator with the observation points of [`kb11-mca`](mca.md). The detailed
-path does about 120,000 instructions each second **[measured]** (2026-12-30, `kb11-mca`). So a run goes to the interesting
-part on the fast path, and changes to the detailed path there: at a function, or for samples.
-
 ## The core
 
 - **A longer ring for the stores.** With 8 places in place of 16, five of seven small C programs are 4 % to 17 % slower

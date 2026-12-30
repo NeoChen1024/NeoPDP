@@ -1,12 +1,15 @@
 //! `neokb11-exec`: runs a program of 2.11BSD on the host, without the kernel of 2.11BSD (docs/pdp11/exec.md).
 //! `kb11-core-soft` does the instructions, and this program does the system calls.
 
+mod detail;
 mod error;
 mod files;
 mod image;
 mod names;
 mod process;
+mod report;
 mod space;
+mod symbols;
 mod system;
 mod terminal;
 
@@ -14,6 +17,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
 
+use detail::Recorder;
 use names::Names;
 use system::System;
 
@@ -24,7 +28,15 @@ PROGRAM is the name of an executable file in the root directory, or a name witho
   --root DIR        the root directory of the program (default build/211bsd-root)
   --work DIR        the directory of the host that the program has as /work, and in which it starts (default .)
   --env NAME=TEXT   a variable of the environment
-  --stats           at the end, the number of the instructions and their rate";
+  --stats           at the end, the number of the instructions and their rate
+
+  --detail          the clocks on the core in the PL: samples of the run on its Verilator model, and a report on
+                    the standard error output
+  --function NAME   the samples start at calls of this function, and the report has all its instructions
+  --sample W,N,P    a sample has N instructions that count, after W that fill the caches. The next one starts P
+                    instructions after the start of the last one (default 150000,150000,2000000)
+  --lines N         the lines of each table of the report (default 20)
+  --testbench FILE  (default build/tb/kb11/tb_mca)";
 
 /// The directory of the host in the names of the program.
 const WORK: &str = "/work";
@@ -36,6 +48,19 @@ fn run(mut arguments: std::iter::Peekable<impl Iterator<Item = String>>) -> Resu
         PathBuf::from("."),
         false,
     );
+    let mut detail = false;
+    let mut options = detail::Options {
+        testbench: "build/tb/kb11/tb_mca".into(),
+        function: None,
+        warm: 150_000,
+        count: 150_000,
+        period: 2_000_000,
+        lines: 20,
+    };
+    let number = |text: &str| {
+        text.parse::<u64>()
+            .map_err(|_| format!("{text:?}: a number expected"))
+    };
     let mut environment = vec![
         format!("PATH={PATH}"),
         "HOME=/".into(),
@@ -59,6 +84,21 @@ fn run(mut arguments: std::iter::Peekable<impl Iterator<Item = String>>) -> Resu
                 environment.push(new);
             }
             "--stats" => stats = true,
+            "--detail" => detail = true,
+            "--function" => options.function = Some(value()?),
+            "--testbench" => options.testbench = value()?,
+            "--lines" => options.lines = number(&value()?)? as usize,
+            "--sample" => {
+                let text = value()?;
+                let [warm, count, period] = text.split(',').collect::<Vec<_>>()[..] else {
+                    return Err(format!("{text}: three numbers expected"));
+                };
+                (options.warm, options.count, options.period) =
+                    (number(warm)?, number(count)?, number(period)?);
+                if options.count == 0 {
+                    return Err(format!("{text}: a sample needs instructions"));
+                }
+            }
             "--help" => {
                 println!("{USAGE}");
                 return Ok(0);
@@ -88,6 +128,13 @@ fn run(mut arguments: std::iter::Peekable<impl Iterator<Item = String>>) -> Resu
             .find(|name| found(name))
             .ok_or(format!("{program}: not found"))?
     };
+    if (detail || options.function.is_some()) && !std::path::Path::new(&options.testbench).is_file()
+    {
+        return Err(format!(
+            "{0}: not found (make {0} builds it)",
+            options.testbench
+        ));
+    }
     // Each run has its own /tmp, because two runs can have a process with the same number.
     let temporary = std::env::temp_dir().join(format!("neokb11-exec-{}", std::process::id()));
     // A run that was killed can have left the directory of this number.
@@ -95,6 +142,9 @@ fn run(mut arguments: std::iter::Peekable<impl Iterator<Item = String>>) -> Resu
     std::fs::create_dir(&temporary).map_err(|e| format!("{}: {e}", temporary.display()))?;
     names.mount("/tmp", temporary.clone());
     let mut system = System::new(names);
+    if detail || options.function.is_some() {
+        system.detail = Some(Recorder::new(options));
+    }
     let bytes = |list: Vec<String>| list.into_iter().map(String::into_bytes).collect();
     let start = Instant::now();
     let status = system.run(&program, bytes(arguments), bytes(environment), WORK);
@@ -105,6 +155,16 @@ fn run(mut arguments: std::iter::Peekable<impl Iterator<Item = String>>) -> Resu
             "neokb11-exec: {n} instructions in {time:.3} s, {:.0} MIPS",
             n as f64 / time / 1e6
         );
+    }
+    let instructions = system.instructions;
+    if let Some(detail) = &mut system.detail {
+        let (sums, warm) = detail.finish()?;
+        if let (0, Some(name)) = (detail.samples, &detail.options.function) {
+            return Err(format!(
+                "no program with the names of its functions called {name}"
+            ));
+        }
+        eprint!("{}", report::report(detail, &sums, warm, instructions));
     }
     // As the shell does it: 128 and the number of the signal.
     status.map(|s| {

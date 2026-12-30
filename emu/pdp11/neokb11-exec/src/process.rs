@@ -67,6 +67,8 @@ pub struct Process {
     pub parent: u16,
     pub group: u16,
     pub name: String,
+    /// The number of its executable file, for the samples.
+    pub program: usize,
     pub cpu: Cpu,
     pub space: Space,
     /// The PC of the last system call.
@@ -87,6 +89,9 @@ pub struct Process {
     /// The program does its last system call again.
     pub again_call: bool,
     pub instructions: u64,
+    /// The time of the host that it used, and that of its children that ended.
+    pub time: Duration,
+    pub children: Duration,
 }
 
 impl Process {
@@ -96,6 +101,7 @@ impl Process {
             parent: 1,
             group: id,
             name,
+            program: 0,
             cpu: image.cpu,
             space: image.space,
             call: 0,
@@ -112,6 +118,8 @@ impl Process {
             borrows: false,
             again_call: false,
             instructions: 0,
+            time: Duration::ZERO,
+            children: Duration::ZERO,
         }
     }
 

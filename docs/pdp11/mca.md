@@ -31,21 +31,31 @@ kb11-mca --call '_bcopy(text:1000, room:1000, 1000)' libc.a
 
 **The next instruction to end.** The core ends the instructions in order. Each clock belongs to the instruction that
 ends next, and to what it did two clocks before. An instruction ends two clocks after its last work if nothing is before
-it. The four lines give the bottleneck:
+it. The six lines give the bottleneck:
 
 - *It is not in the window yet*: the front end is too slow, or the guess of a branch was wrong.
 - *It waits for an operand or for a unit*: a dependency, or too few units.
 - *A unit works on it*: the latency of this operation.
+- *Its load waits for a line from the memory*, or *for a store before it*: the load had its address, but no word.
 - *It is done, and two others end before it*: the core does its maximum of two places in each clock.
 
 **Stage R gives no instruction to the window.** Stage R renames the registers. The list gives the reason for each clock
 in which it did nothing. Such a clock is not always lost, because the window can have enough work.
 
+**Stage K gives one place and not two.** Stage K divides an instruction into places. The list gives the reason for each
+clock in which only one place left it.
+
 **The units.** The part of the clocks in which an ALU, a load or a store started, and in which the other units were busy.
 
+**The floating point does not start its next instruction.** The reason for each clock in which an instruction waited in
+the queue of the floating point unit, and the unit had no other work.
+
+**A load looks for its word again**, and **wrong guesses of branches**: how often this occurs for each 1000 instructions.
+An operation can also start for a load that then has no word. This operation starts again too.
+
 **The instructions.** `clocks` is the part of an iteration that belongs to the instruction. The sum is the length of the
-iteration. An instruction needs four clocks from stage R to the ALU, so `waits` is at least 4. `again` counts the loads
-that looked for their word more than once, because a store before them had no word yet.
+iteration. An instruction needs four clocks from stage R to the ALU, so `waits` is at least 4. `again` counts the times
+that a load looked for its word again, and `wrong` the wrong guesses of a branch.
 
 **The timeline.** Each instruction has a line, and each clock has a column.
 
@@ -67,6 +77,6 @@ is then a part of the commit. `make mutate` uses the same test.
 | File | Contents |
 |---|---|
 | `tb/pdp11/core/kb11_probe.sv` | The observation points: a line for each clock, which its comment describes. `bind` connects it to the core, so that the core has no code for it |
-| `emu/pdp11/kb11-mca/` | The program: the assembly, the run, and the report |
+| `emu/pdp11/kb11-mca/` | The program: the assembly, the run, and the report. Its library has the trace and the sums, also for [`neokb11-exec`](exec.md) |
 | `emu/pdp11/kb11-cosim/` | The library with the testbench and the comparison |
 | `emu/pdp11/kb11-core-soft/src/disasm.rs` | The disassembler, from the instruction table. `make check` compares it with SIMH for all instruction words |

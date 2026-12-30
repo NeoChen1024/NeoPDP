@@ -117,7 +117,7 @@ pub struct Bench {
     /// The FPS and the accumulators after the last instruction.
     floating: (u16, [u64; 6]),
     /// The lines of `kb11_probe.sv`, one for each clock, without the `p`. Only `tb_mca` gives them.
-    pub probe: Vec<String>,
+    pub probe: String,
 }
 
 fn text(e: std::io::Error) -> String {
@@ -147,7 +147,7 @@ impl Bench {
             known: [None; STATES],
             memory: vec![0; WORDS],
             floating: (0, [0; 6]),
-            probe: Vec::new(),
+            probe: String::new(),
         })
     }
 
@@ -162,7 +162,7 @@ impl Bench {
                 return Err("the testbench ended".into());
             }
             match self.line.strip_prefix('p') {
-                Some(clock) => self.probe.push(clock.trim().into()),
+                Some(clock) => self.probe.push_str(clock),
                 None => return Ok(self.line.trim_end()),
             }
         }

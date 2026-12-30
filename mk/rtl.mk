@@ -72,7 +72,7 @@ $(eval $(call tb_panel,$(TB_PANEL_PDP10),rtl/pdp10/gen))
 $(eval $(call tb_panel,$(TB_PANEL_PDP11),rtl/pdp11/gen))
 
 .PHONY: cosim cosim-core cosim-pl cosim-panel cosim-pdp11 cosim-pl-pdp11 clocks-pdp11 clocks-pdp11-new
-cosim: cosim-core cosim-pl cosim-panel cosim-pdp11 cosim-pl-pdp11 clocks-pdp11 ## The logic in simulation, against the emulator
+cosim: cosim-core cosim-pl cosim-panel cosim-pdp11 cosim-pl-pdp11 clocks-pdp11 cosim-exec-pdp11 ## The logic in simulation, against the emulator
 
 COSIM_SEEDS  ?= 1 2 3 4
 CORE_RECORDS ?= 300000

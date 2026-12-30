@@ -5,6 +5,7 @@
 //! kernel. The address of the HALT tells which trap it was.
 
 use kb11_core_soft::{Bus, Cpu};
+use kb11_cosim::machine::Words;
 
 pub const SPACE: u32 = 0o200_000;
 const DATA: u32 = SPACE;
@@ -63,6 +64,12 @@ pub struct Space {
     /// The first address of the stack.
     stack: u32,
     pub overlays: Overlays,
+}
+
+impl Words for Space {
+    fn words(&self) -> &[u16] {
+        &self.words
+    }
 }
 
 impl Bus for Space {
@@ -141,6 +148,11 @@ impl Space {
         for (address, &byte) in (self.overlay(n)..).zip(bytes) {
             self.write_byte(address, byte);
         }
+    }
+
+    /// Changes a word by its number.
+    pub fn change(&mut self, at: u32, word: u16) {
+        self.write(2 * at, word);
     }
 
     /// The place of a data address.

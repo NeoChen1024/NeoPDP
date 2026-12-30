@@ -1,15 +1,16 @@
 # The commands for exec.py: each paragraph is a script for the shell of 2.11BSD. No output has a time, a directory of the
-# system, or a number of a process. A line with # is a comment.
+# system, or a number of a process. A line with # is a comment. The last program of a pipe reads all of its input: if it ends
+# before, it depends on the order of the processes if the one before it gets SIGPIPE.
 
 # the shell, pipes and processes
 
 echo a b c | tr a-z A-Z
 
-for i in 1 2 3; do echo $i; done | sort -r | head -2
+for i in 1 2 3; do echo $i; done | sort -r | sed -n 1,2p
 
 (echo one; exit 3); echo $?; false; echo $?
 
-cat words | sort | uniq -c | sort -rn | sed 5q
+cat words | sort | uniq -c | sort -rn | sed -n 1,5p
 
 sleep 1 & wait; echo done
 
@@ -47,7 +48,7 @@ chmod 644 d/f; ls -l d/f | awk "{ print \$1 }"; chmod 4751 d/f; ls -l d/f | awk 
 
 find d -print | sort; rm -r d; ls
 
-cd /usr/include; ls | sed 10q; ls sys | wc -l
+cd /usr/include; ls | sed -n 1,10p; ls sys | wc -l
 
 tar cf t.tar words script; tar tf t.tar; mkdir u; cd u; tar xf ../t.tar; cmp words ../words; cd ..; rm -r u t.tar
 
@@ -55,7 +56,7 @@ dd if=words of=w2 bs=100 skip=1 count=2 2>&1 | sed -n 1,2p; cmp words w2; rm w2
 
 # tools for text
 
-grep -n e words | sed "s/e/E/g" | sed 8q
+grep -n e words | sed "s/e/E/g" | sed -n 1,8p
 
 awk "{ n += length(\$1) } END { print NR, n, n / NR }" words
 
@@ -63,11 +64,11 @@ awk "BEGIN { for (i = 1; i < 9; i++) printf \"%d %.6f %e\\n\", i, sqrt(i), exp(i
 
 sort words >w1; sort -r words | sort >w2; cmp w1 w2 && echo same; comm -12 w1 w2 | wc -l
 
-diff words w1 | sed 12q; rm w1 w2
+diff words w1 | sed -n 1,12p; rm w1 w2
 
 ed - words <edits
 
-od -c words | sed 4q; sum words; wc words; fold -20 words | tail -3
+od -c words | sed -n 1,4p; sum words; wc words; fold -20 words | tail -3
 
 echo "2^100; scale=20; 1/7; sqrt(2)" | bc
 
@@ -97,6 +98,8 @@ rm -f crash.core core
 cc -O -o signals signals.c && ./signals
 
 cc -O -o memory memory.c && ./memory
+
+cc -O -o clock clock.c && ./clock
 
 rm -f prog prog.o; touch prog.c; sleep 1
 make -f mk all; make -f mk all; sleep 1; touch prog.c; make -f mk all; make -f mk clean

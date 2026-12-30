@@ -267,6 +267,8 @@ See `AGENTS.md`, "Layout", for the complete inventory. Any change under `common/
 
 ## Open points
 
+[`todo.md`](todo.md) lists the proposed work.
+
 1. Undocumented KB11 behaviors where `kb11-core-soft` currently follows SIMH:
    - `JSR` using `SP` as the link register;
    - `SP` value after a faulting pop or `RTI`;

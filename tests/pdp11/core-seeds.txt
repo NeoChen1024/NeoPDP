@@ -46,3 +46,9 @@ small 113 60 60
 # STCFI of a number that is too large, to two words of the memory: the core waited for the data of the
 # first store, and the mark of the error was at the second one.
 large 114 32 32
+# No error of the core. A store of a byte must not hide a store of the word from a load of the other byte.
+large 5 134 134
+# No error of the core. A store and a younger load of the same byte get their addresses in the same clock.
+large 407 7 7
+# No error of the core. All starts again in the clock in which a store hides an older one: it must not hide it then.
+large 403 17 17

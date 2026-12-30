@@ -60,10 +60,6 @@ mode of a build is the compiler and its tools, so a compiler that compiles itsel
 
 ## The core
 
-- **A load of a byte after a store of the other byte of the word.** The load waits until the store is in the cache, although
-  it does not need its byte. A loop that changes each byte of a string in place needs 7.7 clocks for each byte
-  **[measured]** (2026-12-30, `kb11-mca`, 64 bytes). The proposal is to compare the bytes in stage X too, so that the load
-  does not wait.
 - **A longer ring for the stores.** With 8 places in place of 16, five of seven small C programs are 4 % to 17 % slower
   **[measured]** (2026-12-30, Verilator). The effect and the size of 32 places are not known.
 - **The programs of `tests/pdp11/core-seeds.txt`.** A change of the timing can make a program useless: that for `MUL`

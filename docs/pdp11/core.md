@@ -126,7 +126,7 @@ Two 2 Ki tagged predictor tables (TAGE-style) track longer histories of the last
 
 **Branch misprediction recovery.** On a mispredicted branch, the front end redirects immediately, while the ROB flushes only when the branch retires; rename stalls until then. Avoiding rename-table checkpoints costs only 1% IPC ([`perf-model.md`](perf-model.md), "The simplifications of the core").
 
-**Store-to-load forwarding.** Up to 16 stores buffer in the store ring while waiting to drain. Rather than searching for the youngest matching store within one cycle, each incoming store marks older matching stores as superseded before younger loads read them, so every load matches at most one active store. Because address translation leaves bits 5:0 unchanged, store comparison splits across two stages: bits 5:1 in X (pre-translation) and upper physical bits in M.
+**Store-to-load forwarding.** Up to 16 stores buffer in the store ring while waiting to drain. Rather than searching for the youngest matching store within one cycle, each incoming store marks the older stores whose bytes it overwrites as superseded before younger loads read them, so a byte load matches at most one active store. A byte load ignores a store to the other byte of its word. A word load that needs a byte store waits until that store is in the cache, because the core does not merge bytes from two sources. Because address translation leaves bits 5:0 unchanged, store comparison splits across two stages: bits 5:0 in X (pre-translation) and upper physical bits in M.
 
 **Cache miss forwarding.** A 32-byte refill arrives as four 64-bit beats and takes 16 cycles to write into the 16-bit D-cache array. Loads bypass directly from the refill buffer registers without waiting for array writes to finish.
 
@@ -142,8 +142,8 @@ Two 2 Ki tagged predictor tables (TAGE-style) track longer histories of the last
 
 **The clock.** **[measured]** 2026-12-30, Vivado 2025.2.1 (`make synth-pdp11`, complete core with FP11-C FPU and HDMI front panel at 100 MHz):
 
-- Utilization: 34,039 LUTs (621 for the HDMI front panel), 14,500 registers, 45 RAMB36, 19 RAMB18, and 8 DSP blocks.
-- Setup slack at 10 ns: `+0.021 ns` for speed grade `-1`, `+1.697 ns` for speed grade `-2`; hold timing passes for `-1`.
+- Utilization: 33,557 LUTs (621 for the HDMI front panel), 14,479 registers, 45 RAMB36, 19 RAMB18, and 8 DSP blocks.
+- Setup slack at 10 ns: `+0.011 ns` for speed grade `-1`, `+1.657 ns` for speed grade `-2`; hold timing passes for `-1`.
 
 **The speed grade.** The PYNQ-Z2 carries a `-1` part. Design decision (2026-12-29): Vivado optimizes for `-1`, hold timing must pass for `-1`, and setup signoff uses `-2`. This preserves timing headroom for microarchitecture features while still keeping paths close to `-1` limits. `build.sh` reports both slacks.
 

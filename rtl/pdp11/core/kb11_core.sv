@@ -1215,7 +1215,7 @@ module kb11_core
 
   logic [15:0] xa_load_base, xa_store_base;
   logic [STORES-1:0] xa_older, m_older;
-  // The stores before the load that can have its address: the relocation does not change the bits 5 to 0.
+  // The stores before the load that can have one of its bytes: the relocation does not change the bits 5 to 0.
   // This includes a store that gets its address in the same clock.
   logic [STORES-1:0] xa_near, m_near;
   // The words on their way into the stores: read (gd), and one clock before the store has it (xd). A load can
@@ -1289,9 +1289,13 @@ module kb11_core
   endfunction
   assign load_pa = physical(load_page.base, load_va[12:0], wide);
   always_comb
-    for (int k = 0; k < STORES; k++)
-      xa_near[k] = s_address[k] ? s_pa[k][5:1] == load_va[5:1] :
-          xa_store_valid && xa_store_good && xa_store.store == ring_t'(k) && store_va[5:1] == load_va[5:1];
+    for (int k = 0; k < STORES; k++) begin
+      logic both_bytes;
+      both_bytes = xa_load.is_byte && s_byte[k];
+      xa_near[k] = s_address[k] ? s_pa[k][5:1] == load_va[5:1] && !(both_bytes && s_pa[k][0] != load_va[0]) :
+          xa_store_valid && xa_store_good && xa_store.store == ring_t'(k) && store_va[5:1] == load_va[5:1] &&
+          !(both_bytes && store_va[0] != load_va[0]);
+    end
   assign store_pa = physical(store_page.base, store_va[12:0], wide);
   assign result[B_LOAD_BASE] = xa_load_base + 16'(xa_load.step);
   assign result[B_STORE_BASE] = xa_store_base + 16'(xa_store.step);
@@ -1354,11 +1358,12 @@ module kb11_core
       // kb11_fpu.sv knows its own results. So for a load of the same word of an operand, the place of the store
       // is enough, and the load does not wait for the word.
       m_own[k] = s_fp[k] && !s_has_data[k] && m_load.fp && s_fp_at[k] == m_load.fp_at;
-      m_covers[k] = m_own[k] || m_words[k] && (!s_byte[k] || m_load.is_byte && s_pa[k][0] == m_pa[0]);
+      m_covers[k] = m_own[k] || m_words[k] && (!s_byte[k] || m_load.is_byte);
     end
     m_xd = xd_valid && (m_same & (STORES'(1) << xd_part.store)) != '0;
-    // `m_older` does not have a store with a younger one to the same address, so there is one match
-    // at most. If the check of the younger one is not done yet, the load starts again.
+    // `m_older` does not have a store whose bytes a younger one has. So there is one match at most for a load of a
+    // byte. If the check of the younger one is not done yet, the load starts again. A load of a word can also have a
+    // match with stores of single bytes: then it starts again until only one is left, and waits for that one.
     m_any = m_same != '0;
     m_many = 1'b0;
     for (int g = 0; g < STORES / 4; g++) begin
@@ -1488,9 +1493,10 @@ module kb11_core
   // ---------------------------------------------------- the stores: address, data, the check
   // A store looks for its line in the instruction cache, in order. If it is there, the
   // instructions after the store start again. At the same time, the store gets the stores before
-  // it that have the same address: a load after both does not need these (`s_covered`).
+  // it that have no other bytes: a load after both does not need these (`s_covered`).
   ring_t s_covered_by[STORES];
-  logic [21:1] check_pa;
+  logic [21:0] check_pa;
+  logic check_byte;
   always_comb
     for (int k = 0; k < STORES; k++) begin
       // The stores of the instructions that ended stay after a flush.
@@ -1499,11 +1505,12 @@ module kb11_core
       xa_covered[k] = s_covered[k] && xa_older[s_covered_by[k]];
     end
   always_ff @(posedge clk) begin
-    check_pa <= s_pa[s_check][21:1];
+    check_pa <= s_pa[s_check];
+    check_byte <= s_byte[s_check];
     for (int k = 0; k < STORES; k++) begin
       if (flush && !s_keeps[s_covered_by[k]]) s_covered[k] <= 1'b0;
-      if (check_q && s_older[check_at][k] && s_valid[k] && !s_covered[k] && s_pa[k][21:1] == check_pa &&
-          !(flush && !s_keeps[check_at])) begin
+      if (check_q && s_older[check_at][k] && s_valid[k] && !s_covered[k] && s_pa[k][21:1] == check_pa[21:1] &&
+          (!check_byte || s_byte[k] && s_pa[k][0] == check_pa[0]) && !(flush && !s_keeps[check_at])) begin
         s_covered[k] <= 1'b1;
         s_covered_by[k] <= check_at;
       end
@@ -2187,7 +2194,8 @@ module kb11_core
   always_ff @(posedge clk)
     if (m_valid && m_good && !flush)
       for (int k = 0; k < STORES; k++)
-        assert (m_same[k] == (m_older[k] && s_valid[k] && s_address[k] && s_pa[k][21:1] == m_pa[21:1]))
+        assert (m_same[k] == (m_older[k] && s_valid[k] && s_address[k] && s_pa[k][21:1] == m_pa[21:1] &&
+                              !(s_byte[k] && m_load.is_byte && s_pa[k][0] != m_pa[0])))
         else $error("the address of store %0d", k);
   // ------------------------------------------------------------------- the front panel
   // The last address and the last word that went by, for lamps that follow with 30 ms. It takes only values

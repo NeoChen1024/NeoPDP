@@ -9,14 +9,14 @@ the start of the register window on M_AXI_GP0.
 
 The core of the PDP-11 with its memory bridge (docs/pdp11/core.md). The PS gives it the state and a limit, does the accesses to the devices that have an effect, and does the instructions that the logic does not have.
 
-- ID: 0x4B423131. Version: 7.
+- ID: 0x4B423131. Version: 8.
 - Window: 0x100000 bytes.
 - HP memory: 0x1F000000, 0x1000000 bytes. The reserved region of the board interface: docs/pl-interface.md of https://github.com/NeoChen1024/PYNQ-Z2, tag pl-interface-v1. A word of the guest memory has 2 bytes, the low byte first.
 
 | Offset | Name | Access | Reset | Description |
 |---|---|---|---|---|
 | 0x000 | ID | ro | 0x4B423131 | Constant. Identifies the design. Read it before any other register. |
-| 0x004 | VERSION | ro | 0x00000007 | Version of this register map. |
+| 0x004 | VERSION | ro | 0x00000008 | Version of this register map. |
 | 0x008 | BUILD | ro | 0x00000000 | The first 32 bits of the git commit of the build. The Vivado script sets it. |
 | 0x00C | CAPS | ro | 0x00000000 | The sizes of this bitstream. |
 | 0x010 | CTRL | wo | 0x00000000 | Commands. |
@@ -33,6 +33,12 @@ The core of the PDP-11 with its memory bridge (docs/pdp11/core.md). The PS gives
 | 0x044 | CLOCKS_HI | ro | 0x00000000 | Bits 63:32 of the same number. |
 | 0x048 | WAIT_CLOCKS_LO | ro | 0x00000000 | The part of CLOCKS in which an access waited for the PS, bits 31:0. A read keeps WAIT_CLOCKS_HI. |
 | 0x04C | WAIT_CLOCKS_HI | ro | 0x00000000 | Bits 63:32 of the same number. |
+| 0x070 | BREAK0 | rw | 0x00000000 | A place for a breakpoint. The core stops with INSTRUCTION before each instruction at this PC, in each mode and overlay: the PS decides if the program stops there. Write it only while STATE is not RUNS. |
+| 0x074 | BREAK1 | rw | 0x00000000 | A place for a breakpoint. The core stops with INSTRUCTION before each instruction at this PC, in each mode and overlay: the PS decides if the program stops there. Write it only while STATE is not RUNS. |
+| 0x078 | BREAK2 | rw | 0x00000000 | A place for a breakpoint. The core stops with INSTRUCTION before each instruction at this PC, in each mode and overlay: the PS decides if the program stops there. Write it only while STATE is not RUNS. |
+| 0x07C | BREAK3 | rw | 0x00000000 | A place for a breakpoint. The core stops with INSTRUCTION before each instruction at this PC, in each mode and overlay: the PS decides if the program stops there. Write it only while STATE is not RUNS. |
+| 0x080 | WATCH0 | rw | 0x00000000 | A place for a watchpoint. The core stops with INSTRUCTION or INTERRUPT before the instruction or the interrupt with such a reference, and does not do the reference. The fetch of an instruction is not one. Write it only while STATE is not RUNS. |
+| 0x084 | WATCH1 | rw | 0x00000000 | A place for a watchpoint. The core stops with INSTRUCTION or INTERRUPT before the instruction or the interrupt with such a reference, and does not do the reference. The fetch of an instruction is not one. Write it only while STATE is not RUNS. |
 | 0x050 | PANEL | rw | 0x00000001 | The front panel (docs/common/front-panel.md). The core gives the lamps, or PANEL_HOLD does. |
 | 0x054 | PANEL_HOLD_LO | rw | 0x00000000 | The lamps 0 to 31 of spec/pdp11/panel.toml while PANEL.HOLD is 1: bit n is lamp n. |
 | 0x058 | PANEL_HOLD_HI | rw | 0x00000000 | The lamps 32 to 63 in the same way. |
@@ -116,6 +122,21 @@ The core of the PDP-11 with its memory bridge (docs/pdp11/core.md). The PS gives
 | Bits | Name | Access | Description |
 |---|---|---|---|
 | 0 | STOPPED | rw | 1: the interrupt is 1 while STATE is not RUNS. |
+
+### BREAK0
+
+| Bits | Name | Access | Description |
+|---|---|---|---|
+| 0 | ON | rw | 1: the register has a place. |
+| 15:1 | PC | rw | The address of the instruction, without its bit 0. |
+
+### WATCH0
+
+| Bits | Name | Access | Description |
+|---|---|---|---|
+| 0 | READ | rw | 1: for a read. |
+| 21:1 | ADDRESS | rw | The physical address of the word, without its bit 0. An address in the I/O page is also that with 18 bits. |
+| 22 | WRITE | rw | 1: for a write. |
 
 ### PANEL
 

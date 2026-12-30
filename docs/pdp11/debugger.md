@@ -11,8 +11,7 @@ The guest does not see these commands:
 - A stop does not change the time or the state of the guest.
 - They are not in a record, and a replay permits them.
 
-The commands that look at the machine work with both processors. If the processor runs, a command shows one moment. `cpu halt`
-stops it first. The stops need `--cpu soft`.
+The commands work with both processors. If the processor runs, a command shows one moment. `cpu halt` stops it first.
 
 ## An example
 
@@ -76,7 +75,6 @@ A program of 2.11BSD with overlays has more than one function at the same addres
 - `disasm` gives a name to each number that is the address of a function or in a variable. The number can have another meaning.
 - `cpu next` and `cpu finish` find the end of a call by its stack. If the program changes the stack in another way, for
   example with `longjmp`, the machine does not stop.
-- The core in the PL has no stops yet ([`todo.md`](todo.md), "A debugger").
 
 ## Stops
 
@@ -108,7 +106,29 @@ c
 After a stop, `cpu step` and `cpu continue` go on as if the machine did not stop. If the stop is between an interrupt and the
 first instruction of its handler, a run with a record permits no input before `cpu step`.
 
-A run with a stop uses another copy of the processor code, which looks at each reference. A run without one has no work for it.
+The software processor has another copy of its code for a run with stops, which looks at each reference. A run without them has
+no work for it.
+
+### The core in the PL
+
+The logic has places for four breakpoints and two watchpoints ([`core.md`](core.md), "The stops of a debugger"). The conditions,
+the overlays and the counts are the same as with `--cpu soft`, because the PS decides about each stop. The differences:
+
+- `cpu next` and `cpu finish` need one of the four places for the time of their run. Two breakpoints at the same address, for
+  example in two overlays, need only one place.
+- A breakpoint at a physical address needs `--cpu soft`.
+- CLR and SXT do not read their operand in the logic. A watchpoint only for reads thus does not see them.
+
+If a frequent instruction has a breakpoint with a condition that is false, the program is slower: the core stops for each one.
+
+## The trace
+
+`trace show N` (`t N`) gives the last instructions, with the PS and the name of each one.
+
+- **The software processor:** `trace on` starts it. It keeps 4096 instructions.
+- **The core in the PL:** the logic always keeps its last 512 ends of instructions, also for a program that ran without the
+  debugger. One of them is for one or two instructions, so some instructions are missing. Those that the PS did are also not
+  there. The overlay of an address is the one that the page has now.
 
 ## The files
 
@@ -116,4 +136,5 @@ A run with a stop uses another copy of the processor code, which looks at each r
 |---|---|
 | `emu/pdp11/kb11-debug/` | The names (`symbols.rs`, `names.rs`), the view of the memory (`view.rs`) and the calls (`calls.rs`). `kb11-mca` and `neokb11-exec` use the same names for their reports |
 | `emu/pdp11/kb11-machine/src/observe.rs` | The step that shows each reference to the debugger |
+| `emu/pdp11/kb11-core-pl/src/machine.rs` | The places in the logic, and the instructions that the PS does for them |
 | `emu/pdp11/neokb11/src/debug.rs`, `stops.rs` | The commands and the stops |

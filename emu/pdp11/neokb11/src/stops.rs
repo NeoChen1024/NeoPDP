@@ -1,10 +1,14 @@
 //! The stops of the debugger: breakpoints, watchpoints, and the end of `cpu next`, `cpu finish` and `cpu stop-at`
 //! (docs/pdp11/debugger.md, "Stops"). The guest does not see them.
 
+use std::collections::VecDeque;
 use std::fmt;
 
+use kb11_core_pl::{Marks, Watch};
 use kb11_debug::{Mode, Names, Place, Space, View};
-use kb11_machine::{Cpu, Memory, Observer, Time};
+use kb11_machine::{Cpu, Memory, Observer, State, Time};
+
+use crate::processor::Processor;
 
 /// The left side of a condition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,7 +168,19 @@ pub struct Stops {
     pub split: bool,
     /// The time of the last stop before an instruction: it does not stop there again.
     skip: Option<Time>,
+    /// The last instructions of the software processor, if `trace on` was given.
+    pub trace: Option<VecDeque<Entry>>,
 }
+
+/// An instruction of the trace: the PS at its start, and its place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub ps: u16,
+    pub place: Place,
+}
+
+/// The entries of the trace.
+const ENTRIES: usize = 4096;
 
 fn same_place(names: &Names, view: &View, place: Place) -> bool {
     let (mode, pc) = (view.mode(), view.cpu.registers()[7]);
@@ -181,7 +197,11 @@ fn same_place(names: &Names, view: &View, place: Place) -> bool {
 impl Stops {
     /// The run needs the observer.
     pub fn on(&self) -> bool {
-        self.split || self.at.is_some() || self.back.is_some() || !self.list.is_empty()
+        self.split
+            || self.at.is_some()
+            || self.back.is_some()
+            || !self.list.is_empty()
+            || self.trace.is_some()
     }
 
     pub fn add(&mut self, what: What, name: String, condition: Option<Condition>) -> &Stop {
@@ -212,6 +232,72 @@ impl Stops {
             .filter(move |s| matches!(s.what, What::Watch { .. }) == watch)
     }
 
+    /// The places for the core in the PL. It has a few of them, and none for a physical address of an instruction.
+    fn marks(&self) -> Result<Marks, String> {
+        let mut marks = Marks::default();
+        let mut breaks = Vec::new();
+        let mut watches = Vec::new();
+        let places = self.list.iter().filter_map(|s| match s.what {
+            What::Break(place) => Some(place),
+            What::Watch { .. } => None,
+        });
+        for place in places.chain(self.back.map(|b| b.place)) {
+            if place.space == Space::Physical {
+                return Err("a breakpoint at a physical address needs `--cpu soft`".into());
+            }
+            let pc = Some(place.address as u16);
+            if !breaks.contains(&pc) {
+                breaks.push(pc);
+            }
+        }
+        for s in &self.list {
+            let What::Watch {
+                address,
+                read,
+                write,
+            } = s.what
+            else {
+                continue;
+            };
+            let place = watches
+                .iter_mut()
+                .find(|w: &&mut Watch| w.address == address);
+            match place {
+                Some(w) => (w.read, w.write) = (w.read || read, w.write || write),
+                None => watches.push(Watch {
+                    address,
+                    read,
+                    write,
+                }),
+            }
+        }
+        if breaks.len() > marks.breaks.len() || watches.len() > marks.watches.len() {
+            return Err(format!(
+                "the core in the PL has {} places for breakpoints, with that of `cpu next` and `cpu finish`, and {} for \
+                 watchpoints; `--cpu soft` has no limit",
+                marks.breaks.len(),
+                marks.watches.len()
+            ));
+        }
+        marks.breaks[..breaks.len()].copy_from_slice(&breaks);
+        for (place, watch) in marks.watches.iter_mut().zip(watches) {
+            *place = Some(watch);
+        }
+        Ok(marks)
+    }
+
+    /// The last change is possible with this processor. If it is not, it goes away.
+    pub fn check(&mut self, m: &Processor) -> Result<(), String> {
+        if matches!(m, Processor::Soft(_)) {
+            return Ok(());
+        }
+        self.marks().map(|_| ()).inspect_err(|_| {
+            if self.back.take().is_none() {
+                self.list.pop();
+            }
+        })
+    }
+
     pub fn stop_at(&mut self, time: Option<Time>) {
         self.at = time;
     }
@@ -237,12 +323,7 @@ impl Stops {
     }
 
     /// One step. Err: why it stopped.
-    pub fn step(
-        &mut self,
-        m: &mut kb11_machine::Machine,
-        names: &Names,
-        until: Time,
-    ) -> Result<kb11_machine::State, String> {
+    pub fn step(&mut self, m: &mut Processor, names: &Names, until: Time) -> Result<State, String> {
         let time = m.time();
         if !self.split && self.at.is_some_and(|at| at <= time) {
             self.at = None;
@@ -251,6 +332,7 @@ impl Stops {
         self.stopped = false;
         let until = self.at.map_or(until, |at| until.min(at)).max(time + 1);
         let mut split = std::mem::take(&mut self.split);
+        let marks = self.marks().unwrap_or_default();
         let memory = |m: &kb11_machine::Machine, address| m.bus.memory.peek(address);
         for s in &mut self.list {
             if let What::Watch { address, .. } = s.what {
@@ -260,17 +342,21 @@ impl Stops {
         let mut look = Look {
             stops: &mut *self,
             names,
-            time,
+            at: (Mode::Kernel, 0),
             why: None,
             seen: Vec::new(),
         };
-        let pc = m.cpu.registers()[7];
-        let mode = Mode::of(m.cpu.ps());
-        let state = m.step_observed(until, &mut split, &mut look);
+        let state = match m {
+            Processor::Soft(m) => m.step_observed(until, &mut split, &mut look),
+            Processor::Pl(m) => {
+                m.set_marks(marks);
+                m.step_observed(until, &mut split, &mut look)?
+            }
+        };
         let Look { why, seen, .. } = look;
         self.split = split;
         let Some(state) = state else {
-            self.skip = (!split).then_some(time);
+            self.skip = (!split).then(|| m.time());
             return Err(self.stop(why.expect("the observer stopped it")));
         };
         self.skip = None;
@@ -292,7 +378,8 @@ impl Stops {
             let program = seen
                 .iter()
                 .find(|r| r.0 == address && (r.1 && write || !r.1 && read));
-            let device = write && !seen.contains(&(address, true)) && memory(m, address) != s.word;
+            let written = seen.iter().any(|r| r.0 == address && r.1);
+            let device = write && !written && memory(m, address) != s.word;
             if program.is_none() && !device {
                 continue;
             }
@@ -301,14 +388,16 @@ impl Stops {
                 .as_ref()
                 .is_none_or(|c| c.holds(names, &view, s.count))
             {
-                let place = Place {
-                    space: Space::I(mode),
-                    overlay: names.overlay(&view, mode, pc),
-                    address: pc.into(),
+                let text = |(mode, pc): (Mode, u16)| {
+                    names.text(Place {
+                        space: Space::I(mode),
+                        overlay: names.overlay(&view, mode, pc),
+                        address: pc.into(),
+                    })
                 };
                 let how = match program {
-                    Some((_, true)) => format!("written at {}", names.text(place)),
-                    Some(_) => format!("read at {}", names.text(place)),
+                    Some(&(_, true, at)) => format!("written at {}", text(at)),
+                    Some(&(_, _, at)) => format!("read at {}", text(at)),
                     None => "written by a device".into(),
                 };
                 why.get_or_insert(format!("watchpoint {}: {} {how}", s.number, s.name));
@@ -325,17 +414,43 @@ impl Stops {
 struct Look<'a> {
     stops: &'a mut Stops,
     names: &'a Names,
-    time: Time,
+    /// The mode and the PC at the start of the instruction.
+    at: (Mode, u16),
     /// Why it stopped before an instruction.
     why: Option<String>,
-    /// The watched references of the instruction: the address, and true for a write.
-    seen: Vec<(u32, bool)>,
+    /// The watched references: the address, true for a write, and the instruction.
+    seen: Vec<(u32, bool, (Mode, u16))>,
 }
 
 impl Observer for Look<'_> {
-    fn before(&mut self, cpu: &Cpu, memory: &Memory) -> bool {
-        // Only the first look of this step: the next one can be at the handler of an interrupt.
-        if self.stops.skip.take() == Some(self.time) {
+    fn starts(&mut self, cpu: &Cpu) {
+        self.at = (Mode::of(cpu.ps()), cpu.registers()[7]);
+    }
+
+    fn executes(&mut self, cpu: &Cpu, memory: &Memory) {
+        let (mode, pc) = (Mode::of(cpu.ps()), cpu.registers()[7]);
+        self.at = (mode, pc);
+        if let Some(trace) = &mut self.stops.trace {
+            let peek = |address| memory.peek(address);
+            let view = View { cpu, memory: &peek };
+            let place = Place {
+                space: Space::I(mode),
+                overlay: self.names.overlay(&view, mode, pc),
+                address: pc.into(),
+            };
+            if trace.len() == ENTRIES {
+                trace.pop_front();
+            }
+            trace.push_back(Entry {
+                ps: cpu.ps(),
+                place,
+            });
+        }
+    }
+
+    fn before(&mut self, cpu: &Cpu, memory: &Memory, time: Time) -> bool {
+        // The machine stopped here before.
+        if self.stops.skip.take() == Some(time) {
             return false;
         }
         let peek = |address| memory.peek(address);
@@ -372,7 +487,7 @@ impl Observer for Look<'_> {
         let address = address & !1;
         let watched = |s: &Stop| matches!(s.what, What::Watch { address: a, .. } if a == address);
         if self.stops.list.iter().any(watched) {
-            self.seen.push((address, write));
+            self.seen.push((address, write, self.at));
         }
     }
 }

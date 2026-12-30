@@ -59,6 +59,9 @@ pub enum Cmd {
         number: Option<u64>,
     },
     StopAt(u64),
+    /// On or off.
+    Trace(bool),
+    TraceShow(Option<u64>),
     Next,
     Finish,
 }
@@ -196,7 +199,7 @@ pub static TABLE: Table<Cmd> = Table {
         },
         Spec {
             toks: &[Lit("break"), Lit("set"), Arg("WHERE"), OptArg("COND")],
-            help: "Stop before the instruction at WHERE, if COND is true; `--cpu soft` only, as all stops",
+            help: "Stop before the instruction at WHERE, if COND is true",
             halted: false,
             input: false,
             make: |a| own(Cmd::Break(a.text(), a.opt_text(1))),
@@ -281,6 +284,27 @@ pub static TABLE: Table<Cmd> = Table {
             halted: false,
             input: false,
             make: |a| own(Cmd::StopAt(a.count().unwrap_or(0))),
+        },
+        Spec {
+            toks: &[Lit("trace"), Lit("show"), OptCount],
+            help: "Show the last N instructions (default 20)",
+            halted: false,
+            input: false,
+            make: |a| own(Cmd::TraceShow(a.count())),
+        },
+        Spec {
+            toks: &[Lit("trace"), Lit("on")],
+            help: "Keep the last 4096 instructions; the core in the PL always keeps its last ones",
+            halted: false,
+            input: false,
+            make: |_| own(Cmd::Trace(true)),
+        },
+        Spec {
+            toks: &[Lit("trace"), Lit("off")],
+            help: "Keep no instructions: the software processor is then faster",
+            halted: false,
+            input: false,
+            make: |_| own(Cmd::Trace(false)),
         },
         Spec {
             toks: &[Lit("mmu"), Lit("show"), OptName("MODE", MODES)],
@@ -371,6 +395,7 @@ pub static TABLE: Table<Cmd> = Table {
         ("slip", "The network on the second DL11"),
         ("sym", "The names of the programs: load, show, find, clear"),
         ("tape", "The TU10 tape transports"),
+        ("trace", "The last instructions: show, on, off"),
         ("watch", "The watchpoints: set, show, clear"),
     ],
     short: &[
@@ -380,6 +405,7 @@ pub static TABLE: Table<Cmd> = Table {
         ("n", "cpu next"),
         ("b", "break set"),
         ("w", "watch set"),
+        ("t", "trace show"),
         ("d", "disasm"),
         ("x", "mem peek"),
     ],

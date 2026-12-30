@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use kb11_core_soft::{Bus, IO_PAGE};
 use kb11_machine::devregs::QUIET;
-use kb11_machine::{State, Time, Unibus};
+use kb11_machine::{Observed, Observer, State, Time, Unibus};
 use plio::Regs;
 use plio::mmio::barrier;
 use plio::place::{self, Place};
@@ -99,6 +99,46 @@ pub struct Machine {
     panel: [u32; 6],
     pub counts: Counts,
     clocks_at_start: (u64, u64),
+    marks: Marks,
+}
+
+/// The places at which the core stops for a debugger. The PS then does the instruction, and decides if the program stops
+/// there (docs/pdp11/core.md, "The stops of a debugger").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Marks {
+    /// The addresses of instructions, in each mode and overlay.
+    pub breaks: [Option<u16>; BREAKS.len()],
+    pub watches: [Option<Watch>; WATCHES.len()],
+}
+
+/// The physical address of a word, and the references that count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Watch {
+    pub address: u32,
+    pub read: bool,
+    pub write: bool,
+}
+
+const BREAKS: [plio::Reg; 4] = [map::BREAK0, map::BREAK1, map::BREAK2, map::BREAK3];
+const WATCHES: [plio::Reg; 2] = [map::WATCH0, map::WATCH1];
+
+impl Marks {
+    fn words(&self) -> impl Iterator<Item = (plio::Reg, u32)> {
+        let breaks = self
+            .breaks
+            .map(|pc| pc.map_or(0, |pc| u32::from(pc & !1) | map::break0::ON.mask()));
+        let watches = self.watches.map(|w| {
+            w.map_or(0, |w| {
+                let word = w.address >> 1 << map::watch0::ADDRESS.lsb;
+                word | u32::from(w.read) << map::watch0::READ.lsb
+                    | u32::from(w.write) << map::watch0::WRITE.lsb
+            })
+        });
+        BREAKS
+            .into_iter()
+            .zip(breaks)
+            .chain(WATCHES.into_iter().zip(watches))
+    }
 }
 
 /// An access of the core: the address, true for a write, and the word of a read.
@@ -125,6 +165,15 @@ impl DerefMut for Machine {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.m
     }
+}
+
+/// The interrupt before an instruction for the PS.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Vector {
+    /// The core did it.
+    Done,
+    /// The PS does it, with this vector.
+    Waits(u16),
 }
 
 /// The bus for an instruction that the core began: the accesses with an answer do not happen
@@ -229,7 +278,11 @@ impl Machine {
             panel: [!0; 6],
             counts: Counts::default(),
             clocks_at_start: (0, 0),
+            marks: Marks::default(),
         };
+        for (register, word) in Marks::default().words() {
+            m.write(register, word);
+        }
         m.set_panel(Panel {
             held: Some(0),
             ..Panel::default()
@@ -543,7 +596,7 @@ impl Machine {
                 }
                 continue;
             }
-            self.go(until)?;
+            self.run(until)?;
             if self.state() == State::Halt {
                 break;
             }
@@ -568,13 +621,116 @@ impl Machine {
             self.sync_floating();
             return Ok(self.m.step(until));
         }
-        self.go(until)?;
+        self.run(until)?;
         Ok(self.state())
+    }
+
+    /// The places for a debugger from now on.
+    pub fn set_marks(&mut self, marks: Marks) {
+        if marks == self.marks {
+            return;
+        }
+        let old = std::mem::replace(&mut self.marks, marks);
+        for ((register, word), (_, old)) in marks.words().zip(old.words()) {
+            if word != old {
+                self.write(register, word);
+            }
+        }
+    }
+
+    /// As `kb11_machine::Machine::step_observed`, for one instruction or for many. The observer sees the instructions and
+    /// the interrupts that the PS does. These are all with a place of [`Machine::set_marks`].
+    pub fn step_observed(
+        &mut self,
+        until: Time,
+        split: &mut bool,
+        observer: &mut impl Observer,
+    ) -> R<Option<State>> {
+        // The observer needs the state also before the core starts. So the PS does an instruction with a place at once.
+        self.sync_processor();
+        let pc = self.m.cpu.registers()[7];
+        // A device can write a marked word before the next instruction, and only the PS sees that.
+        let device = self.marks.watches.iter().flatten().any(|w| w.write)
+            && self.m.bus.quiet() <= self.m.time();
+        if *split || device || !self.m.cpu.core_can() || self.marks.breaks.contains(&Some(pc)) {
+            self.sync_floating();
+            self.counts.alone += 1;
+            return Ok(self.m.step_observed(until, split, observer));
+        }
+        let Some((begun, vector)) = self.go(until)? else {
+            return Ok(Some(self.state()));
+        };
+        self.sync_floating();
+        self.counts.alone += 1;
+        let kb11_machine::Machine { cpu, bus, .. } = &mut self.m;
+        // The core did an interrupt, and this is the first instruction of its handler. Or an event came with it.
+        let mut started = begun || vector.is_some();
+        if !started && !cpu.trap_waits(bus) && observer.before(cpu, &bus.memory, bus.now()) {
+            return Ok(None);
+        }
+        observer.starts(cpu);
+        if !begun {
+            bus.advance(1);
+        }
+        if let Some(Vector::Waits(vector)) = vector {
+            cpu.interrupt(&mut Observed { bus, observer }, vector);
+        }
+        let place = (cpu.registers(), cpu.ps());
+        if !cpu.service(&mut Observed { bus, observer }) {
+            return Ok(Some(cpu.state()));
+        }
+        started |= place != (cpu.registers(), cpu.ps());
+        if started && observer.before(cpu, &bus.memory, bus.now()) {
+            *split = true;
+            return Ok(None);
+        }
+        observer.executes(cpu, &bus.memory);
+        let answers = std::mem::take(&mut self.answers);
+        let mut bus = Again {
+            bus,
+            answers: answers.iter(),
+        };
+        cpu.execute(&mut Observed {
+            bus: &mut bus,
+            observer,
+        });
+        Ok(Some(cpu.state()))
     }
 
     /// Runs the core up to the next event of a device, but not after the time `until`. If it
     /// stops for the PS, the PS does that instruction too.
-    fn go(&mut self, until: Time) -> R<()> {
+    fn run(&mut self, until: Time) -> R<()> {
+        let Some((begun, vector)) = self.go(until)? else {
+            return Ok(());
+        };
+        // If the PS does the interrupt, the next instruction is another one.
+        let waits = match vector {
+            Some(Vector::Waits(vector)) => Some(vector),
+            _ => None,
+        };
+        if waits.is_some() || self.floating_is_next() {
+            self.sync_floating();
+        }
+        self.counts.alone += 1;
+        if !begun {
+            self.m.bus.advance(1);
+        }
+        let kb11_machine::Machine { cpu, bus, .. } = &mut self.m;
+        match waits {
+            Some(vector) => {
+                cpu.step_after_interrupt(bus, vector);
+            }
+            None => {
+                let answers = self.answers.iter();
+                cpu.step(&mut Again { bus, answers });
+            }
+        }
+        Ok(())
+    }
+
+    /// Runs the core. `Some` says that the next instruction is for the PS, with true if the time of it began, and the
+    /// interrupt before it.
+    fn go(&mut self, until: Time) -> R<Option<(bool, Option<Vector>)>> {
         let start = self.m.time();
         self.answers.clear();
         // The events of the next instruction come before it.
@@ -618,34 +774,20 @@ impl Machine {
             .set_time(start + Time::from(done) + Time::from(begun));
         if map::status::STATE.get(s) == map::status::state::LIMIT {
             return match done == limit {
-                true => Ok(()),
+                true => Ok(None),
                 false => Err(format!("a stop after {done} of {limit} instructions")),
             };
         }
         self.sync_processor();
-        // If the PS does the interrupt, the next instruction is another one.
+        if self.answers_for != done {
+            self.answers.clear();
+        }
         let interrupt = map::status::STATE.get(s) == map::status::state::INTERRUPT;
-        if interrupt || self.floating_is_next() {
-            self.sync_floating();
-        }
-        self.counts.alone += 1;
-        if !begun {
-            self.m.bus.advance(1);
-        }
-        let kb11_machine::Machine { cpu, bus, .. } = &mut self.m;
-        match (map::status::STATE.get(s), vector) {
-            (map::status::state::INTERRUPT, Some(vector)) => {
-                cpu.step_after_interrupt(bus, vector);
-            }
-            _ if self.answers_for == done && !self.answers.is_empty() => {
-                let answers = self.answers.iter();
-                cpu.step(&mut Again { bus, answers });
-            }
-            _ => {
-                cpu.step(bus);
-            }
-        }
-        Ok(())
+        let vector = match interrupt {
+            true => vector.map(|v| Vector::Waits(v.1)),
+            false => vector.filter(|v| v.0 == done).map(|_| Vector::Done),
+        };
+        Ok(Some((begun, vector)))
     }
 
     /// The next instruction can use the state of the floating point. RESET clears the FPS.
@@ -662,7 +804,7 @@ impl Machine {
         limit: &mut u32,
         s: u32,
         data: u32,
-        vector: &mut Option<u16>,
+        vector: &mut Option<(u32, u16)>,
     ) {
         use map::status as st;
         self.counts.accesses += 1;
@@ -680,7 +822,7 @@ impl Machine {
             st::kind::VECTOR => {
                 let level = self.m.bus.request();
                 let v = self.m.bus.acknowledge(level);
-                *vector = Some(v);
+                *vector = Some((done, v));
                 Some(v)
             }
             st::kind::WRITE => {
@@ -732,15 +874,22 @@ impl Machine {
         self.m.wake();
     }
 
-    /// The PC and the PS after the last instructions in the logic, as text.
-    pub fn trace(&mut self) -> String {
+    /// The PC and the PS after the last instructions in the logic, the last one at the end. One entry is for one or two
+    /// instructions. Those of the PS are not here.
+    pub fn last(&mut self) -> Vec<(u16, u16)> {
         let mut v = vec![0; map::TRACE.depth];
         self.regs.read_many(map::TRACE.offset, &mut v);
         let at = self.read(map::TRACE_POS) as usize % v.len();
         v.rotate_left(at);
-        let last = v[v.len() - 16..].iter();
+        v.iter().map(|w| (*w as u16, (w >> 16) as u16)).collect()
+    }
+
+    /// The end of [`Machine::last`] as text.
+    pub fn trace(&mut self) -> String {
+        let last = self.last();
+        let last = last[last.len() - 16..].iter();
         let last: Vec<_> = last
-            .map(|w| format!("{:06o} ({:06o})", w & 0xFFFF, w >> 16))
+            .map(|(pc, ps)| format!("{pc:06o} ({ps:06o})"))
             .collect();
         format!("the last PCs, with the PS: {}", last.join(" "))
     }

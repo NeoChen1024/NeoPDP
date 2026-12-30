@@ -43,6 +43,8 @@ module kb11_core
     output logic [31:0] get_data,
     input  logic        run,
     input  logic [31:0] limit,       // the number of instructions. An interrupt is not one
+    input  break_t      breaks[BREAKS],
+    input  watch_t      watches[WATCHES],
     output logic        stopped,
     output stop_e       cause,
     output logic [31:0] count,
@@ -220,7 +222,7 @@ module kb11_core
 
   // --------------------------------------------------------------------------- the front end
   logic f_take, f_busy, go, go_q;
-  logic [1:0] f_valid, f_error, f_counter[2], f_likely;
+  logic [1:0] f_valid, f_error, f_marked, f_counter[2], f_likely;
   logic [15:0] f_word[2][3], f_pc[2], f_follow[2], f_guess[2], go_pc;
   need_t f_need[2];
   logic [1:0] f_one;
@@ -292,6 +294,8 @@ module kb11_core
       .likely(f_likely),
       .path(f_path),
       .error(f_error),
+      .marked(f_marked),
+      .breaks(breaks),
       .take(f_take),
       .learn(learn),
       .learn_pc(learn_pc),
@@ -359,6 +363,7 @@ module kb11_core
       .flush(flush),
       .in_valid(f_valid),
       .in_error(f_error),
+      .in_marked(f_marked),
       .in_word(f_word),
       .in_need(f_need),
       .in_one(f_one),
@@ -1349,6 +1354,12 @@ module kb11_core
   endfunction
   logic fill_now;  // a line is ready
   assign m_error = access_error(m_page, m_va, m_pa, 1'b1, m_load.rmw, m_load.is_byte, m_load.on_stack, m_load.memory);
+  // The store of a load with `rmw` has the same address, and does not come through this stage.
+  logic m_watched;
+  always_comb begin
+    m_watched = 1'b0;
+    for (int w = 0; w < WATCHES; w++) if (is_watched(watches[w], m_pa, 1'b1, m_load.rmw)) m_watched = 1'b1;
+  end
   always_comb begin
     // After a write to a register of a page, the address of the load can be another one. One clock after
     // `s_address`, the core knows if a store is such a write.
@@ -1390,11 +1401,15 @@ module kb11_core
   end
 
   // A store finds its address in X. Its errors come one clock later.
-  logic ms_error;
+  logic ms_error, ms_watched;
   page_t ms_page;
   logic [15:0] ms_va;
   logic [21:0] ms_pa;
   assign ms_error = ms_valid && access_error(ms_page, ms_va, ms_pa, 1'b0, 1'b1, ms_store.is_byte, ms_store.on_stack, ms_store.memory);
+  always_comb begin
+    ms_watched = 1'b0;
+    for (int w = 0; w < WATCHES; w++) if (is_watched(watches[w], ms_pa, 1'b0, 1'b1)) ms_watched = 1'b1;
+  end
   always_ff @(posedge clk) begin
     ms_valid <= xa_store_valid && xa_store_good && !flush && !reset;
     ms_store <= xa_store;
@@ -1992,8 +2007,10 @@ module kb11_core
       wait_address[s_num[check_at][4:0]] <= 1'b0;
       code_of[s_num[check_at][4:0]] <= look_hit;
     end
-    if (m_valid && m_good && m_error && !m_unknown) bad[m_load.num[4:0]] <= 1'b1;
-    if (ms_error) bad[ms_store.num[4:0]] <= 1'b1;
+    // A watched load gets its word, but its instruction does not end. A register is not read: that is only for a
+    // place that is not bad.
+    if (m_valid && m_good && (m_error || m_watched) && !m_unknown) bad[m_load.num[4:0]] <= 1'b1;
+    if (ms_error || ms_valid && ms_watched) bad[ms_store.num[4:0]] <= 1'b1;
     if (ms_valid && !ms_error && in_registers(ms_pa)) register_of[ms_store.num[4:0]] <= 1'b1;
     if (m_valid && m_good && m_load.rmw && m_register) register_of[m_load.num[4:0]] <= 1'b1;
     if (reg_bad && !reg_vector) bad[reg_num[4:0]] <= 1'b1;

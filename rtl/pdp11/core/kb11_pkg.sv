@@ -432,6 +432,26 @@ package kb11_pkg;
     STOP_INTERRUPT     // the PS does the trap of an interrupt that it gave
   } stop_e;
 
+  // The places for a debugger (docs/pdp11/core.md, "The stops of a debugger"). The core stops before an
+  // instruction at one of these PCs, or with one of these references. The PS then does it.
+  localparam int BREAKS = 4;
+  localparam int WATCHES = 2;
+  typedef struct packed {
+    logic [15:1] pc;
+    logic        on;
+  } break_t;
+  typedef struct packed {
+    logic        write;
+    logic [21:1] address;
+    logic        read;
+  } watch_t;
+  // A register has its address with 18 bits if the program does not use 22 bits, so for the I/O page only these
+  // are compared. A word of the memory with the same 18 bits then also stops the core, which is no error.
+  function automatic logic is_watched(input watch_t w, input logic [21:0] pa, input logic r, input logic s);
+    is_watched = (w.read && r || w.write && s) && pa[17:1] == w.address[17:1] &&
+        (pa[21:18] == w.address[21:18] || w.address[17:13] == '1);
+  endfunction
+
   function automatic logic is_name(input tag_t t, input name_t n);
     is_name = t.done && t.num[4:0] == n;
   endfunction

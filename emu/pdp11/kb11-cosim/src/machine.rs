@@ -5,9 +5,9 @@ use std::collections::VecDeque;
 use kb11_core_soft::{Bus, Cpu, IO_PAGE, Mapping};
 use kb11_machine::Unibus;
 
-use crate::bench::{self, Bench, Kind, R, Request, Store};
+use crate::bench::{self, Bench, Kind, Marks, R, Request, Store};
 use crate::program::{self, PROGRAM, Random};
-use crate::stops::{is_for_the_ps, only_memory};
+use crate::stops::{is_for_the_ps, only_memory, only_writes};
 
 /// The bytes of the memory of a random program.
 pub const MEMORY: u32 = 0o1_000_000;
@@ -137,6 +137,8 @@ pub struct Watched<'a, B> {
     /// The instructions of the core have no interrupt between them, if it tells none.
     quiet: bool,
     vector: Option<u16>,
+    /// The references of the last instruction or interrupt: the even physical address, and true for a write.
+    pub references: Vec<(u32, bool)>,
 }
 
 /// The processor of a page register: the core has the PS and these.
@@ -195,6 +197,12 @@ impl<B: Words> Watched<'_, B> {
 
 impl<B: Words> Bus for Watched<'_, B> {
     fn read(&mut self, address: u32) -> Option<u16> {
+        self.references.push((address & !1, false));
+        self.fetch(address)
+    }
+
+    /// This is no reference for a debugger.
+    fn fetch(&mut self, address: u32) -> Option<u16> {
         let answer = self.bus.read(address);
         if address >= IO_PAGE {
             self.log(Kind::Read, address, 0, 0, answer);
@@ -205,6 +213,7 @@ impl<B: Words> Bus for Watched<'_, B> {
     }
 
     fn write(&mut self, address: u32, word: u16) -> Option<()> {
+        self.references.push((address & !1, true));
         let answer = self.bus.write(address, word);
         if self.look(address) {
             self.stores.push((address, word, 3));
@@ -217,6 +226,7 @@ impl<B: Words> Bus for Watched<'_, B> {
     }
 
     fn write_byte(&mut self, address: u32, byte: u8) -> Option<()> {
+        self.references.push((address & !1, true));
         let answer = self.bus.write_byte(address, byte);
         let odd = address & 1;
         let word = u16::from(byte) << (8 * odd);
@@ -254,10 +264,12 @@ impl<B: Words> Bus for Watched<'_, B> {
     }
 
     fn internal_read(&mut self, address: u32, word: u16) {
+        self.references.push((address & !1, false));
         self.log(Kind::Read, address, 0, 0, Some(word));
     }
 
     fn internal_write(&mut self, address: u32, word: u16, mask: u16) {
+        self.references.push((address & !1, true));
         let bytes = u8::from(mask & 0o377 != 0) | u8::from(mask >> 8 != 0) << 1;
         self.log(Kind::Write, address, word & mask, bytes, Some(0));
     }
@@ -270,6 +282,10 @@ impl<B: Words> Bus for Watched<'_, B> {
 pub struct Machine<'a, B> {
     pub cpu: &'a mut Cpu,
     pub memory: Watched<'a, B>,
+    /// The core has the same ones.
+    pub marks: Marks,
+    /// The core must not do the last instruction or interrupt, because of [`Machine::marks`].
+    pub due: bool,
     /// The physical addresses of the copies of the program.
     copies: Vec<u32>,
     /// The last step used a page with a trap.
@@ -293,7 +309,10 @@ impl<'a, B: Words> Machine<'a, B> {
                 device: None,
                 quiet: true,
                 vector: None,
+                references: Vec::new(),
             },
+            marks: Marks::default(),
+            due: false,
             copies: Vec::new(),
             trapped: false,
             pc: 0,
@@ -329,8 +348,27 @@ impl<'a, B: Words> Machine<'a, B> {
         self.memory.device = None;
         self.cpu.trap_page();
         self.pc = self.cpu.registers()[7];
+        let word = self.word();
+        self.memory.references.clear();
         self.cpu.step(&mut self.memory);
         self.trapped = self.cpu.trap_page();
+        let broken = self.marks.breaks.contains(&Some(self.pc));
+        self.due = broken || self.watched(word);
+    }
+
+    /// The last instruction, or an interrupt without a `word`, has a reference to a watched word.
+    fn watched(&mut self, word: Option<u16>) -> bool {
+        if word.is_some_and(only_writes) {
+            // The core does not read the operand of CLR and SXT.
+            let written = self.memory.references.iter().find(|r| r.1).map(|r| r.0);
+            let read = |r: &(u32, bool)| Some(r.0) == written && !r.1;
+            let read = self.memory.references.iter().rposition(read);
+            read.map(|n| self.memory.references.remove(n));
+        }
+        let references = &self.memory.references;
+        references
+            .iter()
+            .any(|&(at, write)| self.marks.watched(at, write))
     }
 
     /// Does the traps and interrupts that wait, and then one instruction.
@@ -352,8 +390,10 @@ impl<'a, B: Words> Machine<'a, B> {
         (self.memory.error, self.memory.device) = (false, None);
         (self.memory.quiet, self.memory.vector) = (false, None);
         self.cpu.trap_page();
+        self.memory.references.clear();
         self.cpu.service(&mut self.memory);
         self.trapped = self.cpu.trap_page();
+        self.due = self.watched(None);
         self.memory.quiet = true;
         self.memory.vector
     }

@@ -85,8 +85,7 @@ The goal is a debugger for the kernel and the programs of 2.11BSD, on the emulat
 commands and the order of the steps are a proposal. This work comes before the changes of the kernel ("HPC 2.11BSD"), because
 an error of a kernel is easier to find with it.
 
-[`debugger.md`](debugger.md) describes what is built: the names, the commands that look at the machine, and the stops of the
-software processor.
+[`debugger.md`](debugger.md) describes what is built. The rest is here.
 
 Principles:
 
@@ -98,34 +97,17 @@ Principles:
 - Both machines have the same names for the same commands, as `break set` and `watch set`.
 - The commands need few keys: a frequent one has a short form, for example `b` for `break set`.
 
-### 1. Stops of the core in the PL
-
-One or two breakpoints and one watchpoint in the logic. If a command needs more, or a condition, it gives an error that names
-`--cpu soft`.
-
-- Two registers in `regmap.toml`, `BREAK` and `WATCH`, and a new value of `STATUS.STATE`. This is a new version of the map.
-- The core can already stop before an instruction (`bad` in `kb11_core.sv`). To go on, the PS does this instruction, as after
-  the other stops.
-- The comparison must not be in the path of the result of a load. Candidates are the stages B or K for a breakpoint, and the
-  registers `m_pa` and `ms_pa` for a watchpoint. Only a synthesis shows if the setup time stays good.
-- Stops at an abort or an illegal instruction need no logic, because the PS does these instructions now. For a stop at a device
-  access, the PS can clear the bits 16 and 17 of `CELLS`.
-- The PS compares the watchpoint with the transfers of the devices.
-
-### 2. A trace of the past
-
-- **The software processor and `neokb11-exec`:** a ring of the last instructions with their registers, the interrupts, the
-  traps and the system calls. It is off by default.
-- **The core in the PL:** the logic has the ring `TRACE` with 512 words of a PC and a PS. The driver shows it only after an
-  error. With the names, `trace show` can be a command. A word is for one or two instructions, so the ring does not have
-  each PC.
-
-### 3. `neokb11-exec`
+### 1. `neokb11-exec`
 
 `kb11-debug` has no part of `neokb11`, so `neokb11-exec` can use it too: `bt` at an error of a program, the same commands and
 stops, and a stop at a system call.
 
-### 4. Other systems
+### 2. A longer trace
+
+- The software processor can keep more for each instruction, for example the registers and the references.
+- The core in the PL can stop the ring at an event, so that it has what came before an error of a program.
+
+### 3. Other systems
 
 The debugger is also for RT-11, XXDP+, programs without a system, and later ITS on the KS10. Two parts are there: the names of
 Unix V5, and an overlay is looked for only if the file of the names has overlays. These parts are proposed:

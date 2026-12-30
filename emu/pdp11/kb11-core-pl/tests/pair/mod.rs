@@ -57,7 +57,7 @@ impl Pair {
     }
 
     /// All that is not the memory.
-    fn compare(&mut self) -> Result<(), String> {
+    pub fn compare(&mut self) -> Result<(), String> {
         let (a, b) = (view(&self.pl), view(&self.soft));
         if a != b {
             let trace = self.pl.trace();

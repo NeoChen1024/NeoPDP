@@ -10,9 +10,9 @@ mod pair;
 use std::fs::File;
 
 use kb11_core_pl::regmap::core as map;
-use kb11_core_pl::{DESIGN, Panel};
+use kb11_core_pl::{DESIGN, Marks, Panel, Watch};
 use kb11_machine::devregs::{QUIET, dl11, kw11l, rh11, rk11, tm11};
-use kb11_machine::{DiskType, DriveType, State};
+use kb11_machine::{Cpu, DiskType, DriveType, Memory, Observer, State};
 use kb11_panel::table;
 use pair::Pair;
 
@@ -264,7 +264,8 @@ fn image(rng: &mut Random) -> [File; 2] {
 }
 
 /// Returns the writes to registers that did not wait for the PS.
-fn run(model: &std::ffi::OsString, seed: u64) -> Result<u64, String> {
+/// Two machines with the program of a seed and two disks.
+fn pair_of(model: &std::ffi::OsString, seed: u64) -> Result<(Pair, Random), String> {
     let mut rng = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let memory = program(&mut rng);
     let mut p = Pair::new(model, || {
@@ -284,6 +285,11 @@ fn run(model: &std::ffi::OsString, seed: u64) -> Result<u64, String> {
         m.cpu.switches = 0o123456;
         m.start(MAIN);
     });
+    Ok((p, rng))
+}
+
+fn run(model: &std::ffi::OsString, seed: u64) -> Result<u64, String> {
+    let (mut p, mut rng) = pair_of(model, seed)?;
     let grain = std::env::var("KB11_PL_GRAIN").ok();
     let grain = grain.map_or(u64::MAX, |n| n.parse().unwrap());
     for _ in 0..60 {
@@ -312,11 +318,212 @@ fn run(model: &std::ffi::OsString, seed: u64) -> Result<u64, String> {
     Ok(p.pl.counts.posted)
 }
 
+/// What a debugger sees.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Event {
+    /// Before an instruction with a mark: the time, the PC and the PS.
+    Before(u64, u16, u16),
+    /// A reference to a marked word, by the instruction at this PC.
+    Reference(u32, bool, u16),
+    /// The machine stopped, and if it was between a trap and its handler.
+    Stop(u64, bool),
+}
+
+/// A debugger that stops at some of the places. It decides only from what it saw.
+#[derive(Default)]
+struct Debugger {
+    marks: Marks,
+    events: Vec<Event>,
+    places: usize,
+    skip: Option<u64>,
+    split: bool,
+    pc: u16,
+    /// The last instructions, if there is one step for each.
+    last: std::collections::VecDeque<u16>,
+}
+
+impl Observer for Debugger {
+    fn starts(&mut self, cpu: &Cpu) {
+        self.pc = cpu.registers()[7];
+    }
+
+    fn executes(&mut self, cpu: &Cpu, _: &Memory) {
+        self.pc = cpu.registers()[7];
+        self.last.push_back(self.pc);
+        if self.last.len() > 40 {
+            self.last.pop_front();
+        }
+    }
+
+    fn before(&mut self, cpu: &Cpu, _: &Memory, time: u64) -> bool {
+        let pc = cpu.registers()[7];
+        if self.skip.take() == Some(time) || !self.marks.breaks.contains(&Some(pc)) {
+            return false;
+        }
+        self.events.push(Event::Before(time, pc, cpu.ps()));
+        self.places += 1;
+        self.places.is_multiple_of(3)
+    }
+
+    fn reference(&mut self, address: u32, write: bool) {
+        let address = address & !1;
+        let mut watches = self.marks.watches.iter().flatten();
+        if watches.any(|w| w.address == address && if write { w.write } else { w.read }) {
+            self.events.push(Event::Reference(address, write, self.pc));
+        }
+    }
+}
+
+impl Debugger {
+    fn stopped(&mut self, time: u64) {
+        self.skip = (!self.split).then_some(time);
+        self.events.push(Event::Stop(time, self.split));
+    }
+}
+
+/// Marks at the last instructions, and at words that the program uses.
+fn marks(rng: &mut Random, last: &std::collections::VecDeque<u16>) -> Marks {
+    let mut marks = Marks::default();
+    for pc in &mut marks.breaks {
+        if rng.one_in(2) && !last.is_empty() {
+            *pc = Some(last[rng.below(last.len() as u64) as usize]);
+        }
+    }
+    for watch in &mut marks.watches {
+        if rng.one_in(2) {
+            let address = match rng.below(6) {
+                0 => u32::from(SAVE) + 2 * rng.below(3) as u32,
+                1 => u32::from(SAVE) + 0o100 + 2 * rng.below(17) as u32,
+                // The stack, and a vector.
+                2 => 0o1776 - 2 * rng.below(6) as u32,
+                3 => rng.pick(&[0o60, 0o64, 0o100, 0o102, 0o220, 0o254]),
+                4 => rng.pick(&[0o17_777_776, 0o17_772_340, kw11l::LKS]),
+                _ => QUIET[rng.below(QUIET.len() as u64) as usize].0,
+            };
+            // `kb11-core-soft` reads the operand of CLR, and the core does not. So there is no mark only for reads.
+            let read = rng.one_in(2);
+            *watch = Some(Watch {
+                address,
+                read,
+                write: true,
+            });
+        }
+    }
+    marks
+}
+
+/// A machine that a debugger can look at.
+trait Observable {
+    fn now(&self) -> u64;
+    fn observe(&mut self, end: u64, d: &mut Debugger) -> Result<Option<State>, String>;
+
+    /// Steps up to the time `end`, with the stops of the debugger.
+    fn go(&mut self, end: u64, d: &mut Debugger) -> Result<(), String> {
+        while self.now() < end || d.split {
+            match self.observe(end.max(self.now() + 1), d)? {
+                None => d.stopped(self.now()),
+                Some(State::Halt) => return Err("a HALT".into()),
+                Some(_) => d.skip = None,
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Observable for kb11_machine::Machine {
+    fn now(&self) -> u64 {
+        self.time()
+    }
+
+    fn observe(&mut self, end: u64, d: &mut Debugger) -> Result<Option<State>, String> {
+        let mut split = std::mem::take(&mut d.split);
+        let state = self.step_observed(end, &mut split, d);
+        d.split = split;
+        Ok(state)
+    }
+}
+
+impl Observable for kb11_core_pl::Machine {
+    fn now(&self) -> u64 {
+        self.time()
+    }
+
+    fn observe(&mut self, end: u64, d: &mut Debugger) -> Result<Option<State>, String> {
+        let mut split = std::mem::take(&mut d.split);
+        let state = self.step_observed(end, &mut split, d);
+        d.split = split;
+        state
+    }
+}
+
+/// A debugger sees the same on both machines, and the machines do the same. The result is the number of the events.
+fn observed(model: &std::ffi::OsString, seed: u64) -> Result<usize, String> {
+    let (mut p, mut rng) = pair_of(model, seed)?;
+    let (mut a, mut b) = (Debugger::default(), Debugger::default());
+    let mut all = 0;
+    for _ in 0..60 {
+        let end = p.soft.time() + 1 + rng.below(1500);
+        a.marks = marks(&mut rng, &b.last);
+        b.marks = a.marks;
+        p.pl.set_marks(a.marks);
+        p.soft.go(end, &mut b)?;
+        p.pl.go(end, &mut a)?;
+        let same = a
+            .events
+            .iter()
+            .zip(&b.events)
+            .take_while(|(a, b)| a == b)
+            .count();
+        if a.events != b.events {
+            return Err(format!(
+                "event {same} is {:?}, and must be {:?}, with {:x?}",
+                a.events.get(same),
+                b.events.get(same),
+                a.marks
+            ));
+        }
+        p.pl.sync();
+        p.compare()?;
+        p.compare_memory()?;
+        all += a.events.len();
+        a.events.clear();
+        b.events.clear();
+        if rng.one_in(8) {
+            p.both(|m| m.bus.type_text(b"x"));
+        }
+    }
+    println!("{seed}: {all} events, {:?}", p.pl.counts);
+    Ok(all)
+}
+
+/// The first and the last program.
+fn seeds() -> Vec<u64> {
+    let seeds = std::env::var("KB11_PL_SEEDS").unwrap_or("1 24".into());
+    seeds.split(' ').map(|n| n.parse().unwrap()).collect()
+}
+
+#[test]
+fn stops_for_a_debugger() {
+    let Some(model) = pair::model() else { return };
+    if std::env::var_os("PL_ERRORS").is_some() {
+        return;
+    }
+    let seeds = seeds();
+    let mut events = 0;
+    for seed in seeds[0]..=seeds[1] {
+        match observed(&model, seed) {
+            Ok(n) => events += n,
+            Err(e) => panic!("program {seed}: {e}"),
+        }
+    }
+    let programs = (seeds[1] - seeds[0] + 1) as usize;
+    assert!(events > 20 * programs, "only {events} events");
+}
+
 #[test]
 fn small() {
     let Some(model) = pair::model() else { return };
-    let seeds = std::env::var("KB11_PL_SEEDS").unwrap_or("1 24".into());
-    let seeds: Vec<u64> = seeds.split(' ').map(|n| n.parse().unwrap()).collect();
+    let seeds = seeds();
     // The model gives an error for one of about 1000 reads of the memory, so a program can have none.
     // The driver must tell the first one.
     if std::env::var_os("PL_ERRORS").is_some() {

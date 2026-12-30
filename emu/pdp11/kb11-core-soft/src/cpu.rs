@@ -14,6 +14,11 @@ const UNIBUS: u32 = 0o17_000_000;
 pub trait Bus {
     /// Reads the word at an even address.
     fn read(&mut self, address: u32) -> Option<u16>;
+    /// The same for a word of the instruction itself: also an index, a number or an absolute address.
+    #[inline(always)]
+    fn fetch(&mut self, address: u32) -> Option<u16> {
+        self.read(address)
+    }
     /// Writes the word at an even address.
     fn write(&mut self, address: u32, word: u16) -> Option<()>;
     /// Writes one byte.
@@ -33,6 +38,14 @@ pub trait Bus {
     fn internal_write(&mut self, _address: u32, _word: u16, _mask: u16) {}
     /// The instruction ended with an error.
     fn error(&mut self) {}
+}
+
+#[inline(always)]
+fn read_bus(bus: &mut impl Bus, space: Space, address: u32) -> Option<u16> {
+    match space {
+        Space::I => bus.fetch(address),
+        _ => bus.read(address),
+    }
 }
 
 /// What the processor does after a step.
@@ -459,7 +472,7 @@ impl Cpu {
     ) -> Access<u16> {
         if let Some(pa) = self.mmu.hit(address, space, write, self.ps) {
             self.last_address = address;
-            return bus.read(pa & !1).ok_or_else(|| self.no_answer(pa & !1));
+            return read_bus(bus, space, pa & !1).ok_or_else(|| self.no_answer(pa & !1));
         }
         self.read_slowly(bus, space, address, write)
     }
@@ -480,7 +493,7 @@ impl Cpu {
             bus.internal_read(pa, word);
             return Ok(word);
         }
-        bus.read(pa).ok_or_else(|| self.no_answer(pa))
+        read_bus(bus, space, pa).ok_or_else(|| self.no_answer(pa))
     }
 
     pub(crate) fn read_byte(
@@ -792,6 +805,11 @@ impl Cpu {
             self.execute(bus);
         }
         self.state
+    }
+
+    /// Does the trap of an interrupt whose vector the caller has.
+    pub fn interrupt(&mut self, bus: &mut impl Bus, vector: u16) {
+        self.trap(bus, vector, true);
     }
 
     /// Does one instruction. The caller called [`Cpu::service`] before.

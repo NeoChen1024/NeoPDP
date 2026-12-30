@@ -65,6 +65,8 @@ module kb11_fetch
     output logic [1:0]  likely,       // the guess for a branch with a condition
     output path_t       path[2],    // before the instruction
     output logic [1:0]  error,      // the PS finds out why
+    output logic [1:0]  marked,     // `breaks` has the address of its first word
+    input  break_t      breaks[BREAKS],
     input  logic        take,
     // The branches that ended.
     input  logic        learn,
@@ -311,6 +313,7 @@ module kb11_fetch
   // A buffer of 16 words, without gaps.
   typedef struct packed {
     logic        error;
+    logic        marked;
     logic [3:0]  block;    // the place of its path
     logic        taken;    // the front end goes to a target after this word
     logic [1:0]  counter;
@@ -325,6 +328,14 @@ module kb11_fetch
   logic [4:0] count;
   logic [2:0] b_count;
   assign b_count = 3'(b_end) - 3'(b_pc[2:1]) + 3'd1;
+  // The words of the block at which a debugger wants a stop. The comparison is here, because the address of the second
+  // instruction in the buffer comes late.
+  logic [3:0] b_marked;
+  always_comb begin
+    b_marked = '0;
+    for (int b = 0; b < BREAKS; b++)
+      if (breaks[b].on && breaks[b].pc[15:3] == b_pc[15:3]) b_marked[breaks[b].pc[2:1]] = 1'b1;
+  end
   // The targets of the taken branches in the buffer.
   logic [15:0] goals[4];
   logic [1:0] goal_head, goal_tail;
@@ -674,6 +685,8 @@ module kb11_fetch
           count > 5'(from[i]) + 5'd1 && have[i] == 2'd3 && first[from[i]+3'd1].taken;
       error[i] = first[from[i]].error || have[i] >= 2'd2 && first[from[i]+3'd1].error ||
           have[i] == 2'd3 && first[from[i]+3'd2].error;
+      // The words after the first one can have a mark too, but no instruction starts there.
+      marked[i] = first[from[i]].marked;
       follow[i] = pc[i] + 16'({have[i], 1'b0});
       ends[i] = first[from[i+1]-3'd1].taken;
       guess[i] = ends[i] ? goals[goal_at] : follow[i];
@@ -821,6 +834,7 @@ module kb11_fetch
         // Also the words after the end: the next block takes their places.
         buffer[tail+4'(k)] <= '{
             error: b_error,
+            marked: b_marked[b_pc[2:1]+2'(k)],
             block: block,
             taken: b_goes && b_pc[2:1] + 2'(k) == b_end,
             counter: b_counter[b_pc[2:1]+2'(k)],

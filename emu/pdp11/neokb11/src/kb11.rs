@@ -259,6 +259,8 @@ impl engine::Machine for Kb11 {
         } else {
             self.machine.step()?
         };
+        // `cpu step` shows the state after it.
+        self.machine.sync();
         self.stop(state)
     }
 
@@ -475,6 +477,8 @@ impl engine::Machine for Kb11 {
             Cmd::Stops { watch } => e.m.show_stops(watch),
             Cmd::Clear { watch, number } => e.m.clear_stops(watch, number),
             Cmd::StopAt(time) => e.m.stop_at(time).into(),
+            Cmd::Trace(on) => e.m.trace(on),
+            Cmd::TraceShow(count) => e.m.show_trace(count),
             Cmd::Next => match e.m.stop_after_call() {
                 Ok(true) => debug::run_to_return(e, Ok(None)),
                 Ok(false) => {

@@ -62,6 +62,8 @@ module kb11_pl
   logic [6:0] set_at, get_at;
   logic [31:0] set_data, get_data, limit, count;
   stop_e cause;
+  break_t breaks[BREAKS];
+  watch_t watches[WATCHES];
   logic reg_valid, reg_write, reg_vector, reg_ask, reg_done, reg_error;
   logic [12:0] reg_at;
   logic [15:0] reg_data, reg_answer;

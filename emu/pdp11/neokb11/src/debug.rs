@@ -10,8 +10,7 @@ use kb11_machine::State;
 use serde_json::{Value, json};
 
 use crate::kb11::{Engine, Input, Kb11};
-use crate::processor::Processor;
-use crate::stops::{Condition, Stops, What};
+use crate::stops::{Condition, Entry, Stops, What};
 
 /// What the debugger knows. It is no state of the machine.
 #[derive(Default)]
@@ -27,6 +26,7 @@ pub struct Debugger {
 
 const INSTRUCTIONS: u64 = 10;
 const WORDS: u64 = 32;
+const TRACE: u64 = 20;
 /// The words in a line.
 const LINE: usize = 8;
 /// The most lines of an answer.
@@ -301,21 +301,12 @@ impl Kb11 {
         })
     }
 
-    /// The core in the PL has no test for a stop.
-    fn can_stop(&self) -> Result<(), String> {
-        match self.machine {
-            Processor::Soft(_) => Ok(()),
-            Processor::Pl(_) => Err("the stops of the debugger need `--cpu soft`".into()),
-        }
-    }
-
     fn condition(&self, text: Option<&str>) -> Result<Option<Condition>, String> {
         let parse = |t: &str| self.look(|names, view| Condition::parse(names, view, t));
         text.map(parse).transpose()
     }
 
     pub fn break_set(&mut self, at: &str, condition: Option<&str>) -> Result<String, String> {
-        self.can_stop()?;
         let place = self.place_of(at, false)?;
         if place.address & 1 != 0 {
             return Err(format!("{at:?}: an instruction has an even address"));
@@ -330,8 +321,10 @@ impl Kb11 {
             };
         let condition = self.condition(condition)?;
         let name = self.debugger.names.text(place);
-        let stop = self.debugger.stops.add(What::Break(place), name, condition);
-        Ok(format!("breakpoint {stop}"))
+        let stops = &mut self.debugger.stops;
+        let text = stops.add(What::Break(place), name, condition).to_string();
+        stops.check(&self.machine)?;
+        Ok(format!("breakpoint {text}"))
     }
 
     pub fn watch_set(
@@ -341,7 +334,6 @@ impl Kb11 {
         write: bool,
         condition: Option<&str>,
     ) -> Result<String, String> {
-        self.can_stop()?;
         let place = self.place_of(at, true)?;
         let condition = self.condition(condition)?;
         let (name, address) = self.look(|names, view| {
@@ -357,8 +349,10 @@ impl Kb11 {
             read,
             write,
         };
-        let stop = self.debugger.stops.add(what, name, condition);
-        Ok(format!("watchpoint {stop}"))
+        let stops = &mut self.debugger.stops;
+        let text = stops.add(what, name, condition).to_string();
+        stops.check(&self.machine)?;
+        Ok(format!("watchpoint {text}"))
     }
 
     pub fn show_stops(&self, watch: bool) -> Reply {
@@ -387,7 +381,6 @@ impl Kb11 {
     }
 
     pub fn stop_at(&mut self, time: u64) -> Result<String, String> {
-        self.can_stop()?;
         let now = engine::Machine::count(self);
         if time <= now {
             return Err(format!("cpu stop-at: {now} instructions are done already"));
@@ -398,7 +391,6 @@ impl Kb11 {
 
     /// `cpu next`: true if the next instruction is a call, and the run ends behind it.
     pub fn stop_after_call(&mut self) -> Result<bool, String> {
-        self.can_stop()?;
         let here = self.here();
         let next = self.look(|names, view| {
             let word = names.word(view, here)?;
@@ -419,40 +411,98 @@ impl Kb11 {
             } else {
                 0
             };
-            self.stop_behind(place, self.machine.cpu.registers()[6].wrapping_sub(frame));
+            self.stop_behind(place, self.machine.cpu.registers()[6].wrapping_sub(frame))?;
         }
         Ok(call)
     }
 
     /// `cpu finish`: the run ends where the current function returns.
     pub fn stop_after_function(&mut self) -> Result<String, String> {
-        self.can_stop()?;
         let calls = self.look(|names, view| names.calls(view));
         let [_, caller, ..] = &calls[..] else {
             return Err("cpu finish: no function called this one, or it has no frame".into());
         };
         // The stack is above the return address then.
         let sp = self.machine.cpu.registers()[6].wrapping_add(2);
-        self.stop_behind(caller.place, sp);
+        self.stop_behind(caller.place, sp)?;
         Ok(self.debugger.names.text(caller.place))
     }
 
-    fn stop_behind(&mut self, place: Place, sp: u16) {
+    fn stop_behind(&mut self, place: Place, sp: u16) -> Result<(), String> {
         let memory = |address| self.machine.bus.memory.peek(address);
         let view = View {
             cpu: &self.machine.cpu,
             memory: &memory,
         };
         self.debugger.stops.stop_after_call(&view, place, sp);
+        self.debugger.stops.check(&self.machine)
+    }
+
+    pub fn trace(&mut self, on: bool) -> Reply {
+        if self.machine.last().is_some() {
+            return Reply::ok(
+                "the core in the PL keeps its last instructions",
+                Value::Null,
+            );
+        }
+        self.debugger.stops.trace = on.then(Default::default);
+        let text = if on {
+            "the trace is on"
+        } else {
+            "the trace is off"
+        };
+        Reply::ok(text, Value::Null)
+    }
+
+    pub fn show_trace(&mut self, count: Option<u64>) -> Reply {
+        let last = self.machine.last();
+        let count = count.unwrap_or(TRACE).min(MOST) as usize;
+        let entries: Vec<Entry> = match (&last, &self.debugger.stops.trace) {
+            // After an instruction, the PC is that of the next one.
+            (Some(last), _) => self.look(|names, view| {
+                let place = |&(pc, ps): &(u16, u16)| {
+                    let mode = Mode::of(ps);
+                    Entry {
+                        ps,
+                        place: Place {
+                            space: Space::I(mode),
+                            overlay: names.overlay(view, mode, pc),
+                            address: pc.into(),
+                        },
+                    }
+                };
+                last.iter().map(place).collect()
+            }),
+            (None, Some(trace)) => trace.iter().copied().collect(),
+            (None, None) => return Reply::err("the trace is off: `trace on`"),
+        };
+        let mut text = String::new();
+        let mut list = Vec::new();
+        self.look(|names, view| {
+            for e in &entries[entries.len().saturating_sub(count)..] {
+                let name = names.text(e.place);
+                let code = names.instruction(view, e.place).map_or_else(|e| e, |i| i.0);
+                let _ = writeln!(
+                    text,
+                    "{:06o}  {:06o}  {name:<24} {code}",
+                    e.ps, e.place.address
+                );
+                list.push(json!({
+                    "ps": format!("{:06o}", e.ps),
+                    "address": format!("{:06o}", e.place.address),
+                    "overlay": e.place.overlay,
+                    "name": name,
+                    "text": code,
+                }));
+            }
+        });
+        Reply::ok(text, json!({ "instructions": list }))
     }
 
     /// A step for the debugger.
     pub fn step_with_stops(&mut self, until: u64) -> Result<State, String> {
-        let Processor::Soft(m) = &mut self.machine else {
-            return Err("the stops of the debugger need `--cpu soft`".into());
-        };
         let Debugger { names, stops, .. } = &mut self.debugger;
-        stops.step(m, names, until)
+        stops.step(&mut self.machine, names, until)
     }
 
     pub fn load_names(&mut self, path: &str, mode: Mode) -> Reply {

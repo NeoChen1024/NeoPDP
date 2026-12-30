@@ -27,6 +27,8 @@
 //   a WORD ERROR LEVEL
 //                 the answer for the register, and the new level of the interrupts.
 //   t K           the answer is one line with the state K
+//   b K WORD      write the register BREAKk (spec/pdp11/regmap.toml)
+//   c K WORD      write the register WATCHk
 //   q             end
 #include <array>
 #include <cstdint>
@@ -53,6 +55,8 @@ public:
         // The model starts with random inputs.
         top_->run = top_->set_valid = top_->forget = top_->reg_done = 0;
         top_->request = 0;
+        for (int k = 0; k < 4; k++) top_->breaks[k] = 0;
+        for (int k = 0; k < 2; k++) top_->watches[k] = 0;
         asked_ = -1;
         top_->reset = 1;
         for (int k = 0; k < 4; k++) clock();
@@ -123,6 +127,8 @@ public:
             case 'm': write(a, uint16_t(b)); break;
             case 's': set(a, b); break;
             case 'g': run(a, b, c, d); break;
+            case 'b': top_->breaks[a & 3] = b; break;
+            case 'c': top_->watches[a & 1] = b; break;
             case 't':
                 printf("%x\n", get(a));
                 fflush(stdout);

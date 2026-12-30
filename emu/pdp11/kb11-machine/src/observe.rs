@@ -4,26 +4,34 @@
 use kb11_core_soft::{Bus, Cpu, State};
 
 use crate::memory::Memory;
-use crate::{Machine, Time, Unibus};
+use crate::{Machine, Time};
 
 /// The debugger.
 pub trait Observer {
-    /// The next instruction is that at the PC. True: the machine stops before it.
-    fn before(&mut self, cpu: &Cpu, memory: &Memory) -> bool;
-    /// A reference to the memory or to a device, at a physical address.
+    /// A step starts, and there can be a trap before its instruction. The references after this are of the trap.
+    fn starts(&mut self, cpu: &Cpu);
+    /// The processor does the instruction at the PC now. The references after this are of it.
+    fn executes(&mut self, cpu: &Cpu, memory: &Memory);
+    /// The next instruction is that at the PC, and `time` is before it. True: the machine stops here.
+    fn before(&mut self, cpu: &Cpu, memory: &Memory, time: Time) -> bool;
+    /// A reference to the memory or to a device, at a physical address. The fetch of an instruction is none.
     fn reference(&mut self, address: u32, write: bool);
 }
 
-/// The bus of an observed run.
-struct Observed<'a, O> {
-    bus: &'a mut Unibus,
-    observer: &'a mut O,
+/// The bus of an observed instruction.
+pub struct Observed<'a, B, O> {
+    pub bus: &'a mut B,
+    pub observer: &'a mut O,
 }
 
-impl<O: Observer> Bus for Observed<'_, O> {
+impl<B: Bus, O: Observer> Bus for Observed<'_, B, O> {
     fn read(&mut self, address: u32) -> Option<u16> {
         self.observer.reference(address, false);
         self.bus.read(address)
+    }
+
+    fn fetch(&mut self, address: u32) -> Option<u16> {
+        self.bus.fetch(address)
     }
 
     fn write(&mut self, address: u32, word: u16) -> Option<()> {
@@ -79,32 +87,28 @@ impl Machine {
         let before = self.cpu.state();
         if !std::mem::take(split) {
             let ready = before == State::Run && !self.cpu.trap_waits(&self.bus);
-            if ready && observer.before(&self.cpu, &self.bus.memory) {
+            if ready && observer.before(&self.cpu, &self.bus.memory, self.time()) {
                 return None;
             }
+            observer.starts(&self.cpu);
             self.advance(until);
             let place = (self.cpu.registers(), self.cpu.ps());
-            let mut bus = Observed {
-                bus: &mut self.bus,
-                observer,
-            };
-            if !self.cpu.service(&mut bus) {
+            let bus = &mut self.bus;
+            if !self.cpu.service(&mut Observed { bus, observer }) {
                 let state = self.cpu.state();
                 self.idle.waits = before == State::Wait && state == State::Wait;
                 return Some(state);
             }
             self.idle.waits = false;
             let trap = place != (self.cpu.registers(), self.cpu.ps());
-            if trap && observer.before(&self.cpu, &self.bus.memory) {
+            if trap && observer.before(&self.cpu, &self.bus.memory, self.time()) {
                 *split = true;
                 return None;
             }
         }
-        let mut bus = Observed {
-            bus: &mut self.bus,
-            observer,
-        };
-        self.cpu.execute(&mut bus);
+        observer.executes(&self.cpu, &self.bus.memory);
+        let bus = &mut self.bus;
+        self.cpu.execute(&mut Observed { bus, observer });
         Some(self.cpu.state())
     }
 }

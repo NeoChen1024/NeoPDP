@@ -15,6 +15,7 @@ module kb11_split
     // The two instructions of the front end.
     input  logic [1:0]  in_valid,
     input  logic [1:0]  in_error,
+    input  logic [1:0]  in_marked,  // a debugger wants to see it
     input  logic [15:0] in_word[2][3],
     input  need_t       in_need[2],
     input  logic [1:0]  in_one,
@@ -53,7 +54,8 @@ module kb11_split
     output step_t       step[2],
     input  logic        fire
 );
-  logic [1:0] k_valid, k_error, k_ends, k_waits_ps;
+  logic [1:0] k_valid, k_ends, k_waits_ps;
+  logic [1:0] in_stop, k_error;  // the PS does the instruction: its words had an error, or a debugger wants to see it
   logic r_ready;
   logic [15:0] k_word[2][3], k_pc[2], k_follow[2], k_guess[2], k_store_data[2];
   logic [1:0] k_counter[2], k_likely;
@@ -89,12 +91,13 @@ module kb11_split
   endfunction
   need_t k_after[2];  // without the place of this clock
   always_comb for (int i = 0; i < 2; i++) k_after[i] = k_need[i] & (k_need[i] - 7'd1);
+  assign in_stop = in_error | in_marked;
   assign k_at = !k_valid[0];
   assign idle = k_valid == '0;
   always_comb
     for (int i = 0; i < 2; i++) begin
       k_is_fp[i] = k_word[i][0][15:12] == 4'hf;
-      f_is_fp[i] = in_word[i][0][15:12] == 4'hf && !in_error[i];
+      f_is_fp[i] = in_word[i][0][15:12] == 4'hf && !in_stop[i];
       f_mode[i] = f_is_fp[i] && in_word[i][0][11:8] == 4'h0;
     end
   assign k_last = k_one[k_at];
@@ -105,7 +108,7 @@ module kb11_split
   spl_e k_spl;
   logic [1:0] k_opens;  // the instruction is such an SPL
   always_comb for (int i = 0; i < 2; i++)
-    k_opens[i] = k_word[i][0][15:3] == 13'o00023 && status.mode == 2'd0 && request > k_word[i][0][2:0];
+    k_opens[i] = !k_error[i] && k_word[i][0][15:3] == 13'o00023 && status.mode == 2'd0 && request > k_word[i][0][2:0];
   assign k_waits = (interrupt_waits && !(k_empty && after_spl) || k_spl == SPL_STOP) && !interrupt && !k_begun;
   assign interrupt_take = k_empty && !k_begun && !interrupt && !after_spl && !at_limit && request > status.level;
   assign k_go = k_valid != '0 && r_ready && !k_waits && !k_fp[k_at] &&
@@ -172,10 +175,10 @@ module kb11_split
   always_ff @(posedge clk) begin
     if (take) begin
       k_valid <= in_valid;
-      k_error <= in_error;
+      k_error <= in_stop;
       k_word <= in_word;
       k_need <= in_need;
-      k_one <= in_one;
+      k_one <= in_one | in_stop;
       k_pc <= in_pc;
       k_follow <= in_follow;
       k_guess <= in_guess;

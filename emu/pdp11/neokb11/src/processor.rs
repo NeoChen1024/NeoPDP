@@ -4,6 +4,7 @@
 use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
 
+use kb11_core_pl::Marks;
 use kb11_machine::{Machine, State, Time};
 use serde::Deserialize;
 
@@ -54,7 +55,10 @@ impl Processor {
     pub fn step(&mut self) -> Result<State, String> {
         match self {
             Self::Soft(m) => Ok(m.step(m.time() + 1)),
-            Self::Pl(m) => m.step(),
+            Self::Pl(m) => {
+                m.set_marks(Marks::default());
+                m.step()
+            }
         }
     }
 
@@ -62,7 +66,25 @@ impl Processor {
     pub fn step_idle(&mut self, until: Time) -> Result<(State, Time), String> {
         match self {
             Self::Soft(m) => Ok(m.step_idle(until)),
-            Self::Pl(m) => m.step_idle(until),
+            Self::Pl(m) => {
+                m.set_marks(Marks::default());
+                m.step_idle(until)
+            }
+        }
+    }
+
+    /// The PC and the PS after the last instructions, from the core in the PL.
+    pub fn last(&mut self) -> Option<Vec<(u16, u16)>> {
+        match self {
+            Self::Soft(_) => None,
+            Self::Pl(m) => Some(m.last()),
+        }
+    }
+
+    /// Completes the state of the processor, which can be in the core.
+    pub fn sync(&mut self) {
+        if let Self::Pl(m) = self {
+            m.sync();
         }
     }
 

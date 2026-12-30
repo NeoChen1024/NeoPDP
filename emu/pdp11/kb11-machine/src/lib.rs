@@ -33,7 +33,7 @@ pub use dl11::Dl11;
 pub use kb11_core_soft::{Bus, Cpu, Fpp, Mapping, State};
 pub use kw11l::{Kw11l, LINE};
 pub use memory::{Memory, Region};
-pub use observe::Observer;
+pub use observe::{Observed, Observer};
 pub use rk11::{DRIVES, Rk11};
 pub use tm11::Tm11;
 pub use unibus::{Cell, Changed, Cycle, Unibus};

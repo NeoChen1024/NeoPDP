@@ -6,7 +6,7 @@
 //! Usage: `kb11-cosim TESTBENCH [SEED [PROGRAMS [INSTRUCTIONS [FIRST]]]]`, with the programs
 //! FIRST to PROGRAMS - 1, which have floating point if SEED is 100 to 199 or has an `f` at its end,
 //! and the work of a system if it is 200 to 299. Those of 300 to 399 also write into their own
-//! instructions (`Mix::numbers`), or
+//! instructions (`Mix::numbers`), and those of 400 to 499 have stops for a debugger, or
 //! `kb11-cosim TESTBENCH real SCRIPT DIRECTORY [PART PARTS]` for the instructions of a
 //! workload (`real.rs`), or `kb11-cosim TESTBENCH diag IMAGE NAME END [LIMIT]` for a DEC
 //! diagnostic, up to the message END or for LIMIT instructions (`diag.rs`).
@@ -18,8 +18,8 @@ use std::collections::VecDeque;
 
 use kb11_core_soft::Cpu;
 
-use kb11_cosim::bench::{Bench, R, Times};
-use kb11_cosim::compare::{Counts, compare, runs};
+use kb11_cosim::bench::{Bench, Marks, R, Times};
+use kb11_cosim::compare::{Counts, Step, compare, runs};
 use kb11_cosim::machine::{MEMORY, Machine, Small, Words};
 use kb11_cosim::program::{self, Mix, Random, STACK};
 
@@ -29,6 +29,8 @@ const FLOATING: std::ops::Range<u64> = 100..200;
 const SYSTEM: [std::ops::Range<u64>; 2] = [200..300, 350..400];
 const LATE: std::ops::Range<u64> = 250..300;
 const NUMBERS: std::ops::Range<u64> = 300..400;
+/// Programs with floating point or with the work of a system, and the marks of a debugger.
+const MARKS: std::ops::Range<u64> = 400..500;
 
 fn one_program(
     bench: &mut Bench,
@@ -38,6 +40,7 @@ fn one_program(
     counts: &mut Counts,
 ) -> R<()> {
     let mut rng = Random::new(seed);
+    let marks = MARKS.contains(&(seed / 1_000_000));
     let mix = Mix {
         other: rng.one_in(2),
         code: rng.one_in(4),
@@ -45,8 +48,8 @@ fn one_program(
         registers: rng.one_in(2),
         stores: seed.is_multiple_of(2),
         // Without a number of `rng`, so that the programs of the other seeds stay the same.
-        floating: floating || FLOATING.contains(&(seed / 1_000_000)),
-        system: SYSTEM.iter().any(|s| s.contains(&(seed / 1_000_000))),
+        floating: floating || FLOATING.contains(&(seed / 1_000_000)) || marks && seed & 2 == 0,
+        system: marks && seed & 2 != 0 || SYSTEM.iter().any(|s| s.contains(&(seed / 1_000_000))),
         late: LATE.contains(&(seed / 1_000_000)),
         numbers: NUMBERS.contains(&(seed / 1_000_000)),
     };
@@ -69,9 +72,14 @@ fn one_program(
     }
     m.cpu.set_register(6, STACK);
     m.cpu.start(start, 0);
+    if marks {
+        bench.set_marks(&Marks::default())?;
+    }
     let end = counts.instructions + steps;
     let mut last = VecDeque::new();
     let mut soft = 0;
+    // The words that the program used.
+    let mut used = vec![0; 16];
     while counts.instructions + soft < end && runs(&m) {
         soft += 1;
         if !m.core_can() {
@@ -90,10 +98,41 @@ fn one_program(
             let vector = 4 * rng.below(64) as u16;
             m.memory.bus.request = Some((4 + rng.below(4) as u8, vector));
         }
+        if marks {
+            if rng.one_in(3) {
+                m.marks = random_marks(&mut rng, &last, &used);
+                bench.set_marks(&m.marks)?;
+            }
+            let references = m.memory.references.iter().map(|r| r.0);
+            let place = rng.below(used.len() as u64) as usize;
+            used.splice(place..place + 1, references.take(1));
+            used.resize(16, 0);
+        }
         bench.sync(m.memory.bus.words(), &[])?;
         compare(bench, &mut m, limit, times, counts, &mut last)?;
     }
     Ok(())
+}
+
+/// Marks at the last instructions and at words that the program used. Some are only for a read or a write.
+fn random_marks(rng: &mut Random, last: &VecDeque<Step>, used: &[u32]) -> Marks {
+    let mut marks = Marks::default();
+    for pc in &mut marks.breaks {
+        if !last.is_empty() && rng.one_in(3) {
+            *pc = Some(last[rng.below(last.len() as u64) as usize].0.pc & !1);
+        }
+    }
+    for watch in &mut marks.watches {
+        if rng.one_in(2) {
+            let kind = rng.below(3);
+            *watch = Some((
+                used[rng.below(used.len() as u64) as usize],
+                kind != 1,
+                kind != 2,
+            ));
+        }
+    }
+    marks
 }
 
 const USAGE: &str = "usage: kb11-cosim TESTBENCH [SEED [PROGRAMS [INSTRUCTIONS [FIRST]]]]
@@ -134,8 +173,8 @@ fn run(args: &[String]) -> R<()> {
             .map_err(|e| format!("program {seed}: {e}"))?;
     }
     println!(
-        "seed {seed}: {programs} programs, {} instructions of the core in {} clocks, {} by kb11-core-soft",
-        counts.instructions, counts.clocks, counts.stops
+        "seed {seed}: {programs} programs, {} instructions of the core in {} clocks, {} by kb11-core-soft, {} of these for a debugger",
+        counts.instructions, counts.clocks, counts.stops, counts.marks
     );
     Ok(())
 }

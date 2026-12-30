@@ -52,6 +52,8 @@ module kb11_regs #(
     input  logic [31:0]       get_data,
     output logic              run,
     output logic [31:0]       limit,
+    output kb11_pkg::break_t  breaks[kb11_pkg::BREAKS],
+    output kb11_pkg::watch_t  watches[kb11_pkg::WATCHES],
     input  logic              stopped,
     input  kb11_pkg::stop_e   cause,
     input  logic [31:0]       count,
@@ -219,6 +221,12 @@ module kb11_regs #(
           lines <= s_wdata[FORGET_LINES_LSB+:13];
         end
         GUEST_BASE_OFFSET: if (halted) base <= s_wdata;
+        BREAK0_OFFSET: if (halted) breaks[0] <= s_wdata[15:0];
+        BREAK1_OFFSET: if (halted) breaks[1] <= s_wdata[15:0];
+        BREAK2_OFFSET: if (halted) breaks[2] <= s_wdata[15:0];
+        BREAK3_OFFSET: if (halted) breaks[3] <= s_wdata[15:0];
+        WATCH0_OFFSET: if (halted) watches[0] <= s_wdata[22:0];
+        WATCH1_OFFSET: if (halted) watches[1] <= s_wdata[22:0];
         IRQ_EN_OFFSET: irq_en <= s_wdata[0];
         PANEL_OFFSET: begin
           hold <= s_wdata[PANEL_HOLD_LSB];
@@ -239,6 +247,8 @@ module kb11_regs #(
       ws <= W_ADDR;
       {irq_en, irq, set_valid, cell_set, reply_done} <= '0;
       {limit, base, lines, request} <= '0;
+      for (int b = 0; b < kb11_pkg::BREAKS; b++) breaks[b] <= '0;
+      for (int w = 0; w < kb11_pkg::WATCHES; w++) watches[w] <= '0;
       hold <= 1'b1;
       {held, devices, mips, address_select, data_select, display} <= '0;
     end
@@ -304,6 +314,12 @@ module kb11_regs #(
       CLOCKS_HI_OFFSET: own = clocks_hi;
       WAIT_CLOCKS_LO_OFFSET: own = wait_clocks[31:0];
       WAIT_CLOCKS_HI_OFFSET: own = wait_clocks_hi;
+      BREAK0_OFFSET: own = 32'(breaks[0]);
+      BREAK1_OFFSET: own = 32'(breaks[1]);
+      BREAK2_OFFSET: own = 32'(breaks[2]);
+      BREAK3_OFFSET: own = 32'(breaks[3]);
+      WATCH0_OFFSET: own = 32'(watches[0]);
+      WATCH1_OFFSET: own = 32'(watches[1]);
       PANEL_OFFSET:
       own = 32'(display) << PANEL_DISPLAY_LSB | 32'(data_select) << PANEL_DATA_SELECT_LSB |
           32'(address_select) << PANEL_ADDRESS_SELECT_LSB | 32'(hold);

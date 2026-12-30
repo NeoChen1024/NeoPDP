@@ -10,7 +10,7 @@ pub mod core {
     /// Value of the ID register.
     pub const ID_VALUE: u32 = 0x4b42_3131;
     /// Version of the register map.
-    pub const VERSION_VALUE: u32 = 7;
+    pub const VERSION_VALUE: u32 = 8;
     /// Bus address of the HP memory. The reserved region of the board interface: docs/pl-interface.md of https://github.com/NeoChen1024/PYNQ-Z2, tag pl-interface-v1. A word of the guest memory has 2 bytes, the low byte first.
     pub const HP_BASE: u32 = 0x1f00_0000;
     /// Size of the HP memory in bytes.
@@ -25,7 +25,7 @@ pub mod core {
     /// Version of this register map. Access: ro.
     pub const VERSION: Reg = Reg {
         offset: 0x004,
-        reset: 0x0000_0007,
+        reset: 0x0000_0008,
     };
 
     /// The first 32 bits of the git commit of the build. The Vivado script sets it. Access: ro.
@@ -121,6 +121,42 @@ pub mod core {
     /// Bits 63:32 of the same number. Access: ro.
     pub const WAIT_CLOCKS_HI: Reg = Reg {
         offset: 0x04c,
+        reset: 0x0000_0000,
+    };
+
+    /// A place for a breakpoint. The core stops with INSTRUCTION before each instruction at this PC, in each mode and overlay: the PS decides if the program stops there. Write it only while STATE is not RUNS. Access: rw.
+    pub const BREAK0: Reg = Reg {
+        offset: 0x070,
+        reset: 0x0000_0000,
+    };
+
+    /// A place for a breakpoint. The core stops with INSTRUCTION before each instruction at this PC, in each mode and overlay: the PS decides if the program stops there. Write it only while STATE is not RUNS. Access: rw.
+    pub const BREAK1: Reg = Reg {
+        offset: 0x074,
+        reset: 0x0000_0000,
+    };
+
+    /// A place for a breakpoint. The core stops with INSTRUCTION before each instruction at this PC, in each mode and overlay: the PS decides if the program stops there. Write it only while STATE is not RUNS. Access: rw.
+    pub const BREAK2: Reg = Reg {
+        offset: 0x078,
+        reset: 0x0000_0000,
+    };
+
+    /// A place for a breakpoint. The core stops with INSTRUCTION before each instruction at this PC, in each mode and overlay: the PS decides if the program stops there. Write it only while STATE is not RUNS. Access: rw.
+    pub const BREAK3: Reg = Reg {
+        offset: 0x07c,
+        reset: 0x0000_0000,
+    };
+
+    /// A place for a watchpoint. The core stops with INSTRUCTION or INTERRUPT before the instruction or the interrupt with such a reference, and does not do the reference. The fetch of an instruction is not one. Write it only while STATE is not RUNS. Access: rw.
+    pub const WATCH0: Reg = Reg {
+        offset: 0x080,
+        reset: 0x0000_0000,
+    };
+
+    /// A place for a watchpoint. The core stops with INSTRUCTION or INTERRUPT before the instruction or the interrupt with such a reference, and does not do the reference. The fetch of an instruction is not one. Write it only while STATE is not RUNS. Access: rw.
+    pub const WATCH1: Reg = Reg {
+        offset: 0x084,
         reset: 0x0000_0000,
     };
 
@@ -385,6 +421,46 @@ pub mod core {
         /// 1: the interrupt is 1 while STATE is not RUNS. Access: rw.
         pub const STOPPED: Field = Field {
             lsb: 0,
+            width: 1,
+        };
+    }
+
+    /// Fields of [`BREAK0`].
+    pub mod break0 {
+        use super::Field;
+
+        /// 1: the register has a place. Access: rw.
+        pub const ON: Field = Field {
+            lsb: 0,
+            width: 1,
+        };
+
+        /// The address of the instruction, without its bit 0. Access: rw.
+        pub const PC: Field = Field {
+            lsb: 1,
+            width: 15,
+        };
+    }
+
+    /// Fields of [`WATCH0`].
+    pub mod watch0 {
+        use super::Field;
+
+        /// 1: for a read. Access: rw.
+        pub const READ: Field = Field {
+            lsb: 0,
+            width: 1,
+        };
+
+        /// The physical address of the word, without its bit 0. An address in the I/O page is also that with 18 bits. Access: rw.
+        pub const ADDRESS: Field = Field {
+            lsb: 1,
+            width: 21,
+        };
+
+        /// 1: for a write. Access: rw.
+        pub const WRITE: Field = Field {
+            lsb: 22,
             width: 1,
         };
     }

@@ -262,6 +262,10 @@ impl Unibus {
         self.quiet_until()
     }
 
+    pub fn now(&self) -> Time {
+        self.now
+    }
+
     /// Sets the time, which is not after [`Unibus::quiet`].
     pub fn set_time(&mut self, now: Time) {
         debug_assert!(now <= self.quiet_until());

@@ -6,7 +6,7 @@
 package core_regmap_pkg;
   localparam [31:0] WINDOW_BYTES = 32'h00100000;
   localparam [31:0] ID_VALUE = 32'h4B423131;
-  localparam [31:0] VERSION_VALUE = 32'h00000007;
+  localparam [31:0] VERSION_VALUE = 32'h00000008;
   // The reserved region of the board interface: docs/pl-interface.md of https://github.com/NeoChen1024/PYNQ-Z2, tag pl-interface-v1. A word of the guest memory has 2 bytes, the low byte first.
   localparam [31:0] HP_BASE = 32'h1F000000;
   localparam [31:0] HP_SIZE = 32'h01000000;
@@ -19,7 +19,7 @@ package core_regmap_pkg;
 
   // VERSION (ro): Version of this register map.
   localparam [31:0] VERSION_OFFSET = 32'h00000004;
-  localparam [31:0] VERSION_RESET = 32'h00000007;
+  localparam [31:0] VERSION_RESET = 32'h00000008;
   localparam [31:0] VERSION_MASK = 32'hFFFFFFFF;
 
   // BUILD (ro): The first 32 bits of the git commit of the build. The Vivado script sets it.
@@ -193,6 +193,51 @@ package core_regmap_pkg;
   localparam [31:0] WAIT_CLOCKS_HI_OFFSET = 32'h0000004C;
   localparam [31:0] WAIT_CLOCKS_HI_RESET = 32'h00000000;
   localparam [31:0] WAIT_CLOCKS_HI_MASK = 32'hFFFFFFFF;
+
+  // BREAK0 (rw): A place for a breakpoint. The core stops with INSTRUCTION before each instruction at this PC, in each mode and overlay: the PS decides if the program stops there. Write it only while STATE is not RUNS.
+  localparam [31:0] BREAK0_OFFSET = 32'h00000070;
+  localparam [31:0] BREAK0_RESET = 32'h00000000;
+  localparam [31:0] BREAK0_MASK = 32'h0000FFFF;
+  localparam [31:0] BREAK0_ON_LSB = 32'd0;
+  localparam [31:0] BREAK0_ON_WIDTH = 32'd1;
+  localparam [31:0] BREAK0_ON_MASK = 32'h00000001;
+  localparam [31:0] BREAK0_PC_LSB = 32'd1;
+  localparam [31:0] BREAK0_PC_WIDTH = 32'd15;
+  localparam [31:0] BREAK0_PC_MASK = 32'h0000FFFE;
+
+  // BREAK1 (rw): A place for a breakpoint. The core stops with INSTRUCTION before each instruction at this PC, in each mode and overlay: the PS decides if the program stops there. Write it only while STATE is not RUNS.
+  localparam [31:0] BREAK1_OFFSET = 32'h00000074;
+  localparam [31:0] BREAK1_RESET = 32'h00000000;
+  localparam [31:0] BREAK1_MASK = 32'hFFFFFFFF;
+
+  // BREAK2 (rw): A place for a breakpoint. The core stops with INSTRUCTION before each instruction at this PC, in each mode and overlay: the PS decides if the program stops there. Write it only while STATE is not RUNS.
+  localparam [31:0] BREAK2_OFFSET = 32'h00000078;
+  localparam [31:0] BREAK2_RESET = 32'h00000000;
+  localparam [31:0] BREAK2_MASK = 32'hFFFFFFFF;
+
+  // BREAK3 (rw): A place for a breakpoint. The core stops with INSTRUCTION before each instruction at this PC, in each mode and overlay: the PS decides if the program stops there. Write it only while STATE is not RUNS.
+  localparam [31:0] BREAK3_OFFSET = 32'h0000007C;
+  localparam [31:0] BREAK3_RESET = 32'h00000000;
+  localparam [31:0] BREAK3_MASK = 32'hFFFFFFFF;
+
+  // WATCH0 (rw): A place for a watchpoint. The core stops with INSTRUCTION or INTERRUPT before the instruction or the interrupt with such a reference, and does not do the reference. The fetch of an instruction is not one. Write it only while STATE is not RUNS.
+  localparam [31:0] WATCH0_OFFSET = 32'h00000080;
+  localparam [31:0] WATCH0_RESET = 32'h00000000;
+  localparam [31:0] WATCH0_MASK = 32'h007FFFFF;
+  localparam [31:0] WATCH0_READ_LSB = 32'd0;
+  localparam [31:0] WATCH0_READ_WIDTH = 32'd1;
+  localparam [31:0] WATCH0_READ_MASK = 32'h00000001;
+  localparam [31:0] WATCH0_ADDRESS_LSB = 32'd1;
+  localparam [31:0] WATCH0_ADDRESS_WIDTH = 32'd21;
+  localparam [31:0] WATCH0_ADDRESS_MASK = 32'h003FFFFE;
+  localparam [31:0] WATCH0_WRITE_LSB = 32'd22;
+  localparam [31:0] WATCH0_WRITE_WIDTH = 32'd1;
+  localparam [31:0] WATCH0_WRITE_MASK = 32'h00400000;
+
+  // WATCH1 (rw): A place for a watchpoint. The core stops with INSTRUCTION or INTERRUPT before the instruction or the interrupt with such a reference, and does not do the reference. The fetch of an instruction is not one. Write it only while STATE is not RUNS.
+  localparam [31:0] WATCH1_OFFSET = 32'h00000084;
+  localparam [31:0] WATCH1_RESET = 32'h00000000;
+  localparam [31:0] WATCH1_MASK = 32'hFFFFFFFF;
 
   // PANEL (rw): The front panel (docs/common/front-panel.md). The core gives the lamps, or PANEL_HOLD does.
   localparam [31:0] PANEL_OFFSET = 32'h00000050;

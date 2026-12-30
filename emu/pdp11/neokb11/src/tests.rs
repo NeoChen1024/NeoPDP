@@ -13,15 +13,32 @@ use engine::{Options, Pace, Reply, Request, sha256_file};
 
 use crate::cmd::TABLE;
 use crate::kb11::{Datagram, Engine, Input, Kb11, Own};
+use crate::processor::{Choice, Kind};
 
 fn engine(record: Option<PathBuf>, replay: Option<PathBuf>) -> Engine {
+    engine_on(Choice::default(), record, replay)
+}
+
+/// The core in the PL, if KB11_PL_MODEL is its Verilator model with the registers.
+fn model() -> Option<Choice> {
+    let model = std::env::var_os("KB11_PL_MODEL");
+    if model.is_none() {
+        eprintln!("SKIPPED: KB11_PL_MODEL is not set");
+    }
+    model.map(|m| Choice {
+        kind: Kind::Pl,
+        model: Some(m.into()),
+    })
+}
+
+fn engine_on(choice: Choice, record: Option<PathBuf>, replay: Option<PathBuf>) -> Engine {
     let options = Options {
         pace: Pace::Fast,
         idle: true,
         record,
         replay,
     };
-    Engine::new(Kb11::new(Default::default()).unwrap(), options).unwrap()
+    Engine::new(Kb11::new(choice).unwrap(), options).unwrap()
 }
 
 // With `--pace normal`, the program gets 60 ticks for each second of the host. The ticks of
@@ -92,6 +109,8 @@ fn serve(e: &mut Engine) {
     let (tx, rx) = channel::<Request<Kb11>>();
     drop(tx);
     e.serve(&rx);
+    // The state can still be in the core in the PL. Each command also does this.
+    engine::Machine::wake(&mut e.m);
 }
 
 fn report(e: &mut Engine) -> Vec<String> {
@@ -681,7 +700,18 @@ const LOOP: &[&str] = &[
 
 #[test]
 fn stops() {
-    let mut e = engine(None, None);
+    stops_on(Choice::default());
+}
+
+#[test]
+fn stops_in_the_pl() {
+    if let Some(choice) = model() {
+        stops_on(choice);
+    }
+}
+
+fn stops_on(choice: Choice) {
+    let mut e = engine_on(choice.clone(), None, None);
     load(&mut e, LOOP);
     let text = |e: &mut Engine, line: &str| cmd(e, line).text;
     let r = |e: &Engine, n: usize| e.m.machine.cpu.registers()[n];
@@ -709,7 +739,7 @@ fn stops() {
         run_to_stop(&mut e, "cpu continue"),
         "watchpoint 3: 2000 written at 1030"
     );
-    assert_eq!(e.m.machine.bus.memory.words()[0o2000 / 2], 5);
+    assert_eq!(e.m.machine.bus.memory.peek(0o2000), Some(5));
     // The first instruction of a handler, after a WAIT.
     load(&mut e, &["watch clear 3", "break set 700"]);
     assert_eq!(run_to_stop(&mut e, "cpu continue"), "breakpoint 4: 700");
@@ -734,7 +764,18 @@ fn stops() {
 
 #[test]
 fn calls_in_one_step() {
-    let mut e = engine(None, None);
+    calls_in_one_step_on(Choice::default());
+}
+
+#[test]
+fn calls_in_one_step_in_the_pl() {
+    if let Some(choice) = model() {
+        calls_in_one_step_on(choice);
+    }
+}
+
+fn calls_in_one_step_on(choice: Choice) {
+    let mut e = engine_on(choice.clone(), None, None);
     load(&mut e, LOOP);
     load(&mut e, &["cpu step 3"]);
     let mut places = Vec::new();
@@ -760,10 +801,21 @@ fn calls_in_one_step() {
 // A breakpoint on a function of C is behind its call of csv, which returns with more on the stack.
 #[test]
 fn a_function_of_c() {
-    let dir = test_dir("function");
+    a_function_of_c_on(Choice::default());
+}
+
+#[test]
+fn a_function_of_c_in_the_pl() {
+    if let Some(choice) = model() {
+        a_function_of_c_on(choice);
+    }
+}
+
+fn a_function_of_c_on(choice: Choice) {
+    let dir = test_dir(&format!("function-{:?}", choice.kind));
     let file = dir.join("program");
     std::fs::write(&file, program_file()).unwrap();
-    let mut e = engine(None, None);
+    let mut e = engine_on(choice.clone(), None, None);
     let load_names = format!("sym load {}", file.display());
     load(
         &mut e,
@@ -798,7 +850,18 @@ fn a_function_of_c() {
 // between an interrupt and the first instruction of its handler, or the record has inputs at a stop.
 #[test]
 fn the_guest_does_not_see_a_stop() {
-    let dir = test_dir("stops");
+    the_guest_does_not_see_a_stop_on(Choice::default());
+}
+
+#[test]
+fn the_guest_does_not_see_a_stop_in_the_pl() {
+    if let Some(choice) = model() {
+        the_guest_does_not_see_a_stop_on(choice);
+    }
+}
+
+fn the_guest_does_not_see_a_stop_on(choice: Choice) {
+    let dir = test_dir(&format!("stops-{:?}", choice.kind));
     let (record, plain) = (dir.join("a.jsonl"), dir.join("b.jsonl"));
     let end = |e: &mut Engine| {
         let cpu = &e.m.machine.cpu;
@@ -806,7 +869,7 @@ fn the_guest_does_not_see_a_stop() {
         (state, e.m.machine.bus.memory.copy(), report(e))
     };
     let run = |record: &PathBuf, stops: bool| {
-        let mut e = engine(Some(record.clone()), None);
+        let mut e = engine_on(choice.clone(), Some(record.clone()), None);
         load(&mut e, LOOP);
         if stops {
             load(
@@ -840,14 +903,17 @@ fn the_guest_does_not_see_a_stop() {
         end(&mut e)
     };
     let (stopped, straight) = (run(&record, true), run(&plain, false));
-    assert!(stopped == straight);
+    assert_eq!(stopped.0, straight.0);
+    // The time, and the hash of the state. The rest is how the core in the PL did it.
+    assert_eq!(stopped.2[0], straight.2[0]);
+    assert!(stopped.1 == straight.1, "the memory");
     let text = |p: &PathBuf| std::fs::read_to_string(p).unwrap();
     for (a, b) in text(&record).lines().zip(text(&plain).lines()) {
         assert_eq!(a, b);
     }
     assert_eq!(text(&record), text(&plain));
     // A replay can stop too.
-    let mut e = engine(None, Some(record));
+    let mut e = engine_on(choice.clone(), None, Some(record));
     load(&mut e, &["break set 1100"]);
     serve(&mut e);
     for _ in 0..5 {
@@ -857,4 +923,89 @@ fn the_guest_does_not_see_a_stop() {
     }
     assert!(end(&mut e).1 == straight.1);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_trace() {
+    let mut e = engine(None, None);
+    load(&mut e, LOOP);
+    assert!(!cmd(&mut e, "trace show").ok);
+    load(&mut e, &["trace on"]);
+    assert_eq!(run_to_stop(&mut e, "cpu continue"), "HALT before 001040");
+    // The bit Z is from the CMP. The interrupt comes in the WAIT.
+    let text = "000004  001030  1030                     MOV R0,@#2000\n\
+                000000  001034  1034                     WAIT\n\
+                000340  000700  700                      INC R4\n\
+                000340  000702  702                      RTI\n\
+                000000  001036  1036                     HALT\n";
+    assert_eq!(cmd(&mut e, "trace show 5").text, text);
+    load(&mut e, &["trace off"]);
+    assert!(!cmd(&mut e, "trace show").ok);
+}
+
+// The logic keeps the address of the next instruction, for one or two instructions, and has none that the PS did.
+#[test]
+fn the_trace_in_the_pl() {
+    let Some(choice) = model() else {
+        return;
+    };
+    let mut e = engine_on(choice, None, None);
+    load(&mut e, LOOP);
+    run_to_stop(&mut e, "cpu continue");
+    let show = cmd(&mut e, "trace show 30").result;
+    let last = show["instructions"].as_array().unwrap().iter();
+    let last: Vec<&str> = last.map(|i| i["address"].as_str().unwrap()).collect();
+    // The PS does the WAIT and what comes after it.
+    assert_eq!(last.last(), Some(&"001034"), "{last:?}");
+    assert!(last.contains(&"001104"), "{last:?}");
+}
+
+/// The stop at a word that a disk writes, and the processor there.
+fn a_word_from_a_disk_on(choice: Choice, name: &str) -> (String, u64, [u16; 8]) {
+    let dir = test_dir(name);
+    let path = dir.join("rk.dsk");
+    std::fs::write(&path, [0o247, 0o123].repeat(256)).unwrap();
+    let mut e = engine_on(choice, None, None);
+    let attach = format!("disk 0 attach {}", path.display());
+    load(
+        &mut e,
+        &[
+            &attach,
+            // MOV #-1,@#RKWC; MOV #4000,@#RKBA; CLR @#RKDA; MOV #5,@#RKCS; INC R0; BR .-2
+            "mem deposit 1000 12737 177777 177406 12737 4000 177410 5037 177412",
+            "mem deposit 1020 12737 5 177404 5200 776",
+            "cpu start 1000",
+            "cpu halt",
+            "watch set 4000",
+        ],
+    );
+    let stop = run_to_stop(&mut e, "cpu continue");
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(e.m.machine.bus.memory.peek(0o4000), Some(0o051647));
+    (stop, e.m.machine.time(), e.m.machine.cpu.registers())
+}
+
+#[test]
+fn a_word_from_a_disk() {
+    let soft = a_word_from_a_disk_on(Choice::default(), "word-soft");
+    assert_eq!(soft.0, "watchpoint 1: 4000 written by a device");
+    if let Some(choice) = model() {
+        assert_eq!(a_word_from_a_disk_on(choice, "word-pl"), soft);
+    }
+}
+
+// `cpu step` shows the PC after the last instruction, which is in the core at first.
+#[test]
+fn steps_in_the_pl() {
+    let Some(choice) = model() else {
+        return;
+    };
+    let (mut pl, mut soft) = (engine_on(choice, None, None), engine(None, None));
+    for e in [&mut pl, &mut soft] {
+        load(e, LOOP);
+    }
+    for _ in 0..12 {
+        let text = cmd(&mut soft, "cpu step").text;
+        assert_eq!(cmd(&mut pl, "cpu step").text, text);
+    }
 }

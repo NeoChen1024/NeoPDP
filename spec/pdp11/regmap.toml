@@ -12,7 +12,7 @@ The core of the PDP-11 with its memory bridge (docs/pdp11/core.md). The PS gives
 state and a limit, does the accesses to the devices that have an effect, and does the \
 instructions that the logic does not have."""
 id = 0x4B42_3131       # "KB11"
-version = 7
+version = 8
 window_bytes = 0x10_0000
 
 [block.hp]
@@ -34,7 +34,7 @@ description = "Constant. Identifies the design. Read it before any other registe
 name = "VERSION"
 offset = 0x004
 access = "ro"
-reset = 7
+reset = 8
 description = "Version of this register map."
 
 [[block.register]]
@@ -318,6 +318,78 @@ offset = 0x04C
 access = "ro"
 reset = 0
 description = "Bits 63:32 of the same number."
+
+[[block.register]]
+name = "BREAK0"
+offset = 0x070
+access = "rw"
+reset = 0
+description = "A place for a breakpoint. The core stops with INSTRUCTION before each instruction at this PC, in each mode and overlay: the PS decides if the program stops there. Write it only while STATE is not RUNS."
+
+[[block.register.field]]
+name = "ON"
+lsb = 0
+width = 1
+description = "1: the register has a place."
+
+[[block.register.field]]
+name = "PC"
+lsb = 1
+width = 15
+description = "The address of the instruction, without its bit 0."
+
+[[block.register]]
+name = "BREAK1"
+offset = 0x074
+access = "rw"
+reset = 0
+description = "A place for a breakpoint. The core stops with INSTRUCTION before each instruction at this PC, in each mode and overlay: the PS decides if the program stops there. Write it only while STATE is not RUNS."
+
+[[block.register]]
+name = "BREAK2"
+offset = 0x078
+access = "rw"
+reset = 0
+description = "A place for a breakpoint. The core stops with INSTRUCTION before each instruction at this PC, in each mode and overlay: the PS decides if the program stops there. Write it only while STATE is not RUNS."
+
+[[block.register]]
+name = "BREAK3"
+offset = 0x07C
+access = "rw"
+reset = 0
+description = "A place for a breakpoint. The core stops with INSTRUCTION before each instruction at this PC, in each mode and overlay: the PS decides if the program stops there. Write it only while STATE is not RUNS."
+
+[[block.register]]
+name = "WATCH0"
+offset = 0x080
+access = "rw"
+reset = 0
+description = "A place for a watchpoint. The core stops with INSTRUCTION or INTERRUPT before the instruction or the interrupt with such a reference, and does not do the reference. The fetch of an instruction is not one. Write it only while STATE is not RUNS."
+
+[[block.register.field]]
+name = "READ"
+lsb = 0
+width = 1
+description = "1: for a read."
+
+[[block.register.field]]
+name = "ADDRESS"
+lsb = 1
+width = 21
+description = "The physical address of the word, without its bit 0. An address in the I/O page is also that with 18 bits."
+
+[[block.register.field]]
+name = "WRITE"
+lsb = 22
+width = 1
+description = "1: for a write."
+
+[[block.register]]
+name = "WATCH1"
+offset = 0x084
+access = "rw"
+reset = 0
+description = "A place for a watchpoint. The core stops with INSTRUCTION or INTERRUPT before the instruction or the interrupt with such a reference, and does not do the reference. The fetch of an instruction is not one. Write it only while STATE is not RUNS."
 
 [[block.register]]
 name = "PANEL"

@@ -116,6 +116,8 @@ cosim-pdp11: $(TB_KB11) $(TB_KB11_SMALL) kb11-cosim ## Random programs on the co
 	    $(NICE) $(BIN)/kb11-cosim $(TB_KB11) 30$$s & pids="$$pids $$!"; \
 	    $(NICE) $(BIN)/kb11-cosim $(TB_KB11_SMALL) 31$$s & pids="$$pids $$!"; \
 	    $(NICE) $(BIN)/kb11-cosim $(TB_KB11_SMALL) 35$$s & pids="$$pids $$!"; \
+	    $(NICE) $(BIN)/kb11-cosim $(TB_KB11) 40$$s & pids="$$pids $$!"; \
+	    $(NICE) $(BIN)/kb11-cosim $(TB_KB11_SMALL) 41$$s & pids="$$pids $$!"; \
 	done; \
 	$(NICE) tests/pdp11/core-seeds.sh $(BIN)/kb11-cosim $(TB_KB11) $(TB_KB11_SMALL) & pids="$$pids $$!"; \
 	fail=0; for p in $$pids; do wait $$p || fail=1; done; exit $$fail
@@ -134,6 +136,7 @@ cosim-pl-pdp11: $(TB_KB11_PL) ## Random programs with devices, with the driver o
 	cd emu && KB11_PL_MODEL=$(abspath $(TB_KB11_PL)) $(TEST) -q -p kb11-core-pl --test small
 	cd emu && PL_RANDOM=1 KB11_PL_MODEL=$(abspath $(TB_KB11_PL)) $(TEST) -q -p kb11-core-pl --test small
 	cd emu && PL_ERRORS=1 KB11_PL_MODEL=$(abspath $(TB_KB11_PL)) $(TEST) -q -p kb11-core-pl --test small
+	cd emu && KB11_PL_MODEL=$(abspath $(TB_KB11_PL)) $(TEST) -q -p neokb11 in_the_pl
 
 # These programs take some minutes, so they are not a part of `cosim`.
 .PHONY: diag-core-pdp11

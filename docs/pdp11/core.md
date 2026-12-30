@@ -132,7 +132,16 @@ Two 2 Ki tagged predictor tables (TAGE-style) track longer histories of the last
 
 **Self-modifying code.** Before retiring, every store snoops the I-cache; on a hit, the core invalidates the line and flushes younger instructions. To guard against lines evicted while their instructions are still in flight, the front end remembers the sets of the last four refilled I-cache lines until those instructions drain; stores to those sets also trigger a code-modification flush.
 
-**Verification.** `make cosim-pdp11` runs random programs in Verilator while `kb11-cosim` steps `kb11-core-soft` in lockstep, comparing GPRs, flags, PC, `FPS`, `AC0`–`AC5`, store order, page dirty bits, and register accesses after every retired instruction. On device register accesses, `kb11-core-soft` executes first to supply the response. Every PL stop is checked to confirm it is an allowed PS fallback (`stops.rs`). Half of all runs shrink caches to 256 bytes. `tests/pdp11/core-seeds.txt` records regression seeds; `make mutate MODULE=kb11_core` runs mutation testing.
+**The stops of a debugger.** The PS can set four instruction addresses (`BREAK0` to `BREAK3`) and two physical words (`WATCH0` and `WATCH1`, for reads, writes or both). The logic does not decide if the program stops; it only leaves every candidate to the PS, with the same mechanism as an instruction that it does not have:
+
+- The front end compares the address of each fetched block with the `BREAK` registers in stage B, and keeps one bit for each word in the instruction buffer. A comparison after the buffer is one of the longest paths, because the PC of the second instruction depends on the length of the first one.
+- If the first word of an instruction has this bit, K makes one empty ROB slot with `stop`, as for an instruction whose fetch had an error. The bits of its other words have no effect.
+- M compares the physical address of each load and store with the `WATCH` registers. A match marks the ROB slot as `bad` and changes neither the load data nor its wakeup, so the comparison is outside the critical path. An access to an I/O register does not start for a `bad` slot. An instruction fetch does not match.
+- When the marked slot is the oldest one, the core stops before the instruction or the interrupt, and `kb11-core-soft` executes it. The driver then applies the mode, the overlay, the condition and the count ([`debugger.md`](debugger.md)). A candidate that is not a hit costs one stop of the core, and is not visible to the program.
+
+The comparisons did not change the clock: the setup slack stayed within 0.1 ns ("What is built").
+
+**Verification.** `make cosim-pdp11` runs random programs in Verilator while `kb11-cosim` steps `kb11-core-soft` in lockstep, comparing GPRs, flags, PC, `FPS`, `AC0`–`AC5`, store order, page dirty bits, and register accesses after every retired instruction. On device register accesses, `kb11-core-soft` executes first to supply the response. Every PL stop is checked to confirm it is an allowed PS fallback (`stops.rs`). Half of all runs shrink caches to 256 bytes. Seeds 400 to 499 also set random `BREAK` and `WATCH` registers: it is an error if the core retires an instruction that matches, or stops without a match. `tests/pdp11/core-seeds.txt` records regression seeds; `make mutate MODULE=kb11_core` runs mutation testing.
 
 `make clocks-pdp11` compares the clocks of small programs with recorded ones, so that a slower core is an error too. [`kb11-mca`](mca.md) reports where the clocks of a piece of code go.
 
@@ -142,8 +151,8 @@ Two 2 Ki tagged predictor tables (TAGE-style) track longer histories of the last
 
 **The clock.** **[measured]** 2026-12-30, Vivado 2025.2.1 (`make synth-pdp11`, complete core with FP11-C FPU and HDMI front panel at 100 MHz):
 
-- Utilization: 33,557 LUTs (621 for the HDMI front panel), 14,479 registers, 45 RAMB36, 19 RAMB18, and 8 DSP blocks.
-- Setup slack at 10 ns: `+0.011 ns` for speed grade `-1`, `+1.657 ns` for speed grade `-2`; hold timing passes for `-1`.
+- Utilization: 33,286 LUTs (621 for the HDMI front panel), 14,582 registers, 45 RAMB36, 19 RAMB18, and 8 DSP blocks.
+- Setup slack at 10 ns: `+0.011 ns` for speed grade `-1`, `+1.640 ns` for speed grade `-2`; hold timing passes for `-1`.
 
 **The speed grade.** The PYNQ-Z2 carries a `-1` part. Design decision (2026-12-29): Vivado optimizes for `-1`, hold timing must pass for `-1`, and setup signoff uses `-2`. This preserves timing headroom for microarchitecture features while still keeping paths close to `-1` limits. `build.sh` reports both slacks.
 

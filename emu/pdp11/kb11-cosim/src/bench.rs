@@ -71,6 +71,26 @@ pub enum Event {
     End(Cause, u64, bool),
 }
 
+/// The places at which a debugger wants to stop. The core stops before each instruction and each interrupt with one of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Marks {
+    /// The addresses of instructions.
+    pub breaks: [Option<u16>; 4],
+    /// The even physical address of a word, and if a read and a write of it count.
+    pub watches: [Option<(u32, bool, bool)>; 2],
+}
+
+impl Marks {
+    /// A reference has one of the words. The core compares only 18 bits for an address in the I/O page.
+    pub fn watched(&self, address: u32, write: bool) -> bool {
+        self.watches.iter().flatten().any(|&(at, reads, writes)| {
+            let same = (address ^ at) & 0o777_776 == 0;
+            let bank = (address ^ at) >> 18 == 0 || at & 0o760_000 == 0o760_000;
+            same && bank && if write { writes } else { reads }
+        })
+    }
+}
+
 /// The numbers of the state (the port `set_at` of the core).
 pub const REGISTERS: u32 = 0;
 pub const PS_AND_PC: u32 = 8;
@@ -224,6 +244,20 @@ impl Bench {
         let value = number(Some(self.line()?))? as u32;
         self.known[at as usize] = Some(value);
         Ok(value)
+    }
+
+    /// Writes the registers BREAK and WATCH (spec/pdp11/regmap.toml).
+    pub fn set_marks(&mut self, marks: &Marks) -> R<()> {
+        for (k, &pc) in marks.breaks.iter().enumerate() {
+            self.send(format_args!("b {k:x} {:x}\n", pc.map_or(0, |pc| pc | 1)))?;
+        }
+        for (k, w) in marks.watches.iter().enumerate() {
+            let word = w.map_or(0, |(address, read, write)| {
+                address | u32::from(read) | u32::from(write) << 22
+            });
+            self.send(format_args!("c {k:x} {word:x}\n"))?;
+        }
+        Ok(())
     }
 
     /// Starts a run. [`Bench::event`] gives what happens, up to the end.

@@ -17,6 +17,8 @@ pub struct Counts {
     pub instructions: u64,
     pub clocks: u64,
     pub stops: u64,
+    /// Those of them for a debugger.
+    pub marks: u64,
     /// If it is there, it gets the place of each instruction: the PS, the PC, and the physical address of the page. `None`
     /// is an interrupt.
     pub places: Option<Vec<Option<(u16, u16, u32)>>>,
@@ -210,6 +212,13 @@ pub fn compare<B: Words>(
                             ));
                         }
                     }
+                    if m.due {
+                        let marks = m.marks;
+                        return Err(format!(
+                            "the core did not stop before the last one for {marks:?}; {}",
+                            context(m, last)
+                        ));
+                    }
                     let expected = state(m);
                     if last.len() == 12 {
                         last.pop_front();
@@ -320,7 +329,8 @@ pub fn compare<B: Words>(
         }
     };
     counts.stops += 1;
-    if !m.for_the_ps(word) {
+    counts.marks += u64::from(m.due);
+    if !m.due && !m.for_the_ps(word) {
         return Err(format!(
             "the core left {}, which it has; {}",
             word.map_or("an interrupt".into(), |w| format!("{w:06o}")),

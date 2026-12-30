@@ -1,5 +1,6 @@
 """For the tests that connect to a machine that runs with `--pace normal`."""
 
+import random
 import socket
 import subprocess
 import sys
@@ -78,11 +79,18 @@ given = set()
 
 
 def free_port():
-    """A port that nobody has, and another one for each call."""
+    """A port that nobody has, and another one for each call.
+
+    Linux gives the ports from 32768 on to outgoing connections. Another program could then get the port before the emulator
+    opens it, so this one is below them."""
     while True:
+        port = random.randrange(20000, 32768)
+        if port in given:
+            continue
         with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            port = s.getsockname()[1]
-        if port not in given:
-            given.add(port)
-            return port
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+        given.add(port)
+        return port

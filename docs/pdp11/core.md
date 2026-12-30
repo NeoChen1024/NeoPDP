@@ -418,8 +418,9 @@ The PS needs 0.15 µs for a read of a register of the PL and 0.12 µs for a writ
 to 2.8 µs, and a command of the RH70 about 7 µs to 10 µs.
 
 This is the session on `system.dsk`. On `net.dsk`, the driver of the disk makes no search and fewer writes to
-registers for a transfer ([2.11BSD](architecture.md#211bsd)). **[measured]** 2026-12-29, three runs or more of each:
-the same session takes 7.7 s there, and 9.5 s to 9.7 s with the same kernel and the driver of the distribution.
+registers for a transfer ([2.11BSD](architecture.md#211bsd)). **[measured]** 2026-12-30, three runs of each:
+the same session takes 7.7 s to 8.1 s there (51 to 54 MIPS). With the driver of the distribution, and without the DZ11 in
+the kernel, it takes 9.3 s to 9.6 s (44 to 45 MIPS).
 
 **Benchmarks.** These programs measure their time with the line clock, so they need `--pace normal`.
 **[measured]** 2026-12-30, 2.11BSD on `net.dsk`, `cc -O`, the middle of three runs. The programs are

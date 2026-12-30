@@ -138,8 +138,9 @@ emu/target/release/neokb11 run bsd.toml
 ```
 
 Press Enter at the `:`, then Ctrl-D at the `#`, and log in as `root`. From another terminal, `telnet 127.0.0.1 10023`
-gets you in through the emulated Ethernet. The default 1 MiB is enough, and `--memory 3840` gives it all that an
-11/70 can have.
+gets you in through the emulated Ethernet. For a proper roomful of terminals, add a `[dz11]` section with
+`listen = "127.0.0.1:10100"`: that is eight serial lines with a login on each, on the ports 10100 to 10107. The default
+1 MiB is enough, and `--memory 3840` gives it all that an 11/70 can have.
 
 The board works like the one above: `make synth-pdp11`, load the bitstream, and run `neokb11` there with `--cpu pl`. The
 11/70 gets its own panel on HDMI.

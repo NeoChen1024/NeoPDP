@@ -2,7 +2,7 @@
 
 ##@ NeoKB11 (KB11_XXDP=, KB11_RT11=, KB11_UNIX= or local.mk)
 
-.PHONY: perf-pdp11 perf-core-pdp11 diag-pdp11 rt11-boot unix-boot bsd-install bsd-boot bsd-net bsd-net-slip bsd-net-deuna
+.PHONY: perf-pdp11 perf-core-pdp11 diag-pdp11 rt11-boot unix-boot bsd-install bsd-boot bsd-net bsd-net-slip bsd-net-deuna bsd-lines
 diag-pdp11: need-KB11_XXDP ## The DEC diagnostics, from XXDP+
 	cd emu && KB11_XXDP=$(abspath $(KB11_XXDP)) $(TEST) -p kb11-machine --test diag -- --nocapture
 
@@ -65,6 +65,9 @@ bsd-net: bsd-net-slip bsd-net-deuna ## TCP/IP between 2.11BSD and programs of th
 
 bsd-net-slip bsd-net-deuna: bsd-net-%: $(BSD)/net.dsk neokb11
 	$(NICE) $(PYTHON) tests/pdp11/211bsd/net.py $(BIN)/neokb11 $< $(OUT)/211bsd-net-$* $*
+
+bsd-lines: $(BSD)/net.dsk neokb11 ## A login on each of the 8 lines of the DZ11 in 2.11BSD
+	$(NICE) $(PYTHON) tests/pdp11/211bsd/lines.py $(BIN)/neokb11 $< $(OUT)/211bsd-lines
 
 # The performance model of the core in the PL (docs/pdp11/perf-model.md): some minutes, less
 # with -j.

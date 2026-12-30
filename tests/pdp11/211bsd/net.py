@@ -35,13 +35,18 @@ IAC, DONT, DO, WONT, WILL = 255, 254, 253, 252, 251
 ECHO, SUPPRESS_GO_AHEAD = 1, 3
 
 
-def boot(bsd, start):
+def login(bsd):
+    """Boots, and logs in on the console."""
     bsd.expect("Boot from xp(0,0,0) at 0176700")
     bsd.expect(": ")
     bsd.type("\\r", "\n# ")
     bsd.type("\\x04", "\nlogin: ")
     bsd.type("root\\r", "\n# ")
     bsd.type("PS1=ok:\\r", PROMPT)
+
+
+def boot(bsd, start):
+    login(bsd)
     if start:
         bsd.type(start + "\\r", "add net default: gateway 10.0.2.2\nok:")
     bsd.type("ping -c 3 10.0.2.2\\r", "3 packets received, 0% packet loss")

@@ -107,7 +107,10 @@ error.
 The DZ11 has 8 lines, the address 17760100 and the vectors 300 and 304: those of the first
 DZ11 without another device in the floating address space **[manual]** (DZ11 User's Guide,
 EK-DZ110-UG-002, 3.1.1). `[dz11]` in the configuration, or the command `dz line N listen`,
-lets a Telnet client connect to a line. A line without a client has no carrier.
+lets a Telnet client connect to a line. A line without a client has no carrier. The unit of
+the time is an instruction (1 µs), so eight lines that all receive with 9600 bits per second
+leave the program 130 instructions for each character. 2.11BSD then loses characters, and it
+says so on its console (`silo overflow`).
 
 With `[slip]` in the configuration, the machine has a second DL11. Its address is 17776500,
 that of the unit 1 **[manual]** (Peripherals Handbook, page 4-137). Its vectors are 310 and
@@ -163,7 +166,7 @@ time, and it takes some minutes.
 | Image | Contents |
 |---|---|
 | `system.dsk` | The system of the tape, with its `GENERIC` kernel: the TM11, the RK11 and the RH70, and no network |
-| `net.dsk` | The same, with a kernel that has the DEUNA and SLIP, and with the addresses of the NAT |
+| `net.dsk` | The same, with a kernel that has the DEUNA, SLIP and the DZ11, with the addresses of the NAT, and with a login on each line of the DZ11 (`tty00` to `tty07`) |
 
 `tests/pdp11/211bsd/install.script` does the steps of the manual *Installing and Operating
 2.11BSD on the PDP-11* (November 2026, chapter 2), from `boot tape` to `fsck`. The partitions
@@ -320,6 +323,7 @@ a system by a script.
 | `make unix-boot` | Unix V5 on `neokb11`, by scripts: the assembler, a sort, the editor and the clock; BASIC with floating point; a build of the Unix kernel, which then starts; a kernel with the TM11, and a `tp` tape |
 | `make bsd-install` | 2.11BSD from its installation tape on a new RP06, by a script, and then a kernel with a network |
 | `make bsd-boot` | 2.11BSD on `neokb11`, by a script: the C compiler, a new RP07 with a file system, and two tapes. The machine then starts from the first one |
+| `make bsd-lines` | A Telnet client on each of the 8 lines of the DZ11 logs in to 2.11BSD, with `--pace normal`. All of them send a text at the same time, get its echo, and get it back from a file. A client that goes away ends its session |
 | `make bsd-net` | TCP/IP of 2.11BSD on the SLIP line and on the DEUNA, with `--pace normal`: FINGER, the echo server, TELNET and FTP from the host, and TELNET to the host |
 | `make oracle-pdp11` | Gets SIMH from the network at the commit of `oracle/simh-pdp11.pin` and builds it with a trace hook |
 | `make check-oracle-pdp11` | Random programs on `kb11-core-soft` and on that SIMH (part of `make check`). Three quarters of them start with random pages, and one half has floating point instructions. It compares the PC, the PS, the registers, the CPU error register, the registers of the memory management and of the floating point processor, and all writes before each instruction |

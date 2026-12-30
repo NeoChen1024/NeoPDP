@@ -11,9 +11,9 @@ use kb11_core_soft::State;
 use kb11_cosim::bench::{Bench, R, Times};
 use kb11_cosim::compare::{Counts, Stop, compare};
 use kb11_cosim::machine::{Machine, Words};
+use kb11_debug::symbols::{Library, Symbols};
 use kb11_machine::Machine as Whole;
 use kb11_mca::programs::{Place, Program, Run, Sums, report};
-use kb11_mca::symbols::{Library, Symbols};
 use kb11_mca::totals::Row;
 use kb11_perf::workload::Workload;
 

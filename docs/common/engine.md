@@ -40,6 +40,7 @@ The `Machine` trait groups its methods into six areas:
 | Machine-specific hooks | Machine-specific commands, input events, and operator requests |
 
 - **Commands.** Each command is a table row specifying its syntax, help text, whether it requires a halted processor, whether it modifies guest state, and a constructor from parsed arguments. The engine provides the common rows. Each machine selects the common rows it supports and appends its own. The command table also defines the address spaces and the word-read helper.
+- **Short forms.** The table maps a short form of one or two letters to the start of a command, for example `s` to `cpu step`. A line that a person types can also have the start of each fixed word, if only one word has it. Scripts and the socket need complete words or a short form, because a new command can have the same start.
 - **Inputs.** A recorded input is either a common event or a machine-specific event. Both use the same log format. If a log line fails to parse, the error message does not report which parser rejected it.
 - **Quiet output.** A script `send` step waits until console output is quiet. Each machine defines that condition. The earliest-quiet-count helper must never overestimate, because the loop ends the execution batch at that count so `send` triggers deterministically across runs.
 - **The core in the PL.** The PL computes lamp brightness in hardware. The lamp hook therefore receives the `Engine` and its panel feed directly rather than a single-sample buffer.

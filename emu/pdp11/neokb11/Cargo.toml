@@ -14,6 +14,7 @@ workspace = true
 engine = { path = "../../common/engine" }
 front-panel = { path = "../../common/front-panel" }
 kb11-core-pl = { path = "../kb11-core-pl" }
+kb11-debug = { path = "../kb11-debug" }
 kb11-machine = { path = "../kb11-machine" }
 kb11-panel = { path = "../kb11-panel" }
 serde = { version = "1.0.229", features = ["derive"] }

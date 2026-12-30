@@ -3,15 +3,25 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-/// The names by their overlay (0 for the text that is always there) and their address. An empty name is the end of a part
-/// with names.
-#[derive(Default)]
-pub struct Symbols(BTreeMap<(u16, u16), String>);
+/// The names of the code by their overlay (0 for the text that is always there) and their address. An empty name is the end
+/// of a part with names.
+type Names = BTreeMap<(u16, u16), String>;
+
+/// The names in a file.
+#[derive(Clone, Default)]
+pub struct Symbols {
+    code: Names,
+    /// Those of the data.
+    data: BTreeMap<u16, String>,
+    constants: BTreeMap<String, u16>,
+    /// The first address of the overlays, if the file has some.
+    pub overlays: Option<u16>,
+}
 
 /// A file of a library: its code, without the words that the linker changes, and the names in it.
 struct Member {
     code: Vec<Option<u16>>,
-    names: BTreeMap<(u16, u16), String>,
+    names: Names,
 }
 
 /// The libraries of the root directory.
@@ -24,87 +34,138 @@ const WORDS: usize = 4;
 
 /// The name of all thunks. A call of a function in an overlay goes through its thunk.
 const THUNK: &str = "thunks";
+/// More bytes than most variables have.
+const FAR: u16 = 0o1000;
+const ABSOLUTE: u8 = 1;
 const TEXT: u8 = 2;
+const DATA: u8 = 3;
+const BSS: u8 = 4;
 const EXTERNAL: u8 = 0o40;
 
 impl Symbols {
     /// The names in a file, or those that its code has in the library.
     pub fn new(file: &[u8], library: &Library) -> Self {
-        let names = Self::read(file).unwrap_or_default();
-        Self(if names.is_empty() {
-            library.find(file)
-        } else {
-            names
-        })
+        let mut names = Self::read(file).unwrap_or_default();
+        if names.code.is_empty() {
+            names.code = library.find(file);
+        }
+        names
     }
 
-    fn read(file: &[u8]) -> Option<BTreeMap<(u16, u16), String>> {
+    /// The names in a file of 2.11BSD or Unix V5. None: it is no executable file.
+    pub fn read(file: &[u8]) -> Option<Self> {
         let word = |at: usize| {
             Some(usize::from(u16::from_le_bytes(
                 *file.get(at..)?.first_chunk()?,
             )))
         };
         let [magic, text, data, _, size, _, _, stripped] = [0, 2, 4, 6, 8, 10, 12, 14].map(word);
-        let mut code = text?;
+        let (magic, text) = (magic?, text?);
+        if !matches!(magic, 0o407..=0o411 | 0o430 | 0o431) {
+            return None;
+        }
+        let mut all = Self::default();
+        let mut code = text;
         let mut at = 16;
-        if matches!(magic?, 0o430 | 0o431) {
+        if matches!(magic, 0o430 | 0o431) {
             // The largest size, and the sizes of the overlays.
             for n in 1..16 {
                 code += word(at + 2 * n)?;
             }
             at += 32;
+            all.overlays = (text as u16).checked_next_multiple_of(0o20000);
         }
         // The relocation has the size of the code and of the data.
         let parts = if stripped? == 0 { 2 } else { 1 };
         at += parts * (code + data?);
         let table = file.get(at..at + size?)?;
         let strings = file.get(at + size?..)?;
-        let mut names = BTreeMap::new();
-        for entry in table.as_chunks::<8>().0 {
-            let part = |k: usize| u16::from_le_bytes([entry[k], entry[k + 1]]);
-            let (string, kind, overlay, value) = (
-                (usize::from(part(0)) << 16) + usize::from(part(2)),
-                entry[4],
-                entry[5],
-                part(6),
-            );
-            if kind & !EXTERNAL != TEXT {
-                continue;
+        let part = |entry: &[u8], k: usize| u16::from_le_bytes([entry[k], entry[k + 1]]);
+        let text_of = |bytes: &[u8]| {
+            let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+            String::from_utf8_lossy(&bytes[..end]).into_owned()
+        };
+        if strings.is_empty() {
+            // Unix V5 to V7: a name has at most 8 characters, and is in its entry.
+            for entry in table.as_chunks::<12>().0 {
+                all.add(text_of(&entry[..8]), entry[8], 0, part(entry, 10));
             }
-            let bytes = strings.get(string..)?.split(|&b| b == 0).next()?;
-            let name = String::from_utf8_lossy(bytes).into_owned();
-            // The assembler can leave its own labels.
-            if name.is_empty() || name.starts_with('L') || name.ends_with(".o") {
-                continue;
-            }
-            // The compiler gives each function a second name with `~`. A function in an overlay has only this one at its
-            // code: the other name is that of its thunk, in the text that is always there.
-            let (name, overlay) = match name.strip_prefix('~') {
-                Some(own) => (format!("_{own}"), overlay),
-                None if overlay != 0 && usize::from(value) < text? => (THUNK.into(), 0),
-                None => (name, overlay),
-            };
-            let place = names
-                .entry((overlay.into(), value))
-                .or_insert_with(|| name.clone());
-            if kind & EXTERNAL != 0 {
-                *place = name;
+        } else {
+            for entry in table.as_chunks::<8>().0 {
+                let string = (usize::from(part(entry, 0)) << 16) + usize::from(part(entry, 2));
+                let name = text_of(strings.get(string..)?);
+                all.add(name, entry[4], entry[5].into(), part(entry, 6));
             }
         }
-        Some(names)
+        Some(all)
+    }
+
+    fn add(&mut self, name: String, kind: u8, overlay: u16, value: u16) {
+        // The assembler can leave its own labels.
+        if name.is_empty() || name.starts_with('L') || name.ends_with(".o") {
+            return;
+        }
+        let external = kind & EXTERNAL != 0;
+        // The compiler gives each function a second name with `~`. A function in an overlay has only this one at its code:
+        // the other name is that of its thunk, in the text that is always there.
+        let (name, overlay) = match name.strip_prefix('~') {
+            Some(own) => (format!("_{own}"), overlay),
+            None if overlay != 0 && self.overlays.is_some_and(|first| value < first) => {
+                (THUNK.into(), 0)
+            }
+            None => (name, overlay),
+        };
+        match kind & !EXTERNAL {
+            TEXT => {
+                let place = self
+                    .code
+                    .entry((overlay, value))
+                    .or_insert_with(|| name.clone());
+                if external {
+                    *place = name;
+                }
+            }
+            DATA | BSS => {
+                let place = self.data.entry(value).or_insert_with(|| name.clone());
+                if external {
+                    *place = name;
+                }
+            }
+            // For example the user structure of the kernel. Most others are no addresses.
+            ABSOLUTE if external => {
+                self.constants.insert(name, value);
+            }
+            _ => {}
+        }
+    }
+
+    /// The number of the names.
+    pub fn count(&self) -> usize {
+        self.code.len() + self.data.len()
     }
 
     /// The place of a function, by its name in C or in assembly.
     pub fn find(&self, name: &str) -> Option<(u16, u16)> {
-        let c = format!("_{name}");
-        [c.as_str(), name]
+        both(name)
             .iter()
-            .find_map(|name| self.0.iter().find(|s| s.1 == name).map(|s| *s.0))
+            .find_map(|name| self.code.iter().find(|s| s.1 == name).map(|s| *s.0))
+    }
+
+    /// The address of data, by its name in C or in assembly.
+    pub fn find_data(&self, name: &str) -> Option<u16> {
+        both(name).iter().find_map(|name| {
+            let data = self.data.iter().find(|s| s.1 == name).map(|s| *s.0);
+            data.or_else(|| self.constants.get(name).copied())
+        })
     }
 
     /// The function with this address: its place and its name.
     pub fn function(&self, overlay: u16, address: u16) -> Option<((u16, u16), &str)> {
-        let before = |overlay| self.0.range((overlay, 0)..=(overlay, address)).next_back();
+        let before = |overlay| {
+            self.code
+                .range((overlay, 0)..=(overlay, address))
+                .next_back()
+        };
         let found = if overlay == 0 {
             before(0)
         } else {
@@ -114,6 +175,31 @@ impl Symbols {
             .filter(|f| !f.1.is_empty())
             .map(|(&place, name)| (place, name.as_str()))
     }
+
+    /// The data with this address: the start and the name. The linker puts `_end` behind the data: there is none from there on.
+    /// A name far before the address says nothing about it.
+    pub fn data(&self, address: u16) -> Option<(u16, &str)> {
+        let (&at, name) = self.data.range(..=address).next_back()?;
+        (name != "_end" && address - at < FAR).then_some((at, name.as_str()))
+    }
+
+    /// All names with this text in them: the overlay, for code, the address and the name.
+    pub fn search(&self, text: &str) -> Vec<(Option<u16>, u16, &str)> {
+        let code = self
+            .code
+            .iter()
+            .map(|(&(overlay, at), n)| (Some(overlay), at, n.as_str()));
+        let data = self.data.iter().map(|(&at, n)| (None, at, n.as_str()));
+        let constants = self.constants.iter().map(|(n, &at)| (None, at, n.as_str()));
+        let all = code.chain(data).chain(constants);
+        all.filter(|(_, _, n)| n.contains(text) && *n != THUNK)
+            .collect()
+    }
+}
+
+/// A name of C has `_` before it in the file.
+fn both(name: &str) -> [String; 2] {
+    [format!("_{name}"), name.into()]
 }
 
 /// The text of a file.
@@ -158,7 +244,7 @@ impl Library {
     }
 
     /// The code of the library in a program.
-    fn find(&self, file: &[u8]) -> BTreeMap<(u16, u16), String> {
+    fn find(&self, file: &[u8]) -> Names {
         let code = code(file).unwrap_or_default();
         let mut places: HashMap<u16, Vec<usize>> = HashMap::new();
         for (at, &word) in code.iter().enumerate() {
@@ -205,7 +291,7 @@ impl Library {
 
 impl Member {
     fn new(file: &[u8]) -> Option<Self> {
-        let names = Symbols::read(file)?;
+        let names = Symbols::read(file)?.code;
         let word = |at: usize| Some(u16::from_le_bytes(*file.get(at..)?.first_chunk()?));
         let code = code(file)?;
         // A word for each word of the code and of the data, and 0 if the linker does not change it.
@@ -219,10 +305,11 @@ impl Member {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn file(
+    /// An executable file with these names: the name, the kind, the overlay and the value.
+    pub(crate) fn file(
         magic: u16,
         stripped: u16,
         overlays: &[u16],
@@ -267,7 +354,7 @@ mod tests {
                 &file(0o431, stripped, &[8, 8, 6], &all),
                 &Library::default(),
             );
-            assert_eq!(s.0.len(), 4);
+            assert_eq!(s.code.len(), 4);
             assert_eq!(s.function(0, 6), Some(((0, 2), THUNK)));
             assert_eq!(s.find("main"), Some((0, 0o20)));
             assert_eq!(s.find("_far"), Some((2, 0o20000)));
@@ -280,15 +367,59 @@ mod tests {
     }
 
     #[test]
+    fn names_of_data() {
+        let all = [
+            ("_main", 0o42, 0, 0o20),
+            ("_table", 0o43, 0, 0o24),
+            ("_count", 0o44, 0, 0o40),
+            ("_end", 0o44, 0, 0o50),
+            ("_u", 0o41, 0, 0o140000),
+            ("L7", 3, 0, 0o44),
+        ];
+        let s = Symbols::read(&file(0o411, 0, &[], &all)).unwrap();
+        assert_eq!(s.find_data("table"), Some(0o24));
+        assert_eq!(s.find_data("u"), Some(0o140000));
+        assert_eq!(s.find_data("main"), None);
+        assert_eq!(s.data(0o46), Some((0o40, "_count")));
+        assert_eq!(
+            (s.data(0o22), s.data(0o50), s.data(0o177776)),
+            (None, None, None)
+        );
+        assert_eq!(s.search("ta"), [(None, 0o24, "_table")]);
+        assert_eq!(s.search("_ma"), [(Some(0), 0o20, "_main")]);
+        assert_eq!(s.overlays, None);
+    }
+
+    /// The names of Unix V5 are in their entries.
+    #[test]
+    fn old_names() {
+        let mut bytes: Vec<u8> = [0o407, 4, 2, 0, 24, 0, 0, 1u16]
+            .iter()
+            .flat_map(|w| w.to_le_bytes())
+            .collect();
+        bytes.extend([0; 6]);
+        for (name, kind, value) in [(b"_main\0\0\0", 0o42u16, 0u16), (b"longname", 0o43, 4)] {
+            bytes.extend(name);
+            bytes.extend(kind.to_le_bytes());
+            bytes.extend(value.to_le_bytes());
+        }
+        let s = Symbols::read(&bytes).unwrap();
+        assert_eq!(
+            (s.find("main"), s.find_data("longname")),
+            (Some((0, 0)), Some(4))
+        );
+    }
+
+    #[test]
     fn files_without_names() {
         assert!(
             Symbols::new(b"#!/bin/sh\n", &Library::default())
-                .0
+                .code
                 .is_empty()
         );
         let mut short = file(0o411, 1, &[], &[("_main", 0o42, 0, 0)]);
         short.truncate(28);
-        assert!(Symbols::new(&short, &Library::default()).0.is_empty());
+        assert!(Symbols::new(&short, &Library::default()).code.is_empty());
     }
 
     fn object(code: &[u16], changed: &[u16], names: &[(&str, u16)]) -> Vec<u8> {

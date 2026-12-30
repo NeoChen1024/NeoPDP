@@ -278,7 +278,7 @@ fn command_mode<M: Machine>(
                 return false;
             }
         };
-        let call = match M::TABLE.parse(&line) {
+        let call = match M::TABLE.expand(&line).and_then(|l| M::TABLE.parse(&l)) {
             Ok(None) => return false,
             Ok(Some(c)) if c.command == Command::Cty => return false,
             Ok(Some(c)) => c,

@@ -2,6 +2,5 @@
 //! tb/pdp11/core/kb11_probe.sv, for `kb11-mca` and `neokb11-exec` (docs/pdp11/mca.md).
 
 pub mod programs;
-pub mod symbols;
 pub mod totals;
 pub mod trace;

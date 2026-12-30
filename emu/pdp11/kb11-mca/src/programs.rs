@@ -6,8 +6,8 @@ use std::fmt::Write;
 
 use kb11_core_soft::disasm::disassemble;
 use kb11_cosim::bench::R;
+use kb11_debug::symbols::Symbols;
 
-use crate::symbols::Symbols;
 use crate::totals::{Lost, Row, Totals};
 use crate::trace::Trace;
 

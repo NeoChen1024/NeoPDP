@@ -1,0 +1,14 @@
+[package]
+name = "kb11-debug"
+version = "0.1.0"
+description = "A look at a program on the PDP-11/70: names, disassembly, the calls and the pages (docs/pdp11/debugger.md)"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+kb11-core-soft = { path = "../kb11-core-soft" }

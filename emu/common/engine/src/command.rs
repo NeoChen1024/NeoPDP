@@ -30,6 +30,12 @@ pub enum Tok {
     Name(&'static str, &'static [&'static str]),
     /// One word of text; quotes keep spaces.
     Text,
+    /// A word of text with this name in the help, for a value that the machine reads itself.
+    Arg(&'static str),
+    /// The same, optional.
+    OptArg(&'static str),
+    /// One of these names, optional.
+    OptName(&'static str, &'static [&'static str]),
     /// An optional decimal number at the end (default 1).
     OptCount,
     /// A decimal number.
@@ -386,6 +392,8 @@ pub struct Table<C: 'static> {
     pub commands: &'static [Spec<C>],
     /// The nouns, with their help text for the completion menu.
     pub nouns: &'static [(&'static str, &'static str)],
+    /// The short forms: a first word, and the words that it stands for.
+    pub short: &'static [(&'static str, &'static str)],
     /// The first one is the default. A machine with one space has no prefix.
     pub spaces: &'static [Space],
     /// The value of a word.
@@ -413,6 +421,14 @@ enum Val {
     Num(&'static str, u64),
     Choice(&'static str, &'static str),
 }
+
+/// The short forms of the common commands.
+pub const SHOW: (&str, &str) = ("r", "cpu show");
+pub const STEP: (&str, &str) = ("s", "cpu step");
+pub const CONTINUE: (&str, &str) = ("c", "cpu continue");
+
+/// This command ends the run, so one wrong key must not be sufficient for it.
+const COMPLETE: &str = "quit";
 
 /// The arguments of a command.
 #[derive(Default)]
@@ -450,6 +466,11 @@ impl Args {
         .unwrap_or_default()
     }
 
+    /// The text of an optional argument.
+    pub fn opt_text(&self) -> Option<String> {
+        Some(self.text()).filter(|t| !t.is_empty())
+    }
+
     pub fn flag(&self, name: &str) -> bool {
         self.0
             .iter()
@@ -481,8 +502,11 @@ impl Args {
     }
 
     pub fn name(&self) -> usize {
+        self.opt_name().unwrap_or(0)
+    }
+
+    pub fn opt_name(&self) -> Option<usize> {
         self.find(|v| if let Val::Name(n) = v { Some(*n) } else { None })
-            .unwrap_or(0)
     }
 
     /// The number of the space, and the address.
@@ -562,6 +586,14 @@ pub fn words(line: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// One word of a command line, quoted if it has spaces or quotes.
+pub fn quote(a: &str) -> String {
+    if !a.is_empty() && !a.chars().any(|c| c.is_whitespace() || c == '"') {
+        return a.to_string();
+    }
+    format!("\"{}\"", a.replace('"', "\\\""))
+}
+
 /// Text with \r, \n, \t, \e, \\ and \xHH escapes, as bytes.
 pub fn unescape(x: &str) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
@@ -611,7 +643,8 @@ fn tok_name(t: Tok) -> String {
         Addr => "ADDR".into(),
         Word => "WORD".into(),
         Words => "WORD...".into(),
-        Name(n, _) => n.into(),
+        Name(n, _) | Arg(n) => n.into(),
+        OptArg(n) | OptName(n, _) => format!("[{n}]"),
         Text => "TEXT".into(),
         OptCount => "[N]".into(),
         Count => "N".into(),
@@ -622,12 +655,17 @@ fn tok_name(t: Tok) -> String {
 }
 
 fn optional(t: Tok) -> bool {
-    matches!(t, OptUnit(_) | OptCount | Flag(_) | Num(_) | Choice(..))
+    matches!(
+        t,
+        OptUnit(_) | OptArg(_) | OptName(..) | OptCount | Flag(_) | Num(_) | Choice(..)
+    )
 }
 
 fn opt_matches(t: Tok, x: &str) -> bool {
     match t {
         OptUnit(_) => unit(x).is_some(),
+        OptArg(_) => !x.starts_with("--"),
+        OptName(_, names) => names.contains(&x),
         OptCount => x.parse::<u64>().is_ok(),
         Flag(f) | Num(f) | Choice(f, _) => x == f,
         _ => false,
@@ -727,7 +765,7 @@ impl<C> Table<C> {
                     .position(|n| *n == x)
                     .ok_or_else(|| format!("one of {} expected", names.join(", ")))?,
             ),
-            Text => Val::Text(x.into()),
+            Text | Arg(_) => Val::Text(x.into()),
             Count => Val::Count(x.parse().map_err(|_| "a decimal number expected")?),
             _ => return Ok(None),
         }))
@@ -776,6 +814,10 @@ impl<C> Table<C> {
             used.push(t);
             match t {
                 OptUnit(_) => vals.push(Val::Unit(unit(x).unwrap_or(0))),
+                OptArg(_) => vals.push(Val::Text(x.into())),
+                OptName(_, names) => {
+                    vals.push(Val::Name(names.iter().position(|n| n == x).unwrap_or(0)));
+                }
                 OptCount => vals.push(Val::Count(x.parse().unwrap_or(1))),
                 Flag(f) => vals.push(Val::Flag(f)),
                 Num(f) => {
@@ -802,7 +844,7 @@ impl<C> Table<C> {
 
     /// Parse a command line. An empty line is `None`.
     pub fn parse(&self, line: &str) -> Result<Option<Call<C>>, String> {
-        let w = words(line)?;
+        let w = self.words(line)?;
         if w.is_empty() {
             return Ok(None);
         }
@@ -851,10 +893,61 @@ impl<C> Table<C> {
         Err(e)
     }
 
+    /// The words of a line, with those of a short form in its place.
+    fn words(&self, line: &str) -> Result<Vec<String>, String> {
+        let mut w = words(line)?;
+        if let Some(&(_, long)) = self
+            .short
+            .iter()
+            .find(|s| w.first().is_some_and(|w| w == s.0))
+        {
+            w.splice(..1, long.split(' ').map(String::from));
+        }
+        Ok(w)
+    }
+
+    /// A line that a person typed, with the complete words. The start of a fixed word is sufficient if only one word can
+    /// come there. A script has no such words: a new command can have the same start.
+    pub fn expand(&self, line: &str) -> Result<String, String> {
+        let mut w = self.words(line)?;
+        self.complete_words(&mut w)?;
+        Ok(w.iter().map(|x| quote(x)).collect::<Vec<_>>().join(" "))
+    }
+
+    fn complete_words(&self, w: &mut [String]) -> Result<(), String> {
+        let mut specs: Vec<(&Spec<C>, Vec<Tok>)> =
+            self.commands.iter().map(|s| (s, s.fixed())).collect();
+        for (i, x) in w.iter_mut().enumerate() {
+            let mut found: Vec<&str> = Vec::new();
+            for (s, toks) in &specs {
+                let optional = |t: &&Tok| matches!(t, OptName(..));
+                let known: &[&str] = match toks.get(i).or_else(|| s.toks.iter().find(optional)) {
+                    Some(Lit(l)) => std::slice::from_ref(l),
+                    Some(Name(_, names) | OptName(_, names)) => names,
+                    _ => &[],
+                };
+                for word in known {
+                    if !found.contains(word) && word.starts_with(x.as_str()) && *word != COMPLETE {
+                        found.push(word);
+                    }
+                }
+            }
+            if !x.is_empty() && !found.contains(&x.as_str()) {
+                match found[..] {
+                    [] => {}
+                    [one] => *x = one.into(),
+                    _ => return Err(format!("\"{x}\": one of {}?", found.join(", "))),
+                }
+            }
+            specs.retain(|(_, toks)| toks.get(i).is_none_or(|&t| self.value(t, x).is_ok()));
+        }
+        Ok(())
+    }
+
     /// The words of a line, and the number of the word that has a file, if the line is a
     /// command with a file.
     pub fn file(&self, line: &str) -> Option<(Vec<String>, usize)> {
-        let w = words(line).ok()?;
+        let w = self.words(line).ok()?;
         let s = self.commands.iter().find(|s| self.matches(s, &w).is_ok())?;
         s.file().map(|n| (w, n))
     }
@@ -864,9 +957,15 @@ impl<C> Table<C> {
         let rows = self.commands.iter().map(|s| (s.usage(), s.help));
         let rows: Vec<(String, &str)> = rows.collect();
         let width = rows.iter().map(|r| r.0.len()).max().unwrap_or(0);
-        rows.iter()
+        let mut text: String = rows
+            .iter()
             .map(|(u, h)| format!("{u:width$}  {h}\n"))
-            .collect()
+            .collect();
+        text += "\nThe start of a word is sufficient at the prompt, but not in a script. Short forms:\n";
+        for (short, long) in self.short {
+            text += &format!("{short:width$}  {long}\n");
+        }
+        text
     }
 
     /// The `console.md` of the machine.
@@ -884,7 +983,14 @@ impl<C> Table<C> {
                 if sp.halted { "yes" } else { "no" }
             );
         }
-        s + "\n" + after + "\n"
+        s += &format!("\n{after}\n\n## Short forms\n\n");
+        s += "At the prompt, the start of each fixed word is sufficient if no other word has the same start. `quit` \
+              needs all its letters. Scripts and `ctl` need the complete words. The forms of this table are good \
+              everywhere:\n\n| Short form | Command |\n|---|---|\n";
+        for (short, long) in self.short {
+            s += &format!("| `{short}` | `{long}` |\n");
+        }
+        s
     }
 
     /// The candidates for the word at byte `pos` of `line`, and the byte
@@ -893,9 +999,10 @@ impl<C> Table<C> {
         let head = &line[..pos.min(line.len())];
         let start = head.rfind(char::is_whitespace).map_or(0, |k| k + 1);
         let partial = &head[start..];
-        let Ok(done) = words(&head[..start]) else {
+        let Ok(mut done) = self.words(&head[..start]) else {
             return (start, Vec::new());
         };
+        let _ = self.complete_words(&mut done);
         let mut out: Vec<Cand> = Vec::new();
         let mut push = |value: &str, help: String, space: bool| {
             if value.starts_with(partial) && !out.iter().any(|o| o.value == value) {
@@ -930,7 +1037,7 @@ impl<C> Table<C> {
                         }
                     }
                     Flag(f) | Num(f) | Choice(f, _) => push(f, tok_name(t), true),
-                    Name(_, names) => {
+                    Name(_, names) | OptName(_, names) => {
                         for n in names {
                             push(n, String::new(), true);
                         }

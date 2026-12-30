@@ -14,7 +14,7 @@ use std::sync::mpsc::{Sender, channel, sync_channel};
 use reedline::Signal;
 use serde_json::Value;
 
-use crate::command::{UNITS, Units};
+use crate::command::{UNITS, Units, quote};
 use crate::{Command, Machine, Reply, Request, relative, terminal};
 
 /// The name of the socket in the directory of a run: `neoks10.sock`.
@@ -173,14 +173,6 @@ fn reply_of(v: &Value) -> Reply {
     }
 }
 
-/// One word of a command line, quoted if it has spaces or quotes.
-fn quote(a: &str) -> String {
-    if !a.is_empty() && !a.chars().any(|c| c.is_whitespace() || c == '"') {
-        return a.to_string();
-    }
-    format!("\"{}\"", a.replace('"', "\\\""))
-}
-
 /// The line with its file argument made absolute: the server has another
 /// current directory than the client.
 pub fn absolutize<M: Machine>(line: &str) -> String {
@@ -320,7 +312,12 @@ pub fn console<M: Machine>(args: &[String]) -> Result<i32, String> {
             Ok(_) => return Ok(0),
             Err(e) => return Err(e.to_string()),
         };
-        match M::TABLE.parse(&line) {
+        let line = M::TABLE.expand(&line);
+        match line
+            .as_ref()
+            .map_err(String::clone)
+            .and_then(|l| M::TABLE.parse(l))
+        {
             Ok(None) => continue,
             Ok(Some(c)) if c.command == Command::Cty => continue,
             Err(e) => {
@@ -328,7 +325,7 @@ pub fn console<M: Machine>(args: &[String]) -> Result<i32, String> {
                 continue;
             }
             Ok(Some(call)) => {
-                let v = c.send(&absolutize::<M>(&line))?;
+                let v = c.send(&absolutize::<M>(&line?))?;
                 let r = reply_of(&v);
                 let t = r.text.trim_end();
                 if r.ok {

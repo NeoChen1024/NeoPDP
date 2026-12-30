@@ -31,6 +31,7 @@ Running `neokb11 [OPTION...] DISK...` attaches the disk images to units 0, 1, an
 | `kb11-core-pl` | PS driver for the PL core ([`core.md`](core.md), "The core and the PS") |
 | `kb11-perf` | Performance model for design-space exploration ([`perf-model.md`](perf-model.md)) |
 | `kb11-cosim` | Instruction-by-instruction co-simulation against `kb11-core-soft` (`make cosim-pdp11`, `make diag-core-pdp11`) |
+| `kb11-debug` | The names, the memory, the calls and the pages of a program, for the debugger ([`debugger.md`](debugger.md)) |
 | `kb11-mca` | The clocks of a piece of assembly or a library function on the RTL ([`mca.md`](mca.md)) |
 | `neokb11-exec` | Runs a program of 2.11BSD on the host, without the kernel of 2.11BSD, and gives its clocks on the RTL ([`exec.md`](exec.md)) |
 | `kb11-panel` | Generated front-panel lamp table |

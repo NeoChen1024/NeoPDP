@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::cmd::{Cmd, TABLE};
+use crate::debug::Debugger;
 use crate::panel::{Console, Panel, for_pl, sample};
 use crate::processor::{Choice, Processor};
 use crate::slip::{self, Decoder, Slip};
@@ -76,6 +77,7 @@ pub struct Kb11 {
     /// Its processor, for a machine with another memory.
     choice: Choice,
     pub console: Console,
+    pub debugger: Debugger,
     panel: Panel,
     /// `--pace normal`: the line clock follows the clock of the host.
     clock: Option<LineClock>,
@@ -111,6 +113,7 @@ impl Kb11 {
             machine: Processor::new(&choice, MEMORY_MAX)?,
             choice,
             console: Console::default(),
+            debugger: Debugger::default(),
             panel: Panel::default(),
             clock: None,
             slip: None,
@@ -311,7 +314,8 @@ impl engine::Machine for Kb11 {
     }
 
     fn place(&self) -> String {
-        format!("PC {:06o}", self.machine.cpu.registers()[7])
+        let pc = self.machine.cpu.registers()[7];
+        format!("PC {pc:06o}  {}", self.next_instruction())
     }
 
     fn resume(&mut self) {
@@ -332,10 +336,11 @@ impl engine::Machine for Kb11 {
         let octal = |word: u16| format!("{word:06o}");
         Reply::ok(
             format!(
-                "{}\nPS {:06o}  CPU error {:06o}  {state} at {count} instructions",
+                "{}\nPS {:06o}  CPU error {:06o}  {state} at {count} instructions\n{}",
                 text.join("  "),
                 cpu.ps(),
                 cpu.error(),
+                e.m.next_instruction(),
             ),
             json!({
                 "registers": registers.map(octal),
@@ -410,6 +415,14 @@ impl engine::Machine for Kb11 {
                 Some((network, nat)) => network.show(Some(nat)),
                 None => nat::not_connected("deuna"),
             },
+            Cmd::SymLoad(path, mode) => e.m.load_names(&path, mode),
+            Cmd::SymShow => e.m.show_names(),
+            Cmd::SymFind(text) => e.m.find_names(&text),
+            Cmd::SymClear => e.m.clear_names(),
+            Cmd::Disassemble(at, count) => e.m.disassemble(at.as_deref(), count),
+            Cmd::Peek(at, count) => e.m.peek(at.as_deref(), count),
+            Cmd::Calls => e.m.calls(),
+            Cmd::Pages(mode) => e.m.pages(mode),
             Cmd::AddressSelect(p) => {
                 e.m.console.address_select = p;
                 ok()

@@ -75,6 +75,16 @@ impl Memory {
         &self.words
     }
 
+    /// The word at an even address, without an effect.
+    pub fn peek(&self, address: u32) -> Option<u16> {
+        let address = address as usize;
+        match &self.outside {
+            _ if address >= self.len => None,
+            None => self.words.get(address / 2).copied(),
+            Some(o) => Some(o.region.read(address)),
+        }
+    }
+
     pub fn words_mut(&mut self) -> &mut [u16] {
         &mut self.words
     }

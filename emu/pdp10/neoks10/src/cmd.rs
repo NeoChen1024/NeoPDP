@@ -319,6 +319,14 @@ pub static TABLE: Table<Cmd> = Table {
         ("watch", "The watch address: set, clear"),
     ],
 
+    short: &[
+        command::SHOW,
+        command::STEP,
+        command::CONTINUE,
+        ("b", "break set"),
+        ("w", "watch set"),
+        ("x", "mem examine"),
+    ],
     spaces: &[
         command::Space {
             name: "phys",
@@ -582,6 +590,8 @@ mod tests {
     #[test]
     fn help_lists_all() {
         let h = TABLE.help();
+        // The short forms come behind an empty line.
+        let (h, _) = h.split_once("\n\n").unwrap();
         assert_eq!(h.lines().count(), TABLE.commands.len());
         assert!(h.contains("tape UNIT mount FILE [--ro] [--create]"));
         assert!(TABLE.markdown().contains("| `mem deposit ADDR WORD...` |"));

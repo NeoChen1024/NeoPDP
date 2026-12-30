@@ -76,8 +76,8 @@ The goal is a debugger for the kernel and the programs of 2.11BSD, on the emulat
 commands and the order of the steps are a proposal. This work comes before the changes of the kernel ("HPC 2.11BSD"), because
 an error of a kernel is easier to find with it.
 
-NeoKS10 has a part of this: `break`, `watch` and `cpu stop-at` ([`console.md`](../pdp10/console.md)). NeoKB11 has only
-`cpu step`.
+[`debugger.md`](debugger.md) describes what is built: the names, and the commands that look at the machine. NeoKB11 has no
+breakpoints yet. NeoKS10 has `break`, `watch` and `cpu stop-at` ([`console.md`](../pdp10/console.md)).
 
 Principles:
 
@@ -87,27 +87,9 @@ Principles:
 - The guest does not see the debugger. It changes no state of the guest and nothing in a record. If it is off, the software
   processor must not be slower.
 - The names of the commands and their tables are in `emu/common/engine/`, so that both machines have the same ones.
-- The commands need few keys:
-  - The frequent ones have a short form of one or two letters, for example `s` for `cpu step`, `c` for `cpu continue`, `d` for
-    `disasm`, `x` for `mem peek`, `b` for `break add` and `bt`. The table of the commands has these forms, so `help` shows
-    them.
-  - At the prompt, the start of each fixed word is sufficient, for example `mem ex 100`. If more than one word has this start,
-    the answer lists them. A script needs the complete words, because a new command can have the same start.
+- The commands need few keys: a frequent one has a short form, for example `b` for `break add`.
 
-### 1. Names and a look at a stopped machine
-
-This works with both processors, and needs no change of the logic.
-
-- `sym load FILE [kernel|user]`: the names of an executable file of 2.11BSD or Unix V5, with separate spaces and overlays.
-  An address can then be `name` or `name+offset`. The reader of 2.11BSD files is in `kb11-mca` (`symbols.rs`).
-- The overlay comes from the physical address of the page, or from `__ovno` of the kernel.
-- `disasm [ADDRESS] [N]`, with the disassembler of `kb11-core-soft` and the names.
-- `bt`: the calls, from the chain of R5. A function in an overlay has the number of the last overlay on its stack.
-- `mmu show`: MMR0 to MMR3, the pages with their access, and the overlay.
-- `mem peek`: a word of a space without an effect. It does not read a device register, does not set a bit of a page
-  descriptor, and is not in a record. `mem examine` stays the key EXAM of the panel.
-
-### 2. Stops
+### 1. Stops
 
 - **The software processor and `neokb11-exec`:** a list of breakpoints and watchpoints with numbers, conditions and counts,
   `cpu next` and `cpu finish`, and stops at a trap, an abort or an access to a device. In `neokb11-exec` also at a system
@@ -123,13 +105,35 @@ This works with both processors, and needs no change of the logic.
     device access, the PS can clear the bits 16 and 17 of `CELLS`.
   - The PS compares the watchpoint with the transfers of the devices.
 
-### 3. A trace of the past
+### 2. A trace of the past
 
 - **The software processor and `neokb11-exec`:** a ring of the last instructions with their registers, the interrupts, the
   traps and the system calls. It is off by default.
 - **The core in the PL:** the logic has the ring `TRACE` with 512 words of a PC and a PS. The driver shows it only after an
   error. With the names, `trace show` can be a command. A word is for one or two instructions, so the ring does not have
   each PC.
+
+### 3. `neokb11-exec`
+
+`kb11-debug` has no part of `neokb11`, so `neokb11-exec` can use it too: `bt` at an error of a program, and the same commands
+at a stop.
+
+### 4. Other systems
+
+The debugger is also for RT-11, XXDP+, programs without a system, and later ITS on the KS10. Two parts are there: the names of
+Unix V5, and an overlay is looked for only if the file of the names has overlays. These parts are proposed:
+
+- **A table of names as text:** a line has an octal address, with a space before it if it is necessary, and a name. The output
+  of `nm` is similar. RT-11, XXDP+ and ITS have other formats for their maps and listings. Before a parser, look at a real
+  file of each one: a small converter outside of the emulator can be sufficient.
+- **`bt scan`:** a search on the stack for words that are the address behind a `JSR` in the instructions of the mode. It is for
+  assembly, which has no chain of R5. A word can look like a return address and be none, so the output says that it is a
+  guess. For the KS10, `PUSHJ` has the part of `JSR`.
+- **A common part for both machines:** the table of the names can move to `emu/common/` when the KS10 uses it. An address of
+  the KS10 has 18 bits, and it has other spaces.
+
+The structures of a system, for example the processes of 2.11BSD or the monitor of RT-11, stay out of the emulator. A script
+can read them through the control socket, with `sym find` and `mem peek`.
 
 ## The core
 

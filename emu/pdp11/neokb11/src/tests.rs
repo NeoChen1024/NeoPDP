@@ -111,7 +111,10 @@ fn the_operator() {
     assert!(e.m.console.access.is_some());
     let e10 = "17760000: nothing answers";
     assert_eq!(cmd(&mut e, "mem examine 17760000").text, e10);
-    assert_eq!(cmd(&mut e, "cpu start 1000").text, "running from PC 001000");
+    assert_eq!(
+        cmd(&mut e, "cpu start 1000").text,
+        "running from PC 001000  MOV #1234,R0"
+    );
     assert!(e.m.console.access.is_none(), "the lights show the program");
     // MOV #1234,R0; HALT; WAIT
     serve(&mut e);
@@ -122,7 +125,7 @@ fn the_operator() {
     // A step leaves the HALT, as CONT with the switch HALT does.
     assert_eq!(
         cmd(&mut e, "cpu step").text,
-        "PC 001010 after 3 instructions"
+        "PC 001010  HALT after 3 instructions"
     );
     assert!(!cmd(&mut e, "cpu start 200000").ok, "not a 16-bit address");
     for (kib, good) in [(7, false), (3840, true), (3841, false)] {
@@ -539,4 +542,106 @@ fn the_lamps_of_the_devices_and_the_number() {
     assert_eq!(lamps(&mut e), [0; 3]);
     // 1000 instructions in a second are 0.0 MIPS.
     assert_eq!(e.feed.last().get(MIPS), front_panel::number(0));
+}
+
+/// An executable file with two functions and a word of data.
+fn program_file() -> Vec<u8> {
+    let names = [
+        ("_main", 0o42u16, 0o1000u16),
+        ("_add", 0o42, 0o1040),
+        ("_sum", 0o43, 0o2000),
+    ];
+    let mut words = vec![0o407, 0, 0, 0, 24, 0, 0, 1];
+    let mut strings = vec![0; 4];
+    for (name, kind, value) in names {
+        words.extend([0, strings.len() as u16, kind, value]);
+        strings.extend(name.bytes().chain([0]));
+    }
+    let words = words.iter().flat_map(|w: &u16| w.to_le_bytes());
+    words.chain(strings).collect()
+}
+
+// The commands of the debugger read the memory with the relocation of the program. The guest does not see them: neither
+// the bits of a page descriptor nor the time change.
+#[test]
+fn the_debugger_only_reads() {
+    let dir = test_dir("debugger");
+    let file = dir.join("program");
+    std::fs::write(&file, program_file()).unwrap();
+    let run = |debug: bool| {
+        let mut e = engine(None, None);
+        let ok = |e: &mut Engine, line: &str| {
+            let r = cmd(e, line);
+            assert!(r.ok, "{line}: {}", r.text);
+            r
+        };
+        for line in [
+            // main: MOV #1500,SP; MOV SP,R5; MOV @#20000,(SP); JSR PC,@#1040; MOV R0,@#2000; HALT
+            "mem deposit 1000 12706 1500 10605 13716 20000 4737 1040 10037 2000 0",
+            // add: MOV R5,-(SP); MOV SP,R5; MOV 4(R5),R0; INC R0; MOV (SP)+,R5; RTS PC
+            "mem deposit 1040 10546 10605 16500 4 5200 12605 207",
+            // The switch START clears the registers of the memory management.
+            "cpu start 1000",
+            "cpu halt",
+            // Kernel I space: page 0 at 0. D space: page 0 at 0, page 1 at 100000, only for reads.
+            "mem deposit 17772300 77406",
+            "mem deposit 17772320 77406 77402",
+            "mem deposit 17772360 0 1000",
+            "mem deposit 100000 123 456",
+            "mem deposit 17772516 24",
+            "mem deposit 17777572 1",
+        ] {
+            ok(&mut e, line);
+        }
+        let mut texts = Vec::new();
+        for _ in 0..20 {
+            if debug {
+                let load = format!("sym load {}", file.display());
+                assert_eq!(ok(&mut e, &load).result["names"], 3);
+                for line in [
+                    "bt",
+                    "disasm . 3",
+                    "disasm",
+                    "mmu show",
+                    "mem peek kd:20000 2",
+                    "mem peek sum 1",
+                    "cpu show",
+                ] {
+                    texts.push(ok(&mut e, line).text);
+                }
+                for line in [
+                    "mem peek k:177560",
+                    "mem peek kd:40000",
+                    "disasm nobody",
+                    "mem peek p:17760000",
+                ] {
+                    assert!(!cmd(&mut e, line).ok, "{line}");
+                }
+            }
+            if !cmd(&mut e, "cpu step").ok {
+                break;
+            }
+        }
+        let cpu = &e.m.machine.cpu;
+        let state = (*cpu.pages(), cpu.page_status(), cpu.registers());
+        (report(&mut e), state, texts)
+    };
+    let (plain, looked) = (run(false), run(true));
+    assert_eq!((&plain.0, plain.1), (&looked.0, looked.1));
+    // The page of the stack has the bit W only after the program wrote it.
+    let all = looked.2.join("\n");
+    for text in [
+        "_main+6                  MOV @#20000,(SP)",
+        "kernel-d:020000: 000123 000456",
+        "S...",
+        "#0  001050  _add+10(123)\n#1  001016  _main+16()",
+        "kernel-d 0  000000-017777  00000000  write\n",
+        "kernel-d 0  000000-017777  00000000  write  written\n",
+        "#0  001054  _add+14(123)\n#1  001016  _main+16()",
+        "_add+4: MOV 4(R5),R0",
+        "_sum",
+    ] {
+        assert!(all.contains(text), "{text:?} is not in {all}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }

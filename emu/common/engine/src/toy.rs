@@ -9,7 +9,7 @@ use front_panel::Layout;
 use serde::{Deserialize, Serialize};
 use unibus_devices::dz11::Dz11;
 
-use crate::command::{Space, Spec, Table, Tok::*, octal};
+use crate::command::{self, Space, Spec, Table, Tok::*, octal};
 use crate::{Command, Engine, Input, Kind, Machine, Options, Pace, Reply, Request};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,6 +69,7 @@ pub static TABLE: Table<Cmd> = Table {
         ("script", "Run a script"),
         ("send", "Type text"),
     ],
+    short: &[command::SHOW, command::STEP, command::CONTINUE],
     spaces: &[Space {
         name: "",
         help: "",
@@ -315,7 +316,44 @@ mod tests {
         assert!(t.starts_with("# Operator console commands\n\nBefore.\n\n| Command |"));
         assert!(t.contains("| `mem deposit ADDR WORD...` | Write words | yes |\n"));
         assert!(t.contains("| `knob POSITION` | Turn the knob | no |\n"));
-        assert!(t.ends_with("\n\nAfter.\n"));
+        assert!(t.contains("\n\nAfter.\n"));
+        assert!(t.ends_with("| `c` | `cpu continue` |\n"));
+    }
+
+    #[test]
+    fn few_keys() {
+        assert_eq!(call("s 5").command, Command::CpuStep(5));
+        let typed = |line: &str| TABLE.expand(line);
+        for (line, complete) in [
+            ("s", "cpu step"),
+            ("cp st 3", "cpu step 3"),
+            ("me dep 2 1 7", "mem deposit 2 1 7"),
+            ("kn l", "knob left"),
+            ("di 0 a a.dsk --ro", "disk 0 attach a.dsk --ro"),
+            // The text of a command stays as it is.
+            ("exp \"a \\\" b\"", "expect \"a \\\" b\""),
+            ("send c", "send c"),
+            // One wrong key does not end the run, and an unknown word gives the usual error.
+            ("q", "q"),
+            ("quit", "quit"),
+            ("cpu fly", "cpu fly"),
+        ] {
+            assert_eq!(typed(line).unwrap(), complete, "{line}");
+        }
+        assert_eq!(typed("s 5").unwrap(), "cpu step 5");
+        assert_eq!(typed("sc").unwrap(), "script");
+        assert_eq!(
+            TABLE.expand("disk 0").map_err(|_| ()).unwrap(),
+            "disk 0",
+            "the end is missing: the usual error"
+        );
+        // A script needs the complete words.
+        assert!(error("cp st").starts_with("unknown noun \"cp\""));
+        let values = |line: &str| -> Vec<String> {
+            let found = TABLE.complete(line, line.len(), &Default::default()).1;
+            found.into_iter().map(|c| c.value).collect()
+        };
+        assert_eq!(values("kn "), ["left", "right"]);
     }
 
     // The server has another current directory than the client.

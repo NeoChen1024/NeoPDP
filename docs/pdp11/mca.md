@@ -94,6 +94,6 @@ is then a part of the commit. `make mutate` uses the same test.
 | File | Contents |
 |---|---|
 | `tb/pdp11/core/kb11_probe.sv` | The observation points: a line for each clock, which its comment describes. `bind` connects it to the core, so that the core has no code for it |
-| `emu/pdp11/kb11-mca/` | The programs `kb11-mca` and `kb11-kernel`. Their library has the trace, the sums, the names of the functions and the report on them, also for [`neokb11-exec`](exec.md) |
+| `emu/pdp11/kb11-mca/` | The programs `kb11-mca` and `kb11-kernel`. Their library has the trace, the sums and the report on the functions, also for [`neokb11-exec`](exec.md). The names come from `emu/pdp11/kb11-debug/` |
 | `emu/pdp11/kb11-cosim/` | The library with the testbench and the comparison |
 | `emu/pdp11/kb11-core-soft/src/disasm.rs` | The disassembler, from the instruction table. `make check` compares it with SIMH for all instruction words |

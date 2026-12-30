@@ -2,7 +2,9 @@
 //! of all (`engine::command`).
 
 use engine::Kind;
-use engine::command::{Args, Space, Spec, Table, Tok::*, Unit, attach, octal};
+use engine::command::{self, Args, Space, Spec, Table, Tok::*, Unit, attach, octal};
+
+use kb11_debug::Mode;
 
 use crate::config::DISK_TYPES;
 
@@ -28,7 +30,21 @@ pub enum Cmd {
     Switches(u16),
     SlipShow,
     DeunaShow,
+    /// The names of a file, for the program in this mode.
+    SymLoad(String, Mode),
+    SymShow,
+    SymFind(String),
+    SymClear,
+    /// An address, or none for the next instructions, and a number.
+    Disassemble(Option<String>, Option<u64>),
+    Peek(Option<String>, Option<u64>),
+    Calls,
+    /// The pages of a mode, or of the current one.
+    Pages(Option<Mode>),
 }
+
+/// The modes, in the order of [`Mode::ALL`].
+const MODES: &[&str] = &["kernel", "super", "user"];
 
 fn own(c: Cmd) -> Result<Command, String> {
     Ok(Command::Machine(c))
@@ -137,6 +153,62 @@ pub static TABLE: Table<Cmd> = Table {
             input: true,
             make: |a| own(Cmd::Deposit(a.addr().1, words(a).collect())),
         },
+        Spec {
+            toks: &[Lit("mem"), Lit("peek"), OptArg("WHERE"), OptCount],
+            help: "Show N words (default 32) without an effect on the guest; without WHERE, the next ones",
+            halted: false,
+            input: false,
+            make: |a| own(Cmd::Peek(a.opt_text(), a.count())),
+        },
+        Spec {
+            toks: &[Lit("disasm"), OptArg("WHERE"), OptCount],
+            help: "Show N instructions (default 10) from WHERE, or from the PC and then the next ones",
+            halted: false,
+            input: false,
+            make: |a| own(Cmd::Disassemble(a.opt_text(), a.count())),
+        },
+        Spec {
+            toks: &[Lit("bt")],
+            help: "Show the calls that wait: the functions with their arguments",
+            halted: false,
+            input: false,
+            make: |_| own(Cmd::Calls),
+        },
+        Spec {
+            toks: &[Lit("mmu"), Lit("show"), OptName("MODE", MODES)],
+            help: "Show the pages of a mode, or of the current one: the addresses, the access, and if a program wrote them",
+            halted: false,
+            input: false,
+            make: |a| own(Cmd::Pages(a.opt_name().map(|n| Mode::ALL[n]))),
+        },
+        Spec {
+            toks: &[Lit("sym"), Lit("load"), File(&[]), OptName("MODE", MODES)],
+            help: "Read the names of the program in a mode (default kernel) from an executable file of 2.11BSD or Unix",
+            halted: false,
+            input: false,
+            make: |a| own(Cmd::SymLoad(a.path(), Mode::ALL[a.name()])),
+        },
+        Spec {
+            toks: &[Lit("sym"), Lit("show")],
+            help: "Show the files with names",
+            halted: false,
+            input: false,
+            make: |_| own(Cmd::SymShow),
+        },
+        Spec {
+            toks: &[Lit("sym"), Lit("find"), Arg("NAME")],
+            help: "Show the names with this text in them, and their addresses",
+            halted: false,
+            input: false,
+            make: |a| own(Cmd::SymFind(a.text())),
+        },
+        Spec {
+            toks: &[Lit("sym"), Lit("clear")],
+            help: "Forget all names",
+            halted: false,
+            input: false,
+            make: |_| own(Cmd::SymClear),
+        },
         Spec::CTY_SEND,
         Spec::SEND,
         Spec::CTY_READ,
@@ -167,14 +239,17 @@ pub static TABLE: Table<Cmd> = Table {
     ],
     nouns: &[
         ("boot", "Start the system on a disk or a tape"),
+        ("bt", "The calls that wait"),
         ("cpu", "The processor: show, halt, continue, step, start"),
         ("cty", "The console terminal"),
         ("deuna", "The Ethernet interface"),
+        ("disasm", "The instructions in the memory"),
         ("disk", "The disk units: RK05, RP06 and RP07"),
         ("dz", "The DZ11 lines: Telnet listeners and connections"),
         ("expect", "Wait for text in the CTY output"),
         ("help", "List the commands"),
         ("mem", "The memory and the device registers"),
+        ("mmu", "The memory management: its pages"),
         ("panel", "The front panel: its switches"),
         ("quit", "End the program"),
         ("record", "The record file"),
@@ -182,7 +257,15 @@ pub static TABLE: Table<Cmd> = Table {
         ("send", "Type text on the CTY"),
         ("show", "Show the devices"),
         ("slip", "The network on the second DL11"),
+        ("sym", "The names of the programs: load, show, find, clear"),
         ("tape", "The TU10 tape transports"),
+    ],
+    short: &[
+        command::SHOW,
+        command::STEP,
+        command::CONTINUE,
+        ("d", "disasm"),
+        ("x", "mem peek"),
     ],
     spaces: &[Space {
         name: "phys",
@@ -196,7 +279,11 @@ pub static TABLE: Table<Cmd> = Table {
          Do not edit. The design is in `docs/common/engine.md`.",
         "ADDR is the octal physical address of a byte; bit 0 has no effect. \
          WORD is octal. UNIT is 0 to 7. \
-         TEXT is one word, or text in double quotes.",
+         TEXT is one word, or text in double quotes.\n\n\
+         WHERE is `[SPACE:]ADDRESS`. The address is octal, a name, or a name with an offset, for example `namei+12`; `.` is \
+         the PC. SPACE is `phys`, `kernel`, `super` or `user`, or only the first letter. `i` or `d` behind it selects the \
+         instructions or the data, for example `ud:0`. Without a space, it is that of the current mode, or of the program \
+         that has the name.",
     ),
 };
 
@@ -222,6 +309,17 @@ mod tests {
         ] {
             assert_eq!(parse(line).unwrap().command, Command::Machine(command));
         }
+        let typed = |line: &str| TABLE.expand(line);
+        assert_eq!(typed("pan ad user-i").unwrap(), "panel address user-i");
+        assert_eq!(
+            typed("pan ad k").unwrap_err(),
+            "\"k\": one of kernel-d, kernel-i?"
+        );
+        assert_eq!(
+            typed("cpu s").unwrap_err(),
+            "\"s\": one of show, step, start?"
+        );
+        assert_eq!(typed("c").unwrap(), "cpu continue");
         let line = "disk 1 attach x --ro --type rp07";
         let attach = Command::Attach {
             kind: Kind::Disk,

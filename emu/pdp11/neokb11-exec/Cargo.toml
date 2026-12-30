@@ -15,3 +15,4 @@ kb11-core-soft = { path = "../kb11-core-soft" }
 crossterm = { version = "0.29.0", default-features = false }
 kb11-cosim = { path = "../kb11-cosim" }
 kb11-mca = { path = "../kb11-mca" }
+kb11-debug = { path = "../kb11-debug" }

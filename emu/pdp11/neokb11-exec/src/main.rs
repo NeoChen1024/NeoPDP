@@ -16,8 +16,8 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use detail::Recorder;
+use kb11_debug::symbols::Library;
 use kb11_mca::programs::{Run, report};
-use kb11_mca::symbols::Library;
 use names::Names;
 use system::System;
 

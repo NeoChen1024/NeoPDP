@@ -2,6 +2,7 @@
 
 mod cmd;
 mod config;
+mod debug;
 mod kb11;
 mod panel;
 mod processor;

@@ -1,0 +1,260 @@
+//! The names of the programs in the machine, and the places that they give.
+
+use kb11_core_soft::disasm::disassemble;
+
+use crate::symbols::Symbols;
+use crate::view::{Mode, Space, View};
+
+/// The names of the program in each mode, with the name of its file.
+#[derive(Default)]
+pub struct Names([Option<(String, Symbols)>; 3]);
+
+/// An address of a program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub space: Space,
+    /// The overlay, or 0. It is not that of the page now, if the place is in a function that waits for a call.
+    pub overlay: u16,
+    pub address: u32,
+}
+
+impl Names {
+    fn at(mode: Mode) -> usize {
+        match mode {
+            Mode::Kernel => 0,
+            Mode::Super => 1,
+            Mode::User => 2,
+        }
+    }
+
+    /// The names of a file for a mode. The result is their number.
+    pub fn load(&mut self, mode: Mode, name: &str, file: &[u8]) -> Result<usize, String> {
+        let symbols = Symbols::read(file).ok_or("it is no executable file of 2.11BSD or Unix")?;
+        let count = symbols.count();
+        if count == 0 {
+            return Err("the file has no names (`strip` removes them)".into());
+        }
+        self.0[Self::at(mode)] = Some((name.into(), symbols));
+        Ok(count)
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// The mode, the file and the names of each program.
+    pub fn files(&self) -> impl Iterator<Item = (Mode, &str, &Symbols)> {
+        let files = Mode::ALL.iter().zip(&self.0);
+        files.filter_map(|(&mode, f)| f.as_ref().map(|(name, s)| (mode, name.as_str(), s)))
+    }
+
+    pub fn of(&self, mode: Mode) -> Option<&Symbols> {
+        self.0[Self::at(mode)].as_ref().map(|f| &f.1)
+    }
+
+    /// The overlay that a mode has now, for an address in its overlays, or 0. The kernel has a table of the page addresses
+    /// of its overlays. A program has the number in `__ovno`.
+    pub fn overlay(&self, view: &View, mode: Mode, address: u16) -> u16 {
+        let Some(symbols) = self.of(mode) else {
+            return 0;
+        };
+        if symbols.overlays.is_none_or(|first| address < first) {
+            return 0;
+        }
+        let word = |at: u16| view.word(Space::D(mode), at).ok();
+        if mode == Mode::Kernel
+            && let Some(table) = symbols.find_data("ova")
+        {
+            let page = view.page(mode, false, address).address;
+            let same = |n: &u16| word(table.wrapping_add(2 * n)) == Some(page);
+            if let Some(n) = (1..16).find(same) {
+                return n;
+            }
+        }
+        symbols.find_data("__ovno").and_then(word).unwrap_or(0)
+    }
+
+    /// The text of a place: a name with an offset, or an octal number.
+    pub fn text(&self, place: Place) -> String {
+        let name = |start: u16, name: &str, address: u16| match address - start {
+            0 => name.into(),
+            offset => format!("{name}+{offset:o}"),
+        };
+        let address = place.address as u16;
+        let found = match place.space {
+            Space::Physical => None,
+            Space::I(mode) => self.of(mode).and_then(|s| {
+                let ((_, at), n) = s.function(place.overlay, address)?;
+                Some(name(at, n, address))
+            }),
+            Space::D(mode) => self.of(mode).and_then(|s| {
+                let (at, n) = s.data(address)?;
+                Some(name(at, n, address))
+            }),
+        };
+        found.unwrap_or_else(|| format!("{:o}", place.address))
+    }
+
+    /// The place of an argument: `[SPACE:]ADDRESS`, where the address is octal or a name, with `+OCTAL` behind it. Without a
+    /// space, it is `mode`, or the program that has the name. `data` selects the D space of a mode.
+    pub fn parse(&self, view: &View, text: &str, mode: Mode, data: bool) -> Result<Place, String> {
+        let (space, rest) = match text.split_once(':') {
+            Some((space, rest)) => (Some(Self::space(space, data)?), rest),
+            None => (None, text),
+        };
+        let (base, offset) = match rest.split_once('+') {
+            Some((base, offset)) => {
+                let offset = u32::from_str_radix(offset, 8);
+                (
+                    base,
+                    offset.map_err(|_| format!("{text:?}: an octal number after + expected"))?,
+                )
+            }
+            None => (rest, 0),
+        };
+        if base.starts_with(|c: char| c.is_ascii_digit()) {
+            let space = space.unwrap_or(if data { Space::D(mode) } else { Space::I(mode) });
+            let last = if space == Space::Physical {
+                0o17_777_777
+            } else {
+                0o177_777
+            };
+            let address = u32::from_str_radix(base, 8).ok().map(|a| a + offset);
+            let address = address.filter(|&a| a <= last);
+            let address = address
+                .ok_or_else(|| format!("{text:?}: an octal address up to {last:o} expected"))?;
+            let overlay = match space {
+                Space::I(mode) => self.overlay(view, mode, address as u16),
+                _ => 0,
+            };
+            return Ok(Place {
+                space,
+                overlay,
+                address,
+            });
+        }
+        let modes = match space {
+            Some(Space::I(mode) | Space::D(mode)) => vec![mode],
+            Some(Space::Physical) => {
+                return Err(format!("{text:?}: a physical address has no name"));
+            }
+            None => [mode].into_iter().chain(Mode::ALL).collect(),
+        };
+        for mode in modes {
+            let Some(symbols) = self.of(mode) else {
+                continue;
+            };
+            let code = symbols
+                .find(base)
+                .map(|(overlay, at)| (Space::I(mode), overlay, at));
+            let known = symbols.find_data(base).map(|at| (Space::D(mode), 0, at));
+            let found = if data { known.or(code) } else { code.or(known) };
+            if let Some((space, overlay, at)) = found {
+                let address = u32::from(at) + offset;
+                return Ok(Place {
+                    space,
+                    overlay,
+                    address: address & 0o177_777,
+                });
+            }
+        }
+        Err(if self.files().next().is_none() {
+            format!("{text:?}: no names are here: `sym load`")
+        } else {
+            format!("{text:?}: no such name")
+        })
+    }
+
+    /// The space of a prefix: a mode or its first letter, with `-i`, `-d`, `i` or `d` behind it.
+    fn space(text: &str, data: bool) -> Result<Space, String> {
+        let both = |mode| if data { Space::D(mode) } else { Space::I(mode) };
+        if matches!(text, "p" | "phys") {
+            return Ok(Space::Physical);
+        }
+        for mode in Mode::ALL {
+            let name = mode.name();
+            for start in [name, &name[..1]] {
+                let Some(rest) = text.strip_prefix(start) else {
+                    continue;
+                };
+                match rest {
+                    "" => return Ok(both(mode)),
+                    "i" | "-i" => return Ok(Space::I(mode)),
+                    "d" | "-d" => return Ok(Space::D(mode)),
+                    _ => {}
+                }
+            }
+        }
+        Err(format!(
+            "{text:?}: phys, kernel, super or user expected, or p, k, s or u, with i or d behind it"
+        ))
+    }
+
+    /// The word at a place. A place in an overlay that is not in its page now has none.
+    pub fn word(&self, view: &View, place: Place) -> Result<u16, String> {
+        let Space::I(mode) = place.space else {
+            let physical = match place.space {
+                Space::Physical => place.address,
+                space => view.physical(space, place.address as u16)?,
+            };
+            return view.word_at(physical);
+        };
+        let address = place.address as u16;
+        if place.overlay == 0 || place.overlay == self.overlay(view, mode, address) {
+            return view.word(place.space, address);
+        }
+        // The kernel has all its overlays in the memory.
+        let table = self
+            .of(mode)
+            .filter(|_| mode == Mode::Kernel)
+            .and_then(|s| s.find_data("ova"));
+        let page = table.and_then(|t| view.word(Space::D(mode), t + 2 * place.overlay).ok());
+        match page {
+            Some(page) => view.word_at(64 * u32::from(page) + u32::from(address & 0o17777)),
+            None => Err(format!("overlay {} is not in the memory", place.overlay)),
+        }
+    }
+
+    /// The instruction at a place, and its length in bytes.
+    pub fn instruction(&self, view: &View, place: Place) -> Result<(String, u16), String> {
+        let word = |k| {
+            self.word(
+                view,
+                Place {
+                    address: place.address + k,
+                    ..place
+                },
+            )
+        };
+        let first = word(0)?;
+        // The words behind it are only a part of it for some instructions.
+        let words = [first, word(2).unwrap_or(0), word(4).unwrap_or(0)];
+        let Space::I(mode) = place.space else {
+            return Ok(disassemble(words, place.address as u16, &|a| {
+                format!("{a:o}")
+            }));
+        };
+        // An operand can be an address of the data or of the code. The start of a function, and the places in this one, are
+        // of the code. All others are of the data.
+        let code = |a: u16| Place {
+            space: place.space,
+            overlay: place.overlay,
+            address: a.into(),
+        };
+        let own = |a: u16| {
+            self.of(mode)
+                .and_then(|s| s.function(place.overlay, a))
+                .map(|f| f.0)
+        };
+        let here = own(place.address as u16);
+        let name = |a: u16| match own(a) {
+            Some(start) if start.1 == a || Some(start) == here => self.text(code(a)),
+            _ => self.text(Place {
+                space: Space::D(mode),
+                overlay: 0,
+                address: a.into(),
+            }),
+        };
+        Ok(disassemble(words, place.address as u16, &name))
+    }
+}

@@ -108,7 +108,7 @@ impl LineClock {
 impl Kb11 {
     pub fn new(choice: Choice) -> Result<Kb11, String> {
         Ok(Kb11 {
-            machine: Processor::new(&choice, kb11_machine::MEMORY)?,
+            machine: Processor::new(&choice, MEMORY_MAX)?,
             choice,
             console: Console::default(),
             panel: Panel::default(),

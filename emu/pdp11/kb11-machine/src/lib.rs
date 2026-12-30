@@ -44,7 +44,7 @@ pub type Time = u64;
 
 /// The largest memory: from this address on, the Unibus answers.
 pub const MEMORY_MAX: usize = 0o17_000_000;
-/// The usual memory: 1 MiB.
+/// The memory of the tests: 1 MiB.
 pub const MEMORY: usize = 0o4_000_000;
 
 /// The type of a disk unit.

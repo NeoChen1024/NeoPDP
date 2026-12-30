@@ -33,6 +33,9 @@ cty send "for i in NTMSCP NTMS NQE NRL; do echo \"/^$i[^A-Z]/s/[0-9]/0/\"; done 
 expect "\r\nok:" --steps 100000000
 cty send "for i in NTM NRK NDE NSL NDZ; do echo \"/^$i[^A-Z]/s/0/1/\"; done >> /tmp/s\r"
 expect "\r\nok:" --steps 100000000
+# The RAM disk has 2 MiB, in blocks of 512 bytes.
+cty send "echo '/^NRAM/s/0/4096/' >> /tmp/s\r"
+expect "\r\nok:" --steps 100000000
 cty send "sed -f /tmp/s EXAMPLE > NEOKB11; ./config NEOKB11; cd ../NEOKB11\r"
 expect "\r\nok:" --steps 1000000000
 cty send "echo 's/ sys_process.o//' > /tmp/s; echo '/^OV8=/s/=/= sys_process.o/' >> /tmp/s\r"
@@ -44,7 +47,7 @@ expect "\r\nok:" --steps 100000000
 cty send "mv Makefile M; sed -f /tmp/s M > Makefile; make > /tmp/out 2>&1; echo status $?\r"
 expect "\r\nstatus 0\r\nok:" --steps 20000000000
 cty send "size unix netnix; make install\r"
-expect "\r\n55488   6508    38054   100050  186d2   unix" --steps 1000000000
+expect "\r\n56128   6550    38056   100734  1897e   unix" --steps 1000000000
 expect "overlays: 8128,7552,7488,7296,8192,7808,5440,6656,3200\r\n" --steps 100000000
 expect "63424   2788    37988   104200  19708   netnix\r\n" --steps 1000000000
 expect "\r\nok:" --steps 1000000000
@@ -69,6 +72,11 @@ expect "\r\nok:" --steps 100000000
 cty send "sed -f /tmp/s /tmp/r > rc.conf; grep = rc.conf\r"
 expect "\r\nok:" --steps 100000000
 cty send "sed '/211bsd/s/.*/10.0.2.15 neokb11.example.com neokb11/' hosts > /tmp/s; cp /tmp/s hosts\r"
+expect "\r\nok:" --steps 100000000
+# /tmp is on the RAM disk. /etc/rc makes its file system, but with the arguments of an older mkfs.
+cty send "echo RAMSIZE=2048 >> rc.conf; echo '/dev/ram /tmp ufs rw 0 0' >> fstab; cat fstab\r"
+expect "\r\nok:" --steps 100000000
+cty send "sed 's,mkfs /dev/ram .*,mkfs -s ${RAMSIZE} /dev/ram,' rc > /tmp/s; cp /tmp/s rc; grep mkfs rc\r"
 expect "\r\nok:" --steps 100000000
 # The host is 10.0.2.2. No service takes a connection from an unknown host. Without
 # resolv.conf, the system asks no name server: that of the distribution names public ones.

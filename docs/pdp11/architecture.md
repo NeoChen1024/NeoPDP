@@ -63,8 +63,8 @@ lists the options. The guest writes to the images; `--ro` protects them.
   87eb7d5e, `pdp11_tm.c`).
 - `--cpu pl` takes the core in the PL of the board in place of `kb11-core-soft`
   ([`core.md`](core.md)). The devices are the same.
-- The memory has 1 MiB. `--memory` selects 8 KiB to 3840 KiB, the maximum of an
-  11/70.
+- The memory has 3840 KiB, the maximum of an 11/70: the Unibus has the last 256 KiB of the addresses. `--memory`
+  selects 8 KiB to 3840 KiB.
 
 | Crate | Contents |
 |---|---|
@@ -166,7 +166,7 @@ time, and it takes some minutes.
 | Image | Contents |
 |---|---|
 | `system.dsk` | The system of the tape, with its `GENERIC` kernel: the TM11, the RK11 and the RH70, and no network |
-| `net.dsk` | The same, with a kernel that has the DEUNA, SLIP and the DZ11, with the addresses of the NAT, and with a login on each line of the DZ11 (`tty00` to `tty07`) |
+| `net.dsk` | The same, with a kernel that has the DEUNA, SLIP and the DZ11, with the addresses of the NAT, with a login on each line of the DZ11 (`tty00` to `tty07`), and with `/tmp` on a RAM disk |
 
 `tests/pdp11/211bsd/install.script` does the steps of the manual *Installing and Operating
 2.11BSD on the PDP-11* (November 2026, chapter 2), from `boot tape` to `fsck`. The partitions
@@ -186,10 +186,16 @@ the script removes the search. Then each transfer has one interrupt, not two. Th
 three writes to registers for each transfer that then have no use. `xp.c.dist` is the file of the
 distribution.
 
+The kernel has the RAM disk of the distribution with 2 MiB, and `/tmp` is on it. The compiler has its temporary files
+there. `/etc/rc` makes the file system at each start, so the files do not stay. If the memory is too small, for
+example with `--memory 1024`, the kernel prints `ram: nospace`, and `/tmp` is on the root file system.
+
 The script also writes these files:
 
 - `/etc/dtab` has the second DL11, at the vector 310.
 - `/etc/rc.conf` and `/etc/hosts` have the addresses.
+- `/etc/rc.conf` also has `RAMSIZE`, the size of the RAM disk in KiB. `/etc/fstab` has its line. `/etc/rc` of the distribution
+  gives `mkfs` the arguments of an older version, so the script changes them.
 - `/etc/hosts.allow` has the host. The distribution takes no connection from an unknown host.
 - `/etc/resolv.conf` becomes `/etc/resolv.conf.dist`. It names public name servers, and
   a server of 2.11BSD can ask them for the name of a client. The tests do not use an outside

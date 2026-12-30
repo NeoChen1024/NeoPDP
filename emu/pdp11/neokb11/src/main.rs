@@ -34,7 +34,7 @@ guest writes to the images. `run` takes the images from CONFIG
 (docs/common/engine.md).
 
   --ro              do not write to the images
-  --memory KIB      the memory, 8 to 3840 (default 1024)
+  --memory KIB      the memory, 8 to 3840 (default 3840)
   --cpu CPU         the processor: soft, the emulator (default), or pl, the core in the
                     PL of the PYNQ-Z2. A record is good for both
   --pl-model FILE   the Verilator model of the core in place of the board

@@ -141,8 +141,8 @@ emu/target/release/neokb11 run bsd.toml
 
 Press Enter at the `:`, then Ctrl-D at the `#`, and log in as `root`. From another terminal, `telnet 127.0.0.1 10023`
 gets you in through the emulated Ethernet. For a proper roomful of terminals, add a `[dz11]` section with
-`listen = "127.0.0.1:10100"`: that is eight serial lines with a login on each, on the ports 10100 to 10107. The default
-1 MiB is enough, and `--memory 3840` gives it all that an 11/70 can have.
+`listen = "127.0.0.1:10100"`: that is eight serial lines with a login on each, on the ports 10100 to 10107. It has
+all the memory that an 11/70 can have, 3840 KiB.
 
 The board works like the one above: `make synth-pdp11`, load the bitstream, and run `neokb11` there with `--cpu pl`. The
 11/70 gets its own panel on HDMI.
@@ -187,8 +187,8 @@ NeoKS10:
 NeoKB11, on the board at 100 MHz:
 
 * 72 MIPS in a session of Unix V5, and 66 MIPS while it compiles its own kernel, which takes 2 seconds.
-* 81 MIPS while 2.11BSD compiles its own kernel, network and all: 3.25 billion instructions in 40 seconds. The interpreter
-  on my PC needs 70.
+* 86 MIPS while 2.11BSD compiles its own kernel, network and all: 3.25 billion instructions in 38 seconds. The interpreter
+  on my PC needs 69. A RAM disk for `/tmp` helps a little, and 2.11BSD came with one.
 * 46 MIPS in a session of 2.11BSD that compiles `ls` and copies files. Its disk driver waits for a platter that
   isn't there, so `make bsd-install` patches that out, which makes it 53.
 * 56 MIPS while RT-11 works with files.

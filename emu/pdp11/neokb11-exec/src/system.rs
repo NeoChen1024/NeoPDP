@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions, Permissions};
 use std::io::IsTerminal;
+use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -69,6 +70,15 @@ fn host<T>(result: std::io::Result<T>) -> Result<T, u16> {
     result.map_err(|e| number(&e))
 }
 
+/// A standard file of this program, if it is a regular file, or `other`.
+fn regular(file: impl AsFd, other: Object) -> Object {
+    let file = file.as_fd().try_clone_to_owned().map(fs::File::from);
+    match file {
+        Ok(file) if file.metadata().is_ok_and(|m| m.is_file()) => Object::File(file),
+        _ => other,
+    }
+}
+
 impl System {
     pub fn new(names: Names) -> Self {
         Self {
@@ -99,12 +109,18 @@ impl System {
         process.program = program;
         self.last = FIRST;
         self.files.terminal = Terminal::open(FIRST);
-        // A standard file that is a terminal is that of the host. The others go to the files of this program.
+        // A standard file that is a terminal is that of the host. The program can seek in a regular file.
         let has = self.files.terminal.is_some();
         let of = |is: bool, other| if has && is { Object::Terminal } else { other };
-        let input = of(true, Object::Input);
-        let output = of(std::io::stdout().is_terminal(), Object::Output);
-        let error = of(std::io::stderr().is_terminal(), Object::Error);
+        let input = of(true, regular(std::io::stdin(), Object::Input));
+        let output = of(
+            std::io::stdout().is_terminal(),
+            regular(std::io::stdout(), Object::Output),
+        );
+        let error = of(
+            std::io::stderr().is_terminal(),
+            regular(std::io::stderr(), Object::Error),
+        );
         for (n, object) in [input, output, error].into_iter().enumerate() {
             let file = self.files.add(object);
             process.files[n] = Some(Descriptor {
@@ -753,8 +769,13 @@ impl System {
             Ok(file) => file,
             Err(e) => return Done::Error(e),
         };
-        let mut all = 0;
+        // The bytes before `given` are in the pipe already.
+        let mut given = std::mem::take(&mut self.processes[n].given);
+        let mut all = given;
         for &(address, count) in parts {
+            let before = given.min(count);
+            given -= before;
+            let (address, count) = (address.wrapping_add(before), count - before);
             let space = &mut self.processes[n].space;
             if !space.has(address, count.into(), !writes) {
                 return Done::Error(EFAULT);
@@ -792,12 +813,8 @@ impl System {
         if matches!(self.files.object(file), Object::Pipe(..)) {
             self.wake();
             // The rest of a long write to a pipe waits for the reader.
-            if writes && parts.len() == 1 && all != 0 && all < parts[0].1 {
-                let p = &mut self.processes[n];
-                let sp = p.register(6);
-                p.space
-                    .set_word(sp.wrapping_add(4), parts[0].0.wrapping_add(all));
-                p.space.set_word(sp.wrapping_add(6), parts[0].1 - all);
+            if writes && u32::from(all) < parts.iter().map(|p| u32::from(p.1)).sum() {
+                self.processes[n].given = all;
                 return Done::Again;
             }
         }

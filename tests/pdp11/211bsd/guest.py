@@ -91,7 +91,7 @@ def root(neokb11, disk, directory):
     """The files of 2.11BSD that neokb11-exec needs, in the new directory `directory`."""
     # /usr/include/sys is a link to /sys/h, and /sys one to /usr/src/sys.
     headers = "h pdp pdpif pdpuba net netinet netns netimp"
-    names = "bin lib sbin etc usr/bin usr/ucb usr/lib usr/include usr/libexec usr/share usr/local usr/sbin usr/new usr/libdata usr/dict usr/src/man/man1 sys"
+    names = "bin lib sbin etc usr/bin usr/ucb usr/lib usr/include usr/libexec usr/share usr/local usr/sbin usr/new usr/libdata usr/dict usr/src/man/man1 usr/src/lib/libc sys"
     # A line for the terminal of 2.11BSD has less than 256 characters.
     lines = ["cd /", f"n='{names}'", f'for i in {headers}; do n=\\"$n usr/src/sys/$i\\"; done', "tar cf /dev/rmt0 $n"]
     run(neokb11, disk, directory.with_name(directory.name + ".guest"), lines, results=directory, links="tar")

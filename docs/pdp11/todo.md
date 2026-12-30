@@ -26,7 +26,7 @@ as the mean of 19 workloads with the same weight, and the workloads in which a f
 | Function | Mean | Workloads | Largest part |
 |---|---|---|---|
 | `__svfprintf`, the work of `printf` | 12.7 % | 12 | `ls -lR` 47 %, `wc` and `od` 41 % |
-| `cret` and `csv` | 14.4 % | 19 | `nroff` 25 %, `sh` 25 %, `csh` 23 % |
+| `cret` and `csv` | 14.4 % | 19 | `nroff` 25 %, `sh` 24 %, `csh` 23 % |
 | The divisions of `long`, such as `ulrem` and `uldiv` | 4.3 % | 12 | `diff` 22 % |
 | `fputc` | 2.7 % | 9 | `find` 12 % |
 | `fgets` | 1.8 % | 3 | `sort` 30 % |

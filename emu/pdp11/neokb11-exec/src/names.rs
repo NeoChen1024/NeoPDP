@@ -5,7 +5,7 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 
-use crate::error::{ELOOP, ENOENT, ENOTDIR};
+use crate::error::{ELOOP, ENOTDIR};
 
 /// The links that one name can have.
 const LINKS: usize = 32;
@@ -56,7 +56,8 @@ impl Names {
     }
 
     /// The file of a name, for the program and for the host. The program cannot leave its root directory: this function
-    /// follows the links itself, also those to an absolute name. With `last`, it also follows a link at the end.
+    /// follows the links itself, also those to an absolute name. With `last`, it also follows a link at the end. An empty
+    /// name is the directory itself: the shells use it for a pattern such as `*.c`.
     pub fn find(
         &self,
         directory: &Path,
@@ -64,9 +65,6 @@ impl Names {
         last: bool,
     ) -> Result<(PathBuf, PathBuf), u16> {
         let name = Path::new(OsStr::from_bytes(name));
-        if name.as_os_str().is_empty() {
-            return Err(ENOENT);
-        }
         let parts = |name: &Path| -> VecDeque<PathBuf> {
             name.components()
                 .filter(|c| *c != Component::CurDir)
@@ -148,7 +146,7 @@ mod tests {
             good("/usr", root.join("usr"))
         );
         assert_eq!(find("/", "circle", true), Err(ELOOP));
-        assert_eq!(find("/", "", true), Err(ENOENT));
+        assert_eq!(find("/work", "", true), good("/work", work.join("")));
         std::fs::remove_dir_all(&top).unwrap();
     }
 }

@@ -88,6 +88,8 @@ pub struct Process {
     pub borrows: bool,
     /// The program does its last system call again.
     pub again_call: bool,
+    /// The bytes that a write to a pipe gave already, before it had to wait.
+    pub given: u16,
     pub instructions: u64,
     /// The time of the host that it used, and that of its children that ended.
     pub time: Duration,
@@ -117,6 +119,7 @@ impl Process {
             again: Duration::ZERO,
             borrows: false,
             again_call: false,
+            given: 0,
             instructions: 0,
             time: Duration::ZERO,
             children: Duration::ZERO,
@@ -174,7 +177,13 @@ impl Process {
                         let ps = self.cpu.ps();
                         Space::go(&mut self.cpu, self.call.wrapping_add(2), ps);
                         self.cpu.set_register(6, sp);
-                        self.finish(Err(crate::error::EINTR));
+                        // A write that gave a part of its bytes ends with their number.
+                        let given = std::mem::take(&mut self.given);
+                        self.finish(if given == 0 {
+                            Err(crate::error::EINTR)
+                        } else {
+                            Ok(given)
+                        });
                     }
                     self.state = State::Runs;
                     self.again_call = false;

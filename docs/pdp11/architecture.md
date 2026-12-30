@@ -186,9 +186,11 @@ the script removes the search. Then each transfer has one interrupt, not two. Th
 three writes to registers for each transfer that then have no use. `xp.c.dist` is the file of the
 distribution.
 
-The kernel has the RAM disk of the distribution with 2 MiB, and `/tmp` is on it. The compiler has its temporary files
-there. `/etc/rc` makes the file system at each start, so the files do not stay. If the memory is too small, for
-example with `--memory 1024`, the kernel prints `ram: nospace`, and `/tmp` is on the root file system.
+The kernel has the RAM disk of the distribution with 1 MiB, and `/tmp` is on it. The compiler has its temporary files
+there. `/etc/rc` makes the file system at each start, so the files do not stay. A build
+of the kernel needs at most 223 KiB of it. If the memory is too small, for example with `--memory 1024`, the kernel prints
+`ram: nospace`, and `/tmp` is on the root file system. With 1472 KiB and 1600 KiB, the RAM disk leaves too little for the
+programs, and the system does not start. So use at most 1280 KiB, or at least 2048 KiB.
 
 The script also writes these files:
 

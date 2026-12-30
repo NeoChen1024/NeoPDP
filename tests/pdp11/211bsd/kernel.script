@@ -33,8 +33,8 @@ cty send "for i in NTMSCP NTMS NQE NRL; do echo \"/^$i[^A-Z]/s/[0-9]/0/\"; done 
 expect "\r\nok:" --steps 100000000
 cty send "for i in NTM NRK NDE NSL NDZ; do echo \"/^$i[^A-Z]/s/0/1/\"; done >> /tmp/s\r"
 expect "\r\nok:" --steps 100000000
-# The RAM disk has 2 MiB, in blocks of 512 bytes.
-cty send "echo '/^NRAM/s/0/4096/' >> /tmp/s\r"
+# The RAM disk has 1 MiB, in blocks of 512 bytes.
+cty send "echo '/^NRAM/s/0/2048/' >> /tmp/s\r"
 expect "\r\nok:" --steps 100000000
 cty send "sed -f /tmp/s EXAMPLE > NEOKB11; ./config NEOKB11; cd ../NEOKB11\r"
 expect "\r\nok:" --steps 1000000000
@@ -74,7 +74,7 @@ expect "\r\nok:" --steps 100000000
 cty send "sed '/211bsd/s/.*/10.0.2.15 neokb11.example.com neokb11/' hosts > /tmp/s; cp /tmp/s hosts\r"
 expect "\r\nok:" --steps 100000000
 # /tmp is on the RAM disk. /etc/rc makes its file system, but with the arguments of an older mkfs.
-cty send "echo RAMSIZE=2048 >> rc.conf; echo '/dev/ram /tmp ufs rw 0 0' >> fstab; cat fstab\r"
+cty send "echo RAMSIZE=1024 >> rc.conf; echo '/dev/ram /tmp ufs rw 0 0' >> fstab; cat fstab\r"
 expect "\r\nok:" --steps 100000000
 cty send "sed 's,mkfs /dev/ram .*,mkfs -s ${RAMSIZE} /dev/ram,' rc > /tmp/s; cp /tmp/s rc; grep mkfs rc\r"
 expect "\r\nok:" --steps 100000000

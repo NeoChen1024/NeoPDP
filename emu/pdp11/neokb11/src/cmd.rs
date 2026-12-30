@@ -42,7 +42,17 @@ pub enum Cmd {
     /// The pages of a mode, or of the current one.
     Pages(Option<Mode>),
     /// A place, and a condition.
-    Break(String, Option<String>),
+    Break {
+        at: String,
+        condition: Option<String>,
+        once: bool,
+    },
+    /// Stops go on or off.
+    Turn {
+        watch: bool,
+        number: Option<u64>,
+        on: bool,
+    },
     Watch {
         at: String,
         read: bool,
@@ -202,7 +212,26 @@ pub static TABLE: Table<Cmd> = Table {
             help: "Stop before the instruction at WHERE, if COND is true",
             halted: false,
             input: false,
-            make: |a| own(Cmd::Break(a.text(), a.opt_text(1))),
+            make: |a| {
+                own(Cmd::Break {
+                    at: a.text(),
+                    condition: a.opt_text(1),
+                    once: false,
+                })
+            },
+        },
+        Spec {
+            toks: &[Lit("break"), Lit("once"), Arg("WHERE"), OptArg("COND")],
+            help: "As `break set`, but the breakpoint goes away when it stops the machine",
+            halted: false,
+            input: false,
+            make: |a| {
+                own(Cmd::Break {
+                    at: a.text(),
+                    condition: a.opt_text(1),
+                    once: true,
+                })
+            },
         },
         Spec {
             toks: &[Lit("break"), Lit("show")],
@@ -210,6 +239,32 @@ pub static TABLE: Table<Cmd> = Table {
             halted: false,
             input: false,
             make: |_| own(Cmd::Stops { watch: false }),
+        },
+        Spec {
+            toks: &[Lit("break"), Lit("off"), OptCount],
+            help: "Do not stop at breakpoint N, or at any; it keeps its number and its condition",
+            halted: false,
+            input: false,
+            make: |a| {
+                own(Cmd::Turn {
+                    watch: false,
+                    number: a.count(),
+                    on: false,
+                })
+            },
+        },
+        Spec {
+            toks: &[Lit("break"), Lit("on"), OptCount],
+            help: "Stop at breakpoint N again, or at all",
+            halted: false,
+            input: false,
+            make: |a| {
+                own(Cmd::Turn {
+                    watch: false,
+                    number: a.count(),
+                    on: true,
+                })
+            },
         },
         Spec {
             toks: &[Lit("break"), Lit("clear"), OptCount],
@@ -251,6 +306,32 @@ pub static TABLE: Table<Cmd> = Table {
             halted: false,
             input: false,
             make: |_| own(Cmd::Stops { watch: true }),
+        },
+        Spec {
+            toks: &[Lit("watch"), Lit("off"), OptCount],
+            help: "Do not stop at watchpoint N, or at any; it keeps its number and its condition",
+            halted: false,
+            input: false,
+            make: |a| {
+                own(Cmd::Turn {
+                    watch: true,
+                    number: a.count(),
+                    on: false,
+                })
+            },
+        },
+        Spec {
+            toks: &[Lit("watch"), Lit("on"), OptCount],
+            help: "Stop at watchpoint N again, or at all",
+            halted: false,
+            input: false,
+            make: |a| {
+                own(Cmd::Turn {
+                    watch: true,
+                    number: a.count(),
+                    on: true,
+                })
+            },
         },
         Spec {
             toks: &[Lit("watch"), Lit("clear"), OptCount],
@@ -371,7 +452,7 @@ pub static TABLE: Table<Cmd> = Table {
     ],
     nouns: &[
         ("boot", "Start the system on a disk or a tape"),
-        ("break", "The breakpoints: set, show, clear"),
+        ("break", "The breakpoints: set, once, show, off, on, clear"),
         ("bt", "The calls that wait"),
         (
             "cpu",
@@ -396,7 +477,7 @@ pub static TABLE: Table<Cmd> = Table {
         ("sym", "The names of the programs: load, show, find, clear"),
         ("tape", "The TU10 tape transports"),
         ("trace", "The last instructions: show, on, off"),
-        ("watch", "The watchpoints: set, show, clear"),
+        ("watch", "The watchpoints: set, show, off, on, clear"),
     ],
     short: &[
         command::SHOW,
@@ -404,6 +485,7 @@ pub static TABLE: Table<Cmd> = Table {
         command::CONTINUE,
         ("n", "cpu next"),
         ("b", "break set"),
+        ("tb", "break once"),
         ("w", "watch set"),
         ("t", "trace show"),
         ("d", "disasm"),
@@ -423,7 +505,7 @@ pub static TABLE: Table<Cmd> = Table {
          WORD is octal. UNIT is 0 to 7. \
          TEXT is one word, or text in double quotes.\n\n\
          WHERE is `[SPACE:]ADDRESS`. The address is octal, a name, or a name with an offset, for example `namei+12`; `.` is \
-         the PC, and `r0` to `r5` and `sp` are the addresses in these registers. SPACE is `phys`, `kernel`, `super` or `user`, or only the first letter. `i` or `d` behind it selects the \
+         the PC, and `r0` to `r5` and `sp` are the addresses in these registers, also with a space before them as `ud:r0`. SPACE is `phys`, `kernel`, `super` or `user`, or only the first letter. `i` or `d` behind it selects the \
          instructions or the data, for example `ud:0`. Without a space, it is that of the current mode, or of the program \
          that has the name.\n\n\
          COND is a comparison without spaces, for example `r0=5`, `sp<140400` or `*_nproc>=12`. The left side is `r0` to `r5`, \

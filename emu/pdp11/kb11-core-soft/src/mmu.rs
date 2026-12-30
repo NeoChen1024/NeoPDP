@@ -201,6 +201,12 @@ impl Mmu {
         self.mmr0
     }
 
+    /// MMR0, MMR1 and MMR2 while they keep the state of an abort.
+    pub(crate) fn abort(&self) -> Option<[u16; 3]> {
+        self.frozen()
+            .then_some([self.mmr0 | (self.last as u16) << 1, self.mmr1, self.mmr2])
+    }
+
     pub(crate) fn data_spaces(&self) -> u16 {
         self.mmr3 & 7
     }

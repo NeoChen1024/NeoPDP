@@ -32,6 +32,24 @@ impl Mode {
     }
 }
 
+/// The fields of a PS: the mode, the previous mode, the priority, the register set, and the bits that are on.
+pub fn status_text(ps: u16) -> String {
+    let mut text = format!(
+        "{}, previous {}, priority {}, set {}",
+        Mode::of(ps).name(),
+        Mode::of(ps << 2).name(),
+        ps >> 5 & 7,
+        ps >> 11 & 1
+    );
+    let flags = ["C", "V", "Z", "N", "T"];
+    let on = (0..flags.len()).rev().filter(|n| ps >> n & 1 != 0);
+    for (n, flag) in on.map(|n| flags[n]).enumerate() {
+        text += if n == 0 { ", " } else { " " };
+        text += flag;
+    }
+    text
+}
+
 /// An address space.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Space {
@@ -89,6 +107,50 @@ impl Page {
     }
 }
 
+/// An abort of the memory management, from MMR0, MMR1 and MMR2 (Handbook, chapter 6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Abort {
+    pub reasons: Vec<&'static str>,
+    pub space: Space,
+    pub page: u16,
+    /// The registers that the instruction changed before the abort, with the change in bytes.
+    pub changes: Vec<(usize, i8)>,
+    /// The virtual address of the instruction.
+    pub at: u16,
+}
+
+impl Abort {
+    fn new([status, changes, at]: [u16; 3]) -> Self {
+        let reasons = [
+            (0o100000, "no access to the page"),
+            (0o40000, "outside of the length of the page"),
+            (0o20000, "a write to a page only for reads"),
+        ];
+        let mode = Mode::of(status << 9);
+        let change = |byte: u8| (usize::from(byte & 7), byte as i8 >> 3);
+        Self {
+            reasons: reasons
+                .iter()
+                .filter(|r| status & r.0 != 0)
+                .map(|r| r.1)
+                .collect(),
+            space: if status & 0o20 != 0 {
+                Space::D(mode)
+            } else {
+                Space::I(mode)
+            },
+            page: status >> 1 & 7,
+            changes: changes
+                .to_le_bytes()
+                .into_iter()
+                .filter(|b| *b != 0)
+                .map(change)
+                .collect(),
+            at,
+        }
+    }
+}
+
 /// The processor and the memory. `memory` gives the word at an even physical address.
 pub struct View<'a> {
     pub cpu: &'a Cpu,
@@ -98,6 +160,11 @@ pub struct View<'a> {
 impl View<'_> {
     pub fn mode(&self) -> Mode {
         Mode::of(self.cpu.ps())
+    }
+
+    /// The last abort, while the program did not clear it.
+    pub fn abort(&self) -> Option<Abort> {
+        self.cpu.page_abort().map(Abort::new)
     }
 
     /// If the mode has a D space of its own (bits 2 to 0 of MMR3).

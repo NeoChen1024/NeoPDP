@@ -117,8 +117,20 @@ pub struct Stop {
     pub condition: Option<Condition>,
     /// How often the program came to it.
     pub count: u64,
+    pub on: bool,
+    /// It goes away when it stops the machine.
+    pub once: bool,
     /// The watched word after the last step: a device can change it.
     word: Option<u16>,
+    /// It stopped the machine.
+    reached: bool,
+}
+
+impl Stop {
+    /// A stop of one kind, with this number if there is one.
+    fn is(&self, watch: bool, number: Option<u64>) -> bool {
+        matches!(self.what, What::Watch { .. }) == watch && number.is_none_or(|n| n == self.number)
+    }
 }
 
 impl fmt::Display for Stop {
@@ -139,10 +151,13 @@ impl fmt::Display for Stop {
                 write!(f, "{kind} of {} (phys:{address:o})", self.name)?;
             }
         }
-        match &self.condition {
-            Some(c) => write!(f, " if {}", c.text),
-            None => Ok(()),
+        if let Some(c) = &self.condition {
+            write!(f, " if {}", c.text)?;
         }
+        if self.once {
+            f.write_str(", once")?;
+        }
+        Ok(())
     }
 }
 
@@ -200,11 +215,17 @@ impl Stops {
         self.split
             || self.at.is_some()
             || self.back.is_some()
-            || !self.list.is_empty()
+            || self.list.iter().any(|s| s.on)
             || self.trace.is_some()
     }
 
-    pub fn add(&mut self, what: What, name: String, condition: Option<Condition>) -> &Stop {
+    pub fn add(
+        &mut self,
+        what: What,
+        name: String,
+        condition: Option<Condition>,
+        once: bool,
+    ) -> &Stop {
         self.last += 1;
         self.list.push(Stop {
             number: self.last,
@@ -212,7 +233,10 @@ impl Stops {
             name,
             condition,
             count: 0,
+            on: true,
+            once,
             word: None,
+            reached: false,
         });
         self.list.last().expect("it is not empty")
     }
@@ -220,16 +244,35 @@ impl Stops {
     /// Removes a stop of one kind, or all of them. The result is their number.
     pub fn clear(&mut self, watch: bool, number: Option<u64>) -> usize {
         let before = self.list.len();
-        self.list.retain(|s| {
-            matches!(s.what, What::Watch { .. }) != watch || number.is_some_and(|n| n != s.number)
-        });
+        self.list.retain(|s| !s.is(watch, number));
         before - self.list.len()
     }
 
+    /// Turns a stop of one kind on or off, or all of them. The result is their number. Err: the processor has no place for them,
+    /// and nothing changed.
+    pub fn turn(
+        &mut self,
+        m: &Processor,
+        watch: bool,
+        number: Option<u64>,
+        on: bool,
+    ) -> Result<usize, String> {
+        let before: Vec<bool> = self.list.iter().map(|s| s.on).collect();
+        let mut count = 0;
+        for s in self.list.iter_mut().filter(|s| s.is(watch, number)) {
+            s.on = on;
+            count += 1;
+        }
+        self.check(m).inspect_err(|_| {
+            for (s, on) in self.list.iter_mut().zip(before) {
+                s.on = on;
+            }
+        })?;
+        Ok(count)
+    }
+
     pub fn list(&self, watch: bool) -> impl Iterator<Item = &Stop> {
-        self.list
-            .iter()
-            .filter(move |s| matches!(s.what, What::Watch { .. }) == watch)
+        self.list.iter().filter(move |s| s.is(watch, None))
     }
 
     /// The places for the core in the PL. It has a few of them, and none for a physical address of an instruction.
@@ -237,7 +280,8 @@ impl Stops {
         let mut marks = Marks::default();
         let mut breaks = Vec::new();
         let mut watches = Vec::new();
-        let places = self.list.iter().filter_map(|s| match s.what {
+        let places = self.list.iter().filter(|s| s.on);
+        let places = places.filter_map(|s| match s.what {
             What::Break(place) => Some(place),
             What::Watch { .. } => None,
         });
@@ -250,7 +294,7 @@ impl Stops {
                 breaks.push(pc);
             }
         }
-        for s in &self.list {
+        for s in self.list.iter().filter(|s| s.on) {
             let What::Watch {
                 address,
                 read,
@@ -286,15 +330,18 @@ impl Stops {
         Ok(marks)
     }
 
-    /// The last change is possible with this processor. If it is not, it goes away.
-    pub fn check(&mut self, m: &Processor) -> Result<(), String> {
-        if matches!(m, Processor::Soft(_)) {
-            return Ok(());
+    /// Err: the processor has no places for all of them.
+    fn check(&self, m: &Processor) -> Result<(), String> {
+        match m {
+            Processor::Soft(_) => Ok(()),
+            Processor::Pl(_) => self.marks().map(|_| ()),
         }
-        self.marks().map(|_| ()).inspect_err(|_| {
-            if self.back.take().is_none() {
-                self.list.pop();
-            }
+    }
+
+    /// Err: the last stop is not possible with this processor, and it is not there any more.
+    pub fn check_last(&mut self, m: &Processor) -> Result<(), String> {
+        self.check(m).inspect_err(|_| {
+            self.list.pop();
         })
     }
 
@@ -303,12 +350,19 @@ impl Stops {
     }
 
     /// Stop at `place` if the stack is at `sp` or above.
-    pub fn stop_after_call(&mut self, view: &View, place: Place, sp: u16) {
+    pub fn stop_after_call(
+        &mut self,
+        m: &Processor,
+        view: &View,
+        place: Place,
+        sp: u16,
+    ) -> Result<(), String> {
         let physical = view.physical(Space::D(view.mode()), sp).ok();
         self.back = Some(Return {
             place,
             stack: (sp, physical),
         });
+        self.check(m).inspect_err(|_| self.back = None)
     }
 
     /// The machine starts from another place, or the operator stopped it.
@@ -357,6 +411,7 @@ impl Stops {
         self.split = split;
         let Some(state) = state else {
             self.skip = (!split).then(|| m.time());
+            self.list.retain(|s| !(s.once && s.reached));
             return Err(self.stop(why.expect("the observer stopped it")));
         };
         self.skip = None;
@@ -366,7 +421,7 @@ impl Stops {
             memory: &peek,
         };
         let mut why = None;
-        for s in &mut self.list {
+        for s in self.list.iter_mut().filter(|s| s.on) {
             let What::Watch {
                 address,
                 read,
@@ -455,7 +510,7 @@ impl Observer for Look<'_> {
         }
         let peek = |address| memory.peek(address);
         let view = View { cpu, memory: &peek };
-        for s in &mut self.stops.list {
+        for s in self.stops.list.iter_mut().filter(|s| s.on) {
             let What::Break(place) = s.what else {
                 continue;
             };
@@ -465,6 +520,7 @@ impl Observer for Look<'_> {
                     .as_ref()
                     .is_none_or(|c| c.holds(self.names, &view, s.count))
                 {
+                    s.reached = true;
                     self.why
                         .get_or_insert(format!("breakpoint {}: {}", s.number, s.name));
                 }
@@ -485,7 +541,8 @@ impl Observer for Look<'_> {
 
     fn reference(&mut self, address: u32, write: bool) {
         let address = address & !1;
-        let watched = |s: &Stop| matches!(s.what, What::Watch { address: a, .. } if a == address);
+        let watched =
+            |s: &Stop| s.on && matches!(s.what, What::Watch { address: a, .. } if a == address);
         if self.stops.list.iter().any(watched) {
             self.seen.push((address, write, self.at));
         }

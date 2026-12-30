@@ -926,6 +926,111 @@ fn the_guest_does_not_see_a_stop_on(choice: Choice) {
 }
 
 #[test]
+fn stops_on_and_off() {
+    stops_on_and_off_on(Choice::default());
+}
+
+#[test]
+fn stops_on_and_off_in_the_pl() {
+    if let Some(choice) = model() {
+        stops_on_and_off_on(choice);
+    }
+}
+
+fn stops_on_and_off_on(choice: Choice) {
+    let mut e = engine_on(choice, None, None);
+    let pl = matches!(e.m.machine, crate::processor::Processor::Pl(_));
+    load(&mut e, LOOP);
+    let r0 = |e: &Engine| e.m.machine.cpu.registers()[0];
+    load(&mut e, &["break set 1100", "break once 1022 r0=2"]);
+    assert_eq!(run_to_stop(&mut e, "cpu continue"), "breakpoint 1: 1100");
+    // The first one is off, and comes back. The second one is there for one stop.
+    load(&mut e, &["break off 1"]);
+    assert_eq!(
+        cmd(&mut e, "break show").text,
+        "1: before 1100, 1 times, off\n2: before 1022 if r0=2, once, 0 times\n"
+    );
+    assert_eq!(run_to_stop(&mut e, "cpu continue"), "breakpoint 2: 1022");
+    assert_eq!(r0(&e), 2);
+    assert_eq!(
+        cmd(&mut e, "break show").text,
+        "1: before 1100, 1 times, off\n"
+    );
+    load(&mut e, &["break on"]);
+    assert_eq!(run_to_stop(&mut e, "cpu continue"), "breakpoint 1: 1100");
+    assert_eq!(r0(&e), 2);
+    // A watchpoint that is off does not stop, and other numbers are errors.
+    load(&mut e, &["break clear", "watch set 2002", "watch off 3"]);
+    for line in ["watch on 9", "watch on 1", "break off 3"] {
+        assert!(!cmd(&mut e, line).ok, "{line}");
+    }
+    assert_eq!(run_to_stop(&mut e, "cpu continue"), "HALT before 001040");
+    // One that is off needs no place in the logic, and it stays off if there is none for it.
+    load(&mut e, &["break set 1000", "break off", "break set 1002"]);
+    load(
+        &mut e,
+        &["break set 1004", "break set 1006", "break set 1010"],
+    );
+    assert_eq!(cmd(&mut e, "break on").ok, !pl);
+    let off = cmd(&mut e, "break show").text.matches(", off").count();
+    assert_eq!(off, usize::from(pl));
+}
+
+// The registers as addresses of another mode, and an abort of the user mode.
+#[test]
+fn an_abort() {
+    let mut e = engine(None, None);
+    load(
+        &mut e,
+        &[
+            // In the user mode: MOV #1000,R1; MOV (R1)+,-(R2) into page 1, which is only for reads.
+            "mem deposit 100000 12701 1000 12142",
+            "mem deposit 101000 4142",
+            "mem deposit 250 700 340",
+            "mem deposit 700 0",
+            // RTI into the user mode, with the previous mode user
+            "mem deposit 1000 12706 600 12746 170000 12746 0 12702 20010 2",
+            "cpu start 1000",
+            "cpu halt",
+            "mem deposit 17772300 77406",
+            "mem deposit 17772316 77406",
+            "mem deposit 17772356 177600",
+            "mem deposit 17777600 77406 77402",
+            "mem deposit 17777640 1000 1000",
+            "mem deposit 17772516 20",
+            "mem deposit 17777572 1",
+        ],
+    );
+    load(&mut e, &["watch set p:250 --read"]);
+    assert_eq!(
+        run_to_stop(&mut e, "cpu continue"),
+        "watchpoint 1: 250 read at 4"
+    );
+    let show = cmd(&mut e, "cpu show").text;
+    let ps = "PS 030340  kernel, previous user, priority 7, set 0  CPU error 000000\nstopped (watchpoint 1";
+    assert!(show.contains(ps), "{show}");
+    let pages = cmd(&mut e, "mmu show");
+    let abort = "abort: a write to a page only for reads, user-i 1, by the instruction at 4, R1 +2, R2 -2\n";
+    assert!(pages.text.contains(abort), "{}", pages.text);
+    assert_eq!(pages.result["abort"]["instruction"], "000004");
+    // The registers are those of the user: R1 is 1002 and R2 is 20006.
+    for (line, start) in [
+        ("mem peek u:r1 1", "user-d:001002: 000000"),
+        ("mem peek ud:r2+2 1", "user-d:020010: "),
+        ("mem peek r1 1", "kernel-d:001002: "),
+        // The PC in the stack is behind the word of the instruction.
+        ("mem peek p:sp 1", "000574: 000006"),
+        ("disasm ui:r1 1", "user-i:\n 001002  "),
+    ] {
+        let text = cmd(&mut e, line).text;
+        assert!(text.starts_with(start), "{line}: {text}");
+    }
+    // The handler clears it.
+    load(&mut e, &["mem deposit 17777572 1"]);
+    assert!(!cmd(&mut e, "mmu show").text.contains("abort"));
+}
+
+#[test]
 fn the_trace() {
     let mut e = engine(None, None);
     load(&mut e, LOOP);

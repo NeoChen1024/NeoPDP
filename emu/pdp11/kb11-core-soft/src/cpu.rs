@@ -330,6 +330,11 @@ impl Cpu {
         self.mmu.status()
     }
 
+    /// MMR0, MMR1 and MMR2 while they keep the state of an abort of the memory management.
+    pub fn page_abort(&self) -> Option<[u16; 3]> {
+        self.mmu.abort()
+    }
+
     /// The bits 2 to 0 of MMR3: the modes with a D space.
     pub fn data_spaces(&self) -> u16 {
         self.mmu.data_spaces()

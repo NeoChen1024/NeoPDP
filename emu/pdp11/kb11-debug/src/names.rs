@@ -169,7 +169,7 @@ impl Names {
     }
 
     /// The space of a prefix: a mode or its first letter, with `-i`, `-d`, `i` or `d` behind it.
-    fn space(text: &str, data: bool) -> Result<Space, String> {
+    pub fn space(text: &str, data: bool) -> Result<Space, String> {
         let both = |mode| if data { Space::D(mode) } else { Space::I(mode) };
         if matches!(text, "p" | "phys") {
             return Ok(Space::Physical);

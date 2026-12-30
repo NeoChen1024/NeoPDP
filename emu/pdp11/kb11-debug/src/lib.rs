@@ -9,4 +9,4 @@ mod calls;
 
 pub use calls::Call;
 pub use names::{Names, Place};
-pub use view::{Mode, Page, Space, View};
+pub use view::{Abort, Mode, Page, Space, View, status_text};

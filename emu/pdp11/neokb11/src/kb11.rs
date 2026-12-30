@@ -369,8 +369,7 @@ impl engine::Machine for Kb11 {
     fn show(e: &Engine) -> Reply {
         let cpu = &e.m.machine.cpu;
         let registers = cpu.registers();
-        let names = ["R0", "R1", "R2", "R3", "R4", "R5", "SP", "PC"];
-        let text = names.iter().zip(registers);
+        let text = debug::NAMES.iter().zip(registers);
         let text: Vec<String> = text.map(|(n, r)| format!("{n} {r:06o}")).collect();
         let state = match cpu.state() {
             State::Wait if e.running => "in a WAIT".into(),
@@ -380,9 +379,10 @@ impl engine::Machine for Kb11 {
         let octal = |word: u16| format!("{word:06o}");
         Reply::ok(
             format!(
-                "{}\nPS {:06o}  CPU error {:06o}  {state} at {count} instructions\n{}",
+                "{}\nPS {:06o}  {}  CPU error {:06o}\n{state} at {count} instructions\n{}",
                 text.join("  "),
                 cpu.ps(),
+                kb11_debug::status_text(cpu.ps()),
                 cpu.error(),
                 e.m.next_instruction(),
             ),
@@ -467,7 +467,12 @@ impl engine::Machine for Kb11 {
             Cmd::Peek(at, count) => e.m.peek(at.as_deref(), count),
             Cmd::Calls => e.m.calls(),
             Cmd::Pages(mode) => e.m.pages(mode),
-            Cmd::Break(at, condition) => e.m.break_set(&at, condition.as_deref()).into(),
+            Cmd::Break {
+                at,
+                condition,
+                once,
+            } => e.m.break_set(&at, condition.as_deref(), once).into(),
+            Cmd::Turn { watch, number, on } => e.m.turn_stops(watch, number, on).into(),
             Cmd::Watch {
                 at,
                 read,

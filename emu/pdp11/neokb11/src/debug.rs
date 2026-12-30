@@ -24,6 +24,9 @@ pub struct Debugger {
     time: u64,
 }
 
+pub const NAMES: [&str; 8] = ["R0", "R1", "R2", "R3", "R4", "R5", "SP", "PC"];
+/// The registers that are an address, with `.` for the PC.
+const REGISTERS: [&str; 8] = ["r0", "r1", "r2", "r3", "r4", "r5", "sp", "."];
 const INSTRUCTIONS: u64 = 10;
 const WORDS: u64 = 32;
 const TRACE: u64 = 20;
@@ -75,24 +78,31 @@ impl Kb11 {
     }
 
     fn place_of(&self, text: &str, data: bool) -> Result<Place, String> {
-        // `.` is the PC, also with an offset. The other registers are addresses of the current mode.
-        let registers = ["r0", "r1", "r2", "r3", "r4", "r5", "sp"];
-        let (base, offset) = text.split_once('+').unwrap_or((text, "0"));
-        let here = self.here();
-        let start = match registers.iter().position(|r| *r == base) {
-            Some(n) => {
-                let mode = self.look(|_, view| view.mode());
-                let address = self.machine.cpu.registers()[n].into();
-                let space = if data { Space::D(mode) } else { Space::I(mode) };
-                let overlay = if data { 0 } else { here.overlay };
+        // `.` is the PC. The registers are addresses of the current mode, or of the space before them.
+        let (space, rest) = match text.split_once(':') {
+            Some((space, rest)) => (Some(Names::space(space, data)?), rest),
+            None => (None, text),
+        };
+        let (base, offset) = rest.split_once('+').unwrap_or((rest, "0"));
+        let start = if base == "." && space.is_none() {
+            self.here()
+        } else if let Some(n) = REGISTERS.iter().position(|r| *r == base) {
+            let address = self.machine.cpu.registers()[n];
+            self.look(|names, view| {
+                let mode = view.mode();
+                let space = space.unwrap_or(if data { Space::D(mode) } else { Space::I(mode) });
+                let overlay = match space {
+                    Space::I(mode) => names.overlay(view, mode, address),
+                    _ => 0,
+                };
                 Place {
                     space,
                     overlay,
-                    address,
+                    address: address.into(),
                 }
-            }
-            None if base == "." => here,
-            None => return self.look(|names, view| names.parse(view, text, view.mode(), data)),
+            })
+        } else {
+            return self.look(|names, view| names.parse(view, text, view.mode(), data));
         };
         let offset = u32::from_str_radix(offset, 8)
             .map_err(|_| format!("{text:?}: an octal number after + expected"))?;
@@ -256,6 +266,29 @@ impl Kb11 {
                 view.cpu.page_status(),
                 if view.separate(mode) { "on" } else { "off" },
             );
+            let abort = view.abort();
+            if let Some(a) = &abort {
+                // The trap of the abort put the mode of the instruction into the previous mode.
+                let own = Mode::of(view.cpu.ps() << 2);
+                let at = Place {
+                    space: Space::I(own),
+                    overlay: names.overlay(view, own, a.at),
+                    address: a.at.into(),
+                };
+                let changes = a
+                    .changes
+                    .iter()
+                    .map(|&(n, by)| format!(", {} {by:+}", NAMES[n]));
+                let _ = writeln!(
+                    text,
+                    "abort: {}, {} {}, by the instruction at {}{}",
+                    a.reasons.join(", "),
+                    a.space,
+                    a.page,
+                    names.text(at),
+                    changes.collect::<String>(),
+                );
+            }
             let mut list = Vec::new();
             for data in [false, true] {
                 if data && !view.separate(mode) {
@@ -297,7 +330,19 @@ impl Kb11 {
                     }));
                 }
             }
-            Reply::ok(text, json!({ "mode": mode.name(), "pages": list }))
+            let abort = abort.map(|a| {
+                json!({
+                    "reasons": a.reasons,
+                    "space": a.space.to_string(),
+                    "page": a.page,
+                    "changes": a.changes,
+                    "instruction": format!("{:06o}", a.at),
+                })
+            });
+            Reply::ok(
+                text,
+                json!({ "mode": mode.name(), "abort": abort, "pages": list }),
+            )
         })
     }
 
@@ -306,24 +351,33 @@ impl Kb11 {
         text.map(parse).transpose()
     }
 
-    pub fn break_set(&mut self, at: &str, condition: Option<&str>) -> Result<String, String> {
+    pub fn break_set(
+        &mut self,
+        at: &str,
+        condition: Option<&str>,
+        once: bool,
+    ) -> Result<String, String> {
         let place = self.place_of(at, false)?;
         if place.address & 1 != 0 {
             return Err(format!("{at:?}: an instruction has an even address"));
         }
         // A name alone means the function, and not an address.
         let word = at.rsplit(':').next().unwrap_or(at);
-        let place =
-            if word.contains('+') || word.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
-                place
-            } else {
-                self.debugger.names.after_csv(place)
-            };
+        let place = if word.contains('+')
+            || word.starts_with(|c: char| c.is_ascii_digit())
+            || REGISTERS.contains(&word)
+        {
+            place
+        } else {
+            self.debugger.names.after_csv(place)
+        };
         let condition = self.condition(condition)?;
         let name = self.debugger.names.text(place);
         let stops = &mut self.debugger.stops;
-        let text = stops.add(What::Break(place), name, condition).to_string();
-        stops.check(&self.machine)?;
+        let text = stops
+            .add(What::Break(place), name, condition, once)
+            .to_string();
+        stops.check_last(&self.machine)?;
         Ok(format!("breakpoint {text}"))
     }
 
@@ -350,8 +404,8 @@ impl Kb11 {
             write,
         };
         let stops = &mut self.debugger.stops;
-        let text = stops.add(what, name, condition).to_string();
-        stops.check(&self.machine)?;
+        let text = stops.add(what, name, condition, false).to_string();
+        stops.check_last(&self.machine)?;
         Ok(format!("watchpoint {text}"))
     }
 
@@ -359,8 +413,9 @@ impl Kb11 {
         let mut text = String::new();
         let mut list = Vec::new();
         for stop in self.debugger.stops.list(watch) {
-            let _ = writeln!(text, "{stop}, {} times", stop.count);
-            list.push(json!({ "number": stop.number, "where": stop.name, "count": stop.count, "text": stop.to_string() }));
+            let off = if stop.on { "" } else { ", off" };
+            let _ = writeln!(text, "{stop}, {} times{off}", stop.count);
+            list.push(json!({ "number": stop.number, "where": stop.name, "count": stop.count, "on": stop.on, "once": stop.once, "text": stop.to_string() }));
         }
         if list.is_empty() {
             text = if watch {
@@ -377,6 +432,19 @@ impl Kb11 {
         match (self.debugger.stops.clear(watch, number), number) {
             (0, Some(n)) => Reply::err(format!("there is no number {n}")),
             (n, _) => Reply::ok(format!("{n} removed"), Value::Null),
+        }
+    }
+
+    pub fn turn_stops(
+        &mut self,
+        watch: bool,
+        number: Option<u64>,
+        on: bool,
+    ) -> Result<String, String> {
+        let count = self.debugger.stops.turn(&self.machine, watch, number, on)?;
+        match (count, number) {
+            (0, Some(n)) => Err(format!("there is no number {n}")),
+            (n, _) => Ok(format!("{n} turned {}", if on { "on" } else { "off" })),
         }
     }
 
@@ -434,8 +502,8 @@ impl Kb11 {
             cpu: &self.machine.cpu,
             memory: &memory,
         };
-        self.debugger.stops.stop_after_call(&view, place, sp);
-        self.debugger.stops.check(&self.machine)
+        let stops = &mut self.debugger.stops;
+        stops.stop_after_call(&self.machine, &view, place, sp)
     }
 
     pub fn trace(&mut self, on: bool) -> Reply {

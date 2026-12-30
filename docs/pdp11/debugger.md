@@ -53,7 +53,7 @@ An address is `[SPACE:]ADDRESS`:
 | Part | Values |
 |---|---|
 | `SPACE` | `phys`, `kernel`, `super` or `user`, or its first letter. `i` or `d` behind it selects the instructions or the data: `ud` or `user-d` |
-| `ADDRESS` | An octal number, a name of the file, or a name with an octal offset: `namei+12`. A name of C can be without its `_`. `.` is the PC, and `r0` to `r5` and `sp` are the addresses in these registers |
+| `ADDRESS` | An octal number, a name of the file, or a name with an octal offset: `namei+12`. A name of C can be without its `_`. `.` is the PC, and `r0` to `r5` and `sp` are the addresses in these registers. A space can be before them: `ud:r0` is a pointer of the user mode in R0 |
 
 Without a space, a number is in the current mode, and a name is in the program that has it. `disasm` then uses the
 instructions, and `mem peek` the data.
@@ -66,6 +66,18 @@ A program of 2.11BSD with overlays has more than one function at the same addres
   also show an overlay that is not in its page, because all of them are in the memory.
 - **A program:** the word `__ovno` has the number of the current overlay. The other overlays are not visible.
 - **A function that waits for a call:** `csv` puts the number of the overlay below the saved R5.
+
+## An abort of the memory management
+
+After an abort, MMR0, MMR1 and MMR2 keep their state until the handler writes MMR0. `mmu show` then has a line for it:
+
+```
+abort: a write to a page only for reads, user-d 1, by the instruction at 4, R1 +2, R2 -2
+```
+
+The changes of the registers are those that the instruction made before the abort. The PC on the stack is not the address of the
+instruction: it is behind the words that the processor read. The trap handler of 2.11BSD (`mch_trap.s`) writes the three registers into
+`ssr` and clears the abort. `w phys:250 --read` stops the machine before that, and `x ssr 3` shows them later.
 
 ## Limits
 
@@ -89,6 +101,7 @@ c
 | Command | The machine stops |
 |---|---|
 | `break set WHERE [COND]` | Before the instruction at a place |
+| `break once WHERE [COND]` | As `break set`, but only one time: the breakpoint then goes away |
 | `watch set WHERE [COND]` | After an instruction or a device that writes a word. With `--read`, after an instruction that reads it |
 | `cpu next` | After the next instruction. A call, and a trap instruction as EMT, runs to its end |
 | `cpu finish` | At the return from the current function of C |
@@ -102,6 +115,11 @@ c
 - **A word:** the address of a watchpoint becomes physical when the command is given. It can be a register of a device or of the
   processor. A vector is a word too: a read of `phys:250` is an error of the memory management.
 - **A condition:** `COND` is a comparison, for example `r0=5`, `*nproc>=12` or `count=20.` ([`console.md`](console.md)).
+- **Only for one program:** `*_u+76` is the start of the name of the current program in 2.11BSD (`u_comm`), and `*_u+72` is the
+  address of its process (`u_procp`). `b namei *_u+76=71554` stops only in `ls`, because 071554 is the word with these two
+  letters.
+- **Off and on:** `break off N` keeps a breakpoint with its condition, but the machine does not stop there. `break on N` turns
+  it on again. Without `N`, they are for all breakpoints. `watch off` and `watch on` are the same for watchpoints.
 
 After a stop, `cpu step` and `cpu continue` go on as if the machine did not stop. If the stop is between an interrupt and the
 first instruction of its handler, a run with a record permits no input before `cpu step`.
@@ -114,6 +132,7 @@ no work for it.
 The logic has places for four breakpoints and two watchpoints ([`core.md`](core.md), "The stops of a debugger"). The conditions,
 the overlays and the counts are the same as with `--cpu soft`, because the PS decides about each stop. The differences:
 
+- A breakpoint that is off needs no place.
 - `cpu next` and `cpu finish` need one of the four places for the time of their run. Two breakpoints at the same address, for
   example in two overlays, need only one place.
 - A breakpoint at a physical address needs `--cpu soft`.

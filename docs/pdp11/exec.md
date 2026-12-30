@@ -70,7 +70,8 @@ there. If one result is different, the program stops with an error, as `kb11-cos
 
 - A sample starts with 150,000 instructions that fill the caches and the predictors. They are not in the result. The next
   150,000 instructions count. The next sample starts 2,000,000 instructions after the start of the last one.
-- `--sample W,N,P` changes these three numbers. If `W` is 0 and `N` is `P`, all instructions count.
+- `--sample W,N,P` changes these three numbers. If `W` is 0 and `N` is `P`, all instructions count. With a fourth number,
+  the first sample starts after so many instructions, and not at the start of the program.
 - If a run is so short that no sample gets to the instructions that count, all of them count. The report says this.
 - With `--function NAME`, a sample starts at a call of this function. The report has all instructions of the function.
 - The instructions of the kernel of 2.11BSD are not there, so the report has only the work of the user mode.

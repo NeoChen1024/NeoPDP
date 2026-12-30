@@ -17,6 +17,18 @@ pub struct Counts {
     pub instructions: u64,
     pub clocks: u64,
     pub stops: u64,
+    /// If it is there, it gets the place of each instruction: the PS, the PC, and the physical address of the page. `None`
+    /// is an interrupt.
+    pub places: Option<Vec<Option<(u16, u16, u32)>>>,
+}
+
+impl Counts {
+    fn place<B: Words>(&mut self, m: &mut Machine<B>) {
+        if let Some(places) = &mut self.places {
+            let pc = m.cpu.registers()[7];
+            places.push(Some((m.cpu.ps(), pc, m.code_page(pc))));
+        }
+    }
 }
 
 fn state<B: Words>(m: &Machine<B>) -> Record {
@@ -120,10 +132,14 @@ pub fn compare<B: Words>(
                         ));
                     }
                     if request.kind == Kind::Vector {
+                        if let Some(places) = &mut counts.places {
+                            places.push(None);
+                        }
                         let vector = m.interrupt();
                         m.memory.accesses.push_front((request, vector));
                         ahead = Some((None, stores));
                     } else {
+                        counts.place(m);
                         ahead = Some((m.word(), stores));
                         m.step();
                     }
@@ -183,6 +199,7 @@ pub fn compare<B: Words>(
                                 context(m, last)
                             ));
                         }
+                        counts.place(m);
                         m.step();
                         m.memory.skip_own(None);
                         if interrupt || !m.memory.accesses.is_empty() {
@@ -214,6 +231,10 @@ pub fn compare<B: Words>(
     };
     counts.clocks += clocks;
     counts.instructions += n;
+    if let (Some(places), true) = (&mut counts.places, ahead.is_some()) {
+        // The core left the last one to the PS.
+        places.pop();
+    }
     if cause == Cause::Time {
         return Err(format!(
             "no stop after {n} of {limit} instructions in {clocks} clocks; {}",

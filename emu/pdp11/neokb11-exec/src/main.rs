@@ -7,9 +7,7 @@ mod files;
 mod image;
 mod names;
 mod process;
-mod report;
 mod space;
-mod symbols;
 mod system;
 mod terminal;
 
@@ -18,8 +16,9 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use detail::Recorder;
+use kb11_mca::programs::{Run, report};
+use kb11_mca::symbols::Library;
 use names::Names;
-use symbols::Library;
 use system::System;
 
 const USAGE: &str = "usage: neokb11-exec [OPTION...] PROGRAM [ARGUMENT...]
@@ -34,8 +33,10 @@ PROGRAM is the name of an executable file in the root directory, or a name witho
   --detail          the clocks on the core in the PL: samples of the run on its Verilator model, and a report on
                     the standard error output
   --function NAME   the samples start at calls of this function, and the report has all its instructions
-  --sample W,N,P    a sample has N instructions that count, after W that fill the caches. The next one starts P
-                    instructions after the start of the last one (default 150000,150000,2000000)
+  --sample W,N,P[,F]
+                    a sample has N instructions that count, after W that fill the caches. The next one starts P
+                    instructions after the start of the last one (default 150000,150000,2000000), and the first one after
+                    F instructions (default 0)
   --lines N         the lines of each table of the report (default 20)
   --testbench FILE  (default build/tb/kb11/tb_mca)";
 
@@ -66,6 +67,7 @@ fn run(mut arguments: std::iter::Peekable<impl Iterator<Item = String>>) -> Resu
         warm: 150_000,
         count: 150_000,
         period: 2_000_000,
+        first: 0,
         lines: 20,
     };
     let number = |text: &str| {
@@ -101,11 +103,12 @@ fn run(mut arguments: std::iter::Peekable<impl Iterator<Item = String>>) -> Resu
             "--lines" => options.lines = number(&value()?)? as usize,
             "--sample" => {
                 let text = value()?;
-                let [warm, count, period] = text.split(',').collect::<Vec<_>>()[..] else {
-                    return Err(format!("{text}: three numbers expected"));
+                let numbers: Vec<_> = text.split(',').map(number).collect::<Result<_, _>>()?;
+                (options.warm, options.count, options.period, options.first) = match numbers[..] {
+                    [warm, count, period] => (warm, count, period, 0),
+                    [warm, count, period, first] => (warm, count, period, first),
+                    _ => return Err(format!("{text}: three or four numbers expected")),
                 };
-                (options.warm, options.count, options.period) =
-                    (number(warm)?, number(count)?, number(period)?);
                 if options.count == 0 {
                     return Err(format!("{text}: a sample needs instructions"));
                 }
@@ -184,7 +187,15 @@ fn run(mut arguments: std::iter::Peekable<impl Iterator<Item = String>>) -> Resu
                 "no program with the names of its functions called {name}"
             ));
         }
-        eprint!("{}", report::report(detail, &sums, warm, instructions));
+        let run = Run {
+            programs: &detail.programs,
+            samples: detail.samples,
+            instructions,
+            warm,
+            function: detail.options.function.as_deref(),
+            lines: detail.options.lines,
+        };
+        eprint!("{}", report(&run, &sums));
     }
     // As the shell does it: 128 and the number of the signal.
     status.map(|s| {

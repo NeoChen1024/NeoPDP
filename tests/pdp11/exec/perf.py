@@ -23,6 +23,22 @@ TEXT = 200_000
 SAMPLE = 100_000  # instructions to fill the caches, and those that count
 
 
+def workloads():
+    lines = (HERE / "workloads").read_text().splitlines()
+    return dict(line.split(": ", 1) for line in lines if line and not line.startswith("#"))
+
+
+def table(parts, count):
+    """The functions by the mean of their part of the clocks in `count` workloads."""
+    print(f"\n{'function':16}{'mean %':>7}{'in':>4}  most in")
+    order = sorted(parts, key=lambda f: -sum(parts[f].values()))
+    for function in order[:40]:
+        found = parts[function]
+        most = sorted(found.items(), key=lambda f: -f[1])[:3]
+        many = sum(c >= 1 for c in found.values())
+        print(f"{function:16}{sum(found.values()) / count:7.2f}{many:4}  " + ", ".join(f"{w} {c:.0f}" for w, c in most))
+
+
 def files(work, root):
     """The input of a workload, in a new directory."""
     shutil.rmtree(work, ignore_errors=True)
@@ -52,7 +68,9 @@ def run(a, name, commands):
     total = int(re.search(r"^neokb11-exec: (\d+) instructions", text, re.M)[1])
     period = max(total // a.samples, 2 * SAMPLE)
     files(work, a.root)
-    report = execute("--detail", "--lines", "100000", "--sample", f"{SAMPLE},{SAMPLE},{period}")
+    # Each sample is in the middle of its part of the run. The start of a program is not like the rest of it.
+    first = (period - 2 * SAMPLE) // 2
+    report = execute("--detail", "--lines", "100000", "--sample", f"{SAMPLE},{SAMPLE},{period},{first}")
     (a.out / f"{name}.txt").write_text(report)
     if "Instructions for each clock" not in report:
         sys.exit(f"{name}: {report[-1000:]}")
@@ -74,9 +92,7 @@ def main():
     p.add_argument("names", nargs="*")
     a = p.parse_args()
     a.out, a.exec, a.root = a.out.resolve(), a.exec.resolve(), a.root.resolve()
-    lines = (HERE / "workloads").read_text().splitlines()
-    work = dict(line.split(": ", 1) for line in lines if line and not line.startswith("#"))
-    work = {k: v for k, v in work.items() if not a.names or k in a.names}
+    work = {k: v for k, v in workloads().items() if not a.names or k in a.names}
     with ThreadPoolExecutor(a.jobs) as pool:
         reports = dict(zip(work, pool.map(lambda w: run(a, *w), work.items())))
 
@@ -94,13 +110,7 @@ def main():
         best = sorted(sums.items(), key=lambda f: -f[1])[:5]
         top = ", ".join(f"{f} {c:.0f}" for f, c in best if c >= 1)
         print(f"{name:10}{total / 1e6:9.1f}{rate:6.2f}{total / rate / 1e6:8.1f}{100 - own:11.0f}  {top}")
-    print(f"\n{'function':16}{'mean %':>7}{'in':>4}  most in")
-    order = sorted(parts, key=lambda f: -sum(parts[f].values()))
-    for function in order[:40]:
-        found = parts[function]
-        most = sorted(found.items(), key=lambda f: -f[1])[:3]
-        many = sum(c >= 1 for c in found.values())
-        print(f"{function:16}{sum(found.values()) / len(reports):7.2f}{many:4}  " + ", ".join(f"{w} {c:.0f}" for w, c in most))
+    table(parts, len(reports))
 
 
 if __name__ == "__main__":

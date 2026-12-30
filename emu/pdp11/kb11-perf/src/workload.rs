@@ -53,6 +53,11 @@ impl Workload {
         })
     }
 
+    /// Only the text of the last `expect` is missing: the last commands of the script work.
+    pub fn is_at_the_end(&self) -> bool {
+        self.steps.len() == 1
+    }
+
     /// Does the steps that are due. Returns false after the last one. The files are in
     /// `directory`.
     pub fn work(&mut self, m: &mut Machine, directory: &Path) -> Result<bool, String> {

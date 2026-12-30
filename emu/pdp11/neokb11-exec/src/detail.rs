@@ -2,7 +2,7 @@
 //! records the state of the processor and what the system calls change in the memory. Other threads do the same
 //! instructions again on the Verilator model of the core with tb/pdp11/core/kb11_probe.sv, and compare each result.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
@@ -12,12 +12,12 @@ use kb11_core_soft::{Cpu, State};
 use kb11_cosim::bench::{Bench, R, Times};
 use kb11_cosim::compare::{Counts, Stop, compare};
 use kb11_cosim::machine::{Machine, Words};
-use kb11_mca::totals::{Lost, Row, Totals};
-use kb11_mca::trace::Trace;
+use kb11_mca::programs::{Place, Program, Sums};
+use kb11_mca::symbols::{Library, Symbols};
+use kb11_mca::totals::Row;
 
 use crate::process::Process;
 use crate::space::Space;
-use crate::symbols::{Library, Symbols};
 
 #[derive(Clone)]
 pub struct Options {
@@ -29,16 +29,10 @@ pub struct Options {
     pub warm: u64,
     pub count: u64,
     pub period: u64,
+    /// The instructions before the first sample.
+    pub first: u64,
     /// The lines of each table of the report.
     pub lines: usize,
-}
-
-/// An executable file.
-pub struct Program {
-    pub name: String,
-    /// Two files can have the same name.
-    hash: u64,
-    pub symbols: Symbols,
 }
 
 /// The memory of a process at the start of a part of a sample.
@@ -63,32 +57,6 @@ struct Part {
     code: Code,
     /// It is not one of those that only fill the caches.
     counts: bool,
-}
-
-/// An instruction of a program: the program, the overlay and the address.
-pub type Place = (usize, u16, u16);
-
-/// The sums of samples.
-#[derive(Clone, Default)]
-pub struct Sums {
-    pub totals: Totals,
-    pub rows: BTreeMap<Place, (Row, [u16; 3])>,
-    /// The core left these to the PS. They have no clocks.
-    pub alone: u64,
-}
-
-impl Sums {
-    fn merge(&mut self, other: Self) {
-        self.totals.merge(&other.totals);
-        self.alone += other.alone;
-        for (place, (row, words)) in other.rows {
-            self.rows
-                .entry(place)
-                .or_insert_with(|| (Row::default(), words))
-                .0
-                .merge(&row);
-        }
-    }
 }
 
 /// Those that count, and those before them.
@@ -116,6 +84,8 @@ enum Phase {
 pub struct Recorder {
     pub options: Options,
     pub programs: Vec<Program>,
+    /// Those of the files: two programs can have the same name.
+    hashes: Vec<u64>,
     library: Library,
     phase: Phase,
     time: u64,
@@ -142,10 +112,11 @@ impl Recorder {
         });
         Self {
             workers: workers.collect(),
+            phase: Phase::Rests(options.first),
             options,
             programs: Vec::new(),
+            hashes: Vec::new(),
             library,
-            phase: Phase::Rests(0),
             time: 0,
             parts: Vec::new(),
             known: HashMap::new(),
@@ -159,16 +130,13 @@ impl Recorder {
         let mut hasher = DefaultHasher::new();
         file.hash(&mut hasher);
         let hash = hasher.finish();
-        if let Some(n) = self
-            .programs
-            .iter()
-            .position(|p| p.name == name && p.hash == hash)
-        {
+        let mut known = self.programs.iter().zip(&self.hashes);
+        if let Some(n) = known.position(|(p, &h)| p.name == name && h == hash) {
             return n;
         }
+        self.hashes.push(hash);
         self.programs.push(Program {
             name: name.into(),
-            hash,
             symbols: Symbols::new(file, &self.library),
         });
         self.programs.len() - 1
@@ -277,7 +245,10 @@ impl Recorder {
     /// The sample is complete.
     fn close(&mut self) {
         self.known.clear();
-        self.phase = Phase::Rests(self.time.max(self.samples as u64 * self.options.period));
+        self.phase = Phase::Rests(
+            self.time
+                .max(self.options.first + self.samples as u64 * self.options.period),
+        );
         let parts = std::mem::take(&mut self.parts);
         if let Some(send) = &self.send
             && !parts.is_empty()
@@ -349,12 +320,12 @@ fn sample(parts: Vec<Part>, testbench: &str) -> Result {
 
 fn run(bench: &mut Bench, mut code: Code, space: &mut Space, sums: &mut Sums) -> R<()> {
     // The addresses of the instructions, and their words.
-    let mut addresses = Vec::with_capacity(code.instructions as usize);
+    let mut addresses: Vec<Place> = Vec::with_capacity(code.instructions as usize);
     let (mut cpu, mut copy) = (code.cpu.clone(), space.clone());
     for _ in 0..code.instructions {
         let pc = cpu.registers()[7];
-        addresses.push(pc);
         let place = (code.program, code.overlay, pc);
+        addresses.push(place);
         sums.rows.entry(place).or_insert_with(|| {
             let words = [0, 2, 4].map(|k| copy.instruction(pc.wrapping_add(k)));
             (Row::default(), words)
@@ -382,30 +353,8 @@ fn run(bench: &mut Bench, mut code: Code, space: &mut Space, sums: &mut Sums) ->
             &mut counts,
             &mut last,
         )?;
-        let trace = Trace::new(&bench.probe)?;
         let (now, after) = rest.split_at(counts.instructions as usize);
-        if trace.instructions.len() != now.len() {
-            let n = trace.instructions.len();
-            return Err(format!(
-                "the testbench gave {n} instructions in place of {}: does it have kb11_probe.sv?",
-                now.len()
-            ));
-        }
-        let mut before = 0;
-        for (times, &pc) in trace.instructions.iter().zip(now) {
-            let lost = Lost::new(before, times);
-            before = times.ends;
-            sums.totals.add_instruction(lost);
-            if let Some((row, _)) = sums.rows.get_mut(&(code.program, code.overlay, pc)) {
-                row.add(times, lost);
-            }
-        }
-        // The clocks behind the last end belong to the stop.
-        trace
-            .clocks
-            .iter()
-            .take(before as usize)
-            .for_each(|clock| sums.totals.add_clock(clock));
+        sums.add(&bench.probe, now)?;
         rest = after;
         if let Stop::Alone(_) = stop {
             sums.alone += 1;

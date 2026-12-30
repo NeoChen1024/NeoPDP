@@ -105,6 +105,15 @@ cosim-exec-pdp11: $(BSD_ROOT).stamp $(TB_KB11_MCA) neokb11-exec ## All instructi
 perf-exec-pdp11: $(BSD_ROOT).stamp $(TB_KB11_MCA) neokb11-exec ## The clocks of common programs of 2.11BSD on the core, by function (WORKLOADS)
 	$(NICE) $(PYTHON) tests/pdp11/exec/perf.py --out $(OUT)/perf-exec --exec $(BIN)/neokb11-exec --root $(BSD_ROOT) $(WORKLOADS)
 
+# The same workloads in 2.11BSD on the complete machine: the functions of its kernel (docs/pdp11/mca.md, "The kernel").
+# KERNEL_DISK is another disk, for example that of bsd-world.
+KERNEL_DISK ?= $(BSD)/net.dsk
+KERNEL_JOBS ?= $(shell expr $$(nproc) / 2)
+.PHONY: perf-kernel-pdp11
+perf-kernel-pdp11: $(KERNEL_DISK) $(TB_KB11_MCA) neokb11 kb11-mca ## The clocks of the kernel of 2.11BSD on the core, by function (WORKLOADS)
+	$(NICE) $(PYTHON) tests/pdp11/exec/kernel.py --out $(OUT)/perf-kernel --neokb11 $(BIN)/neokb11 \
+	    --kernel $(BIN)/kb11-kernel --testbench $(TB_KB11_MCA) --disk $(KERNEL_DISK) --jobs $(KERNEL_JOBS) $(WORKLOADS)
+
 # Faster functions for the C library of 2.11BSD (docs/pdp11/libc.md)
 .PHONY: libc-pdp11
 libc-pdp11: $(BSD_ROOT).stamp neokb11-exec ## Faster functions for libc of 2.11BSD: random tests, also of those of the system

@@ -22,6 +22,8 @@ pub struct Library(Vec<Member>);
 /// other part of the program has the same ones.
 const WORDS: usize = 4;
 
+/// The name of all thunks. A call of a function in an overlay goes through its thunk.
+const THUNK: &str = "thunks";
 const TEXT: u8 = 2;
 const EXTERNAL: u8 = 0o40;
 
@@ -71,10 +73,17 @@ impl Symbols {
             }
             let bytes = strings.get(string..)?.split(|&b| b == 0).next()?;
             let name = String::from_utf8_lossy(bytes).into_owned();
-            // The compiler gives each function a second name with `~`, and the assembler can leave its own labels.
-            if name.is_empty() || name.starts_with(['~', 'L']) || name.ends_with(".o") {
+            // The assembler can leave its own labels.
+            if name.is_empty() || name.starts_with('L') || name.ends_with(".o") {
                 continue;
             }
+            // The compiler gives each function a second name with `~`. A function in an overlay has only this one at its
+            // code: the other name is that of its thunk, in the text that is always there.
+            let (name, overlay) = match name.strip_prefix('~') {
+                Some(own) => (format!("_{own}"), overlay),
+                None if overlay != 0 && usize::from(value) < text? => (THUNK.into(), 0),
+                None => (name, overlay),
+            };
             let place = names
                 .entry((overlay.into(), value))
                 .or_insert_with(|| name.clone());
@@ -249,7 +258,8 @@ mod tests {
             ("~main", 2, 0, 0o20),
             ("_table", 0o43, 0, 0o24),
             ("_help", 2, 0, 0o30),
-            ("_far", 0o42, 2, 0o20000),
+            ("_far", 0o42, 2, 2),
+            ("~far", 2, 2, 0o20000),
             ("L12", 2, 0, 0o32),
         ];
         for stripped in [0, 1] {
@@ -257,14 +267,15 @@ mod tests {
                 &file(0o431, stripped, &[8, 8, 6], &all),
                 &Library::default(),
             );
-            assert_eq!(s.0.len(), 3);
+            assert_eq!(s.0.len(), 4);
+            assert_eq!(s.function(0, 6), Some(((0, 2), THUNK)));
             assert_eq!(s.find("main"), Some((0, 0o20)));
             assert_eq!(s.find("_far"), Some((2, 0o20000)));
             assert_eq!(s.find("table"), None);
             assert_eq!(s.function(0, 0o34), Some(((0, 0o30), "_help")));
             assert_eq!(s.function(2, 0o20002), Some(((2, 0o20000), "_far")));
             assert_eq!(s.function(1, 0o26), Some(((0, 0o20), "_main")));
-            assert_eq!(s.function(0, 0o16), None);
+            assert_eq!(s.function(0, 0), None);
         }
     }
 

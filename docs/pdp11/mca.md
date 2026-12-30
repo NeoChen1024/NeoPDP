@@ -63,6 +63,22 @@ the wrong guesses of a branch.
 A floating point instruction has the name of its form for single precision and short integers, as in
 `spec/pdp11/instructions.toml`. The FPS selects the other forms.
 
+## The kernel
+
+`kb11-kernel` gives the clocks of the kernel of 2.11BSD, by function. `make perf-kernel-pdp11` runs it for the 19 workloads
+of [`make perf-exec-pdp11`](exec.md), with 16 samples of each one. `KERNEL_DISK` selects another disk, and `WORKLOADS` some
+of the workloads. The reports are in `build/perf-kernel/`.
+
+- 2.11BSD runs on `kb11-machine`, with `kb11-core-soft` as its processor. In a sample, the model of the core does the same
+  instructions, with a comparison of each one.
+- The names come from `/unix` and `/netnix`. The code in the memory shows which overlay a page has.
+- `thunks` is the code through which a call gets to a function in an overlay. `user` has all of the user mode, and
+  `interrupts` the clocks in which the core takes an interrupt.
+- The line clock has the rate of the board: a tick for each 1.5 million instructions. The time of the disk is not in the
+  result.
+- The core leaves some instructions to the PS, for example an access to a register of a device. They have no clocks, and the
+  report has their number.
+
 ## The test of the speed
 
 `tests/pdp11/clocks/` has small programs, one for each part of the core: the ALUs, the loads and stores, the units for
@@ -78,6 +94,6 @@ is then a part of the commit. `make mutate` uses the same test.
 | File | Contents |
 |---|---|
 | `tb/pdp11/core/kb11_probe.sv` | The observation points: a line for each clock, which its comment describes. `bind` connects it to the core, so that the core has no code for it |
-| `emu/pdp11/kb11-mca/` | The program: the assembly, the run, and the report. Its library has the trace and the sums, also for [`neokb11-exec`](exec.md) |
+| `emu/pdp11/kb11-mca/` | The programs `kb11-mca` and `kb11-kernel`. Their library has the trace, the sums, the names of the functions and the report on them, also for [`neokb11-exec`](exec.md) |
 | `emu/pdp11/kb11-cosim/` | The library with the testbench and the comparison |
 | `emu/pdp11/kb11-core-soft/src/disasm.rs` | The disassembler, from the instruction table. `make check` compares it with SIMH for all instruction words |

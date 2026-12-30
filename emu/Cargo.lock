@@ -746,6 +746,8 @@ version = "0.1.0"
 dependencies = [
  "kb11-core-soft",
  "kb11-cosim",
+ "kb11-machine",
+ "kb11-perf",
 ]
 
 [[package]]

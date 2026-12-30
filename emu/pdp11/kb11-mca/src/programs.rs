@@ -1,13 +1,76 @@
-//! The report of the samples.
+//! The clocks of programs on the core, by function and by instruction, and the report on them.
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use kb11_core_soft::disasm::disassemble;
-use kb11_mca::totals::Row;
+use kb11_cosim::bench::R;
 
-use crate::detail::{Place, Program, Recorder, Sums};
+use crate::symbols::Symbols;
+use crate::totals::{Lost, Row, Totals};
+use crate::trace::Trace;
+
+/// An executable file.
+pub struct Program {
+    pub name: String,
+    pub symbols: Symbols,
+}
+
+/// An instruction of a program: the program, the overlay and the address.
+pub type Place = (usize, u16, u16);
+
+/// The sums of samples.
+#[derive(Clone, Default)]
+pub struct Sums {
+    pub totals: Totals,
+    /// Each instruction, with its words.
+    pub rows: BTreeMap<Place, (Row, [u16; 3])>,
+    /// The core left these to the PS. They have no clocks.
+    pub alone: u64,
+}
+
+impl Sums {
+    /// Adds a run of the core. `places` has its instructions, which are in the rows already.
+    pub fn add(&mut self, probe: &str, places: &[Place]) -> R<()> {
+        let trace = Trace::new(probe)?;
+        if trace.instructions.len() != places.len() {
+            return Err(format!(
+                "the testbench gave {} instructions in place of {}: does it have kb11_probe.sv?",
+                trace.instructions.len(),
+                places.len()
+            ));
+        }
+        let mut before = 0;
+        for (times, place) in trace.instructions.iter().zip(places) {
+            let lost = Lost::new(before, times);
+            before = times.ends;
+            self.totals.add_instruction(lost);
+            if let Some((row, _)) = self.rows.get_mut(place) {
+                row.add(times, lost);
+            }
+        }
+        // The clocks behind the last end belong to the stop.
+        trace
+            .clocks
+            .iter()
+            .take(before as usize)
+            .for_each(|clock| self.totals.add_clock(clock));
+        Ok(())
+    }
+
+    pub fn merge(&mut self, other: Self) {
+        self.totals.merge(&other.totals);
+        self.alone += other.alone;
+        for (place, (row, words)) in other.rows {
+            self.rows
+                .entry(place)
+                .or_insert_with(|| (Row::default(), words))
+                .0
+                .merge(&row);
+        }
+    }
+}
 
 struct Report<'a> {
     programs: &'a [Program],
@@ -68,7 +131,17 @@ impl Report<'_> {
 
     fn text(&self, place: Place, words: [u16; 3]) -> String {
         let (program, overlay, address) = place;
-        disassemble(words, address, &|a| self.name((program, overlay, a))).0
+        let symbols = &self.programs[program].symbols;
+        let own = symbols.function(overlay, address).map(|f| f.0);
+        // An operand can be an address of the data, which is another one than that of the code. So only the start of a
+        // function and the places in this one have a name.
+        let name = |a| match symbols.function(overlay, a) {
+            Some((start, _)) if start.1 == a || Some(start) == own => {
+                self.name((program, overlay, a))
+            }
+            _ => format!("{a:o}"),
+        };
+        disassemble(words, address, &name).0
     }
 
     /// The instructions with the most clocks.
@@ -173,22 +246,36 @@ fn mean(row: &Row) -> String {
     )
 }
 
-/// `instructions` is the number of all instructions of the run.
-pub fn report(recorder: &Recorder, sums: &Sums, warm: bool, instructions: u64) -> String {
+/// What was measured.
+pub struct Run<'a> {
+    pub programs: &'a [Program],
+    pub samples: usize,
+    /// The number of all instructions.
+    pub instructions: u64,
+    /// The instructions that fill the caches are not in the sums.
+    pub warm: bool,
+    /// The report has the instructions of this function in place of those with the most clocks.
+    pub function: Option<&'a str>,
+    /// The lines of each table.
+    pub lines: usize,
+}
+
+pub fn report(run: &Run, sums: &Sums) -> String {
     let report = Report {
-        programs: &recorder.programs,
+        programs: run.programs,
         sums,
-        lines: recorder.options.lines,
+        lines: run.lines,
     };
     let totals = &sums.totals;
     let mut out = format!(
-        "Samples: {}\nInstructions in them: {} of {instructions}\nClocks of these: {}\nInstructions for each clock: {:.2}\n",
-        recorder.samples,
+        "Samples: {}\nInstructions in them: {} of {}\nClocks of these: {}\nInstructions for each clock: {:.2}\n",
+        run.samples,
         totals.instructions,
+        run.instructions,
         totals.clocks,
         totals.instructions as f64 / totals.clocks.max(1) as f64
     );
-    if !warm {
+    if !run.warm {
         out +=
             "The run is so short that the instructions which fill the caches are in the result.\n";
     }
@@ -212,7 +299,7 @@ pub fn report(recorder: &Recorder, sums: &Sums, warm: bool, instructions: u64) -
         )
     };
     report.shared(&mut out, "The functions", &report.groups(functions));
-    match &recorder.options.function {
+    match run.function {
         Some(name) => report.function(&mut out, name),
         None => report.instructions(&mut out),
     }

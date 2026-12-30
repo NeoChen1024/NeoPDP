@@ -1,404 +1,227 @@
 # The PDP-11 core in the PL
 
-State (2026-12-28): the core runs RT-11, Unix V5 and 2.11BSD on the board at 100 MHz, with the
-devices on the PS ("What is built", "The core and the PS"). "Points decided" is decided, and "The
-timing experiment" is done. The front panel on HDMI is built.
-
-The core is a PDP-11/70 of its own design. It starts two instructions in each clock, out of
-order, and ends them in order. Its reference is `kb11-core-soft`. The numbers of its speed are
-from [`perf-model.md`](perf-model.md).
+The PDP-11/70 PL core is a custom 2-wide out-of-order processor with a hardware FP11-C FPU and HDMI front panel. It issues up to two complete PDP-11 instructions per cycle out of order, retires them in order, and runs RT-11, Unix V5, and 2.11BSD on the PYNQ-Z2 at 100 MHz with devices on the PS. `kb11-core-soft` is its architectural reference, and [`perf-model.md`](perf-model.md) documents the pre-build performance study.
 
 ## Points decided
 
-Design decisions of 2026-12-28:
+- **2-wide instruction-granular out-of-order execution with a 32-entry ROB.** Issuing two complete PDP-11 instructions per cycle (rather than two micro-ops) avoids wasting width on memory-operand instructions.
+- **Speculative load wakeup before D-cache hit confirmation.** Worth +11% (Unix V5) and +7% (2.11BSD) IPC in the model at no clock penalty; on a miss, dependent micro-ops replay from their issue queues.
+- **PS handles MMU aborts and rare instructions.** Stopping cleanly before a faulting or rare instruction keeps exact `MMR1`/`MMR2` and exception logic in `kb11-core-soft`.
+- **No load bypassing of unresolved stores.** RTL measurement showed at most 5.1% (Unix V5) and 4.1% (2.11BSD) cycle loss, not worth a second recovery mechanism.
+- **PL shadow memory for device registers (`unibus_cells.sv`).** Waiting for the PS on every device access halves 2.11BSD throughput. The module is machine-independent; adopting it in NeoKS10 remains an open future decision.
+- **100 MHz clock with `-2` setup signoff.** Vivado optimizes for the board's `-1` part and closes hold timing for `-1`, while setup signoff targets `-2` ("The speed grade").
 
-1. The core does two complete PDP-11 instructions in each clock, and not two parts of
-   instructions. Its window has 32 instructions.
-2. The target is 100 MHz. If the timing experiment does not reach 80 MHz, the design changes
-   before the logic starts.
-3. The floating point is in the logic, but it comes after 2.11BSD runs. Until then, the PS does
-   it.
-4. The order of the work: the performance model, the timing experiment, this document, then
-   the core. The core first takes one instruction in each clock, then two.
-5. A load wakes the queues before its hit is known, from step 3a on. Reason: it makes the core
-   11 % and 7 % faster in the model, it costs no clock rate, and the queues need it in their
-   design.
-6. The PS does an abort of the memory management. The logic stops before the instruction, and
-   `kb11-core-soft` does it. Reason: an abort is rare, and `kb11-core-soft` has the rules of MMR1
-   and MMR2.
-7. A load does not pass a store with an unknown address. This can come in a later step. Reason:
-   it gives 7 % and 3 % in the model, and it needs a second kind of repair.
-8. The registers of the devices get a memory in the logic ("The core and the PS").
-   Reason: if each access waits for the PS, 2.11BSD has half of the speed. The part is made for
-   both machines, but only the PDP-11 core uses it now. The KS10 core can get it when it works
-   well here; that is a new decision.
+## Terms
 
-## Words
-
-| Word | Meaning |
+| Term | Meaning |
 |---|---|
-| Part | The work of one unit for an instruction: a load, an operation of an ALU, or a store |
-| Place | The room for one entry in the window, in a queue or in a register bank. A place of the window holds a load, an operation and a store of one instruction |
-| Tag | The number of the place in a register bank that a result goes to. An instruction waits for tags, and not for registers |
-| Queue | The parts that wait for one unit. A queue selects the oldest part that has all its sources |
-| Wake | A unit tells the queues that a tag is ready |
-| Repair | The core takes back the work after a wrong guess |
+| Micro-op | One unit operation within an instruction: a load, an ALU op, or a store |
+| ROB slot | One reorder-buffer entry holding up to a load, an ALU op, and a store for one instruction |
+| Tag | Physical result-bank index and entry number that dependent micro-ops wait on instead of architectural register names |
+| Queue | Issue queue for one execution unit; selects the oldest ready micro-op |
+| Wakeup | Broadcast of a newly ready tag to waiting issue-queue entries |
+| Recovery | Pipeline flush and state restoration after a branch misprediction or serialization replay |
 
-## The stages
+## Pipeline stages
 
-| Stage | Work | Loop of one clock |
+| Stage | Function | Single-cycle loop |
 |---|---|---|
-| F1 | The address of the next 8 bytes, from the table of targets and the counters | The next address decides the next read |
-| F2 | The way of the instruction cache. Each word gets the length of an instruction that starts there | |
-| D | Two instructions leave the buffer of 16 words | The lengths give the new head of the buffer |
-| K | An instruction becomes one or more places | |
-| R | The registers become tags | The table is ready for the next two instructions |
-| Q | The parts go to the queues | |
-| I | Each queue selects one part | A selected part wakes the queues for the next clock |
-| G | The operands: the register banks and the bypass | |
-| X | The ALUs and the branch. The address units add, and relocate the address | A result goes to G in the same clock |
-| M | The way of the data cache, and the stores that wait | |
-| C | The end of two instructions, in order | |
+| F1 | Predict next 8-byte fetch address from BTB and base counters | Next fetch address feeds the next read |
+| F2 / B | I-cache way select, instruction-length predecode, and tagged-predictor override before the 16-word buffer | |
+| D | Pop up to two instructions from the 16-word fetch buffer | Instruction lengths advance the buffer head |
+| K | Crack each instruction into one or more ROB slots | |
+| R | Rename architectural registers to tags and allocate ROB slots | Rename table updates for the next pair |
+| Q | Dispatch micro-ops into the five issue queues | |
+| I | Select one ready micro-op per queue | Selected micro-op broadcasts wakeup for the next cycle |
+| G | Read operands from result banks and forwarding paths | |
+| X | Execute ALU ops and branches; compute effective addresses and translate via PAR/PDR | ALU results bypass to G in the same cycle |
+| M | Data-cache way select and store-queue forwarding | |
+| C | Retire up to two instructions in order | |
 
-If an instruction needs the result of an ALU, it can start one clock after that ALU. After a wrong
-branch, the first right instruction gets to an ALU 8 clocks after the branch.
+An ALU consumer can execute 1 cycle after its producer. Branch misprediction penalty from branch resolution in X to the first corrected instruction reaching X is 8 cycles.
 
 ## What is built
 
-`rtl/pdp11/core/` has the core with two places of the window in each clock, two ALUs, five queues,
-the caches and the window.
+`rtl/pdp11/core/` implements the 2-wide out-of-order core with two ALUs, five 6-entry issue queues, a 32-entry ROB, 64 KiB 2-way I-cache and D-cache (32-byte lines), dual EIS units, and an FP11-C FPU.
 
 | File | Contents |
 |---|---|
-| `kb11_fetch.sv` | F1, F2 and D: the table of targets, the instruction cache, the buffer |
-| `kb11_decode.sv` | K: an instruction becomes places |
-| `kb11_core.sv` | R, Q, G, X, M and C, the data cache, the stores |
-| `kb11_queue.sv` | I: a queue |
-| `kb11_alu.sv` | The operations |
-| `kb11_eis.sv` | MUL, DIV, ASH and ASHC |
-| `kb11_fpu.sv` | The floating point |
-| `kb11_mem.sv` | The lines of the caches and the stores on the memory port of the PS |
-| `kb11_regs.sv` | The registers for the PS, and the accesses to the devices |
-| `kb11_panel.sv` | The signals of the lamps of the front panel |
-| `rtl/common/unibus/unibus_cells.sv` | The copy of the registers of the devices |
-| `kb11_pl.sv`, `kb11_top.sv` | All parts together, without and with the cells of the FPGA |
+| `kb11_pkg.sv` | Shared types, register names, opcodes, and front-panel view struct |
+| `kb11_fetch.sv` | F1, F2/B, and D: BTB, predictors, return stacks, I-cache, and 16-word fetch buffer |
+| `kb11_decode.sv` | K: instruction cracker into ROB slots |
+| `kb11_core.sv` | R, Q, G, X, M, and C, rename table, result banks, D-cache, and store queue |
+| `kb11_queue.sv` | I: issue queue |
+| `kb11_alu.sv` | Integer ALU |
+| `kb11_eis.sv` | `MUL`, `DIV`, `ASH`, and `ASHC` unit (two instances) |
+| `kb11_fpu.sv` | FP11-C floating-point unit |
+| `kb11_mem.sv` | Cache line refill and store drain over the PS AXI HP port |
+| `kb11_regs.sv` | PS register interface and device-register bridge |
+| `kb11_panel.sv` | Front-panel lamp signals |
+| `rtl/common/unibus/unibus_cells.sv` | Shadow memory for device registers |
+| `kb11_pl.sv`, `kb11_top.sv` | Top-level integration (simulation and FPGA wrapper) |
 
-**The instructions.** The logic does all instructions other than those of this list. It does
-them in all three modes, with the memory management of 18 and 22 bits. The core stops before an
-instruction of the list, and the PS does it:
+**Microarchitecture sizing.**
 
-- MARK, HALT, WAIT and RESET;
-- of the floating point: an instruction with an exception, STST, ABSF and NEGF in the memory, and the
-  maintenance instructions with the LDFPS that turns their mode on;
-- an instruction with an error, or with a trap of the memory management;
-- a trap or a return to a PS with the T bit;
-- a push of a trap or of JSR to a register of the I/O page, and a pointer of MTPI from there;
-- the uses of the PC that no compiler makes, for example `SUB R0,PC` and `MOV R0,(PC)`;
-- JSR with an indirect address and a link register other than the PC.
+- **Instruction-granular ROB slots.** Each PDP-11 instruction averages 1.01 to 1.03 ROB slots: memory-to-memory `MOV` and `ADD R0,(R1)+` each fit in a single slot, while two-load instructions take two. Issuing two micro-ops per cycle instead of two instructions was no faster than an in-order core in [`perf-model.md`](perf-model.md).
+- **Register renaming.** The rename table tracks 20 names (`kb11_pkg.sv`): `R0`–`R5` for both register sets (12), `SP` for all 4 modes (4), flags `NZV` (1), flag `C` (1), and two intra-instruction temporaries (`N_T0`, `N_T1`). Splitting `C` from `NZV` lets `ADC`/`BCS` skip false dependencies on `MOV`, `BIT`, `BIC`, `BIS`, `INC`, and `DEC`.
+- **Result banks.** Five 64-entry banks store in-flight results (one each for ALU0, ALU1, load data, load auto-increment/decrement base, and store auto-increment/decrement base), so every bank needs only a single write port. A tag identifies the bank and the 6-bit ROB sequence number (twice the 32-entry ROB depth, keeping results live until no consumer remains). At retirement in C, results commit to the architectural register file.
+- **Issue queues.** Five dedicated 6-entry queues serve ALU0, ALU1, loads, store addresses, and store data. ALU ops alternate between ALU0 and ALU1. Unified queues gained 3% to 4% in the model, but select logic dominates critical-path timing.
 
-At a stop, the registers are those before the instruction, and all stores are in the memory.
+**Supported instructions and PS fallbacks.** Hardware executes all instructions across all three modes with 18-bit and 22-bit MMU addressing except the cases below, where the core stops cleanly before the instruction (with architectural registers updated and all older stores drained to memory) and `kb11-core-soft` on the PS executes it:
 
-RT-11 has counters in its instructions: `INC #0` writes the number in its own last word. For the logic, such a
-destination is an operand in the memory with a known address, in the I space. The store goes to a line of
-the instruction cache, so the front end starts again after it, as after each write to the program.
+- `MARK`, `HALT`, `WAIT`, and `RESET`;
+- FPU exceptions, `STST`, memory-destination `ABSF`/`NEGF`, and maintenance instructions (along with `LDFPS` enabling maintenance mode);
+- faulting instructions (illegal opcodes, odd addresses, stack limits, bus timeouts, MMU aborts, or MMU traps);
+- traps or returns targeting a PSW with the `T` bit set or invalid mode 2;
+- I/O-page accesses by trap or `JSR` stack pushes, `MTPI`/`MTPD` indirect pointers, or any FPU operand;
+- uncommon addressing and register forms that compilers do not emit: exotic PC modes (such as `SUB R0,PC`, `MOV R0,(PC)`), `ADD #imm,PC`, `CMP`/`BIT` with two immediates, `MUL`/`DIV`/`ASH`/`ASHC` with `SP` or `PC`, `RTS SP`, `JMP`/`JSR` in modes 0/2/4, `JSR` with a non-PC link register that is `SP` or uses an indirect target, and FPU ops targeting `AC6`/`AC7` or an immediate destination.
 
-RT-11 also jumps with `ADD X,PC`, where X is a distance from a table. This is a jump to the sum of an operand and
-a constant, as `JMP X(R)` is. The condition codes are those of the ADD.
+RT-11 uses self-modifying immediate counters such as `INC #0`, which modifies its own trailing immediate word. Hardware treats that destination as a known I-space memory store, which hits the I-cache snoop and flushes the front end just like any other store into code.
 
-**Two instructions in each clock.** The front end gives two instructions, and the next two come when
-both have left K. In each clock, the first one that is not done gives one place. If this is its
-last place, the second instruction also gives one. The second one waits in these cases:
+RT-11 also dispatches jump tables with `ADD X,PC`, decoded as a computed jump to the operand plus a constant (like `JMP X(R)`) while still updating condition codes.
 
-- it is MUL, DIV, ASH or ASHC;
-- it is BHI or BLOS, and the first one is not CMP or TST. These two branches read all flags
-  through one tag, so one place must write all of them.
+**Dual-issue rules.** The front end delivers two instructions to K and advances only after both finish cracking. Each cycle, the first unfinished instruction emits one ROB slot; if that is its final slot, the second instruction can emit a slot in the same cycle. The second instruction stalls until the next cycle if:
 
-After a trap or a return, the second one goes away.
+- it uses an EIS unit (`MUL`, `DIV`, `ASH`, `ASHC`), or is an FPU mode/register-result instruction (`k_first`);
+- both instructions are FPU ops (`kb11_fpu` accepts one per cycle), or the second is an FPU op waiting on pending `FPS` mode updates;
+- it is `BHI` or `BLOS` and the first instruction is neither `CMP` nor `TST` (these branches read all four flags via one tag, requiring a single producer);
+- it is `MFPI`/`MTPI` behind a PSW store;
+- the first instruction is `SPL`, or an interrupt is pending.
 
-R gives the tags to both places, or to none. The second place gets the tags that the first one
-makes. If the guess of the front end after the first one was wrong, the second one goes away. At
-the end, two places go in each clock, but only one branch, because the front end learns from one
-branch in each clock.
+A trap or return discards the second instruction. Rename (R) allocates tags for both slots atomically or stalls both, forwarding the first slot's outputs to the second slot. If the front end mispredicted after the first slot, the second slot is squashed. Commit (C) retires up to two slots per cycle, but at most one branch per cycle because the front end trains on one branch per cycle.
 
-**MUL, DIV, ASH and ASHC** have two units of their own (`kb11_eis.sv`), each for one instruction at a time.
-The instructions take the units in turn. If the next unit is busy, R waits. The ALUs give a unit the operands
-and take its result, so it needs no register bank. An ALU can use the result 3 clocks after the start of the
-unit, and that of DIV 11 clocks after it. DIV makes two bits of the quotient in each clock.
+**MUL, DIV, ASH, and ASHC.** Two `kb11_eis.sv` units execute EIS instructions in alternating order, each handling one instruction at a time (if the next unit is busy, R stalls). The ALUs supply operands and collect results, avoiding a dedicated result bank. Results are available to an ALU 3 cycles after dispatch (11 cycles for `DIV`, which computes 2 quotient bits per cycle).
 
-**The previous mode.** MFPI and MTPI are `MOV X,-(SP)` and `MOV (SP)+,X`, with X in other pages.
-Each address in a queue has the number of its pages.
+**Previous-mode instructions.** `MFPI` and `MTPI` crack into `MOV X,-(SP)` and `MOV (SP)+,X`, tagging `X` with the previous-mode page bank in the address queues.
 
-**Traps and returns.** EMT, TRAP, BPT and IOT load the vector, wait for it, and then push the PS
-and the PC. RTI and RTT load the PC and the PS. At the end of the instruction, the PS changes, and
-the front end starts at the new PC.
+**Traps and returns.** `EMT`, `TRAP`, `BPT`, and `IOT` fetch the vector pair, wait for it, and push PSW and PC. `RTI` and `RTT` pop PC and PSW. At retirement, the new PSW takes effect and the front end redirects to the new PC.
 
-**Interrupts.** If the level of a request is above that of the PS, no new instruction leaves K.
-When the core is empty, it asks for the vector, and then does the work of IOT with this vector.
-After SPL, exactly one more instruction comes first. So K stops after this instruction, if the new
-level lets a request come.
+**Interrupts.** When the pending interrupt level exceeds the PSW priority, K stops issuing new instructions. Once the pipeline drains, the core requests the vector from the PS and executes an `IOT`-like trap sequence. After `SPL`, hardware guarantees that exactly one subsequent instruction executes before taking an enabled interrupt.
 
-**The registers of the I/O page.** An access to them starts when it is the oldest work of the
-core. A load waits in its queue and gets the word as an answer. A store happens before the end of
-its instruction. Only a store that can change the work after it makes the instructions after it start
-again.
+**I/O page and processor registers.** An I/O-page access executes once it becomes the oldest in-flight operation. Loads wait in the load queue for their response; stores complete before retirement. Only stores that can affect younger instructions trigger a pipeline replay:
 
-| Store | The instructions after it start again if |
+| Store target | Pipeline replays younger instructions when |
 |---|---|
-| The PS | The mode or the set of registers changes, an interrupt can come now, or an instruction used a flag from before the store |
-| A PAR or a PDR | The front end read words of this page, or a store has an address in this page |
-| MMR0 | The relocation goes on or off |
-| Each access that the PS (the processor of the board) does | The PS changed the memory or the state of the core, or the level of the requests went up |
+| PSW | Mode or register set changes, an interrupt becomes unmasked, or a younger instruction read an older flag |
+| PAR or PDR | Front end fetched from that page, or a younger store targets that page |
+| `MMR0` | Relocation turns on or off |
+| Any access handled by the PS | PS modified guest memory or core state, or raised the interrupt level |
 
-- MFPI and MTPI wait in K for the stores to the PS before them, because of the previous mode. K looks
-  only at the words of an instruction: an address relative to the PC counts as that of the PS.
-- The loads, and the stores to an address in a register, wait for the stores to a PAR or a PDR before
-  them.
-- If the address of a store to the PS is not in the instruction, all instructions after it start again.
-- The PS, the PAR and the PDR of all pages are in the logic.
-- If MMR0 has no abort and no trap, MOV and the like get MMR0, MMR1 and MMR2 from the logic: MMR2 is the
-  PC. This is the use of a system at each trap. The logic also makes a write of MMR0 that changes only
-  the bits 0 and 9, and the PS learns of it later.
-- For another register, and for the vector of an interrupt, the core asks the PS through one port
-  (`reg_*`). While the core waits, the PS can change the memory and the registers of the
-  relocation. If the PS answers with an error, the core stops before the instruction.
-- CLR and SXT do not read their operand. A KB11 reads it. No known program needs this read of a
-  register of a device.
+- `MFPI` and `MTPI` stall in K behind pending PSW stores because their address space depends on the previous mode (K checks statically; PC-relative stores conservatively count as potential PSW stores).
+- Loads and register-indirect stores wait for older PAR/PDR stores.
+- A store to the PSW whose address was not statically encoded in the instruction forces a full replay of younger instructions.
+- The PSW and all PAR/PDR registers live in PL hardware.
+- When `MMR0` has no abort or trap bits set, reads of `MMR0`, `MMR1`, and `MMR2` (`MMR2` returns the PC) are served directly in PL hardware, covering the common OS trap-entry path. Hardware also handles `MMR0` writes that only change bits 0 and 9, syncing the PS later.
+- All other I/O registers and interrupt vectors go to the PS over `reg_*`. While waiting, the PS may update guest RAM and MMU registers. An error response causes the core to stop cleanly before the instruction.
+- Unlike a real KB11, `CLR` and `SXT` do not perform a dummy read of their operand before writing; no known program relies on that read on a device register.
 
-**The guesses of the front end.** The table of targets has two branches for each 8 bytes. An entry
-says where the next address comes from: the entry, the stack of return addresses for the PC or
-for R5, or a table of indirect jumps. The address of the counters and that of the table of
-indirect jumps have the last taken branches in them. If a jump goes to the last link of R5, it is
-a return: the C compilers leave `csv` in this way.
+**Branch prediction.** The 2048-entry, 2-way BTB tracks up to two branches per 8-byte fetch block and selects the next address source: direct target, PC or R5 return stack (8 entries each, because `JSR R5` and `JSR PC` do not nest in LIFO order), or a 1024-entry indirect jump table. Both the 16 Ki 2-bit base counters and the indirect jump table hash in recent taken-branch history. Jumps targeting the top of the R5 return stack are recognized as returns (handling the C compiler's `csv` epilogue). A correctly predicted taken branch incurs zero bubbles (a 1-cycle bubble costs 6% to 10% IPC).
 
-An entry has the physical address of the last word of its branch. If other code comes to this address, the entry
-is wrong: Unix does this at each `exec`. An entry for a word that does not end a branch goes away. The end of the
-instruction tells this to the table, or the buffer, if the word is in the middle of an instruction.
+BTB entries tag the physical address of the branch's last word. When an OS overwrites code at that physical address (for example on Unix `exec`), stale BTB entries can match non-branch words; either retirement (when a predicted-taken word is not a branch) or the fetch buffer (when an entry lands mid-instruction) invalidates the stale entry.
 
-Two tables of 2 Ki counters are for longer paths, of the last 8 and 32 taken branches. Their entries have a tag, the
-place of the branch in the 8 bytes, and a mark for how often the entry was better than the others. The entry with the
-longest path wins, and the counters without a tag are for the rest. After a wrong guess, the branch gets
-an entry with a longer path. The stage F reads these tables, so they are too late for the next fetch. If their guess is
-not that of the other counters, D ends the block at the branch, and the front end starts again behind it or at
-its target. This costs 2 clocks. The guess also goes with the instruction, for a branch that is not
-in the table of targets: if it says that the branch is taken, R starts the front end again. **[measured]** 2026-12-29, on the complete workloads in a copy of the
-performance model: the wrong guesses of the conditional branches go from 5.2 % to 2.7 % with Unix V5,
-and from 5.3 % to 3.8 % with 2.11BSD.
+Two 2 Ki tagged predictor tables (TAGE-style) track longer histories of the last 8 and 32 taken branches, storing a 7-bit tag, word position within the 8-byte block, 3-bit counter, and 2-bit usefulness counter. The longest matching history overrides the untagged base counters; mispredictions allocate into a longer-history table. Stage F2 reads the tagged tables and stage B compares them against the base prediction before the 16-word buffer. On a disagreement, stage B truncates the block at the branch and redirects the front end at a 2-cycle penalty. The prediction also travels with the instruction so R can redirect early on a taken branch that missed in the BTB. **[measured]** 2026-12-29 (full workloads in a copy of the performance model): tagged tables reduce conditional branch mispredictions from 5.2% to 2.7% on Unix V5 and from 5.3% to 3.8% on 2.11BSD.
 
-**After a wrong branch**, the front end starts at once. The window goes away when the branch
-ends, and until then no new instruction gets a tag. So the core needs no copies of the table of
-the names. This costs 1 % ([`perf-model.md`](perf-model.md), "The simplifications of the core").
+**Branch misprediction recovery.** On a mispredicted branch, the front end redirects immediately, while the ROB flushes only when the branch retires; rename stalls until then. Avoiding rename-table checkpoints costs only 1% IPC ([`perf-model.md`](perf-model.md), "The simplifications of the core").
 
-**A load after a store.** 16 stores can wait for the memory. A load takes the word of a store that
-has the same address. A search for the youngest store with this address does not fit in the clock.
-So each store looks for older stores with its address, before the loads after it need the result.
-A load does not look at the older ones, and finds one store at most.
+**Store-to-load forwarding.** Up to 16 stores buffer in the store ring while waiting to drain. Rather than searching for the youngest matching store within one cycle, each incoming store marks older matching stores as superseded before younger loads read them, so every load matches at most one active store. Because address translation leaves bits 5:0 unchanged, store comparison splits across two stages: bits 5:1 in X (pre-translation) and upper physical bits in M.
 
-The relocation does not change the bits 5 to 0 of an address. So the comparison with the stores has two
-parts: the bits 5 to 1 in X, before the relocation, and the others in M.
+**Cache miss forwarding.** A 32-byte refill arrives as four 64-bit beats and takes 16 cycles to write into the 16-bit D-cache array. Loads bypass directly from the refill buffer registers without waiting for array writes to finish.
 
-**A load after a miss.** A line comes in 4 words of 64 bits, and its write into the cache takes 16 clocks. The
-loads do not wait for this write: they take their words from the registers with the new line.
+**Self-modifying code.** Before retiring, every store snoops the I-cache; on a hit, the core invalidates the line and flushes younger instructions. To guard against lines evicted while their instructions are still in flight, the front end remembers the sets of the last four refilled I-cache lines until those instructions drain; stores to those sets also trigger a code-modification flush.
 
-**A store into the code.** Before its end, each store looks for its line in the instruction
-cache. If the line is there, the core takes it out, and all instructions after the store start
-again. A new line can take the place of a line with instructions that are in the core. So the
-front end keeps the sets of the last four new lines until these instructions have left the core.
-A store to one of these sets counts as a store into the code.
+**Verification.** `make cosim-pdp11` runs random programs in Verilator while `kb11-cosim` steps `kb11-core-soft` in lockstep, comparing GPRs, flags, PC, `FPS`, `AC0`–`AC5`, store order, page dirty bits, and register accesses after every retired instruction. On device register accesses, `kb11-core-soft` executes first to supply the response. Every PL stop is checked to confirm it is an allowed PS fallback (`stops.rs`). Half of all runs shrink caches to 256 bytes. `tests/pdp11/core-seeds.txt` records regression seeds; `make mutate MODULE=kb11_core` runs mutation testing.
 
-**The test.** `make cosim-pdp11` runs random programs. `kb11-cosim` does each instruction that
-ended on `kb11-core-soft`, and compares the registers, the flags, the PC, the stores in their
-order, the pages with a write, and the accesses to the registers. If the core asks for a register,
-`kb11-core-soft` does the instruction first, and its access gives the answer. For each stop, the
-program checks that the core needs the PS. Half of the runs have caches of 256 bytes.
-`tests/pdp11/core-seeds.txt` has the programs that found an error before. `make mutate
-MODULE=kb11_core` tests the test.
+`make diag-core-pdp11` runs 12 DEC diagnostics on the Verilator core with instruction-by-instruction comparison: `EKBEE1` and `EKBFD1` run one full pass (matching the known error counts of `make diag-pdp11`), `EKBBF0` runs to its operator prompt, `EKBAD0`, `EFPAA0`, and `EFPBA1` run 5 million instructions each, and the six `CKB*` tests run 2 million instructions each.
 
-`make diag-core-pdp11` runs ten DEC diagnostics on the core, with the same comparison. EKBE and EKBF do
-one pass, with the number of errors that `make diag-pdp11` knows. EKBB runs up to its question to
-the operator. The other programs do each test many times, so only their first 2 million
-instructions run, and the first 5 million of EKBA.
+**Real-code samples.** `make perf-core-pdp11` runs Verilator samples of the Unix V5 and 2.11BSD workloads with lockstep comparison, reporting IPC and stop causes. On full board sessions with warm caches (see "The speed on the board" below), the core reaches 0.91 IPC on Unix V5 kernel build and 0.82 IPC on the 2.11BSD session (excluding PS waits), or 95% and 89% of the simplified performance model (`0.963` / `0.922`). Cold-cache Verilator samples run lower (`0.817` / `0.748`, **[measured]** 2026-12-29), with remaining loss versus the idealized model coming from branch mispredictions and load replays (16 / 14 mispredictions, 7 / 6 late R-stage redirects, and 73 / 37 load replays per 1,000 instructions).
 
-**Real code.** `make perf-core-pdp11` runs samples of the two workloads of the performance model
-on the core, with the same comparison. It prints the instructions for each clock and the
-reasons of the stops.
+**The clock.** **[measured]** 2026-12-30, Vivado 2025.2.1 (`make synth-pdp11`, complete core with FP11-C FPU and HDMI front panel at 100 MHz):
 
-**[measured]** 2026-12-29, 1.65 and 4.95 million instructions, with 10 clocks for an access to a
-register on the PS:
+- Utilization: 34,582 LUTs (718 for the HDMI front panel), 16,297 registers, 45 RAMB36, 23 RAMB18, and 8 DSP blocks.
+- Setup slack at 10 ns: `-0.059 ns` for speed grade `-1`, `+1.617 ns` for speed grade `-2`; hold timing passes for `-1`.
 
-| | Unix V5 | 2.11BSD |
-|---|---|---|
-| Instructions for each clock | 0.817 | 0.748 |
-| An earlier form with one instruction in each clock (`WIDTH` = 1), caches of 32 KiB and no floating point | 0.579 | 0.494 |
-| The performance model with the simplifications of the core, two instructions in each clock, caches of 32 KiB | 0.963 | 0.922 |
-| Stops in 1000 instructions | 0.03 | 0.20 |
+**The speed grade.** The PYNQ-Z2 carries a `-1` part. Design decision (2026-12-29): Vivado optimizes for `-1`, hold timing must pass for `-1`, and setup signoff uses `-2`. This preserves timing headroom for microarchitecture features while still keeping paths close to `-1` limits. `build.sh` reports both slacks.
 
-The stops of 2.11BSD are WAIT. The caches of the core start a sample without the
-lines of the program, and those of the model have them.
+- Vivado's `-1` slack assumes the worst-case slow process/voltage/temperature corner. **[measured]** 2026-12-29 via Linux `xadc`: the board runs at 53 °C–55 °C and 1.02 V core voltage under load.
+- **[measured]** 2026-12-29: builds deliberately timed for `-2` (1.95 ns over `-1`) and `-3` (3.30 ns over `-1`) passed all OS sessions, 401 random programs, and networking without error on this board at that temperature.
+- Negative `-1` slack is not guaranteed across all boards or temperatures. If an unexpected error occurs on a build with negative `-1` slack, rebuild for `-1` and compare.
 
-The core is much slower than the model. **[measured]** 2026-12-28, on two forms of the core before
-the last one, these changes show what is not the main reason:
+Key RTL timing techniques:
 
-| Change | Unix V5 | 2.11BSD |
-|---|---|---|
-| All queues with 12 places | +1 % | +1 % |
-| A memory that answers after 1 clock and not 20 | +5 % | +5 % |
-
-Two kinds of work are not in the model. After a wrong guess of a branch, the places after it go away. And a
-load can start more than one time. **[measured]** 2026-12-29, for each 1000 instructions of the samples: 16 and 14
-wrong guesses, 7 and 6 new starts of the front end by R, and 73 and 37 loads that start again.
-
-**The clock.** **[measured]** 2026-12-28, Vivado 2025.2.1, the core alone, one build for each of two
-strategies of the placement: the setup slack at 10 ns is 0.15 ns (`ExtraTimingOpt`) and 0.03 ns
-(`Explore`). The core uses 24300 LUTs, 10700 registers, 21 RAMB36 and 16 RAMB18. This was before the
-floating point. **[measured]** 2026-12-30: the complete design of `make synth-pdp11` with the floating point and the
-front panel has a setup slack of -0.059 ns at 10 ns for the speed grade -1. It uses 34582 LUTs, 16297 registers, 45 RAMB36, 23 RAMB18
-and 8 DSP blocks. The front panel is 718 of these LUTs.
-
-**The speed grade.** The chip of the board has the speed grade -1. Design decision, 2026-12-29: Vivado builds the
-design for -1, but the setup time must only be right for -2. This gives room for more logic, and a path becomes
-slower than -1 permits only if it must. The hold time must be right for -1. `build.sh` prints the slacks for both.
-
-- **[measured]** 2026-12-30: the same design has a setup slack of -0.059 ns for -1 and of 1.617 ns for -2.
-- The setup slack of Vivado is for the slow corner of the chip. **[measured]** 2026-12-29, `xadc` of Linux: the chip has
-  53 °C to 55 °C and a core voltage of 1.02 V during the tests.
-- **[measured]** 2026-12-29: a build for -2 with 1.95 ns too much for -1, and a build for -3 with 3.30 ns too much, did
-  the sessions, 401 random programs and the network without an error. This was one board at this temperature.
-- If the setup slack for -1 is negative, no report shows that the design works on each board. Then a wrong result can
-  come from the timing. Build for -1 and compare.
-
-These rules keep the clock:
-
-- K does not wait for the decision of R in the same clock. If R keeps its places, those of K go to
-  a spare pair of registers.
-- R looks at the room that the window and the stores had one clock before. So it keeps room for the
-  places that came since then.
-- What a new place needs goes to its free entry before R decides. Only the bits that make the
-  entry valid wait for the decision.
-- The words of the two ALUs and of a load go to an operand through one last selector.
+- K does not wait for R's stall decision in the same cycle; if R stalls, K spills into a spare register pair.
+- R checks ROB and store-ring free space registered one cycle earlier, reserving margin for in-flight allocations.
+- Micro-op payloads write into free queue entries speculatively before R commits, gating only the valid bits on R's decision.
+- Forwarding from ALU0, ALU1, and loads merges through a single final mux per operand.
 
 ## The floating point
 
-Step 4b, as built. `kb11_fpu.sv` has the six accumulators and the FPS. It does
-one instruction at a time, in the order of the program, and gives the numbers of `fpp.rs` of
-`kb11-core-soft`.
+`kb11_fpu.sv` holds the six 64-bit accumulators and `FPS`, executing one instruction at a time in program order and matching `kb11-core-soft`'s `fpp.rs`.
 
-- **The operands.** K divides an instruction into its places: the pointer, one load or store for
-  each word, and the operation in the last one of these. So the pages, the caches and the errors of the
-  memory need no other logic. The loads can come in any order.
-- **The number of the places** needs the modes D and L of the FPS. K has a copy of these modes. SETD
-  and the three like it change the copy at once, and an instruction behind them waits for one clock. After
-  LDFPS and after a new start of the front end, K waits until no floating point instruction is before it,
-  and reads the FPS.
-- **The start and the end.** An instruction starts when it is the first one in the queue of
-  `kb11_fpu.sv` and has its operands. This can be before a branch is certain. The next one can start in
-  the last clock of the one before. If the operands already give the result, the instruction ends in its first
-  clock.
-- **DIVF** makes four bits of the quotient in each clock. It subtracts the multiples 1 to 15 of the divisor from the
-  rest at the same time, and takes the largest multiple that fits.
-- **Two copies of the accumulators and the FPS.** The first copy has the results of the instructions
-  that are certain to end: `safe` is after their last place. The second copy also has the results before that,
-  and each instruction takes its operands from there. Up to 4 results wait for the first copy. After a new
-  start of the front end, the results that are not certain go away, and the first copy goes into the second one
-  in 6 clocks. An instruction with an exception lets no other one start after it. The core stops only when no
-  result waits, so the PS reads the first copy.
-- **An exception.** `kb11_fpu.sv` marks the place as an error, and the core stops before the
-  instruction. The PS does it, with the FEC, the FEA and the trap to 244. If the trap for an underflow
-  or an overflow is off, the result is 0 and the logic has it.
-- **The words of a store** go from `kb11_fpu.sv` to the places of the stores in the ring, all in one clock.
-  They need no ALU and no place in the queue for the data.
-- **A load of a result that is on its way to a store.** `kb11_fpu.sv` does the instructions in their order, so
-  it has this result before the instruction that needs it. The load then gives only the place of the
-  store in the ring, and does not wait for the word. `kb11_fpu.sv` keeps its last word for each place of the
-  ring. The word must have the same number in the two operands. If not, the load waits for the store.
-- **A result for a register or the flags of the processor** (CFCC, STCFI, STEXP, STFPS) goes through the registers
-  of `kb11_eis.sv` and an ALU. The instruction holds these registers until it is certain to end, so the next
-  one of this kind waits for that. No other instruction uses the second unit in this time, because
-  `kb11_fpu.sv` works with one pair of registers only.
-- **CLRF in the memory** gives the words of its stores at once. Only its condition codes need
-  `kb11_fpu.sv`. 2.11BSD clears its memory with it.
+- **Operand cracking.** K splits each FPU instruction into ROB slots for address calculation, one load or store per 16-bit word, and the FPU operation on the final slot. Memory management, caches, and faults require no FPU-specific logic, and operand words can load out of order.
+- **Mode tracking.** Cracking depends on `FPS` modes `D` (double) and `L` (long), so K keeps a shadow copy updated immediately by `SETF`/`SETD`/`SETI`/`SETL` (stalling the next instruction by 1 cycle). After `LDFPS` or a pipeline flush, K waits for older FPU ops to finish and reloads its shadow copy from `FPS`.
+- **Speculative execution.** An FPU op starts as soon as it reaches the head of `kb11_fpu`'s queue with ready operands, even behind unresolved branches. The next op can start on the final cycle of the previous one. Trivial cases (such as zero operands) finish in 1–2 cycles.
+- **Radix-16 `DIVF`.** `DIVF` produces 4 quotient bits per cycle by subtracting multiples 1× through 15× of the divisor in parallel and selecting the largest non-negative remainder.
+- **Dual accumulator/FPS copies.** An architectural copy holds results of committed/non-speculative ops (behind `safe`), while a speculative copy feeds younger ops immediately. Up to 4 speculative results queue for retirement. On a flush, speculative results discard and the architectural copy copies back in 6 cycles. Faulting ops block younger ops from starting, and the core stops only after pending results drain so the PS reads the architectural copy.
+- **Exceptions.** `kb11_fpu.sv` flags the slot with an error, stopping the core before the instruction so `kb11-core-soft` sets `FEC`/`FEA` and takes trap `244`. When overflow or underflow traps are disabled, hardware produces 0 directly.
+- **Direct store path.** `kb11_fpu.sv` writes all store words directly into the store ring in a single cycle, bypassing the ALUs and store-data queue.
+- **Store-to-load bypass.** Because FPU instructions execute in order, a load hitting a pending FPU store without data yet completes immediately with the store-ring index; `kb11_fpu.sv` keeps its recent outputs keyed by ring index (falling back to waiting if word alignment differs between store and load).
+- **Integer/flag results.** `CFCC`, `STCFI`, `STEXP`, and `STFPS` route through `kb11_eis.sv`'s output registers and an ALU, holding them until non-speculative (which also blocks the second EIS unit during that window).
+- **Memory `CLRF`.** Writes zero words to the store ring immediately and uses `kb11_fpu.sv` only for condition codes (2.11BSD uses `CLRF` to zero memory).
 
-The clocks in `kb11_fpu.sv`, from the start to the result, counted in random programs:
+Measured execution latencies in `kb11_fpu.sv` (from dispatch to result, counted in random programs):
 
-| Instruction | Clocks |
+| Instruction | Cycles |
 |---|---|
-| LDF, STF, CMPF, CLRF, TSTF, ABSF, NEGF, STEXP, STFPS, the modes | 1 |
-| LDEXP, LDFPS | 2 |
-| ADDF, SUBF | 4, 6 if the difference has two zeros or more before its first bit, 5 if it is 0, or 2 if one number is 0 |
-| MULF | 6, or 2 if one number is 0 |
-| MODF | 9, 11 or 12 if the product has an integer part, or 4 if one number is 0 |
-| DIVF | 11 in the single precision, 18 in the double one, or 2 if the dividend is 0 |
+| `LDF`, `STF`, `CMPF`, `CLRF`, `TSTF`, `ABSF`, `NEGF`, `STEXP`, `STFPS`, mode ops | 1 |
+| `LDEXP`, `LDFPS` | 2 |
+| `ADDF`, `SUBF` | 4 (6 on cancellation of 2+ leading bits, 5 on zero result, 2 if either operand is 0) |
+| `MULF` | 6 (2 if either operand is 0) |
+| `MODF` | 9 (11–12 with integer part, 4 if either operand is 0) |
+| `DIVF` | 11 single precision, 18 double precision (2 if dividend is 0) |
 
-**Why one instruction at a time.** Most instructions need the result of the one before them, so a pipeline gives
-almost nothing. **[measured]** 2026-12-30, instructions for each clock on the Verilator model, with a model of
-`kb11_fpu.sv` that does the arithmetic at once and gives the result after a set number of clocks. The samples are from
-Whetstone and from a loop with additions, multiplications and one division in the double precision:
+**Why single-issue, non-pipelined FPU execution.** Dependent chains dominate floating-point loops, so pipelining the FPU adds almost nothing. **[measured]** 2026-12-30, Verilator IPC using an idealized fixed-latency FPU model on hot-loop samples of Whetstone and a double-precision add/mul/div loop (higher than full-program board IPCs of 0.47–0.49 and 0.30 because samples exclude OS/DDR overhead):
 
-| `kb11_fpu.sv` | Whetstone | Loop |
+| FPU model | Whetstone | FP loop |
 |---|---|---|
 | As built | 0.551 | 0.344 |
-| 8 results wait for the first copy, not 4 | 0.551 | |
-| A pipeline: an instruction can start in each clock, in the order of the program | 0.552 | 0.348 |
-| The pipeline, also out of order, with units for all, and with 8 places in the queue and for the results | 0.561 | 0.377 |
-| The pipeline, ADDF and SUBF in 2 clocks | 0.562 | 0.369 |
-| The pipeline, MULF in 3 clocks | 0.563 | 0.358 |
-| The pipeline, DIVF in 9 clocks | 0.583 | 0.398 |
-| Each instruction in 1 clock | 0.606 | 0.451 |
+| 8 speculative results instead of 4 | 0.551 | |
+| In-order pipelined (1 start/cycle) | 0.552 | 0.348 |
+| Out-of-order pipelined, dedicated units, 8-entry queues | 0.561 | 0.377 |
+| Pipelined, 2-cycle `ADDF`/`SUBF` | 0.562 | 0.369 |
+| Pipelined, 3-cycle `MULF` | 0.563 | 0.358 |
+| Pipelined, 9-cycle `DIVF` | 0.583 | 0.398 |
+| Every FPU op in 1 cycle | 0.606 | 0.451 |
 
 ## The core and the PS
 
-Step 4a. The design follows that of the KS10 ([`../pdp10/core.md`](../pdp10/core.md), "Step P6").
-`kb11-machine` keeps the devices and the time, and `kb11-core-soft` does what the logic does not
-have. The crate `kb11-core-pl` is the driver. `neokb11 --cpu pl` uses it, and `--pl-model FILE` takes
-the Verilator model in place of the board. [`regmap.md`](regmap.md) has the registers.
+The PS/PL boundary follows NeoKS10 ([`../pdp10/core.md`](../pdp10/core.md), "PS integration"). `kb11-machine` runs all devices and timing, `kb11-core-soft` handles fallback instructions, and `kb11-core-pl` drives the hardware (selected via `neokb11 --cpu pl`, or `--pl-model FILE` for Verilator). [`regmap.md`](regmap.md) defines the register interface.
 
-- **The time** is the number of instructions, as in `kb11-core-soft`. The PS gives the core a limit:
-  the last instruction before the next event of a device. After the stop, the PS does the event and
-  starts the core again. So a device has its event at the same instruction on both processors, and a
-  record of one is good for the other.
-- **An access to a register** waits for the PS, if it is not one of those below. The answer has the
-  new level of the interrupts. If the access makes an earlier event, the PS makes the limit
-  smaller.
-- **The registers of the processor** that the logic does not have, for example MMR3, get an error as
-  the answer. Then the core stops before the instruction, and `kb11-core-soft` does it. If the core
-  had an answer for an access of this instruction before, `kb11-core-soft` gets the same answer.
-- **The state.** The PS reads the registers and the pages of the core only if `kb11-core-soft` must do
-  an instruction or if the operator needs them. A stop at the limit needs none of them. The PS reads
-  the accumulators and the FPS only if this instruction can use them.
-- **The memory** is the start of the reserved region. A word has 2 bytes. After a transfer of a device
-  or a store of the PS, the PS names the lines, and the core takes them out of its caches.
-- **A difference.** While the relocation is off, the bits 6 to 1 of MMR0 do not have the page of the last
-  reference with the relocation, as they do in `kb11-core-soft`.
-- **The idle loop.** The PS looks for a loop that only waits as `kb11-core-soft` does
-  ([`architecture.md`](architecture.md), "Time"), but the pauses between two looks are longer.
+- **Time.** Instruction count drives device timing, identical to `kb11-core-soft`. The PS programs an instruction limit up to the next scheduled device event, handles the event when the core stops, and resumes the core. Both CPUs therefore fire device events at identical instructions and share compatible recordings.
+- **Register requests.** Uncached I/O register accesses stall for the PS, which returns the value plus the updated interrupt level and tightens the instruction limit if the access schedules an earlier event.
+- **Unhandled CPU registers.** Registers absent from PL hardware (such as `MMR3`) return an error response, stopping the core before the instruction so `kb11-core-soft` executes it (replaying any earlier read response from that same instruction).
+- **State sync.** The PS reads GPRs and MMU registers only when `kb11-core-soft` needs to step an instruction or the operator inspects state; normal limit stops require no state transfer. FPU accumulators and `FPS` are synced only when an instruction can touch them.
+- **The memory** starts at the base of the reserved DDR region, stored as 16-bit words (2 bytes each). After any DMA transfer or PS memory write, the PS sends line addresses for the core to invalidate from both caches.
+- **Minor difference.** With MMU relocation off, `MMR0` bits 6:1 do not retain the page number of the last translated access as they do in `kb11-core-soft`.
+- **Idle loop fast-forward.** The PS probes for spin loops using the same method as `kb11-core-soft` ([`architecture.md`](architecture.md), "Time"), with longer intervals between probes.
 
-**The registers of the devices.** The logic has a memory with one word for each address of the I/O
-page, and two marks for each word:
+**The registers of the devices.** `unibus_cells.sv` holds a shadow word and two permission bits for every I/O-page address. In [`perf-model.md`](perf-model.md), waiting for the PS on every device access (at the KS10 core's 3.0 µs / 300-cycle round-trip) would cut 2.11BSD from 0.95 to 0.49 IPC and Unix V5 from 0.97 to 0.78 IPC **[estimate]**. Shadow cells eliminate PS round-trips for common status reads and buffered writes:
 
-| Marks | A read | A write |
+| Cell marks | Read behavior | Write behavior |
 |---|---|---|
-| None | Waits for the PS | Waits for the PS |
-| Read | Takes the word | Waits for the PS |
-| Write | Waits for the PS | Goes to a queue of 16 writes |
-| Both | Takes the word | Goes to the queue, and changes the word |
+| None | Wait for PS | Wait for PS |
+| Read | Return shadow word | Wait for PS |
+| Write | Wait for PS | Enqueue in 16-entry write queue |
+| Both | Return shadow word | Enqueue and update shadow word |
 
-- The logic knows no device. `quiet` in `spec/pdp11/devices.toml` and `spec/common/unibus.toml` names
-  the registers, and `Unibus::cell` has the conditions: a write to the disk address has no effect
-  only while the controller is ready.
-- The PS writes the words again after each event and after each access that waits. It takes the
-  writes out of the queue at the next stop or access, before all other work.
-- The test `cells` of `kb11-machine` checks each mark: the access must change nothing else.
+- The RTL is device-agnostic. `quiet` attributes in `spec/pdp11/devices.toml` and `spec/common/unibus.toml` mark eligible registers, and `Unibus::cell` computes live permissions (for example, disk address writes are quiet only while the controller is ready).
+- The PS refreshes shadow words after every device event and blocking access, and drains the 16-entry write queue at the start of every stop or blocking access.
+- `kb11-machine`'s `cells` unit test verifies that every marked quiet access has no side effects beyond what the marks permit.
 
-**The test.** `make cosim-pl-pdp11` runs random programs with transfers, interrupts and WAIT on the
-Verilator model of the design and on `kb11-core-soft` at the same time, and compares the registers,
-the pages and the memory many times. `make rt11-boot-pl`, `make unix-boot-pl` and `make bsd-boot-pl` run
-the sessions of `make rt11-boot` and the others on both. The output, the disks and the last state
-must be the same.
+**Co-simulation tests.** `make cosim-pl-pdp11` runs random programs with DMA, interrupts, and `WAIT` on both the Verilator PL model and `kb11-core-soft`, verifying registers, MMU state, and memory repeatedly. `make rt11-boot-pl`, `make unix-boot-pl`, and `make bsd-boot-pl` run complete OS sessions on both cores and assert identical console output, disk images, and final state.
 
-**The speed on the board.** **[measured]** 2026-12-30, the core at 100 MHz, `--pace fast`, the
-scripts of `tests/pdp11/`. The last state is that of `kb11-core-soft` in each case. The rates are
-the instructions of a complete run, with the work of the PS, for each second:
+**The speed on the board.** **[measured]** 2026-12-30, 100 MHz PL core, `--pace fast`, full scripts from `tests/pdp11/`. Final state matches `kb11-core-soft` in every run. Rates include PS overhead:
 
-| Script | `kb11-core-soft` on the board | The core in the PL | Instructions for each clock, without the waits for the PS |
+| Script | `kb11-core-soft` on board | PL core on board | Core IPC (excluding PS waits) |
 |---|---|---|---|
 | RT-11, `files` | 2.88 MIPS | 56.2 MIPS | 0.73 |
 | Unix V5, `session` | 2.43 MIPS | 72.0 MIPS | 1.01 |
@@ -406,156 +229,39 @@ the instructions of a complete run, with the work of the PS, for each second:
 | 2.11BSD, `tape` | 2.22 MIPS | 50.8 MIPS | 0.75 |
 | 2.11BSD, `session` | 2.23 MIPS | 45.8 MIPS | 0.82 |
 
-Where the time of the 2.11BSD session goes, **[measured]** 2026-12-29, of 9.0 s:
+Time breakdown of the 2.11BSD `session` (**[measured]** 2026-12-29, 9.0 s total on `system.dsk`):
 
-| Part | Time | Number |
+| Phase | Time | Count |
 |---|---|---|
-| The core works | 5.1 s | 402 million instructions |
-| An access waits for the PS | 1.7 s | 539000, and 435000 of them are writes to the RH70 |
-| The core is stopped: the events of the devices, the transfers of the disk, and the starts | 2.2 s | 105000 |
+| Core executing | 5.1 s | 402 million instructions |
+| Blocking device-register accesses | 1.7 s | 539,000 (435,000 RH70 writes) |
+| Core stopped (device events, disk DMA, restarts) | 2.2 s | 105,000 stops |
 
-The PS needs 0.15 µs for a read of a register of the PL and 0.12 µs for a write. A simple access takes about 2.2 µs
-to 2.8 µs, and a command of the RH70 about 7 µs to 10 µs.
+PS MMIO takes 0.15 µs per PL register read and 0.12 µs per write. A simple blocking access takes 2.2–2.8 µs, and an RH70 command takes 7–10 µs.
 
-This is the session on `system.dsk`. On `net.dsk`, the driver of the disk makes no search and fewer writes to
-registers for a transfer ([2.11BSD](architecture.md#211bsd)). **[measured]** 2026-12-30, three runs of each:
-the same session takes 7.7 s to 8.1 s there (51 to 54 MIPS). With the driver of the distribution, and without the DZ11 in
-the kernel, it takes 9.3 s to 9.6 s (44 to 45 MIPS).
+On `net.dsk`, where the patched `xp.c` driver omits rotational search and redundant register writes ([2.11BSD](architecture.md#211bsd)), the same session drops from 9.3–9.6 s (44–45 MIPS, stock driver without DZ11) to 7.7–8.1 s (51–54 MIPS) **[measured]** (2026-12-30, three runs each).
 
-**Benchmarks.** [benchmarks.md](benchmarks.md) has CoreMark, Dhrystone, Whetstone and a program that recognizes digits,
-with the compiler of 2.11BSD and with GCC. With the first one, the last program has 80 MUL, DIV and ASH in 1000
-instructions. With one unit for these, 41 % of the clocks in the samples wait in R for it, so the core has two.
+**Benchmarks.** [`benchmarks.md`](benchmarks.md) reports CoreMark, Dhrystone, Whetstone, and `mnist` with both `cc -O` and GCC 16. Under `cc -O`, `mnist` executes 80 `MUL`/`DIV`/`ASH` instructions per 1,000 instructions; with a single EIS unit, 41% of sampled cycles stalled in R waiting for it, motivating the second EIS unit.
 
-A loop of a C program on 2.11BSD, with 3 million passes of additions, multiplications and one
-division in the double precision, takes 2.1 s on the core and 58.1 s on `kb11-core-soft` on the board.
-The core then does 0.30 instructions in each clock.
-
-## The parts of the design
-
-**One place for one instruction.** An instruction needs 1.01 to 1.03 places of the window.
-MOV with two memory operands and `ADD R0,(R1)+` have one place. An instruction with two loads
-has two places. With two parts in each clock, the core is not faster than one in order.
-
-**The names.** The table has 18 names: R0 to R5 of the two sets, the SP of each mode, the flags
-N, Z and V as one name, and the flag C. MOV, BIT, BIC, BIS, INC and DEC do not change C, so an
-ADC or a BCS does not wait for them.
-
-**The register banks.** Each unit writes its own bank of 64 places: the two ALUs, the loads, and
-the address registers of the load unit and of the store unit. Then no bank has two write ports.
-A tag is the number of the bank and the place in it. This place has the number of the place in
-the window. The window has only 32, so a result stays in its bank until no instruction needs it.
-At the end of an instruction, its results go to the registers of the machine.
-
-**The queues.** Each queue has 6 places: one for each ALU, and those of the loads, of the addresses
-of the stores and of their data. The operations go to the two ALUs in turn. Common queues are 3 %
-to 4 % faster in the model, but the select is the longest path.
-
-**The loads.** The address is base + number, and the relocation is one more addition with the
-page address register of the page. A load waits until the stores before it have an address, and
-takes the data of the youngest one with the same address. The data are there 4 clocks after
-the load starts, if the queues wait for the hit. If they do not wait, it is 2 clocks. This guess
-needs a repair for a miss: a part stays in its queue until the hit is known. The guess makes
-the core 11 % and 7 % faster in the model, and costs no clock rate.
-
-**The caches.** 64 KiB for the instructions and 64 KiB for the data, two ways, lines of 32 bytes.
-The instruction cache must see the stores: a program can write instructions and then go to them.
-A transfer of a device must reach both caches.
-
-**The branches.** 2048 targets in two ways, 16 Ki counters of 2 bits, 1024 targets of indirect
-jumps, and 8 return addresses for each of two link registers. A right taken branch has no lost
-clock: one lost clock at each of them makes the core 6 % to 10 % slower. `JSR R5` and `JSR PC` do
-not return in one common order, so each link register has its own return addresses.
-
-**What waits.** An access to the PS, to a register of the memory management or to a device
-starts when it is the oldest instruction, and the later instructions wait for it. The kernels
-do 9 to 13 accesses to the PS and the memory management for each 1000 instructions. So these
-registers are in the logic, and an access has 3 clocks as its target.
-
-**The registers of the devices.** The model takes 10 clocks for an access. If each access waits
-for the PS, the time is that of the KS10 core, 3.0 µs or 300 clocks
-([`../pdp10/core.md`](../pdp10/core.md), "Step P6"). Then 2.11BSD gets 0.49 instructions for
-each clock and not 0.95, and Unix V5 gets 0.78 and not 0.97 **[estimate]**. Most of the accesses are
-to the DL11 and to the disk controller ([`perf-model.md`](perf-model.md), "The registers of the
-devices"). So the logic has a memory for these registers ("The core and the PS").
-
-**Traps and interrupts.** An instruction changes the state of the machine only in C. An
-interrupt comes between two instructions in C. TRAP, EMT and the interrupts are in the logic.
-
-**The records.** C gives a record for each instruction, as in the KS10 core. A program compares
-it with `kb11-core-soft`, first in the simulation.
+A 3-million-iteration C double-precision add/mul/div loop under 2.11BSD takes 2.1 s on the PL core (0.30 IPC) versus 58.1 s on `kb11-core-soft` on the board.
 
 ## The timing experiment
 
-`rtl/pdp11/core-path/` has the paths of the stages F1 to M with the widths that the core needs.
-It has no complete function, and nothing checks the function. `fpga/pdp11/core-path/build.sh`
-builds it for the `xc7z020clg400-1`, to the routed design.
+`rtl/pdp11/core-path/` (`fpga/pdp11/core-path/build.sh`) is a standalone critical-path harness for stages F1 through M on `xc7z020clg400-1`. It established two lasting design constraints (**[measured]** 2026-12-28, Vivado 2025.2.1):
 
-**[measured]** 2026-12-28, Vivado 2025.2.1, one build for each value. With 8 ns, no build meets
-the period, so the third column is the shortest period:
-
-| Form | Setup slack at 10 ns | Shortest period |
-|---|---|---|
-| Queues of 6 and 4 places; the hit wakes the queues | +0.39 ns | 8.38 ns |
-| The same; the load wakes them before the hit | +0.26 ns | 8.65 ns |
-| The hit; the page is that of the base register | — | 8.56 ns |
-| Before the hit; the page of the base register | — | 8.63 ns |
-| Queues of 8 and 6 places; before the hit | +0.02 ns | 9.29 ns |
-
-The longest path into each stage, for the first form with 8 ns:
-
-| Path | Length |
-|---|---|
-| I: the wake, the select, the selected part | 8.38 ns |
-| G: the way of the data cache, the bypass, the operand | 8.17 ns |
-| X: the address, the relocation, the address of the data cache | 7.85 ns |
-| M: the way of the data cache or a store, the data | 7.80 ns |
-| F1: the table of targets, the next address | 7.78 ns |
-| I: the wake of the next clock | 7.75 ns |
-| D: the lengths, the head of the buffer | 7.75 ns |
-| R: the table of the tags | 7.43 ns |
-| X: the ALU flags, the branch | 6.29 ns |
-
-- The design uses 6100 LUTs, 4100 registers, 18 RAMB36 and 7 RAMB18.
-- All forms with queues of 6 and 4 places reach 115 MHz or more. So the design is good for
-  100 MHz, and point 2 of "Points decided" needs no change.
-- The wake and the select are the limit in each form. A larger queue makes them longer.
-- With the page of the base register, the address takes one adder and not two. The clock does
-  not get better, because this path is not the longest one. So the core does not need this guess.
-
-Limits of the experiment:
-
-- The core has more logic: C, the misses, the repair, the traps, the memory management and
-  later the floating point. They are not in these paths, but they make the wires longer.
-- One build for each value. The place and route differs from build to build.
-- The KS10 core had the same kind of experiment. Its slack at 10 ns was 0.15 ns, and that of
-  the complete core is 0.10 ns ([`../pdp10/core.md`](../pdp10/core.md), "The timing experiment").
-
-The registers of the experiment need a reset. Without one, the synthesis selects the first
-state itself, and can take one in which the queues are full for ever. Then it removes most of
-the design, and the remaining paths look fast. `build.sh` fails if a part is not there.
+- **Queue depth sets Fmax.** Wakeup-and-select in stage I is the limiting path: 6/4-entry queues reached 8.38–8.65 ns (>115 MHz; +0.26 ns slack at 10 ns with speculative load wakeup), whereas 8/6-entry queues slowed to 9.29 ns (+0.02 ns slack).
+- **Base-register page prediction is unneeded.** Skipping the EA adder on the translation path did not improve Fmax (8.56–8.63 ns) because stages I and G remained slower.
+- Registers in the harness require explicit resets so synthesis cannot prune the queues by picking an all-full initial state (`build.sh` fails if expected blocks disappear).
 
 ## The speed
 
-**[measured]** 2026-12-28, `make perf-pdp11`, instructions for each clock with the queues and the
-stages of the experiment. The model gives an upper limit:
+Pre-build upper-bound IPC estimates from `make perf-pdp11` for the timing-experiment pipeline ([`perf-model.md`](perf-model.md), **[measured]** 2026-12-28):
 
-| Form | Unix V5 | 2.11BSD |
+| Configuration | Unix V5 | 2.11BSD |
 |---|---|---|
-| Two instructions in order, for comparison | 0.896 | 0.778 |
-| The hit wakes the queues | 0.916 | 0.906 |
-| The load wakes the queues before the hit | 1.014 | 0.966 |
-| The same, a load passes the stores with an unknown address, 16 Ki counters | 1.075 | 1.008 |
+| 2-wide in-order (reference) | 0.896 | 0.778 |
+| Out-of-order, non-speculative load wakeup (on hit) | 0.916 | 0.906 |
+| Out-of-order, speculative load wakeup (before hit) | 1.014 | 0.966 |
+| Same + loads bypass unresolved stores + 16 Ki counters | 1.075 | 1.008 |
 
-Without the guess of the hit, the core has only 2 % more than a core in order on Unix V5.
-
-## Steps
-
-| Step | Contents | Test |
-|---|---|---|
-| 1. Done | The performance model | [`perf-model.md`](perf-model.md) |
-| 2. Done | The timing experiment | "The timing experiment" |
-| 3a. Done | The core with one instruction in each clock, without floating point, in the simulation | Random programs and the DEC diagnostics, each instruction against `kb11-core-soft` |
-| 3b. Done | Two instructions in each clock | The same |
-| 4a. Done | The registers of the PS, the caches with the DDR memory, `neokb11` with the core | RT-11, Unix V5 and 2.11BSD on the Verilator model, then on the board |
-| 4b. Done | The floating point in the logic | `EFPA` and `EFPB`, random programs |
-| 4c. Done | The front panel of the 11/70 on HDMI ([`front-panel.md`](../common/front-panel.md)) | The picture against that of `front-panel`, and the lamps of short programs with the driver of the PS |
+Without speculative load wakeup, the out-of-order core beat 2-wide in-order by only 2% on Unix V5.

@@ -85,16 +85,15 @@ The cache model is a small program. Keep it in `tb/` with a test of its own.
 It is `tb/pdp10/cachesim/cachesim.cpp`; `make mem-trace KS10_ITS_DISK=<rp0.dsk>`
 records the trace of the ITS boot and runs the model.
 
-A1 records the ITS boot. The other workloads are not recorded yet, so
-their miss rates are not known. The pipelined core needs these miss
-rates more than the first core does.
+A1 records the ITS boot. Cache miss rates for MIDAS, MacLisp, and
+FORTRAN workloads were later measured in [`perf-model.md`](perf-model.md).
 
 ## Part B: the supply of the path
 
 ### Test design
 
-The PL design is `rtl/memprobe/`, and a program on the PS controls it. The
-register map is the block `memprobe` of `spec/pdp10/regmap.toml` (`docs/pdp10/regmap.md`).
+The PL probe design was `rtl/memprobe/` (now in `archive/memprobe/`), with
+its register map in `archive/memprobe/spec/regmap.toml`.
 
 Design decision of 2026-11-26: the test design is a probe. Its checks and
 measurements use 100 MHz. Builds at 50 MHz and 150 MHz are optional, and
@@ -282,10 +281,9 @@ queue depths of 4, 8, 16 and 32 entries:
 - The share of cycles that it stops for a cache miss (from B3 and the miss
   rate of Part A).
 
-Part C is not done. The write-through cache was chosen before it ("Inputs
-to decisions"). Part C gives the depth of the write queue. It also gives
-the stop time for a full queue and for a cache miss. The write-through
-design needs a small stop time. I set the limit when the numbers exist.
+Part C was not run: the write-through cache was chosen before Part C, and
+the 16-word write queue depth was later chosen from `ks10-perf` ("Inputs
+to decisions").
 
 ## Inputs to decisions
 
@@ -322,9 +320,9 @@ used.
     "Microcycle"),
     give less than 1 million writes in each second. One port accepted
     about 57 million 1-beat writes in each second (M2b).
-- **Depth of the write queue.** Decided without Part C: 16 words. The
-  performance model gives the clocks for 4 and for 16 words
-  ([`core.md`](core.md), "Step P5").
+- **Depth of the write queue.** Decided without Part C: 16 words,
+  validated in `ks10-perf` and built in [`core.md`](core.md) ("Memory
+  bridge").
 - **Non-cached mapping on the PS, or the ACP port.** Decided: the
   non-cached mapping ([`architecture.md`](architecture.md), "Parts").
   Inputs: B8 (the B8 entry) and the full B9 (M1). The ACP port is not

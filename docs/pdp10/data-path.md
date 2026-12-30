@@ -643,7 +643,8 @@ From M8622-0-CRA2 rev B, EK-0KS10-TM-001 and M8620-0-DPEB rev B
 
 The microcode waits for the latch in IOWAIT. If the latch stays 0, IOW5
 gives the page fail with `%PFNXI` **[microcode]** (`inout`, IOWAIT,
-IOW5). The model and the core have no bus time
+IOW5). The model (and previously the archived microcode core) models no
+bus wait latency
 ([`pl-core.md`](../../archive/ucode-core/docs/pl-core.md), decision 34):
 
 - An answered cycle sets I/O LATCH at the clock of the word that sends
@@ -652,7 +653,7 @@ IOW5). The model and the core have no bus time
   WRU cycle does not set it. A cycle with no answer leaves it at 0.
 - At each clock, E98 takes the latch, then `CLR IO LATCH` clears it. A
   page fail word loads E98 and does not clear the latch
-  (`Machine::page_fail`, `ks10_bus.sv`).
+  (`Machine::page_fail`; `ks10_bus.sv` in `archive/ucode-core/`).
 - There is no I/O BUSY time and no data cycle, and `CLR IO BUSY` has no
   effect.
 

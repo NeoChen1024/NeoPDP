@@ -1,148 +1,66 @@
 # Conformance
 
-This document gives what a processor of this project must do to be a
-correct KS10 for ITS. It has three levels. The microcode-level model runs
-the ITS microcode on the KS10 data path, so it follows the microcode in
-all three levels. The pipelined core has its own design and follows levels
-A and B only.
+This document defines the correctness contract for every NeoKS10 processor running ITS. It defines three conformance levels. The microcode-level model (`ks10-core-uop`) executes the ITS microcode on the KS10 data path and therefore matches the microcode across all three levels. The pipelined PL core uses its own microarchitecture and conforms to levels A and B only.
 
 ## The behaviour of the KS10
 
-No two sources agree fully about the KS10. The microcode with the
-schematics, the PRM, SIMH, KLH10 and KS10FPGA each differ in some cases
-([`discrepancies.md`](discrepancies.md)). Real machines can also differ:
-the modules have revisions, and the microcode has versions. Thus the
-behaviour of the KS10 is not one fixed thing.
+No two external sources agree completely on KS10 behavior: the microcode with schematics, the PRM, SIMH, KLH10, and KS10FPGA each diverge on edge cases ([`discrepancies.md`](discrepancies.md)). Real hardware also varied across board revisions and microcode releases, so KS10 behavior is not a single monolithic spec.
 
-DEC defined two parts of the behaviour: what the PRM states, and what the
-DEC diagnostics check. Outside these two parts, the behaviour is
-implementation-defined. For the microcode-level model, this project uses
-one configuration of the machine ([`architecture.md`](architecture.md),
-"Target").
+DEC defined two parts of the behavior: the PRM specification and what the DEC diagnostics test. Everything outside those two boundaries is implementation-defined. For `ks10-core-uop`, NeoKS10 targets one pinned machine configuration ([`architecture.md`](architecture.md), "Target").
 
 ## Level A: exact at each instruction boundary
 
-A processor must agree exactly at each instruction boundary in these
-cases:
+Every processor must match exactly at each instruction boundary on:
 
-- Results and flags that the PRM defines.
-- Each behaviour that ITS relies on: ITS paging and the page fail word,
-  traps, interrupts, the I/O instructions, one-proceed (its.15,
-  `.SET/1PROC=1`) **[microcode]**, and `XCTR` (ksdefs, opcode 103)
-  **[its]**.
-- The values that the DEC diagnostics check
-  ([`verification.md`](verification.md), "Diagnostics", lists the
-  diagnostics that apply).
-- Self-modifying code, and instructions that run in the ACs.
-- The order of a page failure and a change of the flags that a program can
-  see. At AREAD, before the instruction runs, the microcode checks the
-  reference to E as the DROM fields READ, TEST and WRITE give
-  **[microcode]** (ks10.47, the fields `READ`, `TEST` and `WRITE`, the
-  macro `AREAD`). So a page failure comes before a change of the flags
-  ([`emulator.md`](emulator.md), "Processor model").
-- Indirect chains and `XCT` chains that an interrupt stops. An interrupt
-  request makes the next virtual read of the chain page-fail, and the page
-  fail routine takes the interrupt **[manual]** (M8621-0-DPM6 rev C, E9)
-  **[microcode]** (itspag, `PAGE-FAIL`, `PF-INT`). The instruction starts
-  again after the interrupt.
+- Results and processor flags defined by the PRM.
+- Behaviors required by ITS: ITS paging and the page fail word, traps, interrupts, ITS I/O instructions, one-proceed (`its.15`, `.SET/1PROC=1`) **[microcode]**, and `XCTR` (`ksdefs`, opcode 103) **[its]**.
+- Results verified by the applicable DEC diagnostics ([`verification.md`](verification.md), "Diagnostics").
+- Self-modifying code and instructions executing out of the ACs.
+- Observable ordering between page faults and flag updates. At `AREAD`, before executing the instruction body, the microcode checks memory access to `E` according to DROM fields `READ`, `TEST`, and `WRITE` **[microcode]** (`ks10.47`, fields `READ`, `TEST`, `WRITE`, macro `AREAD`). A page fault therefore precedes any flag modification ([`emulator.md`](emulator.md), "Processor model").
+- Interruptible indirect and `XCT` chains. A pending interrupt causes the next virtual read in the chain to page-fail, and the page-fail handler takes the interrupt **[manual]** (M8621-0-DPM6 rev C, E9) **[microcode]** (`itspag`, `PAGE-FAIL`, `PF-INT`). The instruction restarts after the interrupt returns.
 
-FDV with normalized operands is level A. It stays an open case until a
-source decides it ([`impldef.md`](impldef.md), `fdv-quotient`).
+`FDV` with normalized operands is Level A and remains open until a primary source settles bit 35 ([`impldef.md`](impldef.md), `fdv-quotient`).
 
 ## Level B: implementation-defined
 
-The cases of level B are in [`impldef.md`](impldef.md) (the data in
-`spec/pdp10/impldef.toml`). Each core selects one behaviour for each case, and
-the table records the selection. The table also has the cases in which a
-reference emulator differs from level A, because the masks of the
-differential runs come from it. Those cases have level A in the table.
+[`impldef.md`](impldef.md) (generated from `spec/pdp10/impldef.toml`) catalogs all Level B cases and records each core's choice. The same table also tracks Level A cases where a reference emulator (SIMH or KLH10) diverges, because differential test masks are generated exclusively from `impldef.toml`.
 
 ## Open cases
 
-A case with the level open is not classified yet (`spec/pdp10/impldef.toml`).
-The table records the choice of each core in it. The microcode-level model
-follows the microcode, as in each level. When a source classifies the case, it
-gets level A, or level B with the evidence that "Rules for the levels"
-gives.
+Cases marked `open` in `spec/pdp10/impldef.toml` are not yet classified. The table still records each core's current choice, and `ks10-core-uop` always follows the microcode. Once a source classifies a case, it becomes either Level A or Level B (with the required evidence under "Rules for the levels").
 
 ## Level C: not kept
 
-A processor does not have to keep these:
+A processor need not replicate:
 
-- The internal state of the microcode: the temporaries in the halt status
-  block (`inout.50`, DUMP: AR, ARX, BR, BRX, FLG, T0, VMA) **[microcode]**.
-  Their values come from the microcode steps before the halt. The 8080 reads only
-  words 0 and 1 after a halt (`cmds.m80`, `HLTCM`, `SMVER`) **[its]**.
-  `emu/pdp10/ks10-core-soft` writes 0 into them.
-- The instruction times.
-- The microcode step at which a long instruction takes an interrupt. For
-  example, BLT stops in `CLEANUP AND TRAP` **[microcode]** (itspag,
-  `PF-INT`).
-- The work that an instruction keeps after a page failure inside it, if
-  the instruction starts again with a correct result. For example,
-  `emu/pdp10/ks10-core-soft` sets the ACs of EXTEND back to their start values;
-  the microcode keeps the work **[microcode]** (`extend.4`, "PAGE FAIL
-  CLEANUP").
+- Microcode-internal temporaries in the halt status block (`inout.50`, `DUMP`: `AR`, `ARX`, `BR`, `BRX`, `FLG`, `T0`, `VMA`) **[microcode]**. Their contents depend on microcode steps preceding the halt; the 8080 reads only words 0 and 1 (`cmds.m80`, `HLTCM`, `SMVER`) **[its]**. `emu/pdp10/ks10-core-soft` writes 0 to these fields.
+- Instruction cycle timing.
+- The exact microcode step at which a long instruction takes an interrupt (for example, `BLT` checks in `CLEANUP AND TRAP` **[microcode]**, `itspag`, `PF-INT`).
+- Partial progress retained after an intra-instruction page fault, provided the instruction restarts cleanly with the correct result (for example, `emu/pdp10/ks10-core-soft` restores `EXTEND` ACs to their initial values, whereas microcode preserves partial progress **[microcode]**, `extend.4`, "PAGE FAIL CLEANUP").
 
-The state that an interrupted instruction leaves must be a correct state
-for its restart.
+Any state left by an interrupted instruction must remain valid for restart.
 
 ## Rules for the levels
 
-- A move of a behaviour from level A to level B or C needs evidence: the
-  PRM does not define the behaviour, and no DEC diagnostic checks it. A
-  case of level B gives this evidence in `level_b`.
-- The flag cases of the design decision of 2026-11-28 against this rule:
-  - `trap-flags-clear` and `dmul-carry` meet it, and have level B.
-  - `ash-trap-last-step` and `dmul-trap-old-overflow` do not: the PRM
-    defines them (PRM 1982, p. 2-41 and p. 2-78). They have level A. By
-    the order of the sources, `ks10-core-soft` follows the microcode in
-    them (design decision 2026-11-28).
-  - `dmovn-carry` is not checked against the rule yet.
-- **No copy of an accident** (design decision 2026-12-25). Some results of
-  the KS10 come only from the contents of its registers, for example the last
-  bit of a truncated product. If no DEC diagnostic and no known program
-  depends on such a result, the project uses the rule of the PRM or of the
-  arithmetic. The case has level B, and the table records the difference:
-  `float-negative-unrounded` and `float-unnormalized`.
-- If the PRM and a KS10 source differ in a case of level A, the order of
-  the sources decides the behaviour of the KS10
-  ([`AGENTS.md`](../../AGENTS.md), "Sources of truth"). Each core follows
-  it. A reference emulator that follows the PRM gets a mask in its run.
-- `ks10-core-uop` separates a question of the contract from an error of
-  the pipelined core: it runs the same instructions on the microcode.
-- A memory error comes only from an injection, from the force check
-  bits of the guest, or from a fault of the hardware
-  ([`memory-word.md`](memory-word.md)). Each core gives the effects of
-  the KS10 for an injected error, at level A. An event that no injection
-  made is a fault, not a behaviour.
+- Demoting a behavior from Level A to Level B or C requires evidence that the PRM does not define it and no DEC diagnostic tests it; Level B entries record this proof in `level_b`.
+- Applying this rule to the flag cases from the 2026-11-28 design decision:
+  - `trap-flags-clear`, `dmul-carry`, and `dmovn-carry` meet the rule and are Level B (`DSKCC` tests only low words `0` and `400000,,0` for `DMOVN`; [`impldef.md`](impldef.md)).
+  - `ash-trap-last-step` and `dmul-trap-old-overflow` do not meet the rule because the PRM defines them (PRM 1982, pp. 2-41 and 2-78). They remain Level A; by the source priority order, `ks10-core-soft` follows the microcode (design decision 2026-11-28).
+- **No copy of an accident** (design decision 2026-12-25). Some KS10 outputs arise solely from leftover register bits (for example, bit 35 of an unrounded negative floating-point product). When no DEC diagnostic and no known program depends on such an artifact, NeoKS10 follows the PRM or exact arithmetic, classifies the case as Level B, and records the difference (`float-negative-unrounded`, `float-unnormalized`).
+- When the PRM and a KS10 source disagree on a Level A case, the source hierarchy in [`AGENTS.md`](../../AGENTS.md) ("Sources of truth") decides KS10 behavior for all cores; reference emulators following the PRM are masked in differential runs.
+- `ks10-core-uop` resolves contract questions versus pipelined-core bugs by executing the exact microcode on the same instruction stream.
+- Memory errors occur only via explicit injection, guest force-check-bits, or genuine hardware faults ([`memory-word.md`](memory-word.md)). Every core reproduces KS10 behavior for injected errors at Level A; uninjected errors are faults, not architectural behavior.
 
 ## Comparisons
 
-- `ks10-core-soft` is the reference of the pipelined core. The two are
-  compared at each instruction, by this contract. The core gives the
-  instruction at which it takes each interrupt and device event, and
-  `ks10-core-soft` takes the event at the same instruction.
-- `ks10-core-uop` and `ks10-core-soft` are compared at each instruction.
-  Each difference between them is a case of level B in
-  [`impldef.md`](impldef.md), an item of level C, or an error of one of
-  the two.
-- The masks of each comparison come from `spec/pdp10/impldef.toml` through a
-  generator (`pdp10::impldef`). A mask written by hand is not permitted
-  ([`verification.md`](verification.md), "Masks of the differential
-  runs").
+- `ks10-core-soft` is the instruction-level reference for the pipelined core under this contract. Both cores take every interrupt and device event at the same instruction count.
+- `ks10-core-uop` and `ks10-core-soft` are compared at instruction boundaries. Every discrepancy must be a documented Level B entry in [`impldef.md`](impldef.md), a Level C item, or a bug in one of the models.
+- All comparison masks are generated from `spec/pdp10/impldef.toml` (`pdp10::impldef`). Hand-written masks are forbidden ([`verification.md`](verification.md), "Masks of the differential runs").
 
 ## A test on a real KS10
 
-This is a plan; the program does not exist yet.
+This test harness is planned but not yet built:
 
-- One guest program runs the program of each processor case of
-  [`impldef.md`](impldef.md). It prints the name of the case and the
-  words that differ (ACs, the flags from `JSP`, memory) on the CTY, in
-  octal.
-- It needs no device other than the CTY. The cases that need paging set
-  up the ITS page tables themselves.
-- A report records the microcode version (APRID) and the revision of each
-  module of the machine. Two machines with different results are both
-  valid data. Each result goes into the table: a case gets the state
-  `confirmed`, with the machine and the revisions.
+- A single guest program executes the minimal MIDAS test snippet for every processor case in [`impldef.md`](impldef.md), printing the case name and differing words (ACs, `JSP` flags, memory) in octal on the CTY.
+- It requires no device besides the CTY; cases needing paging build their own ITS page tables.
+- Each report records the microcode version (`APRID`) and hardware board revisions. Differing results across real machines are both valid evidence and update matching entries in `impldef.toml` to state `confirmed`.

@@ -1,196 +1,94 @@
-# Two instructions in each clock
+# Dual-issue in the pipelined core
 
-The plan for the pipelined core ([`core.md`](core.md)) to start two instructions in one
-clock. "Points decided" has the decisions of 2026-12-25. Step 1 is complete ("The timing
-experiment"). The other steps wait ("Points decided", 5).
+State (2026-12-25): parked. A prototype of dual-issue for test instructions gained only ~1% IPC and missed 10 ns timing ("The timing experiment"). Single-lane optimizations delivered larger speedups at 100 MHz and were adopted in [`core.md`](core.md) instead ("Points decided", 5).
 
 ## Terms
 
 | Term | Meaning |
 |---|---|
-| Pair | Two instructions, one after the other in the program, that D starts in the same clock |
-| Lane | The part of the stages A, M, X and W for one of the two instructions |
-| Test instruction | An instruction that does not refer to the memory and writes no AC: JRST to Y, JUMPx, CAIx, TRNx, TLNx, TDNx with an AC as its operand |
-| Queue | The instructions between F and D, in the order that the fetch predicts |
-| Over a skip | A pair of a skip that skips and the instruction at PC+2 |
+| Pair | Two consecutive instructions issued by D in the same cycle |
+| Lane | Stages A, M, X, and W serving one instruction of a pair |
+| Test instruction | Memory-free, non-AC-writing control/test op: `JRST Y`, `JUMPx`, `CAIx`, `TRNx`, `TLNx`, or `TDNx` with an AC operand |
+| Queue | Instruction buffer between F and D in predicted fetch order |
+| Over a skip | Pairing a predicted-taken skip with the instruction at `PC + 2` |
 
-## What the numbers say
+## Upper-bound pair counts
 
-**[measured]** 2026-12-25, in simulation, the work of `make its-boot-core` without the
-idle loop of ITS: 21 million instructions, 2.59 clocks for each one. 90 % of the
-instructions have one pass and are not serial. The number of pairs is a count in the order of the program.
-The clocks and the speed are an **[estimate]** from it: each pair saves one clock.
+**[measured]** 2026-12-25, non-idle `make its-boot-core` trace (21M instructions, 2.59 CPI; 90% single-pass and non-serializing). Speedup column is an **[estimate]** assuming every pair saves 1 full cycle:
 
-| Which pairs | Instructions that are the second one of a pair | Clocks for each instruction | Speed |
+| Allowed pair class | Instructions in second lane | Est. CPI | Est. speedup |
 |---|---|---|---|
-| The second one is a test instruction | 9.9 % | 2.49 | 1.04 |
-| **One of the two is a test instruction** | 15.8 % | 2.43 | 1.065 |
-| The same, also over a skip | 20.4 % | 2.38 | 1.086 |
-| One of the two does not refer to the memory | 22.6 % | 2.36 | 1.096 |
-| The same, also over a skip | 28.8 % | 2.30 | 1.125 |
-| The same, and two results go to an even and an odd AC | 24.4 % | 2.35 | 1.104 |
-| Any two, also over a skip | 33.9 % | 2.25 | 1.151 |
+| Second instruction is a test op | 9.9% | 2.49 | 1.04 |
+| **Either instruction is a test op** | 15.8% | 2.43 | 1.065 |
+| Same, plus over a skip | 20.4% | 2.38 | 1.086 |
+| At least one has no memory reference | 22.6% | 2.36 | 1.096 |
+| Same, plus over a skip | 28.8% | 2.30 | 1.125 |
+| Same, plus two writes to even/odd ACs | 24.4% | 2.35 | 1.104 |
+| Any two instructions, plus over a skip | 33.9% | 2.25 | 1.151 |
 
-Why an instruction is not the second one of a pair, any two and over a skip:
+Why an instruction cannot pair (unrestricted + over-skip): first instruction jumps (19.5%), RAW dependency on first instruction (16.2%), first is multi-pass or serializing (9.9%), second is multi-pass or serializing (7.7%).
 
-| Reason | Instructions |
-|---|---|
-| The first one jumps | 19.5 % |
-| The second one needs the result of the first one | 16.2 % |
-| The first one has more work than one pass, or is serial | 9.9 % |
-| The second one has | 7.7 % |
-
-- **The limit is 1.15**, with each kind of pair and two references in each clock. The
-  model of [`perf-model.md`](perf-model.md) gives 1.07 to 1.26 for its seven programs
-  **[estimate]**. The programs of FORTRAN are at 1.07 to 1.14.
-- Pairs do not change the clocks of the other causes: the later passes, the misses,
-  the waits. These are more than half of the clocks.
+Even unrestricted 2-port dual-issue caps out around 1.15× (1.07–1.26× in [`perf-model.md`](perf-model.md), 1.07–1.14× on FORTRAN) because multi-pass stalls, cache misses, and branch mispredictions consume over half of all cycles.
 
 ## The timing experiment
 
-**[measured]** 2026-12-25: a prototype of step 1, in simulation and as routed designs
-for 10 ns. It has the fetch of two words, a queue of 4 instructions, and a lane for a
-test instruction that comes after the instruction in the other lane. It agrees with
-`ks10-core-soft` on the random programs and on the ITS boot. It is not in the tree.
+**[measured]** 2026-12-25: an uncommitted RTL prototype adding 2-word fetch, a 4-instruction fetch queue, and a second lane for trailing test instructions passed random co-simulation and ITS boot, then was routed at 10 ns in Vivado:
 
-| Core | Clocks for each instruction | Slack at 10 ns | LUTs |
+| Variant | CPI | Setup slack at 10 ns | LUTs |
 |---|---|---|---|
-| One lane, step P7 with the return addresses | 2.590 | +0.15 ns | 11100 |
-| The fetch of two words and the queue, one lane | 2.600 | −0.19 ns | 11900 |
-| And the lane for tests | 2.570 | −0.09 ns | 12100 |
+| Single-lane baseline (with BTB + return table) | 2.590 | +0.15 ns | 11,100 |
+| 2-word fetch + queue, single lane | 2.600 | −0.19 ns | 11,900 |
+| Same + test-instruction second lane | 2.570 | −0.09 ns | 12,100 |
 
-- **The timing is near the goal, but does not meet it.** The first limit was the path from
-  the table of targets to the next address. With a tag of 6 bits in place of 10, the limit
-  is the compare of a store with each instruction in the queue and the lanes. The slack of the second
-  row is for the tag of 10 bits.
-- **The gain is small.** 9.0 % of the instructions are in the second lane, but each one
-  saves about a third of a saves about a third of a clock, not a clock. The estimate of "What the numbers say" is
-  too high.
-- The cause: the next instruction starts earlier, but then waits for the same word or
-  for the fetch. The instructions of a wrong fetch also use the clocks.
+- **Missed 100 MHz timing.** First bottleneck was BTB-to-next-address (10-bit tag); cutting tags to 6 bits shifted the bottleneck to snooping stores against every entry in the fetch queue and both lanes.
+- **Minimal real speedup (~0.8%).** Although 9.0% of instructions issued in the second lane, each saved only ~1/3 cycle rather than 1 cycle because following instructions still stalled on fetch bandwidth, shared data dependencies, or mispredicted fetches.
 
-The model of [`perf-model.md`](perf-model.md) has the same rules in its candidates
-"core" **[estimate]**. It has no limit for the words of the fetch, so its numbers are also too high:
+Comparison with `ks10-perf` **[estimate]** (optimistic because it omits fetch-word bottlenecks):
 
-| Speed against one lane | Boot | MIDAS | MacLisp | FORTRAN, four programs |
+| Speedup vs single-lane | Boot | MIDAS | MacLisp | FORTRAN (4 programs) |
 |---|---|---|---|---|
-| The second one is a test | 1.04 | 1.03 | 1.02 | 1.00 to 1.01 |
-| One of the two is a test, also over a skip | 1.10 | 1.06 | 1.05 | 1.01 to 1.02 |
-| Any two, one reference, also over a skip | 1.16 | 1.09 | 1.10 | 1.03 to 1.07 |
-| Any two, also over a skip | 1.19 | 1.12 | 1.12 | 1.05 to 1.09 |
-| One lane, with early results | 1.02 | 1.05 | 1.06 | 1.00 to 1.03 |
+| Trailing test instruction | 1.04 | 1.03 | 1.02 | 1.00–1.01 |
+| Either test instruction + over skip | 1.10 | 1.06 | 1.05 | 1.01–1.02 |
+| Any two, 1 memory port + over skip | 1.16 | 1.09 | 1.10 | 1.03–1.07 |
+| Any two, 2 memory ports + over skip | 1.19 | 1.12 | 1.12 | 1.05–1.09 |
+| Single-lane with M-stage `MOVE` address bypass | 1.02 | 1.05 | 1.06 | 1.00–1.03 |
 
-"Early results" is in one lane: a word that MOVE reads goes to a later address adder at the
-end of M, before X.
+## Hardware cost of a second lane
 
-## What a second lane needs
+The single-lane core uses ~20% of LUTs and <33% of BRAM, so area is not the bottleneck; timing is (+0.1–0.2 ns slack at 100 MHz, 65%–85% wire delay):
 
-The core of step P7 uses about one fifth of the LUTs and less than one third of the
-block RAM of the chip. So the place is not the limit. The limit is the time: the slack
-at 100 MHz is 0.1 to 0.2 ns, and 65 to 85 % of the longest paths is in the wires.
-
-| Part | One of the two is a test instruction | One of the two has no memory reference | Any two |
+| Hardware addition | Test-op lane | Memory-free lane | Unrestricted lane |
 |---|---|---|---|
-| Fetch: two words in each clock, and a buffer | Yes | Yes | Yes |
-| D: a second decoder, and the compare of the ACs of the two | A small one | Yes | Yes |
-| Read ports of the ACs, now 4 copies | 1 more | 2 more | 3 more |
-| A second write port of the ACs | No | Yes | Yes |
-| More sources of the bypass, to each operand and address | None | 1 more, from X and from W | 2 more |
-| A second page table read and a second port of the data cache | No | No | Yes |
-| A second record in one clock | Yes | Yes | Yes |
+| 2-word banked I-cache/BTB + fetch queue | Yes | Yes | Yes |
+| Second decoder + inter-lane AC hazard check | Small | Yes | Yes |
+| Extra AC read-port copies (currently 4) | +1 | +2 | +3 |
+| Second AC write port | No | Yes | Yes |
+| Extra X/W bypass mux inputs | None | +1 | +2 |
+| Second TLB + D-cache read port | No | No | Yes |
+| Dual retirement record (already supported) | Yes | Yes | Yes |
 
-The second column is the important one. A test instruction has no result. So the bypass
-and the write of the ACs, which are the long paths of the core, do not change. This
-lane gives about half of the possible gain.
+**Fetch and queue design notes:** banking the I-cache copy and BTB into even/odd halves fetches `PC` and `PC + 1` in one cycle with no extra BRAM, and an in-order fetch queue enables pairing over predicted skips without fetching 3 words/cycle (increasing test-op pairing from 13.3% to 20.3%, or 23.1% with AC operands **[measured]**). However, queue selection before D risks adding a pipeline stage (+0.05 CPI on mispredictions). For exception ordering, only lane 0 takes interrupts/traps/PS stops, a lane 0 page fault squashes lane 1, and execution drops to 1-wide near `LIMIT`.
 
-### The fetch
+## Remaining single-lane headroom
 
-- The copy of the cache for the instructions gets two halves, for the even and the odd
-  words. The two halves give the words at PC and PC+1 in the same clock, also
-  if PC is odd. The number of block RAMs stays the same.
-- The table of targets gets the same two halves.
-- A buffer between F and D keeps the words that D did not take. Without it, only pairs
-  at an even address are possible: 14 % in place of 22.6 %, with one reference.
-- The risk: the choice of the words for D is new logic before the decoder. If it does
-  not fit, it needs a stage. Then each wrong fetch costs one clock more, about 0.05
-  clocks for each instruction.
+After adopting single-lane optimizations (`core.md`, bringing ITS boot/MIDAS down to **2.21 CPI** **[measured]** 2026-12-25), the main remaining stall causes are:
 
-### Pairs from the queue
-
-**[measured]** 2026-12-25, the same work. Here the test instruction has no index register
-and no operand at E. The queue has the instructions in the predicted order, so the
-instruction after a predicted jump can be in a pair with it.
-
-| Which pairs | Not after a taken jump | From the queue |
-|---|---|---|
-| The second one is a test instruction | 9.4 % | 13.9 % |
-| One of the two is a test instruction | 13.3 % | 20.3 % |
-| The same, also with an AC as the operand at E | 15.7 % | 23.1 % |
-
-- The queue gives the pairs over a skip without a third word from the fetch.
-- 4 of the 6 % between the first two rows have a skip as the first instruction.
-
-### The order and the events
-
-- The two instructions of a pair end in the same clock in W. Their record has the
-  count 2, which the interface already permits.
-- Only the first one can be in place of an interrupt or a trap, or stop for the PS. If
-  the second one has an event, D starts it alone.
-- A page fail of the first one removes the second one. A test instruction has no page
-  fail.
-- Near the limit of the instruction count, D starts one instruction at a time, as now.
-- `ks10-core-soft` does not change. The comparison checks the two instructions one
-  after the other.
-
-## What a single lane can still gain
-
-**[measured]** 2026-12-25, the same work after "The clears of the page table"
-([`core.md`](core.md)), 2.21 clocks for each instruction:
-
-| Cause | Clocks for each instruction |
+| Cause | CPI |
 |---|---|
-| An operand or a word of the program that is not in the cache | 0.28 |
-| Bytes: ILDB, LDB, IDPB, DPB, IBP | 0.12 |
-| BLT | 0.12 |
-| XCT | 0.08 |
-| A jump or a skip that the table of targets does not know | 0.16 |
+| Instruction and data cache misses | 0.28 |
+| Byte instructions (`ILDB`, `LDB`, `IDPB`, `DPB`, `IBP`) | 0.12 |
+| `BLT` (74% in transfers >256 words; write-port bandwidth caps speedup to 2.18 CPI) | 0.12 |
+| `XCT` | 0.08 |
+| BTB misses | 0.16 |
 
-- **A faster BLT needs faster writes to the memory.** 74 % of its words are in a BLT of more
-  than 256 words. The core stores one word in 1 clock (the same word) or 2 clocks (a copy), and
-  the port of the memory takes one word in about 2 clocks. With a memory that takes
-  one word in each clock, the simulation gives 2.18.
-- A cache of 32 Ki words gives 4 % fewer clocks. A build for 10 ns has a slack of −0.38 ns.
-- An instruction with more than one pass is in no pair. If an XCT or a byte instruction
-  gets one pass, more pairs are possible.
-
-## Steps
-
-| Step | Contents | Check |
-|---|---|---|
-| 1 | The timing experiment: the fetch of two words with its buffer, and a lane for test instructions, in the core with a parameter | The slack at 10 ns, the shortest period with 8 ns to reach |
-| 2 | The fetch of two words, still one instruction in each clock | The comparisons, the clocks |
-| 3 | The lane for test instructions | The same, and a table of the clocks of pairs |
-| 4 | Pairs over a skip | The same |
-| 5 | A measurement decides about a lane with results | |
-
-If step 1 does not meet 10 ns, the work for a single lane comes in its place.
+Doubling the cache to 32 Ki words cut CPI by 4% but failed 10 ns timing (−0.38 ns slack).
 
 ## Points decided
 
-Decided on 2026-12-25.
+Decided on 2026-12-25:
 
-1. **The kind of the second lane.** Only test instructions first. Reason: it
-   gives about half of the gain, without a change of the bypass and the write
-   ports. The other kinds stay possible.
-2. **The order.** The timing experiment first, then XCT and the bytes, then
-   step 2. Reason: XCT and the bytes help each program at once, and the experiment tells
-   if the rest is possible.
-3. **Pairs over a skip.** After the simple pairs, as step 4.
-4. **The clock.** 100 MHz stays the limit of each step. A lane that needs a
-   slower clock must gain more than it loses.
-5. **The steps after the experiment wait.** Reason: the lane for tests gives 1 %. The
-   steps for a single lane give more ([`core.md`](core.md)): "The words for D" 2.4 %, and
-   "The counts for an address" 5 %. A new estimate decides between no second
-   lane and a lane for each instruction with one reference in a pair. The model gives that
-   lane 3 to 16 % **[estimate]**. It has the cost of the column "One of the two has no
-   memory reference".
+1. **Test-instruction lane first** (if dual-issue resumes): captures roughly half the gain without widening AC write ports or bypass muxes.
+2. **Order before parking:** timing prototype first, then single-lane `XCT`/byte improvements.
+3. **Skip pairing** deferred behind simple pairing.
+4. **100 MHz clock constraint:** any dual-issue design that lowers Fmax must gain more IPC than it loses in clock rate.
+5. **Dual-issue parked.** Because the test-op lane gained only ~1% and missed 10 ns while single-lane M-to-D forwarding (+2.4%) and A-stage address forwarding (+5%) delivered far more at 100 MHz ([`core.md`](core.md)), further dual-issue work is on hold. Resuming would require evaluating a full memory-free second lane (3%–16% modeled **[estimate]**).

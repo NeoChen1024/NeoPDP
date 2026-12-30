@@ -1,10 +1,10 @@
 # The model of the CSL board
 
-State (2026-11-30): the model runs the DEC console program, version 5.2,
-with `ks10-core-uop` as the KS10. It boots ITS from the disk to `IN
-OPERATION`, with typed input. The recorded effects and the comparison
-test do not exist yet ([`console-interface.md`](console-interface.md),
-"Comparison").
+State: the model runs the DEC console program (version 5.2) with
+`ks10-core-uop` as the KS10, booting ITS from disk to `IN OPERATION` with
+typed input. Recorded effects and the comparison test against the
+high-level console are not yet built
+([`console-interface.md`](console-interface.md), "Comparison").
 
 This document is the design of `emu/pdp10/ks10-csl`: a model of the M8616 (CSL)
 board of the KS10 that runs the DEC 8080 console program. The model is
@@ -196,8 +196,8 @@ rules of the high-level console (`Script`).
 
 - An answer starts after its prompt, when the CTY output has been quiet
   for `QUIET`, a time of the KS10.
-- In an answer, a character goes when the line is free and the KS10 has
-  cleared word 32. The line gives the speed.
+- In an answer, each character transmits once the line is idle and the
+  KS10 has cleared word 32. Line speed governs pacing.
 - These waits are a choice of the tests. The board has no flow control.
 
 ## Results
@@ -266,7 +266,7 @@ checks.
   - The 8080 program passes the input to the disk program. ITS prints
     `IN OPERATION` after 101910387 states (62.2 s) and 12000354
     instructions, with the time base in instructions. With the time base
-    of [`time.md`](time.md) at 40 ns for each microcycle, it prints
+    of [`time.md`](time.md) at 40 ns per microcycle, it prints
     `IN OPERATION` after 118762261 states (72.5 s) and 16492419
     instructions **[measured]** 2026-12-01.
   - The text equals the text of the high-level console, except for the
@@ -289,12 +289,10 @@ checks.
 
 ## Design decisions
 
-1. 2026-11-28: the model runs version 5.2 of the program first, from its
-   ROM images. Version 4.2 of the ITS tree follows, when an assembler
-   for its sources exists ("The program"). Reason: the ROM images run
-   without an assembler, and the listing gives each byte of them. The
-   sources of version 4.2 need the DEC cross assembler, a TOPS-10
-   program.
+1. 2026-11-28: run version 5.2 first from its ROM images, deferring
+   version 4.2 until an assembler for its sources exists ("The program").
+   The ROM images run directly and the listing verifies every byte;
+   version 4.2 sources require the TOPS-10 DEC cross assembler.
 2. 2026-11-28: the 8080 of the model is the crate `x80-core` ("The
    8080"). Reason: it has no dependencies and no `unsafe` code. It gives
    the number of states of each instruction. On an interrupt it reads

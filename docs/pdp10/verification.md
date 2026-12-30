@@ -58,10 +58,10 @@ This project reads it as a reference only
      output.
   4. `make its-checkpoint` saves and loads checkpoints on both
      processors ([`emulator.md`](emulator.md), "Checkpoints").
-  5. `make its-tcp` connects the TCP/IP of ITS with programs of the host, and a
-     terminal logs in on a line of the DZ11 ([`emulator.md`](emulator.md), "TCP/IP").
-  6. `make its-boot-core` boots ITS on the pipelined core in simulation and
-     compares each instruction ([`core.md`](core.md), "The comparison").
+  5. `make its-tcp` tests ITS TCP/IP against host clients and a Telnet login over DZ11 ([`emulator.md`](emulator.md), "TCP/IP").
+  6. `make its-chaosnet` runs two `neoks10` instances over CHUDP (`:CHTN BRIDGE`; [`emulator.md`](emulator.md), "Chaosnet").
+  7. `make its-boot-core` boots ITS on the pipelined core in Verilator with lockstep instruction comparison ([`core.md`](core.md), "The comparison").
+  8. `make its-boot-pl` boots ITS through the PS driver (`ks10-core-pl`) on the Verilator model and verifies `--cpu pl` to `--cpu soft` replay ([`core.md`](core.md), "The comparison").
   Steps 2 and 3 run with `--cpu soft` and again with `--cpu uop`.
   The record is not in git: it belongs to the image of one ITS build
   (the record has its SHA-256). A script with an `expect` that fails
@@ -85,8 +85,8 @@ This project reads it as a reference only
 
   A comparison with SIMH `pdp10-ks` **[measured]** 2026-11-28, x86-64
   host: SIMH at the commit of `oracle/sims.pin`, `neoks10` after commit
-  ce291d9. The `neoks10` row is older than the result of f550099
-  above, so its rate is not the current rate of the soft core.
+  ce291d9 (predating the `9b98f04` measurement above, so not the current
+  soft-core rate).
 
   - Method: a local copy of SIMH counts the instructions. It also adds
     the host time between the entry into the idle loop and the exit
@@ -317,14 +317,14 @@ that date, `make diag-pdp10` ran the programs on the software processor only):
 - `DSKEA` and `DSKEC` test the paging of the DEC microcode, which the ITS
   microcode does not have.
 - `DSKEB` tests the cache. Its AC block test passes. The tests
-  `PHYCHK`, `CACCHK`, `HOALIT`, `UECHEK` and `EUCHEK` tell a hit from a
-  miss with `RDTIME` against a threshold (DSKEBM.MAC). The design has no
-  cache of the KS10 ([`pl-core.md`](../../archive/ucode-core/docs/pl-core.md), decision 29), so these
-  tests do not apply. The time base of the model also counts
-  instructions, so a page takes the same time in each case
+  `PHYCHK`, `CACCHK`, `HOALIT`, `UECHEK` and `EUCHEK` distinguish cache
+  hits from misses via `RDTIME` against a threshold (DSKEBM.MAC). Neither
+  software processor models the KS10 hardware cache
+  ([`pl-core.md`](../../archive/ucode-core/docs/pl-core.md), decision 29),
+  so these timing tests do not apply
   ([DEC diagnostics on the model](#dec-diagnostics-on-the-model)).
-  `LOALIT` checks only the data and the write-through, without
-  `RDTIME` (DSKEBM.MAC, `LOALIT`).
+  `LOALIT` checks only data and write-through without `RDTIME`
+  (DSKEBM.MAC, `LOALIT`).
 - `DSKFA` prints the times of instructions and has no expected values.
   It is the only processor diagnostic that executes `RDIO` and `WRIO`
   (DSKFAM.MAC, an RH11). The design goal is not the timing of a KS10
@@ -352,7 +352,7 @@ model, with the switches and pass criteria of `emu/pdp10/ks10-core-soft`
 ([Diagnostics](#diagnostics)). The diagnostics are
 recorded data of the machine (rank 2), so they check the microcode paths
 and the data path without `emu/pdp10/ks10-core-soft`. `make diag-pdp10` runs them.
-A program that reaches a function that the model does not have is
+A program that hits an unimplemented feature in the model is
 PENDING: it is neither a pass nor a failure.
 
 **[measured]** 2026-11-27, the ITS listing 262:
@@ -383,14 +383,14 @@ PENDING: it is neither a pass nor a failure.
 - Not run: DSKEA and DSKEC, for the reasons of `emu/pdp10/ks10-core-soft`. On
   the DEC microcode they pass ("DEC diagnostics on the DEC microcode").
 - Not run: DSKEB ("Which programs apply"). Five of its cache tests
-  tell a hit from a miss by time: RDTIME before and after a page of
-  JFCLs, against a threshold in ticks of the 4 MHz clock (DSKEBM.MAC,
-  `PHYCHK`, `CACCHK`). The model has no cache of the KS10, and its time
-  base counts instructions. **[measured]** 2026-11-28, with the cache in
-  the model: under SUBSM with the switches 000100, the model fails the
-  first cache test, "PHYSICAL EXEC CACHE CHECK, CACHE HITS WHEN MISSES
-  EXPECTED". This run on the ITS microcode has not run again since the
-  model lost its cache (step R2a).
+  distinguish a hit from a miss by timing: `RDTIME` before and after a page
+  of `JFCL`s against a threshold in 4 MHz ticks (DSKEBM.MAC, `PHYCHK`,
+  `CACCHK`). The model has no KS10 cache and adds no memory-wait cycles
+  to its microcycle time base. **[measured]** 2026-11-28, when the model
+  still simulated a cache: under SUBSM with switches 000100, it failed
+  the first cache test, "PHYSICAL EXEC CACHE CHECK, CACHE HITS WHEN
+  MISSES EXPECTED". That ITS-microcode run has not been repeated since
+  removing the cache model.
 
 ### DEC diagnostics on the DEC microcode
 
@@ -497,7 +497,7 @@ unit 0 and an empty scratch tape on transport 0 **[measured]**
 | DSMMC | Fast AC diagnostic | `END PASS 1.` after 10425949 instructions (2026-11-30, 40 ns), no error; `tests/diag.rs` |
 | DSMMA | 1024K memory diagnostic | No pass and no output after 300 million instructions: a loop in AC 6 to 13 writes memory with a step of 4000 |
 | DSMMD | Memory diagnostic | Asks for the test selection; not run to a pass |
-| DSDZA | DZ11 | `END PASS 1.` after 31302468 instructions, no error (2026-12-27, 400 ns for each microcycle); `tests/diag.rs`. It waits in loops of instructions. At 350 ns and less, a loop ends before the last character comes |
+| DSDZA | DZ11 | `END PASS 1.` after 31302468 instructions, no error (2026-12-27, 400 ns per microcycle); `emu/pdp10/ks10-core-uop/tests/diag.rs`. It polls in instruction loops; at 350 ns or less, a loop times out before the last character arrives |
 | DSUBA | Unibus adapter exerciser | On adapter 1: test 10, "TIMOUT AND NED DID NOT BOTH SET ON WRITING TO A NON-EXISTENT DEVICE"; tests 11 to 15, 21 and 22, the wrap-around transfers, fail with a page fail and NED |
 | DSRPA | RP06 and RH11 basic drive diagnostic | Finds drive 0; 179 error messages in about 10 tests, for example test 11, "RHCLR IS NOT CLEARING C00-C06 REG-11" |
 | DSTUA | TM02/TM03 and TU45 basic device diagnostic | Asks for the TM03 numbers and the slave type; not run further |

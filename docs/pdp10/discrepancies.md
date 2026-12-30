@@ -156,7 +156,7 @@ The project uses the microcode (case [`circ`](impldef.md#circ)).
 - **[measured]** 2026-11-27: sims 9556eca0 `pdp10-ks` gives
   777375,,773772 for this test and prints "C(AC) FAILED" at 032610. It
   passes the other FDV tests of DSKCB. `emu/pdp10/ks10-core-soft` passes DSKCB (`make
-  diag`).
+  diag-pdp10`).
 - **[measured]** 2026-11-27, `oracle.rs` without `skip`: with normalized
   operands, 744 of 2075 FDV cases (all forms) differ in bit 35 of the
   quotient. No DEC vector with normalized operands separates the two
@@ -653,9 +653,8 @@ model and the core do not change. The case stays open:
   the case. KS10FPGA runs DSKDA in its testbench (`test_dskda.vh`), but
   the memory size of that run is not known.
 
-Until then, the narrowed check applies. DSKDA runs with INHNXM (014000)
-below 256 Ki words: on the board, and on the model at 64 Ki words. `make
-cosim-long` runs it at 512 Ki words, where it skips NXMTST
+Until then, the narrowed check applies: DSKDA runs with `INHNXM` (`014000`)
+below 256 Ki words, and skips `NXMTST` at 512 Ki words
 ([`pl-core.md`](../../archive/ucode-core/docs/pl-core.md), decision 55).
 
 ## Memory status register: the write of POWER FAIL

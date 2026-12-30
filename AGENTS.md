@@ -14,7 +14,7 @@ architecture of your machine first.
 
 For NeoKS10, the emulator, the microcode-level model and the pipelined core in the
 PL (`docs/pdp10/core.md`) run ITS. An earlier core in the PL is in
-`archive/ucode-core/`. `docs/pdp10/architecture.md`, "Plan", gives the state of each step.
+`archive/ucode-core/`. `docs/pdp10/architecture.md`, "Status", summarizes what is built.
 For NeoKB11, the emulator and the out-of-order core in the PL (`docs/pdp11/core.md`) run RT-11,
 Unix V5 and 2.11BSD.
 For the parts that do not exist yet, the layout and the commands in this
@@ -370,19 +370,24 @@ addresses, serial numbers.
 Commit subjects have the form `type(scope): summary`, in the imperative
 mood, with no period at the end. The body tells why, and which tests ran.
 
-When a design changes, remove the text of the old design. Do not keep it as
-history in the documents; the history is in git.
+Documents reflect the current design and state, not a chronological log of
+development steps, intermediate prototypes, or superseded builds. Keep history
+in git. When a design changes, remove or rewrite the old text; retain past
+decisions or numbers only when they explain a constraint that still matters.
 
 ### Document language
 
-Documents use simplified technical English. Apply these rules to
-approximately 80% of the sentences:
+Documents use simple technical English. Apply these sentence rules to
+approximately 80% of the sentences, using standard technical terminology rather
+than a restricted vocabulary:
 
 - One statement in each sentence.
 - A maximum of 25 words in a descriptive sentence, and 20 words in a step.
 - Active voice and present tense.
 - Put the condition first: "If the queue is full, the core stops."
 - A maximum of 3 nouns together, and 6 sentences in a paragraph.
+- Use standard hardware and CS terms (for example: retire, flush, redirect,
+  invalidate, mispredict, stall) instead of awkward circumlocutions.
 - No metaphors, no idioms, no Latin abbreviations.
 - Numbers have units.
 - Technical names stay as they are.

@@ -61,8 +61,8 @@ one of these kinds:
   power on and after a bus reset. `ks10_machine::Ch11::new` and
   `Ch11::reset` set it to 1, and no source of this project gives that
   value. With TDN 1, a CSR write that sets TEN requests a transmit
-  interrupt at once. `ch11.defs1` gives that TDN sets when the
-  transmitter is done (%CATDN), that TCL makes the transmitter ready
+  interrupt at once. `ch11.defs1` states that TDN is set when the
+  transmitter finishes (%CATDN), that TCL makes the transmitter ready
   (%CATCL), and that the first word written to the buffer clears TDN
   (CH%WBF). It gives no value of TDN after the I/O reset of the CSR
   (%CARST) or a bus reset **[its]**. The CH11 device program of
@@ -87,11 +87,10 @@ one of these kinds:
     FSBR, in up to 18 % of FMP and FMPR, in 34 % to 80 % of DFAD and DFSB, in
     98 % or more of DFMP, and in 20 % of DFDV with two such operands. Two
     operands with the sign 1 and the fraction 0 differ in each FMP.
-- **Answer not found.** Why the SUBSM programs on the ITS microcode make
-  no progress below 112 Ki words on the model **[measured]** 2026-12-02
-  (`tests/diag.rs` in a changed copy, with the memory size of
-  `Machine::set_memory_words`, runs of 3 million to 15 million
-  instructions). DSKAI prints
+- **Answer not found.** Why SUBSM diagnostics on the ITS microcode hang
+  in a loop below 112 Ki words on `ks10-core-uop` **[measured]** 2026-12-02
+  (`emu/pdp10/ks10-core-uop/tests/diag.rs` in a modified copy, runs of 3M
+  to 15M instructions). DSKAI prints
   "SWITCHES =" and then loops at 20000 and 20001 (DIAMON, the empty
   monitor start of SUBSM.SEQ) at 64 Ki, 80 Ki and 96 Ki words, with no
   line "MEMORY MAP". At 112 Ki, 128 Ki and 512 Ki words, it prints the
@@ -100,9 +99,10 @@ one of these kinds:
   same is an **[estimate]** (basis: they have the same start in SUBSM).
   The page at 400000 that SUBSM uses on the ITS microcode
   ([`verification.md`](verification.md), "Which programs apply") is not
-  the cause: a run at 128 Ki words without that page runs. The board of
-  steps R2c to R2f has 64 Ki words, so it runs only DSKAA to DSKAH on
-  the ITS microcode ([`pl-core.md`](../../archive/ucode-core/docs/pl-core.md), decision 56).
+  the cause: a run at 128 Ki words without that page runs. The archived
+  microcode core (steps R2c to R2f) had 64 Ki words and therefore ran
+  only DSKAA to DSKAH on ITS microcode
+  ([`pl-core.md`](../../archive/ucode-core/docs/pl-core.md), decision 56).
 
 ## The microcode-level model
 
@@ -121,19 +121,20 @@ microcode does not have.
   block (60–77) has its words at 61, 62, 63, 65, 67, 71, 72, 73, 75 and
   77, and the assembler put other words at 60, 64, 66, 70, 74 and 76;
   every `DISP/MUL` word has `J` bit 10 set; no word uses `DISP/PAGE
-  FAIL`. The model takes EA1, EF1 and EK1 as inactive. Since step R2c,
-  the model and the core take EU1, FE2, FL2 and FS2 as 0
-  ([`pl-core.md`](../../archive/ucode-core/docs/pl-core.md), decision 33).
+  FAIL`. The model treats EA1, EF1, and EK1 as inactive, and EU1, FE2,
+  FL2, and FS2 as 0 (matching the archived microcode core;
+  [`pl-core.md`](../../archive/ucode-core/docs/pl-core.md), decision 33).
 - **Answer not found.** Which registers DP RESET and CRAM RESET clear
   **[its]** (hcore.m80, MRINT). DP RESET clears the APR flags
   **[manual]** (MP00540 DPMA E23, E87; DPMB). At a master reset
-  (`console_reset`), the model and the core set the CRAM address to 0
-  and clear the list of decision 37 of [`pl-core.md`](../../archive/ucode-core/docs/pl-core.md) with
-  one control. The power-up sequence sets the rest of the state that
+  (`console_reset`), `ks10-core-uop` sets the CRAM address to 0 and
+  clears the list in decision 37 of
+  [`pl-core.md`](../../archive/ucode-core/docs/pl-core.md) with one
+  control. The power-up sequence sets the rest of the state that
   the microcode uses. For `ks10-csl`, the model treats CRAM RESET as a
   microword of all 0 bits that dispatches on the diagnostic address
-  **[manual]** (EK-OKS10-TM-002 5.4.6). Both forms give the address 0.
-  Since step R2a, DIAG ADR reads 0 outside the cleared word.
+  **[manual]** (EK-OKS10-TM-002 5.4.6). Both forms yield address 0.
+  `DIAG ADR` reads 0 outside the cleared word.
 - **Answer not found.** The inputs 0 of DBM bits 33–35 have no
   connection on the drawing **[manual]** (MP00540 DPM2 E187, E165, E188,
   pin 12). The model takes them as 1, as an open
@@ -144,8 +145,7 @@ microcode does not have.
   for one tick after a word that loads VMA **[manual]** (MP00540 DPMC
   E10). The model takes it
   as 0 in the word that completes the cycle, so a page fail takes place
-  in that word also if the word before it loaded VMA **[estimate]**.
-  The model and the core keep this definition
+  in that word even if the preceding word loaded VMA **[estimate]**
   ([`pl-core.md`](../../archive/ucode-core/docs/pl-core.md), decision 33).
 - **Answer not found.** The D input of CSL5 E53 (FS (1)). While `MULTI SHIFT` and FE SIGN are
   both 1, the DPE/M clock needs FS (1) **[manual]** (MP00540 CSL5 rev D,
@@ -169,13 +169,13 @@ microcode does not have.
 
 - **Answer not found.** The time of a reference to nonexistent memory. NXM ERR sets three
   bus cycles after COM/ADR **[manual]** (EK-OKS10-TM-002 5.6.5;
-  M8621-0-DPMC rev D, E4). The microcode-level model adds no time for the
-  wait, and the core in the PL does the same since step R2c
+  M8621-0-DPMC rev D, E4). `ks10-core-uop` (and previously the archived
+  microcode core) adds no wait time for NXM
   ([`pl-core.md`](../../archive/ucode-core/docs/pl-core.md), "Memory").
 - **Answer not found.** What a Unibus adapter does on a read or a write of an address with no
-  device. The model gives no answer, so I/O LATCH stays 0 and IOWAIT
+  device. The model returns no response, so I/O LATCH stays 0 and IOWAIT
   ends in the page fail "nonexistent I/O register" (inout, IOW5; ksdefs,
-  `%PFNXI`), as `emu/pdp10/ks10-core-soft` does. DSUBA test 10 writes to a
+  `%PFNXI`), matching `emu/pdp10/ks10-core-soft`. DSUBA test 10 writes to a
   register with no device. It expects both TIMOUT and NED in the status
   of the adapter ("TIMOUT AND NED DID NOT BOTH SET ON WRITING TO A
   NON-EXISTENT DEVICE", [`verification.md`](verification.md), "Second
@@ -196,8 +196,8 @@ microcode does not have.
 - **Answer not found.** Three orders of effects in one microcycle that
   the drawings do not decide. No word of ITS 262, V117, V123 or V130 can
   show a difference **[measured]** 2026-11-30 (a static scan;
-  [`pl-core.md`](../../archive/ucode-core/docs/pl-core.md), decision 32). The model and the core take
-  the values before the clock in each of them (decision 32):
+  [`pl-core.md`](../../archive/ucode-core/docs/pl-core.md), decision 32). `ks10-core-uop` takes
+  the pre-clock values in each case (decision 32):
   - A VMA load in a word that also loads the program flags. VMA takes
     USER and PCU before the flag load. The flip-flops of DPE9 change at
     the clock, so the hardware probably takes the old flags
@@ -207,7 +207,7 @@ microcode does not have.
     the word. No word combines those functions.
   - The copy of the 1 ms flag for `SKIP/-1 MS`, PAGE WRITE EN and the
     write of the page table in a `MULTI SHIFT` word with FE SIGN 0. The
-    DPE/M clock is off, and the model and the core hold them, as in a
+    DPE/M clock is off, so `ks10-core-uop` holds them, as in a
     page fail. DPMC E3 is in the DPM group, so this is probably the
     behaviour of the hardware **[estimate]**.
 - **Answer not found.** The result of a word where DP depends on D and
@@ -217,11 +217,10 @@ microcode does not have.
   RAM file. No supported microcode has such a word, except the bits
   outside the byte in the words of the macro `[]_FE` (`ks10.47`:1637;
   ITS 0121 and 3320), which the next word masks **[measured]**
-  2026-11-30 (a static scan of ITS 262, V117, V123 and V130). The model
-  and the core take Y with D = 0 for DP before the clock in each word,
-  and `RAMADR` 7 takes the number field ([`pl-core.md`](../../archive/ucode-core/docs/pl-core.md),
-  decisions 30 and 31). The PS check warns on such a word, but not for
-  the bits outside an inserted byte (decision 40).
+  2026-11-30 (a static scan of ITS 262, V117, V123 and V130). `ks10-core-uop`
+  uses `Y` with `D = 0` for pre-clock `DP`, and `RAMADR` 7 uses the number
+  field ([`pl-core.md`](../../archive/ucode-core/docs/pl-core.md),
+  decisions 30 and 31).
 
 ## CSL board
 

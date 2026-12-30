@@ -1,90 +1,44 @@
 # NeoKB11: a PDP-11/70
 
-This document is the plan of the second machine, a PDP-11/70, and the state of
-its parts. The steps 1 to 11 are done: `neokb11` starts RT-11 and Unix V5 from an RK05, and
-2.11BSD from an RP06. All three use its magnetic tapes.
-"Decisions" is decided. The steps that are not done are a proposal, and "Open
-points" lists what must be decided before the step that needs it.
+NeoKB11 is the PDP-11/70 machine in NeoPDP. `neokb11` runs RT-11 and Unix V5 from RK05 disks and 2.11BSD from RP06/RP07 disks, with TM11 magnetic tapes, DZ11 terminal lines, SLIP, DEUNA Ethernet, a front panel, and an out-of-order PL core ([`core.md`](core.md)). See [`benchmarks.md`](benchmarks.md) for performance results and [`perf-model.md`](perf-model.md) for the pre-build performance study.
 
 ## Decisions
 
-All are of 2026-12-27, apart from those with another date.
-
-1. The second machine is a PDP-11/70. The layout of its front panel exists
-   (`spec/pdp11/panel.toml`).
-2. RT-11 is the first system. It needs the smallest machine (see
-   [What the first systems need](#what-the-first-systems-need)).
-3. All machines stay in one repository. A shared interface changes often while
-   the second machine grows. In one repository, one commit changes the
-   interface and all its users.
-4. The repository has the name NeoPDP. NeoKS10 is the name of the KS10.
-5. Disk images of RT-11, Unix and XXDP+ stay local. They are not in the
-   repository. A test takes the path of an image from a variable, as with
-   `KS10_ITS_DISK`. Without the image, the test prints SKIPPED: a skip is not a
-   pass. 2.11BSD has a public installation tape, which `third-party.lock` names. The
-   tests install the system from this tape.
-6. The name of the machine is NeoKB11: KS10 and KB11 are both names of a
-   processor. The crates have the names `kb11-*` and are in `emu/pdp11/`.
-7. There is no model of the cache. It always misses, and there is no parity
-   error: the error registers and the Hit/Miss register read 0, and the control
-   and maintenance registers keep their bits. EKBA writes the control register
-   before its first test.
-8. The behaviour of a KB11 that no program can need is not copied. The
-   comment in the code and a test name each such case.
-9. The front panel is a display only ([`front-panel.md`](../common/front-panel.md)). The
-   console changes the switches and the two rotary switches.
-10. Each instruction takes the same time, 1 µs. A table with the time of each
-    instruction also needs a model of the cache, and no system needs it. `--pace normal`
-    gives the clock of the host to the line clock only ([Time](#time)).
-11. The logic has no part for work of a driver that helps only the hardware of its time. If this
-    work costs much time, the installation script changes the driver (2026-12-29).
-    `make bsd-boot` tests the distribution without this change.
+- **Single repository.** NeoKS10 and NeoKB11 stay in NeoPDP so shared-interface changes update all callers in one commit.
+- **No proprietary images in git.** RT-11, Unix V5, and XXDP+ images remain local and are passed via Make variables (missing images report `SKIPPED`, not a pass). 2.11BSD installs from its public tape pinned in `third-party.lock`.
+- **No cache or parity model in software.** `kb11-core-soft` models no 11/70 cache: error and Hit/Miss registers read 0, while control and maintenance registers retain written bits (`EKBA` writes the control register before its first test).
+- **Skip unused hardware quirks.** KB11 microcode side effects that no guest software depends on are omitted; code comments and unit tests record each case.
+- **Fixed 1 µs instruction time.** Every instruction takes 1 µs in software time; under `--pace normal`, only the 60 Hz line clock tracks host wall time ([Time](#time)).
+- **Display-only front panel.** Console commands change switch positions ([`front-panel.md`](../common/front-panel.md)).
+- **No hardware workarounds for legacy mechanical-disk drivers.** Where an unmodified driver wastes substantial time on non-mechanical storage (such as rotational search in 2.11BSD's `xp.c`), the build script patches the guest driver instead of adding PL hardware (`make bsd-boot` still tests the unmodified distribution).
 
 ## The program
 
-`neokb11 [OPTION...] DISK...` runs the machine. The images of the disks go to
-the units 0, 1 and so on, and the system starts from unit 0. `neokb11 help`
-lists the options. The guest writes to the images; `--ro` protects them.
-`neokb11 run CONFIG` takes the images from a file.
+Running `neokb11 [OPTION...] DISK...` attaches the disk images to units 0, 1, and so on, and boots from unit 0. Run `neokb11 help` for all options. Guest writes modify the disk images unless `--ro` is passed. Running `neokb11 run CONFIG` loads a TOML configuration file.
 
-- The loop, the operator console, the control socket and the scripts are those of
-  `neoks10`: the common crate `engine` ([`engine.md`](../common/engine.md)). [`console.md`](console.md)
-  lists the commands.
-- `neokb11-panel` shows the front panel of the running machine in a window.
-- A disk unit is an RK05 on the RK11, or an RP06 or an RP07 on the RH70. The size of the
-  image gives the type, and `type` in the configuration or `--type` of `disk attach` can
-  say it. The number of the unit is also the number of the drive, so each number has one
-  disk only.
-- An image has words of 16 bits, the low byte first, sector after sector. A shorter image
-  has words of 0 after its end.
-- The TM11 has 8 tape units. `tape N mount FILE` and `[tape.N]` in the configuration give
-  them their images, in the format of SIMH. `boot tape` starts the system from the second
-  record of a tape, as a DEC boot ROM does; the first record is a label **[emulator]** (SIMH
-  87eb7d5e, `pdp11_tm.c`).
-- `--cpu pl` takes the core in the PL of the board in place of `kb11-core-soft`
-  ([`core.md`](core.md)). The devices are the same.
-- The memory has 3840 KiB, the maximum of an 11/70: the Unibus has the last 256 KiB of the addresses. `--memory`
-  selects 8 KiB to 3840 KiB.
+- `neokb11` shares its main loop, operator console, control socket, recording/replay, and script runner with `neoks10` through the `engine` crate ([`engine.md`](../common/engine.md)). [`console.md`](console.md) lists all commands.
+- `neokb11-panel` displays the front panel of a running instance in a host window.
+- Each disk unit is an RK05 on the RK11, or an RP06 or RP07 on the RH70. Image size selects the drive type unless `type` in the configuration or `--type` on `disk attach` overrides it. Unit numbers match drive numbers, so each slot holds at most one disk.
+- Disk images store consecutive 16-bit little-endian words, sector by sector. Reads past the end of a short image return 0.
+- The TM11 supports 8 tape units configured via `tape N mount FILE` or `[tape.N]` using SIMH tape images. `boot tape` boots from the second tape record, matching the DEC boot ROM (the first record is a label) **[emulator]** (SIMH 87eb7d5e, `pdp11_tm.c`).
+- `--cpu pl` runs the out-of-order core in the PL ([`core.md`](core.md)) instead of `kb11-core-soft`, using the same PS devices.
+- Guest RAM defaults to 3840 KiB, the 11/70 maximum (the top 256 KiB of the 4 MiB address space is reserved for the Unibus). `--memory` accepts 8 KiB to 3840 KiB.
 
 | Crate | Contents |
 |---|---|
-| `kb11-core-soft` | The processor with the memory management and the floating point processor. The memory and the devices are behind a trait |
-| `kb11-machine` | The memory with the Unibus map, the DL11 and a second one, the KW11-L, the RK11 and the TM11. The common crate `unibus-devices` has the DZ11, the RH70 with its disks, the DEUNA, and the image of a tape |
-| `kb11-core-pl` | The driver of the core in the PL ([`core.md`](core.md), "The core and the PS") |
-| `kb11-panel` | The table of the lamps |
-| `neokb11`, `neokb11-panel` | The program and the window |
+| `kb11-core-soft` | Software PDP-11/70 CPU with MMU and FP11-C FPU; memory and devices sit behind a trait |
+| `kb11-machine` | Physical memory, Unibus map, primary and secondary DL11, KW11-L, RK11, and TM11; imports DZ11, RH70, DEUNA, and tape image handling from `unibus-devices` |
+| `kb11-core-pl` | PS driver for the PL core ([`core.md`](core.md), "The core and the PS") |
+| `kb11-perf` | Performance model for design-space exploration ([`perf-model.md`](perf-model.md)) |
+| `kb11-cosim` | Instruction-by-instruction co-simulation against `kb11-core-soft` (`make cosim-pdp11`, `make diag-core-pdp11`) |
+| `kb11-panel` | Generated front-panel lamp table |
+| `neokb11`, `neokb11-panel` | Main executable and host front-panel window |
 
-Three parts keep a result, so that an instruction does not calculate it again:
+Three fast paths in `kb11-core-soft` avoid redundant work per instruction:
 
-- **The relocation** (`mmu.rs`). The first reference to a page looks at its registers. If the
-  next reference of the same kind has no other effect, the page gets a window: the physical
-  address, and the part of the page that is permitted. A write to a register of the memory
-  management closes the windows that depend on it, and an abort closes all. A read or a write
-  through a window has a short path (`Cpu::read_any`, `Cpu::write`).
-- **The interrupts** (`unibus.rs`). The bus keeps the highest level of the requests. It asks
-  the devices again only after an event, an access to a register, an acknowledge or an INIT.
-  A build with debug assertions compares the two at each instruction.
-- **The traps** (`Cpu::service`). One test finds that nothing waits, which is the usual case.
+- **Address translation** (`mmu.rs`). The first access to a page evaluates its PAR/PDR. If subsequent accesses of the same kind have no side effects (such as setting the W bit), the page caches a fast translation window holding the physical base and valid offset bounds. Writes to MMU registers invalidate affected windows; aborts invalidate all windows. Fast-path reads and writes go directly through `Cpu::read_any` and `Cpu::write`.
+- **Interrupt arbitration** (`unibus.rs`). The bus caches the highest pending interrupt request level and recomputes it only after a device event, register access, interrupt acknowledge, or `RESET`. Debug builds assert equality with a full scan on every instruction.
+- **Trap dispatch** (`Cpu::service`). A single bitmask test skips trap and interrupt checks on the common path when nothing is pending.
 
 | Session | Rate **[measured]** (2026-12-30) |
 |---|---|
@@ -92,60 +46,33 @@ Three parts keep a result, so that an instruction does not calculate it again:
 | RT-11, `files.script`, on the board | 2.88 MIPS |
 | Unix V5, `kernel.script`, on a PC | 47.6 MIPS |
 
-`spec/pdp11/devices.toml` is the only definition of the device registers. For the DZ11 and
-the RH70, it has the place on the bus, and `spec/common/unibus.toml` has the registers.
+`spec/pdp11/devices.toml` is the single definition of PDP-11 device registers. For the DZ11, RH70, and DEUNA, it specifies their bus addresses while `spec/common/unibus.toml` defines their shared register layouts. Absent Unibus addresses must raise a bus timeout rather than returning a value because guest systems (such as RT-11) probe hardware options at boot.
 
-The RH70 has the address 17776700, the vector 254 and the level 5 **[manual]** (Peripherals
-Handbook, page 4-412). Its transfers go directly to the memory with addresses of 22 bits,
-and not through the map of the Unibus **[manual]** (RH70 Option Description, chapter 1).
+The RH70 sits at address `17776700`, vector `254`, priority level 5 **[manual]** (Peripherals Handbook, page 4-412). Its DMA transfers access 22-bit physical memory directly without passing through the Unibus map **[manual]** (RH70 Option Description, chapter 1).
 
-The TM11 has the address 17772520, the vector 224 and the level 5 **[manual]** (Peripherals
-Handbook, page 4-513). A TS11 has the same address and vector, so the machine cannot have
-both. A tape has no end: EOT is always 0. A read after the last record gives a bad tape
-error.
+The TM11 sits at address `17772520`, vector `224`, priority level 5 **[manual]** (Peripherals Handbook, page 4-513). Because the TS11 occupies the same address and vector, the machine cannot include both. Tapes have no physical end-of-tape limit (`EOT` always reads 0); reading past the last record signals a bad-tape error.
 
-The DZ11 has 8 lines, the address 17760100 and the vectors 300 and 304: those of the first
-DZ11 without another device in the floating address space **[manual]** (DZ11 User's Guide,
-EK-DZ110-UG-002, 3.1.1). `[dz11]` in the configuration, or the command `dz line N listen`,
-lets a Telnet client connect to a line. A line without a client has no carrier. The unit of
-the time is an instruction (1 µs), so eight lines that all receive with 9600 bits per second
-leave the program 130 instructions for each character. 2.11BSD then loses characters, and it
-says so on its console (`silo overflow`).
+The DZ11 provides 8 serial lines at address `17760100` with vectors `300` and `304`, matching the first DZ11 when no other floating-space device precedes it **[manual]** (DZ11 User's Guide, EK-DZ110-UG-002, 3.1.1). Configuring `[dz11]` or running `dz line N listen` accepts Telnet connections; disconnected lines drop carrier. Because simulated time advances at 1 µs per instruction, 8 lines receiving concurrently at 9600 bps leave only 130 instructions per character, causing 2.11BSD to drop bytes and print `silo overflow`.
 
-With `[slip]` in the configuration, the machine has a second DL11. Its address is 17776500,
-that of the unit 1 **[manual]** (Peripherals Handbook, page 4-137). Its vectors are 310 and
-314. The handbook gives the first floating vectors to a DL11 (page 4-137), but here the DZ11
-has them. Without `[slip]`, there is no second DL11. The reason is the `GENERIC` kernel of
-2.11BSD, which has a table for one line only. If `/etc/dtab` names a second line and the
-machine has it, this kernel stops at its start **[measured]** (2026-12-27).
+Enabling `[slip]` adds a second DL11 at unit 1's standard address `17776500` **[manual]** (Peripherals Handbook, page 4-137) with vectors `310` and `314` (the handbook assigns the first floating vectors to a DL11, but here the DZ11 occupies `300`/`304`). Without `[slip]`, the second DL11 is absent because 2.11BSD's `GENERIC` kernel allocates only one DL11 table slot and hangs at boot if `/etc/dtab` probes a present second line **[measured]** (2026-12-27).
 
-A character stays on the line until the program reads RBUF. So a program cannot lose one if
-it clears DONE without a read. The interrupt routine of 2.11BSD does this after each read.
+A received character remains in `RBUF` until read, so clearing `DONE` without reading `RBUF` does not lose data (the 2.11BSD interrupt handler clears it after reading).
 
-The DEUNA has the address 17774510 and the vector 120 **[manual]** (DEUNA User's Guide,
-EK-DEUNA-UG-001, 2.4.2.1 and 2.4.3.1). Its level is 5, as in the `/etc/dtab` of 2.11BSD. It
-is in the machine only with `[deuna]` in the configuration. Three things are not as in the
-hardware:
+The DEUNA sits at address `17774510` and vector `120` **[manual]** (DEUNA User's Guide, EK-DEUNA-UG-001, 2.4.2.1 and 2.4.3.1), at priority level 5 (matching 2.11BSD `/etc/dtab`). It is present only when `[deuna]` is configured. Three behaviors simplify the real hardware:
 
-- A frame that finds no receive buffer waits. The next frame is lost only if 32 frames wait.
-- There is no T11 processor. The functions for its memory give a function error.
-- It sends no message of the maintenance protocol, and it does not answer one.
+- Incoming frames that find no free receive buffer queue up to 32 frames before dropping new frames.
+- There is no T11 coprocessor; commands targeting T11 memory return a function error.
+- Maintenance protocol messages are neither sent nor answered.
 
 ## The network
 
-2.11BSD has TCP/IP on two interfaces: a serial line, or the DEUNA. For both, the default
-address of the guest is 10.0.2.15, and the host is 10.0.2.2. The kernel of the installation
-tape has no network. `make bsd-install` makes one that has the drivers of both interfaces
-(see [2.11BSD](#211bsd)).
+2.11BSD supports TCP/IP over either SLIP or DEUNA Ethernet. On both interfaces, the default guest IP is `10.0.2.15` and the host gateway is `10.0.2.2`. The distribution tape's `GENERIC` kernel has no networking; `make bsd-install` builds a networked kernel with both drivers (see [2.11BSD](#211bsd)).
 
-| | `[slip]` | `[deuna]` |
+| Metric | `[slip]` | `[deuna]` |
 |---|---|---|
-| The echo server, in each direction, with `--pace normal` **[measured]** (2026-12-27) | 24 KB/s to 30 KB/s | 217 KB/s to 244 KB/s |
+| Echo server throughput per direction, `--pace normal` **[measured]** (2026-12-27) | 24 KB/s to 30 KB/s | 217 KB/s to 244 KB/s |
 
-**SLIP.** `[slip]` in the configuration connects the second DL11 to the NAT of the engine
-([`engine.md`](../common/engine.md), "The network"). The line has IP datagrams of at most
-1006 bytes, with the characters of SLIP (RFC 1055). The time of a character limits the speed:
-the line has 9600 bits per second of the time of the guest. These commands connect it:
+**SLIP.** Configuring `[slip]` attaches the second DL11 to the engine's user-mode NAT ([`engine.md`](../common/engine.md), "The network"). Frames carry IP datagrams up to 1006 bytes using SLIP framing (RFC 1055). Guest-time baud pacing (9600 bps) limits throughput. Configure the interface in 2.11BSD with:
 
 ```
 slattach /dev/ttyl1 9600
@@ -153,374 +80,200 @@ ifconfig sl0 10.0.2.15 10.0.2.2
 route add default 10.0.2.2 1
 ```
 
-**The DEUNA.** `[deuna]` connects it to an Ethernet with one more station, the gateway to the
-NAT. The Ethernet address of the guest is 02:00 and its IP address, so that it is not that of
-a real device. The system starts this interface itself: `/etc/rc.conf` has its addresses.
+**The DEUNA.** Configuring `[deuna]` attaches the controller to a virtual Ethernet shared with the NAT gateway. The guest MAC address is `02:00` followed by its 4-byte IPv4 address (locally administered). `/etc/rc.conf` brings up the interface automatically at boot.
 
 ## 2.11BSD
 
-The tests use 2.11BSD at patch level 500. `make references` gets its installation tape, and
-`make bsd-install` makes two images of an RP06 in `build/211bsd-install/`. It does this one
-time, and it takes some minutes.
+Tests use 2.11BSD patch level 500. `make references` fetches the installation tape, and `make bsd-install` builds two RP06 disk images in `build/211bsd-install/` (a one-time step taking a few minutes):
 
 | Image | Contents |
 |---|---|
-| `system.dsk` | The system of the tape, with its `GENERIC` kernel: the TM11, the RK11 and the RH70, and no network |
-| `net.dsk` | The same, with a kernel that has the DEUNA, SLIP and the DZ11, with the addresses of the NAT, with a login on each line of the DZ11 (`tty00` to `tty07`), and with `/tmp` on a RAM disk |
+| `system.dsk` | Stock distribution with `GENERIC` kernel (TM11, RK11, RH70; no networking) |
+| `net.dsk` | Same system with a custom kernel enabling DEUNA, SLIP, DZ11 (`tty00`–`tty07` logins), NAT addresses, and `/tmp` on a RAM disk |
 
-`tests/pdp11/211bsd/install.script` does the steps of the manual *Installing and Operating
-2.11BSD on the PDP-11* (November 2026, chapter 2), from `boot tape` to `fsck`. The partitions
-are those that the manual gives for an RP06. SIMH does the same script from the same tape.
-The two disks then have the same files with the same contents **[measured]** (2026-12-27).
-Two things are different: the times of the files, and the unused bytes after a name in a
-directory.
+`tests/pdp11/211bsd/install.script` follows *Installing and Operating 2.11BSD on the PDP-11* (November 2026, chapter 2) from `boot tape` through `fsck`, using the standard RP06 partition layout. Running the same script on SIMH from the same tape produces identical file contents **[measured]** (2026-12-27), differing only in timestamps and unused directory-entry padding bytes.
 
-`kernel.script` takes the configuration `EXAMPLE` of the distribution and changes the devices.
-With the overlays that `config` gives, the kernel is too big, so the script moves some files to
-other overlays.
+`kernel.script` derives the custom kernel from the `EXAMPLE` config and adjusts the enabled devices. Because `config`'s default overlay layout overflows, the script redistributes object files across overlays.
 
-The script also changes the driver of the RP06, `sys/pdpuba/xp.c`. If the kernel has more than one
-drive, the driver first searches for the sector, and the interrupt at its end starts the transfer.
-This lets a real disk turn while another drive works. Here a transfer needs no time for the disk, so
-the script removes the search. Then each transfer has one interrupt, not two. The script also removes
-three writes to registers for each transfer that then have no use. `xp.c.dist` is the file of the
-distribution.
+The script also patches the RP06 driver (`sys/pdpuba/xp.c`; the original is saved as `xp.c.dist`). On multi-drive systems, the stock driver issues a rotational search command and starts the transfer on the search-complete interrupt so a mechanical disk can seek while another drive transfers. Because disk transfers here have no rotational latency, the patch removes the search phase, halving interrupts per transfer from two to one, and removes three now-unneeded register writes per transfer.
 
-The kernel has the RAM disk of the distribution with 1 MiB, and `/tmp` is on it. The compiler has its temporary files
-there. `/etc/rc` makes the file system at each start, so the files do not stay. A build
-of the kernel needs at most 223 KiB of it. If the memory is too small, for example with `--memory 1024`, the kernel prints
-`ram: nospace`, and `/tmp` is on the root file system. With 1472 KiB and 1600 KiB, the RAM disk leaves too little for the
-programs, and the system does not start. So use at most 1280 KiB, or at least 2048 KiB.
+The custom kernel enables a 1 MiB RAM disk for `/tmp` so compiler temporary files stay in memory. `/etc/rc` recreates the filesystem on every boot. A kernel build uses at most 223 KiB of `/tmp`. If total RAM is too small (such as `--memory 1024`), the kernel prints `ram: nospace` and falls back to the root filesystem. At 1472 KiB and 1600 KiB, the RAM disk leaves too little free RAM for userspace and boot fails; use either at most 1280 KiB or at least 2048 KiB.
 
-The script also writes these files:
+The script also updates these guest configuration files:
 
-- `/etc/dtab` has the second DL11, at the vector 310.
-- `/etc/rc.conf` and `/etc/hosts` have the addresses.
-- `/etc/rc.conf` also has `RAMSIZE`, the size of the RAM disk in KiB. `/etc/fstab` has its line. `/etc/rc` of the distribution
-  gives `mkfs` the arguments of an older version, so the script changes them.
-- `/etc/hosts.allow` has the host. The distribution takes no connection from an unknown host.
-- `/etc/resolv.conf` becomes `/etc/resolv.conf.dist`. It names public name servers, and
-  a server of 2.11BSD can ask them for the name of a client. The tests do not use an outside
-  network. To use names of the Internet, rename it back.
+- `/etc/dtab`: registers the second DL11 at vector `310`.
+- `/etc/rc.conf` and `/etc/hosts`: configure NAT IP addresses; `/etc/rc.conf` also sets `RAMSIZE` (in KiB), `/etc/fstab` mounts the RAM disk, and `/etc/rc` updates obsolete `mkfs` arguments.
+- `/etc/hosts.allow`: permits connections from the host gateway (the stock distribution rejects unknown hosts).
+- `/etc/resolv.conf`: renamed to `/etc/resolv.conf.dist` because the stock file queries public DNS servers and tests run offline. Rename it back to enable external DNS resolution.
 
-The boot program needs a unit 0, also if the system is on unit 1: without one, it does not
-start the kernel **[measured]** (2026-12-27).
+The 2.11BSD boot loader always requires a disk on unit 0 even when booting from unit 1; without unit 0, the kernel fails to boot **[measured]** (2026-12-27).
 
 ## Time
 
-- An instruction takes 1 µs. This is a choice, and not a measurement of a KB11. It is near
-  the real machine: the build of a Unix kernel has 2.08 memory cycles for each instruction
-  **[measured]** (2026-12-27), and the effective cycle of an average program is 0.41 µs
-  **[manual]** (Processor Handbook, 1977-78, page C-6). That is 0.85 µs, without the work
-  inside of the processor and the floating point **[estimate]**.
-- The time of the devices is a count of these units. The console terminal has 9600 bits
-  per second.
-- A function of the RK11 takes 0.1 ms, which is much less than on an RK05. The interrupt
-  then comes before a program waits for it. Unix V5 looks for a process to run, and then it
-  does a WAIT. If the interrupt comes between the two, the process waits for the next tick
-  of the clock. With 0.5 ms, that was so for most transfers: a build of the kernel with
-  `--pace normal` took 48.7 s, and with each of seven other times from 0.02 ms to 11 ms, it
-  took 13 s to 14 s **[measured]** (2026-12-27).
-- A command of the RH70 takes 0.1 ms too. 2.11BSD does not depend on this time: with six
-  times from 0.02 ms to 11 ms, the C compiler took 1.8 s to 2.1 s for the same file with
-  `--pace normal` **[measured]** (2026-12-27).
-- A function of the TM11 takes 0.1 ms, and a rewind 1 ms more.
+- Each instruction takes 1 µs. This is a modeling convention rather than a KB11 cycle measurement, though it is close to real hardware: a Unix V5 kernel build averages 2.08 memory cycles per instruction **[measured]** (2026-12-27), and the handbook gives an effective cycle time of 0.41 µs **[manual]** (Processor Handbook, 1977-78, page C-6), or 0.85 µs before internal ALU and FPU cycles **[estimate]**.
+- Device timings are expressed in these simulated microseconds. The console DL11 runs at 9600 bps.
+- RK11 commands complete in 0.1 ms, much faster than a physical RK05, so the completion interrupt arrives before the OS sleeps. Unix V5 scans the process table and then executes `WAIT`; if an interrupt fires between the two, the process misses the wakeup until the next clock tick. At 0.5 ms, most transfers hit that race: a kernel build under `--pace normal` took 48.7 s, whereas seven other timings from 0.02 ms to 11 ms all took 13 s to 14 s **[measured]** (2026-12-27).
+- RH70 commands also take 0.1 ms. 2.11BSD is insensitive to this delay: across six values from 0.02 ms to 11 ms, compiling the same C file under `--pace normal` took 1.8 s to 2.1 s **[measured]** (2026-12-27).
+- TM11 commands take 0.1 ms, plus 1 ms for rewind.
 
-| `--pace` | Speed | The line clock | The same script gives the same run |
+| `--pace` | Execution speed | 60 Hz line clock | Deterministic across runs |
 |---|---|---|---|
-| `normal`, the default with a terminal or a socket | All of the host | The clock of the host | No |
-| `realtime` | A million instructions a second | The count of the instructions; the program waits for the clock of the host | Yes |
-| `fast`, the default with `--script` or `--replay` | All of the host | The count of the instructions, so it is too fast | Yes |
+| `normal` (default with terminal or socket) | Uncapped (host speed) | Host wall clock | No |
+| `realtime` | 1 MIPS (throttled to wall clock) | Instruction count | Yes |
+| `fast` (default with `--script` or `--replay`) | Uncapped (host speed) | Instruction count (faster than real time) | Yes |
 
-With `normal`, only the line clock follows the host. The other devices still count
-instructions. A driver thus sees the same number of instructions for each character and
-each transfer, and the terminal is faster than 9600 bits per second. After a stop of the
-host, the lost ticks come back one at a time. The time in which the processor is halted
-gives no ticks.
+Under `--pace normal`, only the line clock tracks host wall time; all other devices still count instructions. Device drivers therefore see a consistent instruction budget per character and per disk transfer, while terminal throughput exceeds 9600 bps wall-clock speed. After a host pause, missed ticks are delivered one at a time. No clock ticks accrue while the processor is halted.
 
-**The program waits.** Unix waits with a WAIT, which ends at the next event of a device.
-RT-11 waits in a loop of 113 instructions. If one pass of a loop leaves the processor and
-the memory as they were, and it does nothing with a device, the next passes do the same.
-`Machine::step_idle` then does them at once, up to the next event. `--no-idle` does each
-instruction. Both give the same state, and the scripts of the systems ([Tests](#tests))
-compare them. A look for such a loop costs time, so the pauses between the looks become longer while the
-program works. A tick of the host makes them short again only if the last look found a loop.
-With `normal`, the host sleeps while the program waits: at the prompt, RT-11 takes
-2 % of a processor of the host, and Unix V5 less than 1 % **[measured]** (2026-12-27).
+**Idle detection.** Unix idles with `WAIT`, which immediately advances to the next device event. RT-11 idles in a 113-instruction spin loop. When one loop iteration leaves CPU state and memory unchanged and touches no device, `Machine::step_idle` fast-forwards all remaining iterations directly to the next event. Passing `--no-idle` disables fast-forwarding; both modes produce identical final state, verified by the OS boot tests ([Tests](#tests)). Because loop detection adds overhead during active work, the probe interval backs off while the guest is busy and resets on a clock tick only if the previous probe detected an idle loop. Under `--pace normal`, the host sleeps during idle periods: at the prompt, RT-11 uses 2% of one host core and Unix V5 uses under 1% **[measured]** (2026-12-27).
 
 ## Front panel
 
-`panel address` and `panel data` turn the two rotary switches. The lamps are
-those of the handbook (chapter 11) **[manual]**:
+`panel address` and `panel data` control the two virtual rotary switches. The console lamps follow the PDP-11/70 handbook (chapter 11) **[manual]**:
 
-- ADDRESS has the address of the last bus cycle, and DATA its data. If a virtual
-  address is selected, ADDRESS has 16 bits.
-- After a HALT and in a WAIT, ADDRESS has the address of the next instruction, and
-  DATA has R0. The handbook gives this for the HALT (page 4-79). EKBB asks the
-  operator to compare the same for the WAIT.
-- After `mem examine` and `mem deposit`, the lamps show that access.
-- There is no microprogram, so µADRS FPP/CPU shows 0. PAUSE and the two parity
-  lamps are always off.
-- MASTER is on if the last cycle went to the I/O page.
+- `ADDRESS` shows the address of the last bus cycle and `DATA` shows its value. When a virtual address position is selected, `ADDRESS` displays 16 bits.
+- After `HALT` and during `WAIT`, `ADDRESS` shows the next instruction address and `DATA` shows `R0`. The handbook specifies this for `HALT` (page 4-79), and `EKBB` checks the same for `WAIT`.
+- `mem examine` and `mem deposit` update the lamps to show that access.
+- Because NeoKB11 does not run KB11 microcode, `µADRS FPP/CPU` reads 0; `PAUSE` and both parity lamps stay off.
+- `MASTER` lights when the last cycle accessed the I/O page.
 
-The areas over the console and below it have lamps that the 11/70 does not have:
+Additional lamp rows above and below the original 11/70 console expose extended machine and PL-core state:
 
-| Lamps | What they show |
+| Lamps | Meaning |
 |---|---|
-| PROCESSOR STATUS | The PS without the two modes: the second register set, the priority, T, N, Z, V, C |
-| PREV MODE | The previous mode |
-| SPLIT I-D | The modes that have a D space |
-| BUS REQUEST | The highest level at which a device requests an interrupt |
-| FP11 | The next instruction is one of the floating point. With the core in the PL: the floating point has one |
-| WAIT | The processor waits for an interrupt |
-| RP06 RP07 DISK, RK05 DISK, TAPE | A drive does a command; a tape rewinds |
-| TERMINAL LINES, SLIP, ETHERNET | Characters, datagrams or frames |
-| INSTRUCTION WINDOW | The places in the window of the core: a lamp is on from its number on |
-| RETIRED | One or two instructions end in a clock. The brightness of the two lamps together is the number of instructions in each clock |
-| UNITS | The two ALUs, a load, a store, the two units for MUL, DIV and ASH, the floating point, an access to a register of a device |
-| MISS | A line of the instructions or of the data comes from the memory |
+| `PROCESSOR STATUS` | PSW fields outside the mode bits: register set, priority, T, N, Z, V, C |
+| `PREV MODE` | Previous processor mode |
+| `SPLIT I-D` | Processor modes with separate I and D spaces enabled |
+| `BUS REQUEST` | Highest pending device interrupt level |
+| `FP11` | Software CPU: next instruction is an FPU instruction. PL core: FPU is active |
+| `WAIT` | Processor is waiting for an interrupt |
+| `RP06 RP07 DISK`, `RK05 DISK`, `TAPE` | Active drive command or tape rewind |
+| `TERMINAL LINES`, `SLIP`, `ETHERNET` | Serial, SLIP, or Ethernet traffic |
+| `MIPS` | Seven-segment readout showing million instructions over the last second (`0.0` to `199.9`, active on both software and PL CPUs; [`front-panel.md`](../common/front-panel.md), "The number") |
+| `INSTRUCTION WINDOW` | Thermometer bar of occupied ROB entries in the PL core |
+| `RETIRED` | One or two instructions retired per cycle (combined brightness tracks IPC) |
+| `UNITS` | Activity of ALU0, ALU1, load, store, both EIS units, FPU, and device-register port |
+| `MISS` | Instruction or data cache line refill from DDR memory |
 
-The last four are from the core in the PL ([`core.md`](core.md)). With the software processor, they are off.
-
-## What the first systems need
-
-The simulator PDP-11 of SIMH (<https://github.com/open-simh/simh>, commit
-87eb7d5e) ran each system with three devices only: the DL11 console, the KW11-L
-clock at 60 Hz, and one RK05 on the RK11 **[measured]** (2026-12-27).
-
-| System | Processor and memory | Result |
-|---|---|---|
-| RT-11SJ V04.00C | 11/70, 256 KiB | Prompt, `SHOW CONF`, `DIR`, Dungeon |
-| RT-11SJ V04.00C | 11/70, 56 KiB | The same |
-| RT-11SJ V04.00C | 11/40, 56 KiB | The same |
-| RT-11SJ V04.00C | 11/05, 56 KiB: no EIS, no floating point, no memory management | The same |
-| Unix V5 | 11/70, 256 KiB | Login and shell. Memory management is on (`MMR0` 000357, `MMR3` 0) |
-
-- RT-11 does not use memory management: bit 0 of `MMR0` was 0 at the end of each
-  run.
-- RT-11 looks for the options of the processor and prints them. Thus a register
-  that the machine does not have must give a bus timeout, not a value.
-- MASSBUS, DZ11 and RP06 are not necessary for these systems.
+The last four rows (`INSTRUCTION WINDOW`, `RETIRED`, `UNITS`, `MISS`) reflect the PL core ([`core.md`](core.md)) and stay off on the software CPU.
 
 ## Sources
 
-The order below follows the idea of `AGENTS.md`: a lower source cannot overrule a
-higher source.
+Sources are ranked in strict priority order, matching `AGENTS.md`: a lower source never overrules a higher one.
 
-1. The DEC hardware documents of the KB11-C and the FP11-C: the engineering
-   drawings (`MP0KB11-C0`, `MP00038`) and the technical manuals
-   (`EK-KB11C-TM-001`, `EK-FP11C-MM-01`).
-2. The expected values of the DEC diagnostics for the 11/70 (XXDP+).
-3. The handbooks:
-   - *PDP-11/70 Processor Handbook*, 1977-78: chapter 5 (processor control),
-     chapter 6 (memory management and the Unibus map), chapter 8 (floating
-     point).
-   - *PDP-11 Architecture Handbook*, 1983, appendix B: a table of the
-     differences between the processors, with a column for the 11/70.
+1. DEC KB11-C and FP11-C hardware documentation: engineering drawings (`MP0KB11-C0`, `MP00038`) and technical manuals (`EK-KB11C-TM-001`, `EK-FP11C-MM-01`).
+2. Expected results of the DEC 11/70 diagnostics (XXDP+).
+3. DEC handbooks and manuals:
+   - *PDP-11/70 Processor Handbook*, 1977-78: chapter 5 (processor control), chapter 6 (MMU and Unibus map), chapter 8 (floating point).
+   - *PDP-11 Architecture Handbook*, 1983, appendix B (cross-model comparison table, 11/70 column).
    - *DZ11 User's Guide* (`EK-DZ110-UG-002`), *DEUNA User's Guide* (`EK-DEUNA-UG-001`).
-   - *PDP-11 Peripherals Handbook*, 1976: DL11 (page 4-131), KW11-L (page 4-332),
-     RK11-D (page 4-433), RJP04 (page 4-384), TM11 (page 4-501).
-   - The *RH70 Option Description* (`CSS-MO-F-5.2-27`), the *RP05/RP06 Maintenance Manual*
-     (`EK-RP056-MM-01`) and the *RP07 Service Manual* (`ER-ORP07-SV`).
-4. The systems: RT-11, Unix and 2.11BSD show what a system expects. The disk of Unix V5
-   and the tape of 2.11BSD have the source of their kernels.
-5. Other emulators, first SIMH. They find cases to examine. Their agreement
-   does not decide a case.
+   - *PDP-11 Peripherals Handbook*, 1976: DL11 (page 4-131), KW11-L (page 4-332), RK11-D (page 4-433), RJP04 (page 4-384), TM11 (page 4-501).
+   - *RH70 Option Description* (`CSS-MO-F-5.2-27`), *RP05/RP06 Maintenance Manual* (`EK-RP056-MM-01`), and *RP07 Service Manual* (`ER-ORP07-SV`).
+4. Guest operating systems: RT-11, Unix V5, and 2.11BSD (the Unix V5 disk and 2.11BSD tape include kernel sources).
+5. Reference emulators, primarily SIMH, used to surface edge cases rather than settle disputes.
 
-The first four documents are in
-<https://bitsavers.trailing-edge.com/pdf/dec/pdp11/1170/>, the general handbooks in
-<https://bitsavers.trailing-edge.com/pdf/dec/pdp11/handbooks/>, and the documents of the
-Massbus in <https://bitsavers.org/pdf/dec/unibus/RH70/>,
-<https://bitsavers.org/pdf/dec/disc/rp04_rp05_rp06/> and
-<https://bitsavers.org/pdf/dec/disc/rp07/>.
+The first four documents are hosted at <https://bitsavers.trailing-edge.com/pdf/dec/pdp11/1170/>, the general handbooks at <https://bitsavers.trailing-edge.com/pdf/dec/pdp11/handbooks/>, and the Massbus manuals at <https://bitsavers.org/pdf/dec/unibus/RH70/>, <https://bitsavers.org/pdf/dec/disc/rp04_rp05_rp06/>, and <https://bitsavers.org/pdf/dec/disc/rp07/>.
 
-Appendix B is the start of an `impldef` table for the PDP-11, as
-`spec/pdp10/impldef.toml` is for the KS10.
+Appendix B serves as the starting point for any future PDP-11 `impldef` table analogous to `spec/pdp10/impldef.toml`.
 
 ## Tests
 
-The method is that of the KS10 ([`verification.md`](../pdp10/verification.md)): the
-diagnostics, a differential run against another implementation, and the boot of
-a system by a script.
+Verification follows the same three-pillar approach as NeoKS10 ([`verification.md`](../pdp10/verification.md)): DEC diagnostics, differential testing against a reference emulator, and scripted OS sessions.
 
-| Command | Test |
+| Command | Scope |
 |---|---|
-| `make diag-pdp11` | The diagnostics of the processor, the memory management, the Unibus map, the floating point, the clock, the serial line, the DZ11 and the RH70 on `kb11-machine`, from a local XXDP+ RL01 image |
-| `make rt11-boot` | RT-11SJ V04.00C on `neokb11`: Dungeon by a script, work with files, and a tape |
-| `make unix-boot` | Unix V5 on `neokb11`, by scripts: the assembler, a sort, the editor and the clock; BASIC with floating point; a build of the Unix kernel, which then starts; a kernel with the TM11, and a `tp` tape |
-| `make bsd-install` | 2.11BSD from its installation tape on a new RP06, by a script, and then a kernel with a network |
-| `make bsd-boot` | 2.11BSD on `neokb11`, by a script: the C compiler, a new RP07 with a file system, and two tapes. The machine then starts from the first one |
-| `make bsd-lines` | A Telnet client on each of the 8 lines of the DZ11 logs in to 2.11BSD, with `--pace normal`. All of them send a text at the same time, get its echo, and get it back from a file. A client that goes away ends its session |
-| `make bsd-net` | TCP/IP of 2.11BSD on the SLIP line and on the DEUNA, with `--pace normal`: FINGER, the echo server, TELNET and FTP from the host, and TELNET to the host |
-| `make oracle-pdp11` | Gets SIMH from the network at the commit of `oracle/simh-pdp11.pin` and builds it with a trace hook |
-| `make check-oracle-pdp11` | Random programs on `kb11-core-soft` and on that SIMH (part of `make check`). Three quarters of them start with random pages, and one half has floating point instructions. It compares the PC, the PS, the registers, the CPU error register, the registers of the memory management and of the floating point processor, and all writes before each instruction |
+| `make diag-pdp11` | Runs DEC diagnostics for CPU, MMU, Unibus map, FPU, KW11-L, DL11, DZ11, and RH70 on `kb11-machine` from a local XXDP+ RL01 image |
+| `make rt11-boot` | Scripted RT-11SJ V04.00C sessions on `neokb11`: Dungeon, file operations, and tape I/O |
+| `make unix-boot` | Scripted Unix V5 sessions on `neokb11`: assembler, sort, editor, clock, floating-point BASIC, self-hosted kernel build and boot, and a TM11 `tp` tape build |
+| `make bsd-install` | Scripted installation of 2.11BSD from tape onto an RP06, plus building the networked kernel |
+| `make bsd-boot` | Scripted 2.11BSD session on `neokb11`: C compiler, creating and checking an RP07 filesystem, writing two tapes, and booting from the first tape |
+| `make bsd-lines` | Connects 8 concurrent Telnet clients across all DZ11 lines in 2.11BSD (`--pace normal`), verifying echo, file round-trips, and clean session teardown on disconnect |
+| `make bsd-net` | Exercises 2.11BSD TCP/IP over both SLIP and DEUNA (`--pace normal`): FINGER, echo server, inbound TELNET and FTP from the host, and outbound TELNET to the host |
+| `make oracle-pdp11` | Fetches SIMH at the commit in `oracle/simh-pdp11.pin` and builds it with the trace patch |
+| `make check-oracle-pdp11` | Differential testing of `kb11-core-soft` against SIMH on random programs (part of `make check`); 75% use random MMU page tables and 50% include FPU instructions, checking PC, PSW, GPRs, CPU error register, MMU and FPU registers, and all memory writes before every instruction |
 
-If the two differ and a DEC document or a diagnostic decides against SIMH, the
-difference is in a list in `tests/oracle.rs`, and it ends the comparison of
-that program. Such a rule can also hide an error of `kb11-core-soft`. This
-occurred one time: EKBB found it. Thus `tests/differences.rs`,
-`tests/mmu.rs` and `tests/fpp.rs` test this side of each difference.
+When `kb11-core-soft` and SIMH disagree and a DEC document or diagnostic sides against SIMH, `emu/pdp11/kb11-core-soft/tests/oracle.rs` lists that rule and stops comparing that random program. Because an exclusion rule could mask a real bug in `kb11-core-soft` (as happened once before `EKBB` caught it), `emu/pdp11/kb11-core-soft/tests/differences.rs`, `mmu.rs`, and `fpp.rs` explicitly test NeoKB11's side of every listed difference.
 
-`make rt11-boot` compares the disk. RT-11 copies, assembles, links, deletes and
-squeezes files. The same commands on SIMH change the same blocks to the same
-contents. The hash in `tests/pdp11/rt11/files.sha256` comes from the disk of SIMH
-**[measured]** (2026-12-27).
+`make rt11-boot` verifies the output disk image byte for byte. After RT-11 copies, assembles, links, deletes, and squeezes files, the resulting blocks match SIMH; `tests/pdp11/rt11/files.sha256` records the SIMH reference hash **[measured]** (2026-12-27).
 
-- The hash does not include `SWAP.SYS`. RT-11 waits for the disk in a loop of two
-  instructions, and `SWAP.SYS` keeps the address at which the interrupt came. This
-  address depends on the time of the disk.
-- The XXDP+ images that are here have no diagnostic of the RK11. The tests in
-  `kb11-machine/tests/rk11.rs` get their values from the Peripherals Handbook. The same is
-  true of the TM11 and `tm11.rs`.
+- The hash excludes `SWAP.SYS` because RT-11 spins in a two-instruction disk-wait loop and `SWAP.SYS` captures the interrupted PC, which varies with disk latency.
+- Because the local XXDP+ images lack RK11 and TM11 diagnostics, `emu/pdp11/kb11-machine/tests/rk11.rs` and `tm11.rs` test those controllers against expected behaviors from the Peripherals Handbook.
 
-`make unix-boot` compares numbers: the checksum of an assembled file, the number of
-the different words in the kernel sources, the results of a BASIC program, and the
-checksums of a kernel that the C compiler makes from its sources. They come from the
-same work on SIMH **[measured]** (2026-12-27). The C compiler of Unix V5 needs the
-floating point processor. Without it, the compiler stops with "Fatal error in
-/lib/c0", on SIMH also.
+`make unix-boot` verifies checksums of an assembled binary, the unique-word count across the kernel sources, BASIC floating-point output, and checksums of a self-compiled Unix V5 kernel against identical SIMH runs **[measured]** (2026-12-27). Note that Unix V5's C compiler requires an FPU; without one, it aborts with `Fatal error in /lib/c0` on SIMH as well.
 
-`make bsd-boot` also compares numbers with the same commands on SIMH **[measured]**
-(2026-12-27): the checksum and the sizes of a program that the C compiler makes, the
-checksum of the sources of `/usr/src/bin` and of their copy on the RP07, and the files and
-blocks that `fsck` finds there.
+`make bsd-boot` checks the size and checksum of a compiled C program, the checksum of `/usr/src/bin` and its RP07 copy, and `fsck` file/block counts against SIMH **[measured]** (2026-12-27).
 
-**The tapes.** The hash of a tape comes from the tape that the same commands write on SIMH
-**[measured]** (2026-12-27): the `tp` tape of Unix V5, and the first tape of 2.11BSD with a
-boot program, a file and a `tar` archive. Two kinds of bytes are not the same as on SIMH,
-and no hash has them:
+**Tape verification.** Reference hashes for the Unix V5 `tp` tape and the 2.11BSD boot/`tar` tape come from identical SIMH runs **[measured]** (2026-12-27). Two nondeterministic byte categories are excluded from tape hashes:
 
-- After a record with an odd number of bytes, the image has one more byte. SIMH writes an
-  old byte of its buffer there, and NeoKB11 writes 0.
-- A label of RT-11 has 80 characters in a record of 512 bytes. The rest is what was in the
-  memory. RT-11 compares the files itself.
+- Odd-length records have one padding byte in SIMH tape format; SIMH writes stale buffer contents, whereas NeoKB11 writes 0.
+- RT-11 tape labels fill 80 bytes of a 512-byte record and leave the remaining bytes from guest RAM; RT-11 verifies file contents itself.
 
-**SIMH does not pass all the 11/70 diagnostics.** Thus a difference from SIMH is a
-case to examine, and not always an error. The table is the baseline
-**[measured]** (2026-12-27, SIMH 87eb7d5e, 11/70 with 1 MiB, 30 s to 85 s for each
-program). The titles come from the XXDP+ diagnostic index
-(`AH-FG66P-MC`, June 1992) **[manual]**.
+**SIMH diagnostic baseline.** SIMH does not pass every 11/70 diagnostic, so a divergence from SIMH warrants investigation rather than immediately implying a bug in NeoKB11. Baseline below **[measured]** (2026-12-27, SIMH 87eb7d5e, 11/70 with 1 MiB RAM, 30 s to 85 s per diagnostic); titles come from the XXDP+ diagnostic index (`AH-FG66P-MC`, June 1992) **[manual]**:
 
 | Program | Title | SIMH | NeoKB11 |
 |---|---|---|---|
 | `EKBAD0` | 11/70 CPU #1 | 39 passes, no error | Passes |
-| `EKBBF0` | 11/70 CPU #2 | Errors in the tests 14, 32, 35, 36 and 40 | Passes, with two known errors in test 14 |
-| `EKBCD1` | 11/70 cache #1 | Errors. The first: the cache address registers | Not run |
-| `EKBDE0` | 11/70 cache #2 | Errors. The first: the abort of a parity error | Not run |
-| `EKBEE1` | 11/70 memory management | Errors. The first: `MMR0` reads 171200 after a write of 171000 | Passes |
-| `EKBFD1` | 11/70 Unibus map | Errors. The first: the cache address registers | Passes, without the tests 16, 32 to 35 and 41 to 44. They need the parity of the cache |
-| `EKBGC0` | 11/70 power fail | Waits for a power failure | Not run |
-| `EQKCE1` | 11/70 instruction exerciser | Waits for a character. Not run further | Not run |
-| `EFPAA0` | FP11-C part 1 | Errors. The first: a trap to 244 in test 1 | Passes, with 24 known errors |
-| `EFPBA1` | FP11-C part 2 | No message in 30 s | Passes, with 14 known errors |
-| `CKBAB0` to `CKBDC0` | SXT, SOB, XOR, MARK | No message in 30 s | Passes |
-| `CKBEC0` | RTI, RTT | Stops at a HALT | Passes |
-| `CKBIB0` | ASH | Repeats without an error | Passes |
-| `ZKWAG0` | KW11-L | Error in test 4: the monitor bit of `LKS` | Passes |
-| `ZDLDH0` | DL11-W, with the clock | Not run | Passes |
-| `ZDZAG1` | DZ11 | Not run | Passes in the maintenance mode |
+| `EKBBF0` | 11/70 CPU #2 | Errors in tests 14, 32, 35, 36, and 40 | Passes, with 2 known errors in test 14 |
+| `EKBCD1` | 11/70 cache #1 | Errors (first: cache address registers) | Not run |
+| `EKBDE0` | 11/70 cache #2 | Errors (first: parity error abort) | Not run |
+| `EKBEE1` | 11/70 memory management | Errors (first: `MMR0` reads `171200` after writing `171000`) | Passes |
+| `EKBFD1` | 11/70 Unibus map | Errors (first: cache address registers) | Passes, skipping tests 16, 32–35, and 41–44 (require cache parity) |
+| `EKBGC0` | 11/70 power fail | Waits for power failure | Not run |
+| `EQKCE1` | 11/70 instruction exerciser | Prompts for input; not run further | Not run |
+| `EFPAA0` | FP11-C part 1 | Errors (first: trap to `244` in test 1) | Passes, with 24 known errors |
+| `EFPBA1` | FP11-C part 2 | No output in 30 s | Passes, with 14 known errors |
+| `CKBAB0`–`CKBDC0` | SXT, SOB, XOR, MARK | No output in 30 s | Passes |
+| `CKBEC0` | RTI, RTT | Stops at `HALT` | Passes |
+| `CKBIB0` | ASH | Repeats without error | Passes |
+| `ZKWAG0` | KW11-L | Error in test 4 (`LKS` monitor bit) | Passes |
+| `ZDLDH0` | DL11-W with clock | Not run | Passes |
+| `ZDZAG1` | DZ11 | Not run | Passes in maintenance mode |
 | `ERHAE1` | RH70 | Not run | Passes, with 30 known errors |
-| `ZDLAH0`, `ZKLAE0` | DL11 | Stop at a HALT | Stop at a HALT. `ZDLA` finds no DL11-E |
+| `ZDLAH0`, `ZKLAE0` | DL11 | Stop at `HALT` | Stop at `HALT` (`ZDLA` expects a DL11-E) |
 
-- A diagnostic without a message is not a pass. Its listing or its switch
-  settings must show how it reports the end of a pass.
-- `KFPA` to `KFPC` test the FP11-F, which is not the floating point of the 11/70.
-- `EFPA` and `EFPB` test the data paths of the FP11-C with its maintenance mode: a
-  trap at an address of the microprogram, and instructions that show an internal
-  register. `kb11-core-soft` has no model of these. The test program gives the trap, so
-  that the diagnostics get to their end. 36 of the known errors are in such tests.
-- The other 2 known errors come from the time. In a KB11, an interrupt can come before a
-  floating point instruction that the processor already fetched. The trap of the FP11-C
-  can come one instruction later, because it works at the same time as the processor.
-  Here the trap comes directly after its instruction.
-- `ZDZA` (`CZDZA`) asks for the address, the vector and the mode. Its other modes need a test
-  connector on the lines.
-- `ERHA` finds the RP06 and tests the registers of the RH70, its data buffer and its
-  transfers. 11 of the known errors are in tests that make parity errors. 18 are in tests
-  in which a write check finds an error: an RH70 then already has the next words from the
-  memory, and its registers show that. One test looks into the data buffer during a
-  transfer.
-- The implementation follows a diagnostic only where a program can need the
-  behaviour. The tests of the cache data paths and of the parity errors are not
-  a goal.
-- `CKBA` to `CKBE` ring the bell at the end of a pass, and stop at a HALT if
-  they find an error.
-- The two known errors of `EKBB` are effects of the microcode in a DIV that
-  overflows. A KB11 leaves the complement of a negative dividend in the
-  registers, and it sets N and Z for 100000 000000 / 1. The handbook says only
-  that the instruction is aborted (page 4-31).
-
-## Steps
-
-| Step | Contents | Test |
-|---|---|---|
-| 1. Done | The processor in software, as a crate that uses nothing of the KS10: the instructions, the traps, the two register sets, the three modes | `EKBA`, `EKBB` and the 11/45 tests above; 80000 random programs with 1.8 million instructions agree with SIMH, apart from the listed differences **[measured]** (2026-12-27) |
-| 2. Done | DL11, KW11-L, RK11 and a small program with a console and scripts | RT-11 starts from the RK05, and a script plays Dungeon. The disk after work with files is that of SIMH. `neokb11-panel` writes a picture of the lamps **[measured]** (2026-12-27) |
-| 3. Done | The division of the directories, and the name NeoPDP | All tests of both machines pass. Only paths change in the generated files |
-| 4. Done | Memory management and the Unibus map | `EKBE`, and the parts of `EKBF` that apply; Unix V5 to a shell. 80000 random programs with 1.6 million instructions agree with SIMH, apart from the listed differences **[measured]** (2026-12-27) |
-| 5. Done | The FP11-C | The parts of `EFPA` and `EFPB` that apply; the kernel of Unix V5, built on Unix V5, has the checksums of the same build on SIMH, and it starts. 120000 random programs with 2.1 million instructions agree with SIMH, apart from the listed differences **[measured]** (2026-12-27) |
-| 6. Done | One DZ11 for both machines, in `emu/common/unibus-devices` | `CZDZA` on the 11/70 and `DSDZA` on the KS10, both without an error; a terminal logs in to ITS on a line of the DZ11 **[measured]** (2026-12-27) |
-| 7. Done | One engine and one console for both machines, in `emu/common/engine` ([`engine.md`](../common/engine.md)) | Records of the earlier `neoks10` replay to the same state. The sessions of RT-11 and Unix V5 print the same as before, and a replay of each one ends in the same state. The echo test of `CZDZA` works through Telnet **[measured]** (2026-12-27) |
-| 8. Done | One controller RH11 or RH70 with RP06 and RP07 disks for both machines, in `emu/common/unibus-devices` | `ERHA` with the known errors; 2.11BSD to multi-user, with the numbers of the same work on SIMH. On the KS10, all tests of the disk pass as before **[measured]** (2026-12-27) |
-| 9. Done | The TM11 with TU10 tapes. The image of a tape is a common part, which the TM03 of the KS10 uses too | RT-11, Unix V5 and 2.11BSD write tapes and read them, with the hashes from SIMH; 2.11BSD starts from its own boot tape **[measured]** (2026-12-27) |
-
-| 10. Done | TCP/IP on a serial line (SLIP). The NAT of the KS10 is now a part of the engine | 2.11BSD and the host connect to each other in both directions **[measured]** (2026-12-27) |
-
-| 11. Done | The DEUNA, in `emu/common/unibus-devices`, with a gateway to the NAT | 2.11BSD builds a kernel with the driver of the DEUNA, and has the same connections as on the line **[measured]** (2026-12-27). There is no diagnostic of the DEUNA on the local XXDP+ images |
-
-The core in the PL is separate work. [`core.md`](core.md) has its design and its steps, and
-[`perf-model.md`](perf-model.md) the estimates of its speed. [`benchmarks.md`](benchmarks.md) has the benchmarks.
-
-Steps 6 and 7 come late on purpose: an interface with one user is a guess. The
-second layout of the front panel showed this: it found a width that was fixed
-for the KS10.
+- Silence from a diagnostic is not a pass; check its listing or switch settings to confirm how it signals pass completion.
+- `KFPA`–`KFPC` test the FP11-F rather than the 11/70's FP11-C.
+- `EFPA` and `EFPB` exercise FP11-C internal data paths through maintenance mode (microcode breakpoints and internal register readouts), which `kb11-core-soft` does not model. The test harness injects the expected maintenance trap so the diagnostic runs to completion; 36 of the known errors are maintenance-mode tests.
+- The remaining 2 FPU errors stem from asynchronous execution timing: on a real KB11/FP11-C, an interrupt can preempt an already-fetched FP instruction, and an FPU trap can arrive one instruction late because the FPU runs concurrently with the CPU. NeoKB11 delivers FPU traps synchronously on the faulting instruction.
+- `ZDZA` (`CZDZA`) prompts for address, vector, and mode; its non-maintenance modes require external loopback connectors.
+- `ERHA` probes the RP06 and tests RH70 registers, data buffer, and DMA transfers. Eleven known errors involve parity injection, 18 involve write-check failures where real RH70 prefetch leaves subsequent words visible in registers, and 1 inspects the data buffer mid-transfer.
+- NeoKB11 matches diagnostic behavior only where guest software can observe or rely on it; cache data paths and parity error injection are non-goals.
+- `CKBA`–`CKBE` ring the console bell at the end of each pass and halt on error.
+- The 2 known errors in `EKBB` test microcode side effects of an overflowing `DIV`: a KB11 leaves the complement of a negative dividend in the registers and sets `N` and `Z` for `100000 000000 / 1`, whereas the handbook specifies only that the instruction aborts (page 4-31).
 
 ## Shared parts
 
-| Part | State |
+| Component | Scope |
 |---|---|
-| `front-panel`, `front-panel-window`, `rtl/common/panel/`, `plio` | Know no machine |
-| `unibus-devices` | The DZ11, the RH11 or RH70 with its disks, the DEUNA, and the image of a tape. A device gets offsets, masks and times, and it knows no address, vector or machine |
-| `ch11.rs` | Uses no 36-bit word. It uses the event type and the register table of `ks10-machine` |
-| `tm03.rs` | Uses 36-bit words in the transfer and in the data formats |
-| `unibus.rs`, `imp.rs` | Parts of the KS10. They stay with it |
-| `engine` | The loop, the console, the scripts, the control socket. It knows the DZ11, and no machine |
+| `front-panel`, `front-panel-window`, `rtl/common/panel/`, `plio` | Machine-independent |
+| `unibus-devices` | DZ11, RH11/RH70 with RP06/RP07 disks, DEUNA, and tape image handling; each device accepts register offsets, masks, and timestamps without knowing its bus address, interrupt vector, or host architecture |
+| `ch11.rs` | Uses no 36-bit words, but depends on `ks10-machine`'s event type and register table |
+| `tm03.rs` | KS10-specific (36-bit words and KS10 tape packing formats) |
+| `unibus.rs`, `imp.rs` | KS10-specific |
+| `engine` | Main loop, operator console, scripts, control socket, and NAT; knows DZ11, otherwise machine-independent |
 
-A shared device has functions for a read and a write of a register, for the time of its
-next work, and for the work that is due. The unit of the time is a choice of the machine.
-A device with transfers also gets the memory, through the trait `Memory`: it moves a number
-of words between an address and a part of a sector. The machine has the map of the
-addresses and the form of the words. For the RH11, the words have 16 or 18 bits, and that
-also gives the number of the sectors. A shared part does not test which machine it is in.
+Each shared device exposes methods for register reads and writes, next scheduled event time, and running due work, leaving time units to the enclosing machine. DMA devices access guest memory through a `Memory` trait that transfers words between a guest address and a sector slice; the machine supplies address translation and word layout (for RH11/RH70, 16-bit vs 18-bit words also determine sector layout). No shared module branches on machine type.
 
 ## Directories
 
-`emu/`, `rtl/`, `tb/`, `fpga/`, `spec/`, `docs/` and `tests/` have the same division:
+`emu/`, `rtl/`, `tb/`, `fpga/`, `spec/`, `docs/`, and `tests/` follow the same three-way split:
 
-| Part | Contents |
+| Directory | Contents |
 |---|---|
-| `common/` | What knows no machine: the engine with the console and the NAT, the front panel, `plio`, the DZ11, the RH11 and the RH70, the image of a tape |
+| `common/` | Machine-independent code: `engine` (console, scripts, NAT), front panel, `plio`, and shared Unibus devices (DZ11, RH11/RH70, DEUNA, tape images) |
 | `pdp10/` | NeoKS10 |
 | `pdp11/` | NeoKB11 |
 
-`AGENTS.md`, "Layout", has the details. If a common part changes, the tests of both
-machines must pass.
+See `AGENTS.md`, "Layout", for the complete inventory. Any change under `common/` requires passing tests for both machines.
 
 ## Open points
 
-1. What the KB11 does in the cases that no document gives, and in which this
-   processor does the same as SIMH:
-   - a JSR with the SP as the link register;
-   - the SP after a pop or an RTI that has an error;
-   - the T bit in the PS of a trap vector;
-   - an odd address in a page that is not permitted: the odd address error comes
-     first;
-   - a push of a trap on a kernel stack that is not permitted: it is a fatal stack
-     error.
+1. Undocumented KB11 behaviors where `kb11-core-soft` currently follows SIMH:
+   - `JSR` using `SP` as the link register;
+   - `SP` value after a faulting pop or `RTI`;
+   - behavior of the `T` bit in a trap vector's new PSW;
+   - odd-address access to a non-permitted page (currently raises odd-address error before MMU abort);
+   - trap push onto an unmapped or read-only kernel stack (currently raises a fatal stack error).
 
-   `RESET` clears all bits of the FPS here. The handbook gives only the error bit, and
-   SIMH does not change the FPS.
-2. If a DEC document gives the microcode of the KB11-C in a form that a program
-   can read.
-3. Which system a public demonstration can use. The licence of each image must
-   be read first.
+   `RESET` currently clears all bits of `FPS`, whereas the handbook specifies only the error bit and SIMH leaves `FPS` unchanged.
+2. Whether any DEC document provides the KB11-C microcode in machine-readable form.
+3. Which guest OS image can be redistributed for a public demonstration (requires checking image licenses first).

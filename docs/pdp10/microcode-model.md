@@ -26,7 +26,7 @@ The document has four parts:
   that the control RAM takes, and how they are checked.
 - "The model": what `ks10-core-uop` does with them. This part gives the
   functions and the stops, the I/O cycles, paging, interrupts, the time
-  base, the record and the C interface.
+  base, and the instruction record.
 - "Tests of the model": each test, what it checks, and where its
   expected values come from.
 - "Design decisions": one numbered list, each item with its date and
@@ -362,9 +362,8 @@ The hardware has the same dependence on its state at power on.
 - Memory cycles on main memory of 512 Ki words
   (`ks10_machine::MEMORY_WORDS`): VMA and the VMA flags, the cycle type,
   MEMORY CYCLE, AC references, MB. NXM ERR for a cycle to a word at the
-  size of main memory or above, and the memory errors of the ECC. The
-  co-simulation and `ks10-pl` set the size to `MEM_WORDS` of the system
-  in the PL (`Machine::set_memory_words`, `ks10_uop_set_memory_words`).
+  size of main memory or above, and the memory errors of the ECC
+  (`Machine::set_memory_words` changes the size for tests).
 - The page table and the translation ("The page table"). The model has
   no cache of the KS10: CACHE EN gives no hit, and each read goes to
   main memory ([`pl-core.md`](../../archive/ucode-core/docs/pl-core.md), decision 29).
@@ -519,8 +518,7 @@ does not have it ([`pl-core.md`](../../archive/ucode-core/docs/pl-core.md), deci
   from DP 25–35: 14 bits. It has no CACHEABLE bit and no parity, and
   each entry is invalid at power on, for each fill
   ([`pl-core.md`](../../archive/ucode-core/docs/pl-core.md), decision 33). The master reset does not
-  clear it. `ks10_uop_page_table` and `ks10_uop_set_page_table` read and
-  write an entry in the form of `uop_page_table` of
+  clear it. Checkpoints serialize entries as `uop_page_table` in
   [`state.md`](state.md): bit 13 VALID, 12 WRITEABLE, 11 USER, 10–0 the
   page.
 - **Page write.** `SPEC/PAGE WRITE` (group 10 code 4) sets PAGE WRITE
@@ -625,8 +623,8 @@ implementation for the model and the machine).
 - The timing values of the I/O model are estimates
   ([`unknowns.md`](unknowns.md)).
 - The bus semantics come from the microcode and the schematics, and the
-  DEC diagnostics check them. The timing in microcycles is for the
-  co-simulation of the model with the logic in `rtl/`.
+  DEC diagnostics check them. Microcycle timing also supported the
+  co-simulation of the archived microcode core (`archive/ucode-core/`).
 
 #### Device time
 
@@ -804,10 +802,10 @@ These functions need the ITS microcode:
 
 ### The instruction record
 
-The model gives a record at each completed instruction.
-`emu/pdp10/ks10-core-uop/src/record.rs` defines it. `Stepper::step`
-(`ucycle.rs`) also gives a record of each microcycle, which the
-co-simulation of the archived core used.
+The model emits a record at each completed instruction
+(`emu/pdp10/ks10-core-uop/src/record.rs`). (The per-microcycle C
+interface used by the archived microcode core lives in
+`archive/ucode-core/`.)
 
 - The model takes the record at the end of each microword with
   `SPEC/NICOND`, after all writes of that word.

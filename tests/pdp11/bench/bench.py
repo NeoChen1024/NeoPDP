@@ -23,7 +23,6 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import random_c
-from knr import convert
 
 HERE = Path(__file__).resolve().parent
 SOURCES = HERE.parents[2] / "references" / "bench"
@@ -184,15 +183,14 @@ class Bench:
         self.library()
         with ThreadPoolExecutor() as pool:
             list(pool.map(lambda j: self.compile(*j), jobs))
-        # The sources for the compiler of 2.11BSD. knr.py needs only some names of the headers.
-        stub = self.out / "stub"
-        (stub / "sys").mkdir(parents=True, exist_ok=True)
-        for name in "stdio.h", "stdlib.h", "string.h", "sys/types.h":
-            (stub / name).write_text("")
-        (stub / "sys/times.h").write_text("struct tms { long tms_utime, tms_stime, tms_cutime, tms_cstime; };\n")
-        for f in [*core, HERE / "core_portme.c"]:
-            if f.suffix == ".c":
-                (files / "s" / f.name).write_text(convert(f, stub, core[0].parent, HERE))
+        for f in [*core, HERE / "core_portme.c", HERE / "core_portme.h"]:
+            text = f.read_text()
+            if f.name == "core_list_join.c":
+                # The compiler of 2.11BSD has no initialization of an automatic structure. The two members get their
+                # values before their use.
+                text, n = re.subn(r"list_data(\s+)info\s*=\s*\{\s*0\s*\};", r"list_data\1info;", text)
+                assert n == 1
+            (files / "s" / f.name).write_text(text)
         shutil.copy(dry, files / "s/dry")
         for f in unistd, whetstone, mnist:
             shutil.copy(f, files / "s")

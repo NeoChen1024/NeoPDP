@@ -15,6 +15,10 @@ typedef long CORE_TICKS;
 #define COMPILER_VERSION "cc of 2.11BSD, patch level 500"
 #endif
 #endif
+/* bench.py gives FLAGS_STR for GCC. */
+#ifndef FLAGS_STR
+#define FLAGS_STR "-O -i"
+#endif
 #ifndef COMPILER_FLAGS
 #define COMPILER_FLAGS FLAGS_STR
 #endif

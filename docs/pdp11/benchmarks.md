@@ -48,9 +48,9 @@ The programs measure their time with the line clock, so they need `--pace normal
 
 ## The compilers
 
-**`cc -O`** is the compiler of 2.11BSD. It takes no ANSI C. `knr.py` changes the declarations of CoreMark to those of K&R C,
-and puts a cast at each argument, because without a prototype an argument keeps its type. This is not a result by the
-rules of CoreMark.
+**`cc -O`** is the compiler of 2.11BSD, patch level 500. It takes the function definitions and the prototypes of ANSI C, but
+no initialization of an automatic structure or array. CoreMark has one of these, and `bench.py` changes that line. So this is
+not a result by the rules of CoreMark.
 
 **GCC** is GCC 16.2.0 for `pdp11-aout`. GNU `ld` links its programs with `crt0.o`, `libc.a` and `libm.a` of 2.11BSD, so
 Whetstone has the same mathematical functions as with `cc`. The part of GCC for the PDP-11 makes wrong code, for example a

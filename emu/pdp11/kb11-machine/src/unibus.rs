@@ -560,7 +560,25 @@ impl Unibus {
         Some(())
     }
 
+    /// Writes the bits of `mask`: a byte or the word.
+    #[inline]
     fn write_masked(&mut self, address: u32, word: u16, mask: u16) -> Option<()> {
+        // The memory ends below the addresses of the Unibus.
+        if let Some(old) = self.memory.words_mut().get_mut(address as usize / 2) {
+            *old = *old & !mask | word & mask;
+            self.last = Cycle {
+                address,
+                data: word & mask,
+                no_answer: false,
+            };
+            return Some(());
+        }
+        self.write_unibus(address, word, mask)
+    }
+
+    /// A write of a register, or through the Unibus map, or without an answer, or of a memory
+    /// that is not in this process.
+    fn write_unibus(&mut self, address: u32, word: u16, mask: u16) -> Option<()> {
         let answer = if address >= IO_PAGE {
             self.touch_for_write(address, word & mask);
             self.write_register(address, word, mask)
@@ -621,10 +639,12 @@ impl Bus for Unibus {
         self.read_unibus(address)
     }
 
+    #[inline]
     fn write(&mut self, address: u32, word: u16) -> Option<()> {
         self.write_masked(address, word, 0o177777)
     }
 
+    #[inline]
     fn write_byte(&mut self, address: u32, byte: u8) -> Option<()> {
         let shift = 8 * (address & 1);
         self.write_masked(address & !1, u16::from(byte) << shift, 0o377 << shift)

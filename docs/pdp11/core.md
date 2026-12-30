@@ -384,11 +384,11 @@ the instructions of a complete run, with the work of the PS, for each second:
 
 | Script | `kb11-core-soft` on the board | The core in the PL | Instructions for each clock, without the waits for the PS |
 |---|---|---|---|
-| RT-11, `files` | 1.73 MIPS | 56.2 MIPS | 0.73 |
-| Unix V5, `session` | 1.20 MIPS | 72.0 MIPS | 1.01 |
-| Unix V5, `kernel` | 1.18 MIPS | 66.2 MIPS | 0.91 |
-| 2.11BSD, `tape` | 1.14 MIPS | 50.8 MIPS | 0.75 |
-| 2.11BSD, `session` | 1.13 MIPS | 45.8 MIPS | 0.82 |
+| RT-11, `files` | 2.88 MIPS | 56.2 MIPS | 0.73 |
+| Unix V5, `session` | 2.43 MIPS | 72.0 MIPS | 1.01 |
+| Unix V5, `kernel` | 2.42 MIPS | 66.2 MIPS | 0.91 |
+| 2.11BSD, `tape` | 2.22 MIPS | 50.8 MIPS | 0.75 |
+| 2.11BSD, `session` | 2.23 MIPS | 45.8 MIPS | 0.82 |
 
 Where the time of the 2.11BSD session goes, **[measured]** 2026-12-29, of 9.0 s:
 
@@ -406,22 +406,22 @@ registers for a transfer ([2.11BSD](architecture.md#211bsd)). **[measured]** 202
 the same session takes 7.7 s there, and 9.5 s to 9.7 s with the same kernel and the driver of the distribution.
 
 **Benchmarks.** These programs measure their time with the line clock, so they need `--pace normal`.
-**[measured]** 2026-12-30 (the PC: 2026-12-29), 2.11BSD on `net.dsk`, `cc -O`, the middle of three runs. The programs are
+**[measured]** 2026-12-30, 2.11BSD on `net.dsk`, `cc -O`, the middle of three runs. The programs are
 those of <https://github.com/davepl/pdpsrc/tree/403fa682942882b6c35775e90aeb99845af52c02/bsd>: `dry/dry.c`,
 `whetstone/whetstone.c` in the double precision, and `mnist` on the 10000 images of the test set.
 
 | Program | The core in the PL | `kb11-core-soft` on a PC (Ryzen 7 5700X3D) | A real PDP-11 |
 |---|---|---|---|
-| Dhrystone 2.2, 500000 passes | 153846 in each second | 60120 in each second | PDP-11/44: 738 in each second (`BENCHMARK-RESULTS-20261019.txt`) |
-| Whetstone, 100 loops, or 1000 if these take too short a time | 315.1 KWIPS | 246.7 KWIPS | PDP-11/73: approximately 11 KWIPS (`whetstone/README.md`) |
-| `mnist test`, 9855 of 10000 correct | 12.4 s | 22.3 s | Not known |
+| Dhrystone 2.2, 500000 passes | 153846 in each second | 64795 in each second | PDP-11/44: 738 in each second (`BENCHMARK-RESULTS-20261019.txt`) |
+| Whetstone, 100 loops, or 1000 if these take too short a time | 315.1 KWIPS | 267.4 KWIPS | PDP-11/73: approximately 11 KWIPS (`whetstone/README.md`) |
+| `mnist test`, 9855 of 10000 correct | 12.4 s | 22.1 s | Not known |
 
 The numbers of the real machines are from the author of the programs. 9855 is also the number that the author gives.
 Dhrystone has 1.2 instructions in each clock, Whetstone 0.48 and `mnist` 0.88. `mnist` has 80 MUL, DIV and ASH in
 1000 instructions. With one unit for these, 41 % of the clocks in the samples wait in R for it, so the core has two.
 
 A loop of a C program on 2.11BSD, with 3 million passes of additions, multiplications and one
-division in the double precision, takes 2.1 s on the core and 59.8 s on `kb11-core-soft` on the board.
+division in the double precision, takes 2.1 s on the core and 58.1 s on `kb11-core-soft` on the board.
 The core then does 0.30 instructions in each clock.
 
 

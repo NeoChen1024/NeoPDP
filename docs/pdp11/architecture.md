@@ -86,11 +86,11 @@ Three parts keep a result, so that an instruction does not calculate it again:
   A build with debug assertions compares the two at each instruction.
 - **The traps** (`Cpu::service`). One test finds that nothing waits, which is the usual case.
 
-| Session | Rate **[measured]** (2026-12-29) |
+| Session | Rate **[measured]** (2026-12-30) |
 |---|---|
-| Unix V5, `session.script`, on the board (one Cortex-A9, 650 MHz) | 2.29 MIPS |
-| RT-11, `files.script`, on the board | 2.72 MIPS |
-| Unix V5, `kernel.script`, on a PC | 45.9 MIPS |
+| Unix V5, `session.script`, on the board (one Cortex-A9, 650 MHz) | 2.43 MIPS |
+| RT-11, `files.script`, on the board | 2.88 MIPS |
+| Unix V5, `kernel.script`, on a PC | 47.6 MIPS |
 
 `spec/pdp11/devices.toml` is the only definition of the device registers. For the DZ11 and
 the RH70, it has the place on the bus, and `spec/common/unibus.toml` has the registers.

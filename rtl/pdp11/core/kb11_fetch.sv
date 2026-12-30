@@ -139,7 +139,7 @@ module kb11_fetch
   // An array of structures does not become a block RAM.
   (* ram_style = "block" *) logic [$bits(target_t)-1:0] targets0[1024], targets1[1024];
   (* ram_style = "block" *) logic [$bits(goal_t)-1:0] indirect[1024];
-  (* ram_style = "distributed" *) logic [$bits(goal_t)-1:0] stack_pc[8], stack_r5[8];
+  (* ram_style = "distributed" *) logic [$bits(goal_t)-1:0] stack_pc[RETURNS], stack_r5[RETURNS];
   (* ram_style = "block" *) logic [1:0] counters0[4096], counters1[4096], counters2[4096], counters3[4096];
   target_t f_target[2];
   goal_t f_indirect;
@@ -486,7 +486,7 @@ module kb11_fetch
   // The C compilers call `csv` with JSR R5 at the start of a function, and `csv` goes back with
   // JMP (Rn) or JSR PC,(Rn). So an indirect jump to the last link of R5 is a return, and the
   // link of this JSR is only a place on the stack.
-  (* ram_style = "distributed" *) logic [15:0] ended_r5[8];
+  (* ram_style = "distributed" *) logic [15:0] ended_r5[RETURNS];
   logic l1_back;
   link_e l1_link;
   target_t l1_new, l2_new, l3_new, l3_old[2];
@@ -513,7 +513,7 @@ module kb11_fetch
   always_ff @(posedge clk) begin
     if (l1.valid) begin
       ended_path <= path_after(ended_path, l1.taken, l1.target, l1_link);
-      if (l1_link == LINK_PUSH_R5) ended_r5[ended_path.top_r5+3'd1] <= l1.pc + 16'd2;
+      if (l1_link == LINK_PUSH_R5) ended_r5[top_t'(ended_path.top_r5+1'b1)] <= l1.pc + 16'd2;
     end
     if (reset) ended_path <= '0;
     l2_new <= l1_new;
@@ -716,8 +716,8 @@ module kb11_fetch
   assign push_pc = go ? go_push && !go_push_r5 : f_valid && !stall && f_push_pc;
   assign push_r5 = go ? go_push && go_push_r5 : f_valid && !stall && f_push_r5;
   assign pushed = go ? '{f_check[21:6], go_return} : f_return;
-  always_ff @(posedge clk) if (push_pc) stack_pc[go ? go_path.top_pc : f_path.top_pc+3'd1] <= pushed;
-  always_ff @(posedge clk) if (push_r5) stack_r5[go ? go_path.top_r5 : f_path.top_r5+3'd1] <= pushed;
+  always_ff @(posedge clk) if (push_pc) stack_pc[go ? go_path.top_pc : top_t'(f_path.top_pc+1'b1)] <= pushed;
+  always_ff @(posedge clk) if (push_r5) stack_r5[go ? go_path.top_r5 : top_t'(f_path.top_r5+1'b1)] <= pushed;
 
   always_ff @(posedge clk) begin
     go_now <= early;

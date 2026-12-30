@@ -90,7 +90,7 @@ RT-11 also dispatches jump tables with `ADD X,PC`, decoded as a computed jump to
 
 A trap or return discards the second instruction. Rename (R) allocates tags for both slots atomically or stalls both, forwarding the first slot's outputs to the second slot. If the front end mispredicted after the first slot, the second slot is squashed. Commit (C) retires up to two slots per cycle, but at most one branch per cycle because the front end trains on one branch per cycle.
 
-**MUL, DIV, ASH, and ASHC.** Two `kb11_eis.sv` units execute EIS instructions in alternating order, each handling one instruction at a time (if the next unit is busy, R stalls). The ALUs supply operands and collect results, avoiding a dedicated result bank. Results are available to an ALU 3 cycles after dispatch (11 cycles for `DIV`, which computes 2 quotient bits per cycle).
+**MUL, DIV, ASH, and ASHC.** Two `kb11_eis.sv` units execute EIS instructions, each handling one instruction at a time. An instruction takes the unit that is free, and R stalls only if both are busy. The ALUs supply operands and collect results, avoiding a dedicated result bank. Results are available to an ALU 3 cycles after dispatch (11 cycles for `DIV`, which computes 2 quotient bits per cycle).
 
 **Previous-mode instructions.** `MFPI` and `MTPI` crack into `MOV X,-(SP)` and `MOV (SP)+,X`, tagging `X` with the previous-mode page bank in the address queues.
 
@@ -115,7 +115,7 @@ A trap or return discards the second instruction. Rename (R) allocates tags for 
 - All other I/O registers and interrupt vectors go to the PS over `reg_*`. While waiting, the PS may update guest RAM and MMU registers. An error response causes the core to stop cleanly before the instruction.
 - Unlike a real KB11, `CLR` and `SXT` do not perform a dummy read of their operand before writing; no known program relies on that read on a device register.
 
-**Branch prediction.** The 2048-entry, 2-way BTB tracks up to two branches per 8-byte fetch block and selects the next address source: direct target, PC or R5 return stack (8 entries each, because `JSR R5` and `JSR PC` do not nest in LIFO order), or a 1024-entry indirect jump table. Both the 16 Ki 2-bit base counters and the indirect jump table hash in recent taken-branch history. Jumps targeting the top of the R5 return stack are recognized as returns (handling the C compiler's `csv` epilogue). A correctly predicted taken branch incurs zero bubbles (a 1-cycle bubble costs 6% to 10% IPC).
+**Branch prediction.** The 2048-entry, 2-way BTB tracks up to two branches per 8-byte fetch block and selects the next address source: direct target, PC or R5 return stack (32 entries each, the depth of one distributed RAM; `JSR R5` and `JSR PC` do not nest in LIFO order, so they have separate stacks), or a 1024-entry indirect jump table. Both the 16 Ki 2-bit base counters and the indirect jump table hash in recent taken-branch history. Jumps targeting the top of the R5 return stack are recognized as returns (handling the C compiler's `csv` epilogue). A correctly predicted taken branch incurs zero bubbles (a 1-cycle bubble costs 6% to 10% IPC).
 
 BTB entries tag the physical address of the branch's last word. When an OS overwrites code at that physical address (for example on Unix `exec`), stale BTB entries can match non-branch words; either retirement (when a predicted-taken word is not a branch) or the fetch buffer (when an entry lands mid-instruction) invalidates the stale entry.
 
@@ -137,8 +137,8 @@ Two 2 Ki tagged predictor tables (TAGE-style) track longer histories of the last
 
 **The clock.** **[measured]** 2026-12-30, Vivado 2025.2.1 (`make synth-pdp11`, complete core with FP11-C FPU and HDMI front panel at 100 MHz):
 
-- Utilization: 34,582 LUTs (718 for the HDMI front panel), 16,297 registers, 45 RAMB36, 23 RAMB18, and 8 DSP blocks.
-- Setup slack at 10 ns: `-0.059 ns` for speed grade `-1`, `+1.617 ns` for speed grade `-2`; hold timing passes for `-1`.
+- Utilization: 34,521 LUTs (621 for the HDMI front panel), 16,274 registers, 45 RAMB36, 23 RAMB18, and 8 DSP blocks.
+- Setup slack at 10 ns: `+0.021 ns` for speed grade `-1`, `+1.737 ns` for speed grade `-2`; hold timing passes for `-1`.
 
 **The speed grade.** The PYNQ-Z2 carries a `-1` part. Design decision (2026-12-29): Vivado optimizes for `-1`, hold timing must pass for `-1`, and setup signoff uses `-2`. This preserves timing headroom for microarchitecture features while still keeping paths close to `-1` limits. `build.sh` reports both slacks.
 
@@ -165,7 +165,7 @@ Key RTL timing techniques:
 - **Exceptions.** `kb11_fpu.sv` flags the slot with an error, stopping the core before the instruction so `kb11-core-soft` sets `FEC`/`FEA` and takes trap `244`. When overflow or underflow traps are disabled, hardware produces 0 directly.
 - **Direct store path.** `kb11_fpu.sv` writes all store words directly into the store ring in a single cycle, bypassing the ALUs and store-data queue.
 - **Store-to-load bypass.** Because FPU instructions execute in order, a load hitting a pending FPU store without data yet completes immediately with the store-ring index; `kb11_fpu.sv` keeps its recent outputs keyed by ring index (falling back to waiting if word alignment differs between store and load).
-- **Integer/flag results.** `CFCC`, `STCFI`, `STEXP`, and `STFPS` route through `kb11_eis.sv`'s output registers and an ALU, holding them until non-speculative (which also blocks the second EIS unit during that window).
+- **Integer operands and results.** `CFCC`, `STCFI`, `STEXP`, and `STFPS` route their result through the output registers of a `kb11_eis.sv` unit and an ALU, and release the unit when the ALU takes the result. An FPU instruction with an integer register operand (`LDCIF`, `LDEXP`, `LDFPS`) reads it from the unit, and releases the unit when its operation completes. Each instruction carries the number of its unit, so two of them can be in progress, or one next to an EIS instruction.
 - **Memory `CLRF`.** Writes zero words to the store ring immediately and uses `kb11_fpu.sv` only for condition codes (2.11BSD uses `CLRF` to zero memory).
 
 Measured execution latencies in `kb11_fpu.sv` (from dispatch to result, counted in random programs):

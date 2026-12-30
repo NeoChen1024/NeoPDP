@@ -133,12 +133,11 @@ module kb11_core
   flags_t x_flags[2], x_flags_q[2];
 
   // A stage uses these before the part of the file that makes them.
-  // Two copies of kb11_eis.sv take the instructions in turn. An instruction of the floating point that uses one
-  // is alone: kb11_fpu.sv does not know which one it is.
+  // Two copies of kb11_eis.sv. An instruction takes one that is free, and its parts have the number of it.
   logic eis_busy;
   logic [1:0] unit_busy, unit_hold;
-  logic unit_next, unit_now, unit_fp;  // for the next instruction, of the last one, of the floating point
-  logic fp_alone, r_fp_unit;  // the last instruction with a unit is one of the floating point; that in R is
+  // The unit of the instruction in R and of the last one. `unit_next` is the first choice for R.
+  logic unit_pick, unit_now, unit_next;
   logic [1:0] r_unit, q_unit;
   logic x_taken[2], x_wrong[2], x_ok[2];
   logic m_error, m_unknown, m_hit0, m_hit1, m_ok, m_miss, m_any, m_forward;
@@ -171,7 +170,7 @@ module kb11_core
   logic page_clear;
   logic [15:0] reg_word, page_pdr;
   logic [4:0] s_at, s_at1;
-  logic fp_full, fp_empty, fp_busy, fp_quiet, fp_done, fp_fail, fp_claim_end;
+  logic fp_full, fp_empty, fp_busy, fp_quiet, fp_done, fp_fail;
   fp_part_t fp_part;
   logic [15:0] fp_words[4], fp_result, fps;
   logic m_own_q;  // the load of the clock before has the place of a word of kb11_fpu.sv
@@ -180,7 +179,6 @@ module kb11_core
   num_t fp_give_num;
   logic [1:0] fp_give_back;
   flags_t fp_flags;
-  logic [31:0] eis_register;
 
   num_t head, tail, safe, safe_end;
   logic window_empty;
@@ -978,18 +976,13 @@ module kb11_core
       eis_take_low[g] = x_ok[g] && x_part[g].op == OP_LOW;
     end
   end
-  assign r_fp_unit = r_place[0].fp || r_place[0].fp_claims;
-  assign eis_busy = r_fp_unit || fp_alone ? unit_busy != '0 : unit_busy[unit_next];
-  assign r_unit = {2{r_place[0].eis ? unit_next : unit_now}};
+  assign unit_pick = unit_busy[unit_next] ? !unit_next : unit_next;
+  assign eis_busy = unit_busy == '1;
+  assign r_unit = {2{r_place[0].eis ? unit_pick : unit_now}};
   always_ff @(posedge clk) begin
-    if (r_fire && r_place[0].eis) begin
-      {unit_now, unit_next} <= {unit_next, !unit_next};
-      fp_alone <= r_fp_unit;
-      if (r_fp_unit) unit_fp <= unit_next;
-    end
-    if (reset) {unit_now, unit_next, unit_fp, fp_alone} <= '0;
+    if (r_fire && r_place[0].eis) {unit_now, unit_next} <= {unit_pick, !unit_pick};
+    if (reset) {unit_now, unit_next} <= '0;
   end
-  assign eis_register = unit_pair[unit_fp];
   for (genvar u = 0; u < 2; u++) begin : g_unit
     logic [1:0] x_here, high_here;
     logic from, for_fp;
@@ -999,11 +992,11 @@ module kb11_core
         high_here[i] = r_go[i] && r_unit[i] == 1'(u) && r_place[i].alu && r_place[i].op == OP_HIGH;
       end
     assign from = eis_start[1] && x_here[1];
-    assign for_fp = unit_fp == 1'(u);
+    assign for_fp = fp_part.unit == 1'(u);
     kb11_eis eis (
         .clk(clk),
         .clear(flush || reset),
-        .claim(r_fire && r_place[0].eis && unit_next == 1'(u)),
+        .claim(r_fire && r_place[0].eis && unit_pick == 1'(u)),
         .busy(unit_busy[u]),
         .hold(unit_hold[u]),
         .put_pair((eis_pair & x_here) != '0),
@@ -1016,7 +1009,7 @@ module kb11_core
         .fp_put(fp_done && fp_part.claims && for_fp),
         .fp_word(fp_result),
         .fp_flags(fp_flags),
-        .fp_end(fp_claim_end && for_fp),
+        .fp_end(fp_done && fp_part.pair && for_fp),
         .high_comes(high_here != '0),
         .take_high((eis_take_high & x_here) != '0),
         .take_low((eis_take_low & x_here) != '0),
@@ -1050,7 +1043,8 @@ module kb11_core
       .kernel(status.mode == 2'd0),
       .put((r_fire && r_place[0].fp || r_go[1] && r_place[1].fp) && !fp_place.stop),
       .put_part('{r_num[fp_lane], fp_place.target[11:0], fp_place.fp_loads, fp_place.fp_gives, r_store[fp_lane], fp_place.fp_back,
-          fp_place.fp_ahead, fp_place.fp_pair, fp_place.fp_constant, fp_place.fp_claims, !fp_place.alu, fp_place.imm}),
+          fp_place.fp_ahead, fp_place.fp_pair, fp_place.fp_constant, fp_place.fp_claims, r_unit[fp_lane],
+          !fp_place.alu, fp_place.imm}),
       .full(fp_full),
       .empty(fp_empty),
       .busy(fp_busy),
@@ -1060,16 +1054,15 @@ module kb11_core
       .load(write_q[B_LOAD]),
       .load_word(result_q[B_LOAD]),
       .load_own(m_own_q),
-      .pair_claim(r_fire && r_place[0].eis),
-      .pair_put(eis_pair != '0),
-      .pair_word(eis_register[31:16]),
+      .pair_claim({2{r_fire && r_place[0].eis}} & {unit_pick, !unit_pick}),
+      .pair_put({|(eis_pair & {x_part[1].unit, x_part[0].unit}), |(eis_pair & ~{x_part[1].unit, x_part[0].unit})}),
+      .pair_word('{unit_pair[0][31:16], unit_pair[1][31:16]}),
       .done(fp_done),
       .fail(fp_fail),
       .part(fp_part),
       .result_word(fp_result),
       .flags(fp_flags),
       .safe(safe),
-      .claim_end(fp_claim_end),
       .give(fp_give),
       .give_store(fp_give_store),
       .give_num(fp_give_num),

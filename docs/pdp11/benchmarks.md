@@ -8,12 +8,12 @@ Four benchmark programs run under 2.11BSD using two compilers: the native 2.11BS
 
 | Program | PL core, `cc -O` | PL core, GCC `-O2` | PL core, GCC `-O3` | PC, `cc -O` | PC, GCC `-O2` | Real PDP-11, `cc -O` |
 |---|---|---|---|---|---|---|
-| CoreMark (iterations/s) | 57.2 | 235.5 | 223.9 | 30.8 | 113.5 | Not known |
-| Dhrystone 2.2 (Dhrystones/s) | 153453 | 291262 | 291262 | 64795 | 118343 | PDP-11/44: 738 (`BENCHMARK-RESULTS-20261019.txt`) |
-| Whetstone | 31.5 MWIPS | 52.8 MWIPS | 52.8 MWIPS | 26.7 MWIPS | 43.7 MWIPS | PDP-11/73: approximately 1.1 MWIPS (`whetstone/README.md`) |
+| CoreMark (iterations/s) | 57.1 | 233.9 | 222.6 | 30.8 | 113.5 | Not known |
+| Dhrystone 2.2 (Dhrystones/s) | 152284 | 289855 | 288462 | 64795 | 118343 | PDP-11/44: 738 (`BENCHMARK-RESULTS-20261019.txt`) |
+| Whetstone | 32.1 MWIPS | 53.7 MWIPS | 53.7 MWIPS | 26.7 MWIPS | 43.7 MWIPS | PDP-11/73: approximately 1.1 MWIPS (`whetstone/README.md`) |
 | `mnist test` (9855 of 10000 correct) | 12.5 s | 7.1 s | 6.5 s | 22.1 s | 14.1 s | Not known |
 
-With GCC `-O2`, the PL core reaches 2.36 CoreMark/MHz. Because Dhrystone rules forbid cross-function inlining and interprocedural optimization, the table reports builds with `-fno-inline -fno-ipa-cp -fno-ipa-sra -fno-ipa-icf`. Without those flags, GCC `-O3` reaches 437956 Dhrystones/s.
+With GCC `-O2`, the PL core reaches 2.34 CoreMark/MHz. Because Dhrystone rules forbid cross-function inlining and interprocedural optimization, the table reports builds with `-fno-inline -fno-ipa-cp -fno-ipa-sra -fno-ipa-icf`. Without those flags, GCC `-O3` reaches 434783 Dhrystones/s.
 
 GCC's speedup comes primarily from emitting far fewer instructions for the same work. Core hardware counters (`--stats`, excluding OS boot):
 

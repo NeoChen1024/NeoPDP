@@ -198,14 +198,14 @@ Board numbers are at 100 MHz on a PYNQ-Z2; PC reference numbers are `--cpu soft`
   the PC interpreter).
 * 2.11BSD benchmarks on the board (`cc -O` / patched GCC 16 `pdp11-aout`; full tables and reproduction via
   `make bench-pdp11` in [docs/pdp11/benchmarks.md](docs/pdp11/benchmarks.md)):
-  * CoreMark: 57.2 / 235.5 iterations/s (2.36 CoreMark/MHz with GCC `-O2`).
-  * Dhrystone 2.2 (`-fno-inline`): 153,453 / 291,262 passes/s (a
+  * CoreMark: 57.1 / 233.9 iterations/s (2.34 CoreMark/MHz with GCC `-O2`).
+  * Dhrystone 2.2 (`-fno-inline`): 152,284 / 289,855 passes/s (a
     [real 11/44](https://github.com/davepl/pdpsrc/blob/403fa682942882b6c35775e90aeb99845af52c02/bsd/BENCHMARK-RESULTS-20261019.txt)
     scores 738 with `cc -O`).
-  * Whetstone (double precision): 31.5 / 52.8 MWIPS (vs. 26.7 / 43.7 MWIPS on the PC interpreter).
+  * Whetstone (double precision): 32.1 / 53.7 MWIPS (vs. 26.7 / 43.7 MWIPS on the PC interpreter).
   * `mnist test` (10,000 images, 9855 correct): 12.5 s / 7.1 s (vs. 22.1 s / 14.1 s on the PC interpreter).
 * The Rust interpreter on the board's ARM core runs at 2.2 to 2.9 MIPS.
-* Resource usage (core + HDMI front panel): ~34,600 LUTs on the Zynq-7020.
+* Resource usage (core + HDMI front panel): ~34,500 LUTs on the Zynq-7020.
 
 ## Docs and roadmap
 

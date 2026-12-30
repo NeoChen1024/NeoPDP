@@ -232,12 +232,14 @@ package kb11_pkg;
   // without the last branch (`older`), and the tops of the two stacks. The next address of
   // a wrong guess starts from the state before the branch.
   localparam int TRAIL = 64;
+  localparam int RETURNS = 32;  // the places of each stack of return addresses
+  typedef logic [$clog2(RETURNS)-1:0] top_t;
   typedef struct packed {
     logic [11:0] path;
     logic [11:0] older;
     logic [TRAIL-1:0] trail;  // 2 bits of the target of each taken branch, for the tagged counters
-    logic [2:0]  top_pc;
-    logic [2:0]  top_r5;
+    top_t        top_pc;
+    top_t        top_r5;
   } path_t;
   function automatic logic [11:0] path_on(input logic [11:0] path, input logic [15:0] target);
     path_on = {path[9:0], 2'b00} ^ target[12:1];
@@ -250,10 +252,10 @@ package kb11_pkg;
       path_after.path = path_on(p.path, target);
       path_after.trail = {p.trail[TRAIL-3:0], target[2:1] ^ target[4:3]};
       unique case (link)
-        LINK_PUSH_PC: path_after.top_pc = p.top_pc + 3'd1;
-        LINK_PUSH_R5: path_after.top_r5 = p.top_r5 + 3'd1;
-        LINK_POP_PC:  path_after.top_pc = p.top_pc - 3'd1;
-        LINK_POP_R5:  path_after.top_r5 = p.top_r5 - 3'd1;
+        LINK_PUSH_PC: path_after.top_pc = p.top_pc + 1'b1;
+        LINK_PUSH_R5: path_after.top_r5 = p.top_r5 + 1'b1;
+        LINK_POP_PC:  path_after.top_pc = p.top_pc - 1'b1;
+        LINK_POP_R5:  path_after.top_r5 = p.top_r5 - 1'b1;
         default: ;
       endcase
     end
@@ -299,7 +301,7 @@ package kb11_pkg;
     logic        fp_ahead;     // a place of the instruction comes after this one
     logic        fp_pair;      // the operand is the register in kb11_eis.sv
     logic        fp_constant;  // the operand is `imm`
-    logic        fp_claims;    // the instruction has kb11_eis.sv up to its end
+    logic        fp_claims;    // the instruction has a unit of kb11_eis.sv
   } place_t;
 
   // An instruction in the queue of kb11_fpu.sv.
@@ -312,6 +314,7 @@ package kb11_pkg;
     logic [1:0]  back;
     logic        ahead;
     logic        pair, constant, claims;
+    logic        unit;   // the unit of kb11_eis.sv that it has
     logic        waits;  // the place has no other work: it ends with that of kb11_fpu.sv
     logic [15:0] imm;
   } fp_part_t;

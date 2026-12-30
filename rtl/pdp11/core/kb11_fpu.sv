@@ -38,10 +38,10 @@ module kb11_fpu
     input  wake_t              load,
     input  logic        [15:0] load_word,
     input  logic               load_own,  // the word is a result of this unit: `load_word` has its place in the ring
-    // The word of an integer register.
-    input  logic               pair_claim,
-    input  logic               pair_put,
-    input  logic        [15:0] pair_word,
+    // The word of an integer register, from each unit of kb11_eis.sv.
+    input  logic        [ 1:0] pair_claim,
+    input  logic        [ 1:0] pair_put,
+    input  logic        [15:0] pair_word[2],
     // The result: `done` with `result_word` and `flags`, or `fail` if the PS must do the instruction.
     output logic               done,
     output logic               fail,
@@ -50,7 +50,6 @@ module kb11_fpu
     output flags_t             flags,
     // The places before `safe` are certain to end.
     input  num_t               safe,
-    output logic               claim_end,  // an instruction with `claims` is certain to end
     // The words for the stores, one clock after `done`: the last one goes to `give_store`, and the
     // `give_back` ones before it to the stores before that.
     output logic               give,
@@ -126,7 +125,7 @@ module kb11_fpu
   // The words that the loads gave, by the number of their place. The words of an instruction have
   // numbers that follow each other, so each one is in another memory.
   logic [63:0] loaded;
-  logic pair_ready;
+  logic [1:0] pair_ready;
   num_t from;
   logic [16:0] bank_word[4];
   logic [3:0] there;
@@ -167,8 +166,7 @@ module kb11_fpu
   always_ff @(posedge clk) begin
     if (next_free) {loaded[next[0]], loaded[next[1]]} <= '0;
     if (load.valid) loaded[load.num] <= 1'b1;
-    if (pair_put) pair_ready <= 1'b1;
-    if (pair_claim || reset) pair_ready <= 1'b0;
+    pair_ready <= (pair_ready | pair_put) & ~pair_claim & {2{!reset}};
   end
 
   // -------------------------------------------------------------------------- the state
@@ -183,7 +181,6 @@ module kb11_fpu
   localparam int WAITS = 4, WAIT = $clog2(WAITS);
   typedef struct packed {
     num_t        num, last;
-    logic        claims;
     logic        writes, writes_low;
     logic [2:0]  to;
     logic [15:0] status;
@@ -214,11 +211,10 @@ module kb11_fpu
   end
   assign oldest = waits[wait_out];
   assign commit = wait_count != '0 && wait_passed[wait_out];
-  assign claim_end = commit && oldest.claims;
   assign quiet = wait_count == '0 && !repair;
   always_ff @(posedge clk) begin
     if (push) begin
-      waits[wait_in] <= '{part.num, part.num + 6'(part.ahead), part.claims && !push_second,
+      waits[wait_in] <= '{part.num, part.num + 6'(part.ahead),
           push_second || writes, writes_low, to_at, push_second ? status : new_status};
       wait_result[wait_in] <= to_data;
     end
@@ -280,7 +276,7 @@ module kb11_fpu
   logic [63:0] a, b;
   logic b_double;
   assign start = (state == F_IDLE || leaves) && count != '0 && !flush && !repair && !(first.loads && !arrived) &&
-      !(first.pair && !pair_ready);
+      !(first.pair && !pair_ready[first.unit]);
   logic [15:0] status_now;
   assign push = (at_once || state == F_DONE && !fail || state == F_SECOND) && !wait_count[WAIT];
   assign status_now = leaves ? new_status : status;
@@ -301,7 +297,7 @@ module kb11_fpu
     if (!b_double) b_read[31:0] = '0;
     if (first.loads) b_read = from_loads;
     if (first.constant) b_read = {first.imm, 48'd0};
-    if (first.pair) b_read = {pair_word, 48'd0};
+    if (first.pair) b_read = {pair_word[first.unit], 48'd0};
   end
 
   logic a_zero, b_zero, b_sign, not_less, same, undefined, not_long;
@@ -743,7 +739,7 @@ module kb11_fpu
     logic [2:0] out;
     out = change_out;
     if (push) begin
-      changes[change_in] <= '{'{part.num, part.num + 6'(part.ahead), 1'b0, push_second || writes,
+      changes[change_in] <= '{'{part.num, part.num + 6'(part.ahead), push_second || writes,
           writes_low, to_at, new_status}, to_data};
       if (!flush) change_in <= change_in + 3'd1;
     end

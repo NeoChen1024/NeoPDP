@@ -328,6 +328,22 @@ The clocks in `kb11_fpu.sv`, from the start to the result, counted in random pro
 | MODF | 9, 11 or 12 if the product has an integer part, or 4 if one number is 0 |
 | DIVF | 11 in the single precision, 18 in the double one, or 2 if the dividend is 0 |
 
+**Why one instruction at a time.** Most instructions need the result of the one before them, so a pipeline gives
+almost nothing. **[measured]** 2026-12-30, instructions for each clock on the Verilator model, with a model of
+`kb11_fpu.sv` that does the arithmetic at once and gives the result after a set number of clocks. The samples are from
+Whetstone and from a loop with additions, multiplications and one division in the double precision:
+
+| `kb11_fpu.sv` | Whetstone | Loop |
+|---|---|---|
+| As built | 0.551 | 0.344 |
+| 8 results wait for the first copy, not 4 | 0.551 | |
+| A pipeline: an instruction can start in each clock, in the order of the program | 0.552 | 0.348 |
+| The pipeline, also out of order, with units for all, and with 8 places in the queue and for the results | 0.561 | 0.377 |
+| The pipeline, ADDF and SUBF in 2 clocks | 0.562 | 0.369 |
+| The pipeline, MULF in 3 clocks | 0.563 | 0.358 |
+| The pipeline, DIVF in 9 clocks | 0.583 | 0.398 |
+| Each instruction in 1 clock | 0.606 | 0.451 |
+
 ## The core and the PS
 
 Step 4a. The design follows that of the KS10 ([`../pdp10/core.md`](../pdp10/core.md), "Step P6").

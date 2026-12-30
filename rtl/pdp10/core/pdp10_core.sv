@@ -1072,7 +1072,7 @@ module pdp10_core
   assign x_ends = x_u.valid && x_go && !w_restart;
 
   // The instruction gives up: it changed nothing, and it has a form that is
-  // for the PS (docs/pdp10/core.md, "The stop for the PS"). W starts it again, and
+  // for the PS (docs/pdp10/core.md, "PS integration"). W starts it again, and
   // D stops before it.
   // - WRAPR that interrupts the 8080.
   // - WRPI with a bit that must be 0.

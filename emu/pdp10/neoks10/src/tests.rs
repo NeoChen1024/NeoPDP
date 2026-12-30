@@ -497,8 +497,8 @@ fn checkpoints_load_into_each_processor() {
     }
 }
 
-// An injected memory error (docs/pdp10/memory-word.md, "Injection of
-// errors"): `mem examine` shows its correction code (data bits 34
+// An injected memory error (docs/pdp10/memory-word.md, "Errors
+// and injection"): `mem examine` shows its correction code (data bits 34
 // and 35: 065 XOR 066 = 003, EK-OKS10-TM-002 Table 5-5), and a
 // checkpoint keeps the word and the memory status register for each
 // processor.

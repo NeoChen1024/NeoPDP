@@ -1,5 +1,5 @@
 // The page table of the core, and its refill in the form of ITS
-// (docs/pdp10/core.md, "The page table"; the rules are those of pager.rs of
+// (docs/pdp10/core.md, "Paging and executive state"; the rules are those of pager.rs of
 // ks10-core-soft).
 //
 // The table has 512 entries, one for each DEC page (512 words) of the virtual

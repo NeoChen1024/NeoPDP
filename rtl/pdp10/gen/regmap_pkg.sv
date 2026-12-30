@@ -2,7 +2,7 @@
 /* verilator lint_off DECLFILENAME */
 /* verilator lint_off UNUSEDPARAM */
 
-// The pipelined core with its memory bridge (docs/pdp10/core.md, "Step P6"). The PS gives it the state and a limit, does the I/O instructions, and does the instructions that the logic does not have.
+// The pipelined core with its memory bridge (docs/pdp10/core.md, "PS integration"). The PS gives it the state and a limit, does the I/O instructions, and does the instructions that the logic does not have.
 package core_regmap_pkg;
   localparam [31:0] WINDOW_BYTES = 32'h00100000;
   localparam [31:0] ID_VALUE = 32'h50445058;

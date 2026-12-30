@@ -1,4 +1,4 @@
-//! The machine thread (docs/common/engine.md, "The loop").
+//! The machine thread (docs/common/engine.md, "The modules").
 //!
 //! One thread owns the machine. The terminal, the control socket and
 //! the scripts send requests through a channel; the thread does them

@@ -117,7 +117,7 @@ struct RunArgs {
 }
 
 /// The rate of the core in the PL if none is given, near its speed at 100 MHz
-/// (docs/pdp10/core.md, "The speed of the core now"). It gives the ticks of the 1 ms
+/// (docs/pdp10/core.md, "Board performance"). It gives the ticks of the 1 ms
 /// clock with `--pace fast`, and the length of a batch with `--pace normal`.
 const PL_PER_MS: u64 = 25_000;
 

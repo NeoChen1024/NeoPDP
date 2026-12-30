@@ -405,6 +405,6 @@ voice of the author of the project.
   the rule, link to this file.
 - `README.md` is for visitors. Keep it short: a picture, what is in the
   repository, a quick start, how it is tested, some numbers, and links.
-  Details go to `docs/`. Its voice is informal and in the first person: the
-  rules of "Document language" do not apply to it. Its numbers are
-  measurements, or have a link to their source.
+  Details go to `docs/`. It has a plain engineering tone and can use the
+  first person. The rules of "Document language" do not apply to it. Its
+  numbers are measurements, or have a link to their source.

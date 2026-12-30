@@ -51,8 +51,8 @@ pub enum Own {
         addr: u32,
         word: u64,
     },
-    /// Complement bits of a stored word (docs/pdp10/memory-word.md, "Injection
-    /// of errors").
+    /// Complement bits of a stored word (docs/pdp10/memory-word.md, "Errors
+    /// and injection").
     Inject {
         space: Space,
         addr: u32,

@@ -1,5 +1,5 @@
 // The registers of the pipelined core on M_AXI_GP0 (spec/pdp10/regmap.toml, block
-// core; docs/pdp10/core.md, "Step P6").
+// core; docs/pdp10/core.md, "PS integration").
 //
 // The slave answers each request. It takes one read and one write at a time, and
 // a burst adds 4 to the address for each beat. Only a write of CLEAR waits: for

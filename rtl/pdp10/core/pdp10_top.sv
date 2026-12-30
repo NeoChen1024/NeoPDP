@@ -1,4 +1,4 @@
-// The top for the PYNQ-Z2 (docs/pdp10/core.md, "Step P6"). It follows the rules of the
+// The top for the PYNQ-Z2 (docs/pdp10/core.md, "PS integration"). It follows the rules of the
 // board interface (docs/pl-interface.md of the board repository, tag
 // pl-interface-v1): the PS7 cell is here, FCLK0 (100 MHz) is the only clock, the
 // registers are on M_AXI_GP0, the memory port is S_AXI_HP0 with 64 bits, and the

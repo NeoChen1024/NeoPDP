@@ -1,5 +1,5 @@
 //! The pipelined core in the PL as the processor of a machine (docs/pdp10/core.md,
-//! "Step P6").
+//! "PS integration").
 //!
 //! [`Machine`] has a `ks10-core-soft` machine with the devices, the 8080, the
 //! timer and the instruction count. The core does the instructions between two

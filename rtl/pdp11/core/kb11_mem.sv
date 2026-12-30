@@ -1,5 +1,5 @@
 // The memory of the core of the PDP-11 in the DDR memory of the PS (docs/pdp11/core.md, "The
-// memory"): the lines of the caches as bursts of 4 words of 64 bits, and a queue of the stores.
+// core and the PS"): the lines of the caches as bursts of 4 words of 64 bits, and a queue of the stores.
 module kb11_mem (
     input logic clk,
     input logic rst,

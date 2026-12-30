@@ -1,4 +1,4 @@
-// The memory bridge (docs/pdp10/core.md, "Step P5"): the cache in two copies, one for
+// The memory bridge (docs/pdp10/core.md, "Memory bridge"): the cache in two copies, one for
 // the fetch and one for the data, the write queue, and the AXI master.
 //
 // - Both copies always have the same content. A store writes the line in both,

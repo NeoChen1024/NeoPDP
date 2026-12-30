@@ -2,7 +2,7 @@
 #ifndef PDP10_REGMAP_H
 #define PDP10_REGMAP_H
 
-/* The pipelined core with its memory bridge (docs/pdp10/core.md, "Step P6"). The PS gives it the state and a limit, does the I/O instructions, and does the instructions that the logic does not have. */
+/* The pipelined core with its memory bridge (docs/pdp10/core.md, "PS integration"). The PS gives it the state and a limit, does the I/O instructions, and does the instructions that the logic does not have. */
 #define CORE_WINDOW_BYTES 0x00100000u
 #define CORE_ID_VALUE 0x50445058u
 #define CORE_VERSION_VALUE 3u

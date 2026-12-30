@@ -1,6 +1,6 @@
 //! The PL cache: 16 Ki words, lines of 8 words, 2 ways, least recently
 //! used, write-through with no allocation on a write
-//! (docs/pdp10/mem-path-experiment.md, "Decisions"). `tb/pdp10/cachesim` has the same
+//! (docs/pdp10/mem-path-experiment.md, "Inputs to decisions"). `tb/pdp10/cachesim` has the same
 //! rules for more sizes.
 
 const LINE: u32 = 8;

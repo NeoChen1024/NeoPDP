@@ -1,5 +1,5 @@
 //! The commands of the operator console: a table for each machine
-//! (docs/common/engine.md, "Commands"). The parser, the completion, `help` and the
+//! (docs/common/engine.md, "The modules"). The parser, the completion, `help` and the
 //! `console.md` of the machine come from this table.
 //!
 //! Syntax: a noun, a unit if the noun has units, a verb, then arguments.

@@ -126,7 +126,7 @@ pub fn run(
             return Ok(Some(b.answer_io(None, *bus, way.n, out)?));
         }
         // With a force check bit or ECC OFF, the core does not go on
-        // (docs/pdp10/core.md, "Step P6"). A random program must not set them.
+        // (docs/pdp10/core.md, "PS integration"). A random program must not set them.
         let status = m.mem.status();
         if status.ecc_off || status.force != 0 {
             m.mem.write_status(0);

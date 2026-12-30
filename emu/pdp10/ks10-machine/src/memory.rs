@@ -215,7 +215,7 @@ pub struct ControllerState {
 
 /// Words outside the process: the reserved region of the board, which a core in
 /// the PL uses too, or the file that takes its place in a simulation. A word has
-/// the 64 bits of docs/pdp10/memory-word.md, "The word in the PS memory".
+/// the 64 bits of docs/pdp10/memory-word.md, "The 64-bit word".
 pub trait Region: Send {
     fn read(&self, a: usize) -> u64;
     fn write(&mut self, a: usize, w: u64);

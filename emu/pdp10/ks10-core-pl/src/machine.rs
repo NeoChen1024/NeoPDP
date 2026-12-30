@@ -354,7 +354,7 @@ impl Machine {
     }
 
     // ------------------------------------------------------------- the run
-    /// The core cannot do instructions now (docs/pdp10/core.md, "Step P6").
+    /// The core cannot do instructions now (docs/pdp10/core.md, "PS integration").
     fn soft_only(&self) -> bool {
         let s = self.m.mem.status();
         self.m.oneproc != OneProc::Off

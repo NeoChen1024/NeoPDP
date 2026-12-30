@@ -7,7 +7,7 @@ the start of the register window on M_AXI_GP0.
 
 ## Block `core`
 
-The pipelined core with its memory bridge (docs/pdp10/core.md, "Step P6"). The PS gives it the state and a limit, does the I/O instructions, and does the instructions that the logic does not have.
+The pipelined core with its memory bridge (docs/pdp10/core.md, "PS integration"). The PS gives it the state and a limit, does the I/O instructions, and does the instructions that the logic does not have.
 
 - ID: 0x50445058. Version: 3.
 - Window: 0x100000 bytes.

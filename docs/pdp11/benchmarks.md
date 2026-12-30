@@ -38,7 +38,7 @@ All four programs time themselves against the 60 Hz line clock and therefore req
 
 **`cc -O`** is the native C compiler from 2.11BSD patch level 500. It accepts ANSI prototypes and definitions, but does not support aggregate initializers on automatic variables. `bench.py` rewrites the one automatic struct initializer in `core_list_join.c`, so the `cc -O` CoreMark score is not an official CoreMark result.
 
-**GCC** is GCC 16.2.0 targeting `pdp11-aout`. GNU `ld` links its object files against 2.11BSD's `crt0.o`, `libc.a`, and `libm.a` so Whetstone calls the same math library as `cc`. Unpatched GCC's PDP-11 backend emits miscompiled code (crashing CoreMark or failing CRC validation). `tests/pdp11/bench/gcc.patch` fixes five backend bugs:
+**GCC** is GCC 16.2.0 targeting `pdp11-aout`. GNU `ld` links its object files against 2.11BSD's `crt0.o`, `libc.a`, and `libm.a` so Whetstone calls the same math library as `cc`. [`libfm`](libfm.md) is a faster one, and these results do not use it. Unpatched GCC's PDP-11 backend emits miscompiled code (crashing CoreMark or failing CRC validation). `tests/pdp11/bench/gcc.patch` fixes five backend bugs:
 
 - Signed 32-bit (`long`) comparisons mistakenly used signed comparisons on the low 16-bit word.
 - `mulhisi3` multiplied the wrong register when the operand sat in the low register of the destination pair.

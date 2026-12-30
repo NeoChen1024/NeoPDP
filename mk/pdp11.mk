@@ -90,6 +90,14 @@ bench-pdp11: bench-disk-pdp11 ## CoreMark, Dhrystone, Whetstone and mnist in 2.1
 check-gcc-pdp11: $(BSD)/net.dsk $(GCC_PDP11)/bin/pdp11-aout-gcc neokb11 ## Random programs against that GCC
 	$(bench) random $(BENCH_SEEDS)
 
+# The faster mathematical functions for 2.11BSD (docs/pdp11/libfm.md)
+.PHONY: libfm-pdp11 libfm-clocks-pdp11
+LIBFM = $(OUT)/libfm
+libfm-pdp11: $(BSD)/net.dsk neokb11 ## A faster libm for 2.11BSD: its tape, and its errors against those of libm
+	$(NICE) $(PYTHON) tests/pdp11/libfm/libfm.py --out $(LIBFM) --neokb11 $(BIN)/neokb11 --disk $<
+libfm-clocks-pdp11: libfm-pdp11 $(TB_KB11_MCA) kb11-mca bench-disk-pdp11 ## The clocks of these functions on the core
+	$(NICE) $(PYTHON) tests/pdp11/libfm/libfm.py --out $(LIBFM) --clocks $(BENCH)/library $(MCA_PDP11)
+
 # The performance model of the core in the PL (docs/pdp11/perf-model.md): some minutes, less
 # with -j.
 perf-pdp11: perf-pdp11-unix perf-pdp11-bsd ## The instructions for each clock of the performance model

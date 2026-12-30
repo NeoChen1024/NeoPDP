@@ -9,16 +9,13 @@ The goal is a 2.11BSD that uses the core in the PL as well as possible. The gues
 
 [`kb11-mca`](mca.md) gives the clocks of a function on this core.
 
-**[measured]** 2026-12-30, the clocks of one call with warm caches, on the Verilator model of the core. The functions are those of `libc.a` and `libm.a` of patch level 500:
+**[measured]** 2026-12-30, the clocks of one call with warm caches, on the Verilator model of the core. The functions are those of `libc.a` of patch level 500:
 
 | Function | Instructions | Clocks | IPC |
 |---|---|---|---|
 | `strlen`, 1000 bytes | 2006 | 1016 | 1.97 |
 | `bcopy`, 1000 bytes, even addresses | 654 | 617 | 1.06 |
 | `memcpy`, 1000 bytes | 3029 | 1528 | 1.98 |
-| `sqrt` | 113 | 262 | 0.43 |
-| `exp` | 120 | 295 | 0.41 |
-| `sin` | 99 | 237 | 0.42 |
 | Entry and exit of a function of `cc` (`csv`, `cret`) | 19 | 12 | 1.58 |
 
 The number of instructions is a bad measure: `bcopy` has a third of the instructions of `strlen`, but 61 % of its clocks.
@@ -27,14 +24,11 @@ The number of instructions is a bad measure: `bcopy` has a third of the instruct
 mode, and 17 % are in the kernel. Of those in the kernel, 30 % copy or clear memory, 14 % are the entry and exit of C
 functions and the change of overlays, and 14 % look up file names.
 
-### 1. `libm` and `libc`
+### 1. `libc`
 
-- `libm.a` is the C code of `libom`. The proposal is to write the functions in assembly for the FP11.
-- The expected results come from a calculation with a higher precision. No function can have a larger error than the old
-  one. The worst error of the old `exp` is 29 units in the last place **[measured]** (2026-12-30, 100 arguments from
-  -20 to 20).
-- A first `sqrt` needs 100 clocks in place of 262.
 - `memcpy` can use the word loop of `bcopy`.
+- [`libfm`](libfm.md) has the faster functions of `libm`. `gamma`, `erf` and the Bessel functions are still those of the
+  system.
 
 ### 2. The kernel
 
@@ -57,6 +51,13 @@ mode of a build is the compiler and its tools, so a compiler that compiles itsel
 - Where the patches and the ports are: in this repository, or in a separate repository for 2.11BSD.
 - Whether the new `libm` replaces that of the system, or is a second library.
 - Which ports are first.
+
+## `neokb11-exec`
+
+A program that runs an executable file of 2.11BSD on the host, without the kernel of 2.11BSD: `kb11-core-soft` does the
+instructions of the user mode, and the program does the system calls on the files of the host. A change of a library or of
+a program then needs no boot and no disk image. The scope of the system calls and the place of the root directory are
+open.
 
 ## The core
 

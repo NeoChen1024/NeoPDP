@@ -237,6 +237,8 @@ and `make bsd-install` makes the disks from it. The other targets do this if it 
 - `make bench-pdp11` runs CoreMark, Dhrystone, Whetstone and `mnist` in 2.11BSD, from its own compiler and from
   GCC (`docs/pdp11/benchmarks.md`). `make gcc-pdp11` builds that GCC from the network with `tests/pdp11/bench/gcc.patch`, and
   `make check-gcc-pdp11` tests it with random programs. These targets are not rows of the table above.
+- `make libfm-pdp11` builds the mathematical functions of `tests/pdp11/libfm/` in 2.11BSD and tests them
+  (`docs/pdp11/libfm.md`). Run it after a change there. `make libfm-clocks-pdp11` gives their clocks on the core.
 - `make cross` builds the programs of `emu/`, without those with a window, for the board
   (armv7, musl, static), and runs their lint and unit tests for that target (qemu-arm).
 - `make cosim` has six parts. `cosim-core` compares the pipelined core with

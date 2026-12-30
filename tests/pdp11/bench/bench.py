@@ -14,34 +14,24 @@ import hashlib
 import re
 import shutil
 import statistics
-import struct
 import subprocess
 import sys
-import tarfile
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import random_c
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "211bsd"))
+
+import guest  # noqa: E402
+import random_c  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 SOURCES = HERE.parents[2] / "references" / "bench"
-RECORD = 10240  # of a tape
 LEVELS = {"o2": "-O2", "o3": "-O3"}
 # -fno-defer-pop and gcc.patch: docs/pdp11/benchmarks.md, "The compilers". The libraries of 2.11BSD keep no
 # register of the FP11. The headers of 2.11BSD have parameters with the name `restrict`.
 GCC_FLAGS = "-std=gnu89 -Drestrict= -m45 -mfpu -mint16 -msplit -mac0 -fno-defer-pop -w -nostdinc".split()
 GCC_FLAGS += [f"-fcall-used-ac{n}" for n in range(1, 6)]
-LOGIN = """disk 0 attach {disk}
-{tape}boot disk 0
-expect ": " --steps 1000000000
-cty send "\\r" --when-quiet
-expect "\\r\\n# " --steps 3000000000
-cty send "\\x04"
-expect "login: " --steps 9000000000
-cty send "root\\r"
-expect "# " --steps 1000000000
-"""
 
 
 def fail(text):
@@ -75,66 +65,19 @@ def source(name):
     return file
 
 
-def commands(lines):
-    """The lines of a script that type each command and wait for the prompt."""
-    lines = ["PS1=ok:", *lines]
-    return "".join(f'cty send "{c}\\r"\nexpect "\\r\\nok:" --steps 900000000000\n' for c in lines)
-
-
 class Bench:
     def __init__(self, a):
         self.out, self.neokb11, self.net, self.gcc = a.out.resolve(), a.neokb11.resolve(), a.disk.resolve(), a.gcc.resolve()
 
-    def guest(self, lines, files=None, keep=None, tape=None):
-        """2.11BSD does the commands. It has the directory `files` in /usr/b. `keep` is the name for its disk, and `tape`
-        that for a new tape. The result is the output."""
-        work = self.out / "guest"
-        shutil.rmtree(work, ignore_errors=True)
-        work.mkdir(parents=True)
-        shutil.copyfile(self.net, work / "system.dsk")
-        mount = ""
-        if files:
-            with tarfile.open(work / "files.tar", "w", format=tarfile.USTAR_FORMAT) as t:
-                t.add(files, ".", filter=lambda i: i.replace(uid=0, gid=0, uname="root", gname="wheel", deep=False))
-            data = (work / "files.tar").read_bytes()
-            data += bytes(-len(data) % RECORD)
-            size = struct.pack("<I", RECORD)
-            records = (size + data[k : k + RECORD] + size for k in range(0, len(data), RECORD))
-            (work / "files.tap").write_bytes(b"".join(records) + bytes(8))
-            mount = "tape 0 mount files.tap\n"
-            lines = ["mkdir /usr/b; cd /usr/b; tar xf /dev/rmt0", *lines]
-        elif tape:
-            mount = "tape 0 mount new.tap --create\n"
-        end = 'cty send "cd /; sync; sync; halt\\r"\nexpect "halting" --steps 9000000000\nquit\n'
-        (work / "script").write_text(LOGIN.format(disk="system.dsk", tape=mount) + commands(lines) + end)
-        command = [self.neokb11, "--no-control", "--script", "script"]
-        r = subprocess.run(command, cwd=work, stdin=subprocess.DEVNULL, capture_output=True)
-        text = r.stdout.decode("latin1").replace("\r", "")
-        if r.returncode:
-            fail(f"2.11BSD: {text[-500:]}\n{r.stderr.decode()[-500:]}")
-        if keep:
-            (work / "system.dsk").rename(keep)
-        if tape:
-            (work / "new.tap").rename(tape)
-        shutil.rmtree(work)
-        return text[text.index("PS1=ok:") :]
+    def guest(self, lines, files=None, **more):
+        """2.11BSD does the commands (guest.run)."""
+        return guest.run(self.neokb11, self.net, self.out / "guest", lines, files, **more)
 
     def library(self):
         """The C library and the headers of 2.11BSD."""
         where = self.out / "library"
         if not where.exists():
-            tape = self.out / "library.tap"
-            self.guest(["tar chf /dev/rmt0 /lib/crt0.o /lib/libc.a /usr/lib/libm.a /usr/include"], tape=tape)
-            data, archive, k = tape.read_bytes(), b"", 0
-            while (n := struct.unpack_from("<I", data, k)[0]) != 0:
-                archive += data[k + 4 : k + 4 + n]
-                k += 8 + n + n % 2
-            (self.out / "library.tar").write_bytes(archive)
-            part = self.out / "library.part"
-            shutil.rmtree(part, ignore_errors=True)
-            with tarfile.open(self.out / "library.tar") as t:
-                t.extractall(part, filter="data")
-            part.rename(where)
+            self.guest(["tar chf /dev/rmt0 /lib/crt0.o /lib/libc.a /usr/lib/libm.a /usr/include"], results=where)
         return where
 
     def tool(self, name, *arguments):
@@ -202,7 +145,7 @@ class Bench:
             "cd dry; cc -O -o ../../dry.cc dry.c; cd ../..; rm -r s",
             "test -f cm.cc -a -f dry.cc -a -f mn.cc -a -f wh.cc && echo all are there",
         ]
-        text = self.guest(lines, files, self.out / "bench.dsk")
+        text = self.guest(lines, files, keep=self.out / "bench.dsk")
         if "\nall are there\n" not in text:
             fail(f"cc: {text[-1500:]}")
         lines = ["cd /usr/b"]
@@ -213,7 +156,9 @@ class Bench:
                 lines += [f"echo == {d}.{k}; ./{d}.{k} 1000000 2>&1" for d in (["dry"] if k == "cc" else ["dry", "dryi"])]
                 lines += [f"echo == wh.{k}; ./wh.{k} 300 2>&1", f"echo == mn.{k}; time ./mn.{k} test t10k.im t10k.lb"]
         lines += [f"echo == validate cm.{k}; ./cm.{k} 0x3415 0x3415 0x66 {1500 if k == 'cc' else 4000}" for k in ("cc", *LEVELS)]
-        (self.out / "bench.script").write_text(LOGIN.format(disk="bench.dsk", tape="") + commands(lines) + "quit\n")
+        (self.out / "bench.script").write_text(
+            guest.LOGIN.format(disk="bench.dsk", tape="") + guest.commands(["PS1=ok:", *lines]) + "quit\n"
+        )
 
     def run(self, options):
         work = self.out / "run"

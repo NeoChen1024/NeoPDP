@@ -442,7 +442,7 @@ program). The titles come from the XXDP+ diagnostic index
 | 11. Done | The DEUNA, in `emu/common/unibus-devices`, with a gateway to the NAT | 2.11BSD builds a kernel with the driver of the DEUNA, and has the same connections as on the line **[measured]** (2026-12-27). There is no diagnostic of the DEUNA on the local XXDP+ images |
 
 The core in the PL is separate work. [`core.md`](core.md) has its design and its steps, and
-[`perf-model.md`](perf-model.md) the estimates of its speed.
+[`perf-model.md`](perf-model.md) the estimates of its speed. [`benchmarks.md`](benchmarks.md) has the benchmarks.
 
 Steps 6 and 7 come late on purpose: an interface with one user is a guess. The
 second layout of the front panel showed this: it found a width that was fixed

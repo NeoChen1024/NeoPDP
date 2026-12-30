@@ -422,65 +422,13 @@ registers for a transfer ([2.11BSD](architecture.md#211bsd)). **[measured]** 202
 the same session takes 7.7 s to 8.1 s there (51 to 54 MIPS). With the driver of the distribution, and without the DZ11 in
 the kernel, it takes 9.3 s to 9.6 s (44 to 45 MIPS).
 
-**Benchmarks.** These programs measure their time with the line clock, so they need `--pace normal`.
-**[measured]** 2026-12-30, 2.11BSD on `net.dsk`, the middle of three runs. The columns "GCC" on the PC have one run.
-Dhrystone, Whetstone and `mnist` are those of
-<https://github.com/davepl/pdpsrc/tree/403fa682942882b6c35775e90aeb99845af52c02/bsd>: `dry/dry.c`, `whetstone/whetstone.c`
-in the double precision, and `mnist` on the 10000 images of the test set. CoreMark is the version 1.02 of
-<https://github.com/eembc/coremark>. The PC has a Ryzen 7 5700X3D and runs `kb11-core-soft`.
-
-| Program | The core, `cc -O` | The core, GCC `-O2` | The core, GCC `-O3` | PC, `cc -O` | PC, GCC `-O2` | A real PDP-11, `cc -O` |
-|---|---|---|---|---|---|---|
-| CoreMark, iterations in each second | 57.3 | 235.8 | 224.3 | 30.8 | 113.5 | Not known |
-| Dhrystone 2.2, passes in each second | 153846 | 291262 | 289855 | 64795 | 118343 | PDP-11/44: 738 (`BENCHMARK-RESULTS-20261019.txt`) |
-| Whetstone | 31.5 MWIPS | 52.8 MWIPS | 52.8 MWIPS | 26.7 MWIPS | 43.7 MWIPS | PDP-11/73: approximately 1.1 MWIPS (`whetstone/README.md`) |
-| `mnist test`, 9855 of 10000 correct | 12.4 s | 7.1 s | 6.5 s | 22.1 s | 14.1 s | Not known |
-
-With GCC `-O2`, the core has 2.36 CoreMark/MHz. The rules of Dhrystone do not permit a compiler to put one procedure
-into another, so its numbers are those with `-fno-inline`. Without this option, `-O3` gives 437956 passes in each
-second.
-
-**The two compilers.** `cc -O` is the compiler of 2.11BSD. It takes no ANSI C, so its CoreMark has the
-declarations of K&R C, made from the original files with a program. This is not a result by the rules of CoreMark. "GCC" is
-GCC 16.2.0 for `pdp11-aout` with `-m45 -mfpu -mint16 -msplit -mac0`. GNU `ld` links its programs with `crt0.o`, `libc.a` and
-`libm.a` of 2.11BSD, so Whetstone has the same mathematical functions as with `cc`. The files of CoreMark have no change
-there, and the two validations of CoreMark are correct.
-
-The part of GCC 16.2.0 for the PDP-11 makes wrong code. The results come from a compiler with these corrections of `gcc/config/pdp11`:
-
-- A signed comparison of two long numbers used the signed order for the low words also.
-- `mulhisi3` multiplied the high register of its result if the operand was in the low one.
-- A load of a long number could change its own address register before the second word.
-- A shift to the right was a left shift by a negative number. Later steps then removed bits that it needed.
-- An unsigned shift to the right by a variable lost the last bit if the variable was 0.
-
-The programs also need `-fno-defer-pop`. Without it, an operand on the stack can have a wrong offset while the arguments of a
-call are still there. `libm.a` keeps no register of the FP11, so `-fcall-used-ac1` to `-fcall-used-ac5` are also necessary.
-Each benchmark checks its own results. The compiler still has other errors: of 1752 random functions with `-O2`, three give a
-wrong result.
-
-One loop of `whetstone.c` has the counts of the program of Netlib (<https://www.netlib.org/benchmark/whetstone.c>) with
-`LOOP=10`, which are 1 million Whetstone instructions. `whetstone.c` takes them as 10000 and prints a hundredth of the
-rate: 315.1 KWIPS for the core. The table has the rates of the definition, also for the real machine.
-
-The numbers of the real machines are from the author of the programs. 9855 is also the number that the author gives.
-
-GCC needs fewer instructions for the same work. The counters of the core, without the boot of the system:
-
-| Program | Instructions, `cc -O` | Instructions, GCC | In each clock, `cc -O` | In each clock, GCC |
-|---|---|---|---|---|
-| CoreMark, one iteration, `-O2` | 1.59 million | 0.49 million | 0.90 | 1.12 |
-| Dhrystone, one pass, `-O2 -fno-inline` | 775 | 452 | 1.16 | 1.27 |
-| Whetstone, one loop, `-O2` | 1.54 million | 0.95 million | 0.47 | 0.49 |
-| `mnist test`, `-O3` | 1124 million | 672 million | 0.90 | 1.03 |
-
-With `cc -O`, `mnist` has 80 MUL, DIV and ASH in
-1000 instructions. With one unit for these, 41 % of the clocks in the samples wait in R for it, so the core has two.
+**Benchmarks.** [benchmarks.md](benchmarks.md) has CoreMark, Dhrystone, Whetstone and a program that recognizes digits,
+with the compiler of 2.11BSD and with GCC. With the first one, the last program has 80 MUL, DIV and ASH in 1000
+instructions. With one unit for these, 41 % of the clocks in the samples wait in R for it, so the core has two.
 
 A loop of a C program on 2.11BSD, with 3 million passes of additions, multiplications and one
 division in the double precision, takes 2.1 s on the core and 58.1 s on `kb11-core-soft` on the board.
 The core then does 0.30 instructions in each clock.
-
 
 ## The parts of the design
 

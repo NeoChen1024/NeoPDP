@@ -69,6 +69,27 @@ bsd-net-slip bsd-net-deuna: bsd-net-%: $(BSD)/net.dsk neokb11
 bsd-lines: $(BSD)/net.dsk neokb11 ## A login on each of the 8 lines of the DZ11 in 2.11BSD
 	$(NICE) $(PYTHON) tests/pdp11/211bsd/lines.py $(BIN)/neokb11 $< $(OUT)/211bsd-lines
 
+# The benchmarks, with the compiler of 2.11BSD and with GCC (docs/pdp11/benchmarks.md). GCC needs some
+# minutes, one time. BENCH_OPTIONS are options of neokb11.
+BENCH         = $(OUT)/pdp11-bench
+GCC_PDP11     = $(OUT)/pdp11-gcc
+GCC_JOBS     ?= $(shell nproc)
+BENCH_ROUNDS ?= 3
+BENCH_SEEDS  ?= 1 150
+bench = $(NICE) $(PYTHON) tests/pdp11/bench/bench.py --out $(BENCH) --neokb11 $(BIN)/neokb11 --disk $(BSD)/net.dsk \
+    --gcc $(GCC_PDP11)
+.PHONY: gcc-pdp11 bench-pdp11 bench-disk-pdp11 check-gcc-pdp11
+gcc-pdp11: $(GCC_PDP11)/bin/pdp11-aout-gcc ## Get GCC from the network and build it for the PDP-11, with corrections
+$(GCC_PDP11)/bin/pdp11-aout-gcc: tests/pdp11/bench/gcc.patch tests/pdp11/bench/gcc.sh
+	$(NICE) sh tests/pdp11/bench/gcc.sh $(GCC_PDP11) $(GCC_JOBS) $$($(PYTHON) tests/pdp11/bench/bench.py fetch /binutils- /gcc-)
+
+bench-disk-pdp11: $(BSD)/net.dsk $(GCC_PDP11)/bin/pdp11-aout-gcc neokb11 ## A disk and a script with the benchmarks
+	$(bench) disk $(BENCH_ROUNDS)
+bench-pdp11: bench-disk-pdp11 ## CoreMark, Dhrystone, Whetstone and mnist in 2.11BSD, on this computer
+	$(bench) run $(BENCH_OPTIONS)
+check-gcc-pdp11: $(BSD)/net.dsk $(GCC_PDP11)/bin/pdp11-aout-gcc neokb11 ## Random programs against that GCC
+	$(bench) random $(BENCH_SEEDS)
+
 # The performance model of the core in the PL (docs/pdp11/perf-model.md): some minutes, less
 # with -j.
 perf-pdp11: perf-pdp11-unix perf-pdp11-bsd ## The instructions for each clock of the performance model

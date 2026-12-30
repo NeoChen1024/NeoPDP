@@ -1,0 +1,212 @@
+Corrections of the part of GCC 16.2.0 for the PDP-11 (docs/pdp11/benchmarks.md, "The compilers").
+The licence is that of GCC: GPL-3.0-or-later.
+
+--- a/gcc/config/pdp11/pdp11-protos.h
++++ b/gcc/config/pdp11/pdp11-protos.h
+@@ -41,6 +41,7 @@
+ extern const char * pdp11_assemble_shift (rtx *, machine_mode, int);
+ extern int pdp11_shift_length (rtx *, machine_mode, int, bool);
+ extern int pdp11_cmp_length (rtx *, int);
++extern bool pdp11_signed_branch_follows (rtx_insn *);
+ extern bool pushpop_regeq (rtx, int);
+ extern bool pdp11_small_shift (int);
+ 
+--- a/gcc/config/pdp11/pdp11.cc
++++ b/gcc/config/pdp11/pdp11.cc
+@@ -505,6 +505,10 @@
+ 	       REGNO (operands[0]) > REGNO (operands[1]) &&
+ 	       REGNO (operands[0]) < REGNO (operands[1]) + words)
+ 	    useorder = little;
++      else if (order == either && REG_P (operands[0]) && MEM_P (operands[1])
++	       && reg_overlap_mentioned_p (gen_rtx_REG (HImode, REGNO (operands[0])),
++					   XEXP (operands[1], 0)))
++	useorder = little;
+ 
+       /* Check for source == offset from register and dest == push of
+ 	 the same register.  In that case, we have to use the same
+@@ -2126,8 +2130,31 @@
+ 	len += 2;  /* second operand extra word.  */
+     }
+ 
+-  /* Deduct one word because there is no branch at the end.  */
+-  return len - 2;
++  /* Deduct one word because there is no branch at the end, and add the three words for a signed branch.  */
++  return len + 4;
++}
++
++/* True if a signed branch can use the flags of INSN, a comparison.  */
++
++bool
++pdp11_signed_branch_follows (rtx_insn *insn)
++{
++  for (rtx_insn *n = NEXT_INSN (insn); n; n = NEXT_INSN (n))
++    {
++      if (LABEL_P (n) || BARRIER_P (n))
++	return false;
++      if (!NONDEBUG_INSN_P (n))
++	continue;
++      if (any_condjump_p (n))
++	{
++	  rtx_code code = GET_CODE (XEXP (SET_SRC (pc_set (n)), 0));
++	  if (code == LT || code == LE || code == GT || code == GE)
++	    return true;
++	}
++      else if (reg_set_p (gen_rtx_REG (CCmode, CC_REGNUM), n))
++	return false;
++    }
++  return false;
+ }
+ 
+ /* Prepend to CLOBBERS hard registers that are automatically clobbered
+--- a/gcc/config/pdp11/pdp11.md
++++ b/gcc/config/pdp11/pdp11.md
+@@ -21,6 +21,11 @@
+ (include "predicates.md")
+ (include "constraints.md")
+ 
++(define_c_enum "unspec"
++  [
++    UNSPEC_ASH
++  ])
++
+ (define_c_enum "unspecv"
+   [
+     UNSPECV_BLOCKAGE
+@@ -271,6 +276,9 @@
+    output_asm_insn ("tst\t%0", exops[1]);
+   else
+    output_asm_insn ("cmp\t%0,%1", exops[1]);
++  if (pdp11_signed_branch_follows (insn))
++    /* cln and clv, then N if C is on: LT and LTU are the same now.  */
++    fprintf (asm_out_file, "\t.word\t0252\n\tbcc\t1f\n\tsen\n1:\n");
+   output_asm_label (lb[0]);
+   fputs (":\n", asm_out_file);
+ 
+@@ -309,6 +317,9 @@
+    output_asm_insn ("tst\t%0", exops[3]);
+   else
+    output_asm_insn ("cmp\t%0,%1", exops[3]);
++  if (pdp11_signed_branch_follows (insn))
++    /* cln and clv, then N if C is on: LT and LTU are the same now.  */
++    fprintf (asm_out_file, "\t.word\t0252\n\tbcc\t1f\n\tsen\n1:\n");
+   output_asm_label (lb[0]);
+    fputs (":\n", asm_out_file);
+ 
+@@ -1666,13 +1677,13 @@
+ ;; are done by shifting by a negative amount.)
+ (define_insn_and_split "aslhi_op"
+   [(set (match_operand:HI 0 "nonimmediate_operand" "=r,r")
+-	(ashift:HI (match_operand:HI 1 "general_operand" "0,0")
+-	               (match_operand:HI 2 "general_operand" "rR,Qi")))]
++	(unspec:HI [(match_operand:HI 1 "general_operand" "0,0")
++	               (match_operand:HI 2 "general_operand" "rR,Qi")] UNSPEC_ASH))]
+   "TARGET_40_PLUS"
+   "#"
+   "&& reload_completed"
+   [(parallel [(set (match_dup 0)
+-		   (ashift:HI (match_dup 1) (match_dup 2)))
++		   (unspec:HI [(match_dup 1) (match_dup 2)] UNSPEC_ASH))
+ 	      (clobber (reg:CC CC_REGNUM))])]
+   ""
+   [(set_attr "length" "2,4")
+@@ -1680,8 +1691,8 @@
+ 
+ (define_insn "aslhi_op<cc_ccnz>"
+   [(set (match_operand:HI 0 "nonimmediate_operand" "=r,r")
+-	(ashift:HI (match_operand:HI 1 "general_operand" "0,0")
+-		(match_operand:HI 2 "general_operand" "rR,Qi")))
++	(unspec:HI [(match_operand:HI 1 "general_operand" "0,0")
++		(match_operand:HI 2 "general_operand" "rR,Qi")] UNSPEC_ASH))
+    (clobber (reg:CC CC_REGNUM))]
+   "TARGET_40_PLUS && reload_completed"
+   "ash\t%2,%0"
+@@ -1690,13 +1701,13 @@
+ 
+ (define_insn_and_split "aslsi_op"
+   [(set (match_operand:SI 0 "nonimmediate_operand" "=r,r")
+-	(ashift:SI (match_operand:SI 1 "general_operand" "0,0")
+-	           (match_operand:HI 2 "general_operand" "rR,Qi")))]
++	(unspec:SI [(match_operand:SI 1 "general_operand" "0,0")
++	           (match_operand:HI 2 "general_operand" "rR,Qi")] UNSPEC_ASH))]
+   "TARGET_40_PLUS"
+   "#"
+   "&& reload_completed"
+   [(parallel [(set (match_dup 0)
+-		   (ashift:SI (match_dup 1) (match_dup 2)))
++		   (unspec:SI [(match_dup 1) (match_dup 2)] UNSPEC_ASH))
+ 	      (clobber (reg:CC CC_REGNUM))])]
+   ""
+   [(set_attr "length" "2,4")
+@@ -1704,8 +1715,8 @@
+ 
+ (define_insn "aslsi_op_<cc_ccnz>"
+   [(set (match_operand:SI 0 "nonimmediate_operand" "=r,r")
+-	(ashift:SI (match_operand:SI 1 "general_operand" "0,0")
+-		(match_operand:HI 2 "general_operand" "rR,Qi")))
++	(unspec:SI [(match_operand:SI 1 "general_operand" "0,0")
++		(match_operand:HI 2 "general_operand" "rR,Qi")] UNSPEC_ASH))
+    (clobber (reg:CC CC_REGNUM))]
+   "TARGET_40_PLUS && reload_completed"
+   "ashc\t%2,%0"
+@@ -1752,7 +1763,7 @@
+       operands[2] = negate_rtx (HImode, operands[2]);
+       if (<QHSint:e_mname> == E_QImode)
+         {
+-          r = copy_to_mode_reg (HImode, gen_rtx_ZERO_EXTEND (HImode, operands[1]));
++          r = copy_to_mode_reg (HImode, gen_rtx_SIGN_EXTEND (HImode, operands[1]));
+           emit_insn (gen_aslhi_op (r, r, operands[2]));
+           emit_insn (gen_movqi (operands[0], gen_rtx_SUBREG (QImode, r, 0)));
+         }
+@@ -1778,8 +1789,21 @@
+       if (<QHSint:e_mname> == E_QImode)
+         {
+           r = copy_to_mode_reg (HImode, gen_rtx_ZERO_EXTEND (HImode, operands[1]));
+-          emit_insn (gen_aslhi_op (r, r, operands[2]));
+-          emit_insn (gen_movqi (operands[0], gen_rtx_SUBREG (QImode, r, 0)));
++          emit_insn (gen_ashrhi3 (r, r, operands[2]));
++          emit_insn (gen_movqi (operands[0], gen_lowpart (QImode, r)));
++        }
++      else if (GET_CODE (operands[2]) != CONST_INT)
++        {
++          rtx_code_label *lb = gen_label_rtx ();
++          rtx c = copy_to_mode_reg (HImode, operands[2]);
++          r = copy_to_mode_reg (<QHSint:mname>, operands[1]);
++          emit_jump_insn (gen_cbranchhi4 (gen_rtx_EQ (VOIDmode, c, const0_rtx), c, const0_rtx, lb));
++          emit_insn (gen_lshiftrt<mode>_sc (r, r, const1_rtx));
++          n = gen_reg_rtx (HImode);
++          emit_insn (gen_addhi3 (n, c, GEN_INT (-1)));
++          emit_insn (gen_ashr<mode>3 (r, r, n));
++          emit_label (lb);
++          emit_move_insn (operands[0], r);
+         }
+       else
+         {
+@@ -2086,7 +2110,7 @@
+ 			 (sign_extend:SI (match_dup 2))))
+ 	      (clobber (reg:CC CC_REGNUM))])]
+   ""
+-  [(set_attr "length" "2,4")])
++  [(set_attr "length" "4,6")])
+ 
+ (define_insn "mulhisi3<cc_cc>"
+   [(set (match_operand:SI 0 "register_operand" "=r,r")
+@@ -2094,8 +2118,17 @@
+ 	      (sign_extend:SI (match_operand:HI 2 "general_operand" "rR,Qi"))))
+    (clobber (reg:CC CC_REGNUM))]
+   "TARGET_40_PLUS && reload_completed"
+-  "mul\t%2,%0"
+-  [(set_attr "length" "2,4")
++{
++  rtx high = gen_rtx_REG (HImode, REGNO (operands[0]));
++  if (REGNO (operands[1]) == REGNO (high))
++    return "mul\t%2,%0";
++  if (rtx_equal_p (operands[2], high))
++    return "mul\t%1,%0";
++  if (reg_overlap_mentioned_p (high, operands[2]))
++    return "mov\t%2,%0\n\tmul\t%1,%0";
++  return "mov\t%1,%0\n\tmul\t%2,%0";
++}
++  [(set_attr "length" "4,6")
+    (set_attr "base_cost" "20")])
+ 
+ ;;- divide

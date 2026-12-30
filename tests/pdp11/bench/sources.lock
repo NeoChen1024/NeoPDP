@@ -1,0 +1,17 @@
+# The files of the benchmarks, which stay out of git: SHA-256 and the URL, as in third-party.lock.
+# `make gcc-pdp11` and `make bench-pdp11` get them from the network and check them.
+154ab23b60070e8f27013c22977f1129425d67d1e8acd6e13010e617811e4cff  https://ftp.gnu.org/gnu/binutils/binutils-2.47.tar.xz
+e6738e29597f733270731aa90600f37ffdc045079dfc27ec7e8192cc81085c3e  https://ftp.gnu.org/gnu/gcc/gcc-16.2.0/gcc-16.2.0.tar.xz
+b45f6729eccd064f9b8c5b73e2f3edea174baaa6600ab62b6632860589d52c0c  https://raw.githubusercontent.com/eembc/coremark/96a71e474305e2ba177bcc5427a46f5429582bc8/core_list_join.c
+e2e217125801398631a3f9ff9d37c54b74117172fe266ca7dc5f7d51340a2365  https://raw.githubusercontent.com/eembc/coremark/96a71e474305e2ba177bcc5427a46f5429582bc8/core_main.c
+ecdff717b5a5c4907d221a606760e25499899cbf617582c05d40db71c91351e4  https://raw.githubusercontent.com/eembc/coremark/96a71e474305e2ba177bcc5427a46f5429582bc8/core_matrix.c
+f4b84bb0a3452c45a4daa664ab502bfdccbd31cb57d93e9ac490c60937717a4e  https://raw.githubusercontent.com/eembc/coremark/96a71e474305e2ba177bcc5427a46f5429582bc8/core_state.c
+12844bc66b19597a0e028436c14cd40f8fda9bc022d9516d9f5d7f2354e34ad9  https://raw.githubusercontent.com/eembc/coremark/96a71e474305e2ba177bcc5427a46f5429582bc8/core_util.c
+47c007642880608648eb69ff37b74c232440af1aae3e0e26deebb5db0a715497  https://raw.githubusercontent.com/eembc/coremark/96a71e474305e2ba177bcc5427a46f5429582bc8/coremark.h
+34e2f96cd8d4e58a0a2689211747bcdc6f3b838a1e3e4e6625e4bac531a4c27f  https://raw.githubusercontent.com/davepl/pdpsrc/403fa682942882b6c35775e90aeb99845af52c02/bsd/pdp11_unistd.h
+90d1fb7c668c79d17e104fc3d7e5e814653c56b03b26a85f7b6e61b9b3fdfb8a  https://raw.githubusercontent.com/davepl/pdpsrc/403fa682942882b6c35775e90aeb99845af52c02/bsd/dry/dry.c
+d4710a124b0d8fd46672f86af8744f21614a35b93b70764d8da816e27ceee83a  https://raw.githubusercontent.com/davepl/pdpsrc/403fa682942882b6c35775e90aeb99845af52c02/bsd/whetstone/whetstone.c
+c72bc4332020c3e7749b7f4d685275505118c267b9fafec2d0f3a925c5832a95  https://raw.githubusercontent.com/davepl/pdpsrc/403fa682942882b6c35775e90aeb99845af52c02/bsd/mnist/mnist.c
+60d1998951117f0fbf92babc63aa105ad9dcc9070a53898152f6c3b55b49853e  https://raw.githubusercontent.com/davepl/pdpsrc/403fa682942882b6c35775e90aeb99845af52c02/bsd/mnist/mnist.dat
+8d422c7b0a1c1c79245a5bcf07fe86e33eeafee792b84584aec276f5a2dbc4e6  https://storage.googleapis.com/cvdf-datasets/mnist/t10k-images-idx3-ubyte.gz
+f7ae60f92e00ec6debd23a6088c31dbd2371eca3ffa0defaefb259924204aec6  https://storage.googleapis.com/cvdf-datasets/mnist/t10k-labels-idx1-ubyte.gz

@@ -135,7 +135,7 @@ A directory of this division exists only if it has a file.
 | `tests/` | Guest programs, scripts, saved random seeds, expected traces |
 | `docs/` | The design documents, the proposals, the references, the records and the lists. `docs/pdp10/architecture.md`, "Documents", is the index. Among those of the KS10: `verification.md` (the tests and their results), `machine.md` (`ks10-machine`), `csl-model.md` (`ks10-csl`), `data-path.md` (the KS10 data path), `unknowns.md`, `discrepancies.md`, and the generated `regmap.md` |
 | `references/` | Third-party manuals from `third-party.lock`, made by `make references`. Git ignores it |
-| `third-party.lock` | Source URL and SHA-256 of each external file |
+| `third-party.lock` | Source URL and SHA-256 of each external file. The benchmarks have their own list, `tests/pdp11/bench/sources.lock`, because their GCC is large and only they need it |
 
 Build output and downloaded files stay outside the repository tree, or in a
 directory that `.gitignore` excludes.
@@ -234,6 +234,9 @@ and `make bsd-install` makes the disks from it. The other targets do this if it 
   core, and compares each instruction with `kb11-core-soft`.
 - `make diag-core-pdp11` runs the DEC diagnostics on the Verilator model of the PDP-11 core, with
   the same comparison. It takes some minutes.
+- `make bench-pdp11` runs CoreMark, Dhrystone, Whetstone and `mnist` in 2.11BSD, from its own compiler and from
+  GCC (`docs/pdp11/benchmarks.md`). `make gcc-pdp11` builds that GCC from the network with `tests/pdp11/bench/gcc.patch`, and
+  `make check-gcc-pdp11` tests it with random programs. These targets are not rows of the table above.
 - `make cross` builds the programs of `emu/`, without those with a window, for the board
   (armv7, musl, static), and runs their lint and unit tests for that target (qemu-arm).
 - `make cosim` has five parts. `cosim-core` compares the pipelined core with

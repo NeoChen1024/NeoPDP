@@ -191,7 +191,8 @@ NeoKB11, on the board at 100 MHz:
 * 154,000 Dhrystones a second in 2.11BSD. A [real 11/44](https://github.com/davepl/pdpsrc/blob/403fa682942882b6c35775e90aeb99845af52c02/bsd/BENCHMARK-RESULTS-20261019.txt)
   gets 738 from the same source.
 * 2.36 CoreMark/MHz, once a modern compiler gets a go at it: GCC 16 makes CoreMark run at 236 iterations a second, and the
-  1980s `cc` at 57. GCC's PDP-11 support needed some [bugs fixed](docs/pdp11/core.md) first.
+  1980s `cc` at 57. GCC's PDP-11 support needed some [bugs fixed](docs/pdp11/benchmarks.md) first. `make bench-pdp11`
+  runs the lot on your own machine.
 * About 30 MIPS in a loop that is mostly double precision, 28 times the interpreter below. Floating point is still the
   weak spot: 31.5 MWIPS in Whetstone, where the interpreter on my PC gets 26.7.
 * The Rust interpreter on the ARM core of the same board gets 2.2 to 2.9 MIPS, and 1.1 in that loop.

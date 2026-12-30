@@ -41,6 +41,26 @@ pub enum Cmd {
     Calls,
     /// The pages of a mode, or of the current one.
     Pages(Option<Mode>),
+    /// A place, and a condition.
+    Break(String, Option<String>),
+    Watch {
+        at: String,
+        read: bool,
+        write: bool,
+        condition: Option<String>,
+    },
+    /// The breakpoints, or the watchpoints.
+    Stops {
+        watch: bool,
+    },
+    /// One of them, or all.
+    Clear {
+        watch: bool,
+        number: Option<u64>,
+    },
+    StopAt(u64),
+    Next,
+    Finish,
 }
 
 /// The modes, in the order of [`Mode::ALL`].
@@ -158,14 +178,14 @@ pub static TABLE: Table<Cmd> = Table {
             help: "Show N words (default 32) without an effect on the guest; without WHERE, the next ones",
             halted: false,
             input: false,
-            make: |a| own(Cmd::Peek(a.opt_text(), a.count())),
+            make: |a| own(Cmd::Peek(a.opt_text(0), a.count())),
         },
         Spec {
             toks: &[Lit("disasm"), OptArg("WHERE"), OptCount],
             help: "Show N instructions (default 10) from WHERE, or from the PC and then the next ones",
             halted: false,
             input: false,
-            make: |a| own(Cmd::Disassemble(a.opt_text(), a.count())),
+            make: |a| own(Cmd::Disassemble(a.opt_text(0), a.count())),
         },
         Spec {
             toks: &[Lit("bt")],
@@ -173,6 +193,94 @@ pub static TABLE: Table<Cmd> = Table {
             halted: false,
             input: false,
             make: |_| own(Cmd::Calls),
+        },
+        Spec {
+            toks: &[Lit("break"), Lit("set"), Arg("WHERE"), OptArg("COND")],
+            help: "Stop before the instruction at WHERE, if COND is true; `--cpu soft` only, as all stops",
+            halted: false,
+            input: false,
+            make: |a| own(Cmd::Break(a.text(), a.opt_text(1))),
+        },
+        Spec {
+            toks: &[Lit("break"), Lit("show")],
+            help: "Show the breakpoints, and how often the program came to each one",
+            halted: false,
+            input: false,
+            make: |_| own(Cmd::Stops { watch: false }),
+        },
+        Spec {
+            toks: &[Lit("break"), Lit("clear"), OptCount],
+            help: "Remove breakpoint N, or all",
+            halted: false,
+            input: false,
+            make: |a| {
+                own(Cmd::Clear {
+                    watch: false,
+                    number: a.count(),
+                })
+            },
+        },
+        Spec {
+            toks: &[
+                Lit("watch"),
+                Lit("set"),
+                Arg("WHERE"),
+                OptArg("COND"),
+                Flag("--read"),
+                Flag("--write"),
+            ],
+            help: "Stop after an instruction or a device that writes the word at WHERE, or that reads it with --read",
+            halted: false,
+            input: false,
+            make: |a| {
+                let (read, write) = (a.flag("--read"), a.flag("--write"));
+                own(Cmd::Watch {
+                    at: a.text(),
+                    read,
+                    write: write || !read,
+                    condition: a.opt_text(1),
+                })
+            },
+        },
+        Spec {
+            toks: &[Lit("watch"), Lit("show")],
+            help: "Show the watchpoints",
+            halted: false,
+            input: false,
+            make: |_| own(Cmd::Stops { watch: true }),
+        },
+        Spec {
+            toks: &[Lit("watch"), Lit("clear"), OptCount],
+            help: "Remove watchpoint N, or all",
+            halted: false,
+            input: false,
+            make: |a| {
+                own(Cmd::Clear {
+                    watch: true,
+                    number: a.count(),
+                })
+            },
+        },
+        Spec {
+            toks: &[Lit("cpu"), Lit("next")],
+            help: "As `cpu step`, but a call or a trap instruction runs to its end",
+            halted: true,
+            input: false,
+            make: |_| own(Cmd::Next),
+        },
+        Spec {
+            toks: &[Lit("cpu"), Lit("finish")],
+            help: "Run to the end of the current function of C",
+            halted: true,
+            input: false,
+            make: |_| own(Cmd::Finish),
+        },
+        Spec {
+            toks: &[Lit("cpu"), Lit("stop-at"), Count],
+            help: "Stop before the instruction with count N (the instructions done)",
+            halted: false,
+            input: false,
+            make: |a| own(Cmd::StopAt(a.count().unwrap_or(0))),
         },
         Spec {
             toks: &[Lit("mmu"), Lit("show"), OptName("MODE", MODES)],
@@ -239,8 +347,12 @@ pub static TABLE: Table<Cmd> = Table {
     ],
     nouns: &[
         ("boot", "Start the system on a disk or a tape"),
+        ("break", "The breakpoints: set, show, clear"),
         ("bt", "The calls that wait"),
-        ("cpu", "The processor: show, halt, continue, step, start"),
+        (
+            "cpu",
+            "The processor: show, halt, continue, step, next, finish, stop-at, start",
+        ),
         ("cty", "The console terminal"),
         ("deuna", "The Ethernet interface"),
         ("disasm", "The instructions in the memory"),
@@ -259,11 +371,15 @@ pub static TABLE: Table<Cmd> = Table {
         ("slip", "The network on the second DL11"),
         ("sym", "The names of the programs: load, show, find, clear"),
         ("tape", "The TU10 tape transports"),
+        ("watch", "The watchpoints: set, show, clear"),
     ],
     short: &[
         command::SHOW,
         command::STEP,
         command::CONTINUE,
+        ("n", "cpu next"),
+        ("b", "break set"),
+        ("w", "watch set"),
         ("d", "disasm"),
         ("x", "mem peek"),
     ],
@@ -281,9 +397,12 @@ pub static TABLE: Table<Cmd> = Table {
          WORD is octal. UNIT is 0 to 7. \
          TEXT is one word, or text in double quotes.\n\n\
          WHERE is `[SPACE:]ADDRESS`. The address is octal, a name, or a name with an offset, for example `namei+12`; `.` is \
-         the PC. SPACE is `phys`, `kernel`, `super` or `user`, or only the first letter. `i` or `d` behind it selects the \
+         the PC, and `r0` to `r5` and `sp` are the addresses in these registers. SPACE is `phys`, `kernel`, `super` or `user`, or only the first letter. `i` or `d` behind it selects the \
          instructions or the data, for example `ud:0`. Without a space, it is that of the current mode, or of the program \
-         that has the name.",
+         that has the name.\n\n\
+         COND is a comparison without spaces, for example `r0=5`, `sp<140400` or `*_nproc>=12`. The left side is `r0` to `r5`, \
+         `sp`, `ps`, `*WHERE` for a word of the memory, or `count`, which is how often the program came to the stop. The right side \
+         is octal, or decimal with a point at the end, as `count=10.`.",
     ),
 };
 
@@ -317,7 +436,7 @@ mod tests {
         );
         assert_eq!(
             typed("cpu s").unwrap_err(),
-            "\"s\": one of show, step, start?"
+            "\"s\": one of show, step, start, stop-at?"
         );
         assert_eq!(typed("c").unwrap(), "cpu continue");
         let line = "disk 1 attach x --ro --type rp07";

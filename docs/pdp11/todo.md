@@ -85,8 +85,8 @@ The goal is a debugger for the kernel and the programs of 2.11BSD, on the emulat
 commands and the order of the steps are a proposal. This work comes before the changes of the kernel ("HPC 2.11BSD"), because
 an error of a kernel is easier to find with it.
 
-[`debugger.md`](debugger.md) describes what is built: the names, and the commands that look at the machine. NeoKB11 has no
-breakpoints yet. NeoKS10 has `break`, `watch` and `cpu stop-at` ([`console.md`](../pdp10/console.md)).
+[`debugger.md`](debugger.md) describes what is built: the names, the commands that look at the machine, and the stops of the
+software processor.
 
 Principles:
 
@@ -95,24 +95,22 @@ Principles:
   2.11BSD and words of 36 bits do not fit it well. An adapter for the Debug Adapter Protocol can use the socket later.
 - The guest does not see the debugger. It changes no state of the guest and nothing in a record. If it is off, the software
   processor must not be slower.
-- The names of the commands and their tables are in `emu/common/engine/`, so that both machines have the same ones.
-- The commands need few keys: a frequent one has a short form, for example `b` for `break add`.
+- Both machines have the same names for the same commands, as `break set` and `watch set`.
+- The commands need few keys: a frequent one has a short form, for example `b` for `break set`.
 
-### 1. Stops
+### 1. Stops of the core in the PL
 
-- **The software processor and `neokb11-exec`:** a list of breakpoints and watchpoints with numbers, conditions and counts,
-  `cpu next` and `cpu finish`, and stops at a trap, an abort or an access to a device. In `neokb11-exec` also at a system
-  call. `kb11-core-soft` has no test for a debugger yet: the one of `ks10-core-soft` is an example.
-- **The core in the PL:** one or two breakpoints and one watchpoint in the logic. If a command needs more, or a condition, it
-  gives an error that names `--cpu soft`.
-  - Two registers in `regmap.toml`, `BREAK` and `WATCH`, and a new value of `STATUS.STATE`. This is a new version of the map.
-  - The core can already stop before an instruction (`bad` in `kb11_core.sv`). To go on, the PS does this instruction, as
-    after the other stops.
-  - The comparison must not be in the path of the result of a load. Candidates are the stages B or K for a breakpoint, and
-    the registers `m_pa` and `ms_pa` for a watchpoint. Only a synthesis shows if the setup time stays good.
-  - Stops at an abort or an illegal instruction need no logic, because the PS does these instructions now. For a stop at a
-    device access, the PS can clear the bits 16 and 17 of `CELLS`.
-  - The PS compares the watchpoint with the transfers of the devices.
+One or two breakpoints and one watchpoint in the logic. If a command needs more, or a condition, it gives an error that names
+`--cpu soft`.
+
+- Two registers in `regmap.toml`, `BREAK` and `WATCH`, and a new value of `STATUS.STATE`. This is a new version of the map.
+- The core can already stop before an instruction (`bad` in `kb11_core.sv`). To go on, the PS does this instruction, as after
+  the other stops.
+- The comparison must not be in the path of the result of a load. Candidates are the stages B or K for a breakpoint, and the
+  registers `m_pa` and `ms_pa` for a watchpoint. Only a synthesis shows if the setup time stays good.
+- Stops at an abort or an illegal instruction need no logic, because the PS does these instructions now. For a stop at a device
+  access, the PS can clear the bits 16 and 17 of `CELLS`.
+- The PS compares the watchpoint with the transfers of the devices.
 
 ### 2. A trace of the past
 
@@ -124,8 +122,8 @@ Principles:
 
 ### 3. `neokb11-exec`
 
-`kb11-debug` has no part of `neokb11`, so `neokb11-exec` can use it too: `bt` at an error of a program, and the same commands
-at a stop.
+`kb11-debug` has no part of `neokb11`, so `neokb11-exec` can use it too: `bt` at an error of a program, the same commands and
+stops, and a stop at a system call.
 
 ### 4. Other systems
 

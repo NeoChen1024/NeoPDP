@@ -466,9 +466,13 @@ impl Args {
         .unwrap_or_default()
     }
 
-    /// The text of an optional argument.
-    pub fn opt_text(&self) -> Option<String> {
-        Some(self.text()).filter(|t| !t.is_empty())
+    /// Text number `n` of the arguments, from 0.
+    pub fn opt_text(&self, n: usize) -> Option<String> {
+        let mut texts = self.0.iter().filter_map(|v| match v {
+            Val::Text(t) => Some(t.clone()),
+            _ => None,
+        });
+        texts.nth(n)
     }
 
     pub fn flag(&self, name: &str) -> bool {

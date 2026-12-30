@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::cmd::{Cmd, TABLE};
-use crate::debug::Debugger;
+use crate::debug::{self, Debugger};
 use crate::panel::{Console, Panel, for_pl, sample};
 use crate::processor::{Choice, Processor};
 use crate::slip::{self, Decoder, Slip};
@@ -241,8 +241,9 @@ impl engine::Machine for Kb11 {
         self.machine.batch()
     }
 
+    /// A step that the debugger divided is not done.
     fn count(&self) -> u64 {
-        self.machine.time()
+        self.machine.time() - u64::from(self.debugger.stops.split)
     }
 
     fn virtual_ns(&self) -> u64 {
@@ -253,12 +254,26 @@ impl engine::Machine for Kb11 {
         if self.machine.cpu.state() == State::Halt {
             self.machine.cpu.resume();
         }
-        let state = self.machine.step()?;
+        let state = if self.debugger.stops.on() {
+            self.step_with_stops(self.machine.time() + 1)?
+        } else {
+            self.machine.step()?
+        };
         self.stop(state)
     }
 
     #[inline]
     fn step_idle(&mut self, limit: u64) -> Result<u64, String> {
+        if self.debugger.stops.on() {
+            let (start, waited) = (self.machine.time(), self.machine.cpu.state() == State::Wait);
+            let state = self.step_with_stops(limit)?;
+            let idle = if waited {
+                self.machine.time() - start
+            } else {
+                0
+            };
+            return self.stop(state).map(|()| idle);
+        }
         let (state, idle) = self.machine.step_idle(limit)?;
         self.stop(state).map(|()| idle)
     }
@@ -320,6 +335,33 @@ impl engine::Machine for Kb11 {
 
     fn resume(&mut self) {
         self.machine.cpu.resume();
+    }
+
+    /// The record gives each input to the machine between two steps.
+    fn check(&self, _: &Input, record: bool) -> Result<(), String> {
+        if record && self.debugger.stops.split {
+            return Err("the machine is between a trap and its handler: `cpu step` first".into());
+        }
+        Ok(())
+    }
+
+    fn leave_stop(e: &mut Engine, steps: Option<u64>) -> Option<Reply> {
+        let now = e.m.count();
+        let stops = &mut e.m.debugger.stops;
+        if !stops.stopped {
+            return None;
+        }
+        match steps {
+            // The steps of a replay can have inputs between them.
+            Some(n) if e.replaying() => e.m.debugger.stops.stop_at(Some(now + n)),
+            Some(n) => return Some(debug::step_from_stop(e, n)),
+            None => {}
+        }
+        e.start_running();
+        Some(Reply::ok(
+            format!("running from {}", e.m.place()),
+            Value::Null,
+        ))
     }
 
     fn show(e: &Engine) -> Reply {
@@ -423,6 +465,27 @@ impl engine::Machine for Kb11 {
             Cmd::Peek(at, count) => e.m.peek(at.as_deref(), count),
             Cmd::Calls => e.m.calls(),
             Cmd::Pages(mode) => e.m.pages(mode),
+            Cmd::Break(at, condition) => e.m.break_set(&at, condition.as_deref()).into(),
+            Cmd::Watch {
+                at,
+                read,
+                write,
+                condition,
+            } => e.m.watch_set(&at, read, write, condition.as_deref()).into(),
+            Cmd::Stops { watch } => e.m.show_stops(watch),
+            Cmd::Clear { watch, number } => e.m.clear_stops(watch, number),
+            Cmd::StopAt(time) => e.m.stop_at(time).into(),
+            Cmd::Next => match e.m.stop_after_call() {
+                Ok(true) => debug::run_to_return(e, Ok(None)),
+                Ok(false) => {
+                    Self::leave_stop(e, Some(1)).unwrap_or_else(|| e.input(Input::Step(1)).into())
+                }
+                Err(t) => Reply::err(t),
+            },
+            Cmd::Finish => {
+                let how = e.m.stop_after_function();
+                debug::run_to_return(e, how.map(|to| Some(format!("running to {to}"))))
+            }
             Cmd::AddressSelect(p) => {
                 e.m.console.address_select = p;
                 ok()
@@ -453,6 +516,7 @@ impl engine::Machine for Kb11 {
                 Ok(format!("{kib} KiB of memory"))
             }
             Own::Boot { device, unit } => {
+                e.m.debugger.stops.forget_run();
                 match device {
                     Kind::Disk => e.m.machine.boot_disk(unit)?,
                     Kind::Tape => e.m.machine.boot_tape(unit)?,
@@ -463,6 +527,7 @@ impl engine::Machine for Kb11 {
             Own::Start { addr } => {
                 let pc = u16::try_from(addr)
                     .map_err(|_| "cpu start: an address up to 177777 expected")?;
+                e.m.debugger.stops.forget_run();
                 e.m.machine.start(pc);
                 e.start_running();
                 Ok(format!("running from {}", engine::Machine::place(&e.m)))

@@ -5,6 +5,9 @@ use kb11_core_soft::disasm::disassemble;
 use crate::symbols::Symbols;
 use crate::view::{Mode, Space, View};
 
+/// `JSR R5,csv` with a relative address is the first instruction of a function of C.
+pub(crate) const CSV: u16 = 0o004567;
+
 /// The names of the program in each mode, with the name of its file.
 #[derive(Default)]
 pub struct Names([Option<(String, Symbols)>; 3]);
@@ -215,6 +218,24 @@ impl Names {
         }
     }
 
+    /// The place in a function of C at which its frame is ready, if `place` is its start. The first instruction calls `csv`. A
+    /// call from another overlay does not do this instruction: its thunk calls `csv` and goes to the next one.
+    /// The file of the names has this instruction: the program can be out of the memory now.
+    pub fn after_csv(&self, place: Place) -> Place {
+        let framed = match place.space {
+            Space::I(mode) => {
+                let address = place.address as u16;
+                self.of(mode)
+                    .is_some_and(|s| s.calls_csv(place.overlay, address))
+            }
+            _ => false,
+        };
+        Place {
+            address: place.address + if framed { 4 } else { 0 },
+            ..place
+        }
+    }
+
     /// The instruction at a place, and its length in bytes.
     pub fn instruction(&self, view: &View, place: Place) -> Result<(String, u16), String> {
         let word = |k| {
@@ -247,7 +268,9 @@ impl Names {
                 .map(|f| f.0)
         };
         let here = own(place.address as u16);
+        let thunk = |a: u16| self.of(mode).and_then(|s| s.thunk(a));
         let name = |a: u16| match own(a) {
+            _ if let Some(function) = thunk(a) => function.into(),
             Some(start) if start.1 == a || Some(start) == here => self.text(code(a)),
             _ => self.text(Place {
                 space: Space::D(mode),

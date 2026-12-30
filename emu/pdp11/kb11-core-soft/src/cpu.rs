@@ -651,6 +651,14 @@ impl Cpu {
 
     /// Does the traps and the interrupts that wait at the end of an
     /// instruction, in the order of their priority (Handbook, page 5-3).
+    /// The next step starts with a trap or an interrupt, if no device changes before it.
+    pub fn trap_waits(&self, bus: &impl Bus) -> bool {
+        let priority = (self.ps >> 5 & 7) as u8;
+        let level = bus.request().max((self.pirq >> 5 & 7) as u8);
+        !self.hold
+            && (self.mmu.trap || self.yellow || self.fpp.trap || self.trace || level > priority)
+    }
+
     /// Returns true if the next instruction can start.
     ///
     /// If a vector does not raise the priority, its trap comes again before the

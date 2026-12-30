@@ -14,6 +14,7 @@ mod dl11;
 mod idle;
 mod kw11l;
 mod memory;
+mod observe;
 mod rk11;
 mod tm11;
 mod unibus;
@@ -32,6 +33,7 @@ pub use dl11::Dl11;
 pub use kb11_core_soft::{Bus, Cpu, Fpp, Mapping, State};
 pub use kw11l::{Kw11l, LINE};
 pub use memory::{Memory, Region};
+pub use observe::Observer;
 pub use rk11::{DRIVES, Rk11};
 pub use tm11::Tm11;
 pub use unibus::{Cell, Changed, Cycle, Unibus};
@@ -264,14 +266,20 @@ impl Machine {
     #[inline]
     pub fn step(&mut self, until: Time) -> State {
         let before = self.cpu.state();
-        if self.idle.waits && before == State::Wait {
+        self.advance(until);
+        let state = self.cpu.step(&mut self.bus);
+        self.idle.waits = before == State::Wait && state == State::Wait;
+        state
+    }
+
+    /// The time of the next step.
+    #[inline]
+    fn advance(&mut self, until: Time) {
+        if self.idle.waits && self.cpu.state() == State::Wait {
             self.bus.advance_to_event(until);
         } else {
             self.bus.advance(1);
         }
-        let state = self.cpu.step(&mut self.bus);
-        self.idle.waits = before == State::Wait && state == State::Wait;
-        state
     }
 
     /// Runs to the time `until`, or to a HALT.

@@ -6,14 +6,18 @@ use std::path::Path;
 
 use engine::Reply;
 use kb11_debug::{Mode, Names, Place, Space, View};
+use kb11_machine::State;
 use serde_json::{Value, json};
 
-use crate::kb11::Kb11;
+use crate::kb11::{Engine, Input, Kb11};
+use crate::processor::Processor;
+use crate::stops::{Condition, Stops, What};
 
 /// What the debugger knows. It is no state of the machine.
 #[derive(Default)]
 pub struct Debugger {
     pub names: Names,
+    pub stops: Stops,
     /// Where the next `disasm` and `mem peek` without an address go on.
     code: Option<Place>,
     data: Option<Place>,
@@ -71,21 +75,29 @@ impl Kb11 {
     }
 
     fn place_of(&self, text: &str, data: bool) -> Result<Place, String> {
+        // `.` is the PC, also with an offset. The other registers are addresses of the current mode.
+        let registers = ["r0", "r1", "r2", "r3", "r4", "r5", "sp"];
+        let (base, offset) = text.split_once('+').unwrap_or((text, "0"));
         let here = self.here();
-        // `.` is the PC, also with an offset.
-        if let Some(rest) = text.strip_prefix('.') {
-            let offset = match rest.strip_prefix('+') {
-                None if rest.is_empty() => 0,
-                offset => offset
-                    .and_then(|o| u32::from_str_radix(o, 8).ok())
-                    .ok_or_else(|| format!("{text:?}: an octal number after + expected"))?,
-            };
-            return Ok(Place {
-                address: (here.address + offset) & 0o177_777,
-                ..here
-            });
-        }
-        self.look(|names, view| names.parse(view, text, view.mode(), data))
+        let start = match registers.iter().position(|r| *r == base) {
+            Some(n) => {
+                let mode = self.look(|_, view| view.mode());
+                let address = self.machine.cpu.registers()[n].into();
+                let space = if data { Space::D(mode) } else { Space::I(mode) };
+                let overlay = if data { 0 } else { here.overlay };
+                Place {
+                    space,
+                    overlay,
+                    address,
+                }
+            }
+            None if base == "." => here,
+            None => return self.look(|names, view| names.parse(view, text, view.mode(), data)),
+        };
+        let offset = u32::from_str_radix(offset, 8)
+            .map_err(|_| format!("{text:?}: an octal number after + expected"))?;
+        let address = (start.address + offset) & 0o177_777;
+        Ok(Place { address, ..start })
     }
 
     pub fn disassemble(&mut self, at: Option<&str>, count: Option<u64>) -> Reply {
@@ -289,6 +301,160 @@ impl Kb11 {
         })
     }
 
+    /// The core in the PL has no test for a stop.
+    fn can_stop(&self) -> Result<(), String> {
+        match self.machine {
+            Processor::Soft(_) => Ok(()),
+            Processor::Pl(_) => Err("the stops of the debugger need `--cpu soft`".into()),
+        }
+    }
+
+    fn condition(&self, text: Option<&str>) -> Result<Option<Condition>, String> {
+        let parse = |t: &str| self.look(|names, view| Condition::parse(names, view, t));
+        text.map(parse).transpose()
+    }
+
+    pub fn break_set(&mut self, at: &str, condition: Option<&str>) -> Result<String, String> {
+        self.can_stop()?;
+        let place = self.place_of(at, false)?;
+        if place.address & 1 != 0 {
+            return Err(format!("{at:?}: an instruction has an even address"));
+        }
+        // A name alone means the function, and not an address.
+        let word = at.rsplit(':').next().unwrap_or(at);
+        let place =
+            if word.contains('+') || word.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
+                place
+            } else {
+                self.debugger.names.after_csv(place)
+            };
+        let condition = self.condition(condition)?;
+        let name = self.debugger.names.text(place);
+        let stop = self.debugger.stops.add(What::Break(place), name, condition);
+        Ok(format!("breakpoint {stop}"))
+    }
+
+    pub fn watch_set(
+        &mut self,
+        at: &str,
+        read: bool,
+        write: bool,
+        condition: Option<&str>,
+    ) -> Result<String, String> {
+        self.can_stop()?;
+        let place = self.place_of(at, true)?;
+        let condition = self.condition(condition)?;
+        let (name, address) = self.look(|names, view| {
+            let address = match place.space {
+                Space::Physical => Ok(place.address),
+                space => view.physical(space, place.address as u16),
+            };
+            (names.text(place), address)
+        });
+        let address = address? & !1;
+        let what = What::Watch {
+            address,
+            read,
+            write,
+        };
+        let stop = self.debugger.stops.add(what, name, condition);
+        Ok(format!("watchpoint {stop}"))
+    }
+
+    pub fn show_stops(&self, watch: bool) -> Reply {
+        let mut text = String::new();
+        let mut list = Vec::new();
+        for stop in self.debugger.stops.list(watch) {
+            let _ = writeln!(text, "{stop}, {} times", stop.count);
+            list.push(json!({ "number": stop.number, "where": stop.name, "count": stop.count, "text": stop.to_string() }));
+        }
+        if list.is_empty() {
+            text = if watch {
+                "no watchpoints"
+            } else {
+                "no breakpoints"
+            }
+            .into();
+        }
+        Reply::ok(text, json!({ "stops": list }))
+    }
+
+    pub fn clear_stops(&mut self, watch: bool, number: Option<u64>) -> Reply {
+        match (self.debugger.stops.clear(watch, number), number) {
+            (0, Some(n)) => Reply::err(format!("there is no number {n}")),
+            (n, _) => Reply::ok(format!("{n} removed"), Value::Null),
+        }
+    }
+
+    pub fn stop_at(&mut self, time: u64) -> Result<String, String> {
+        self.can_stop()?;
+        let now = engine::Machine::count(self);
+        if time <= now {
+            return Err(format!("cpu stop-at: {now} instructions are done already"));
+        }
+        self.debugger.stops.stop_at(Some(time));
+        Ok(format!("stop before instruction {time}"))
+    }
+
+    /// `cpu next`: true if the next instruction is a call, and the run ends behind it.
+    pub fn stop_after_call(&mut self) -> Result<bool, String> {
+        self.can_stop()?;
+        let here = self.here();
+        let next = self.look(|names, view| {
+            let word = names.word(view, here)?;
+            // JSR, EMT and TRAP, and BPT and IOT.
+            let call =
+                word & 0o177000 == 0o004000 || word & 0o177000 == 0o104000 || matches!(word, 3 | 4);
+            Ok::<_, String>((call, names.instruction(view, here)?.1))
+        });
+        let (call, length) = next?;
+        if call {
+            let place = Place {
+                address: (here.address + u32::from(length)) & 0o177_777,
+                ..here
+            };
+            // `csv` returns with its frame on the stack: six words.
+            let frame = if self.debugger.names.after_csv(here) == place {
+                0o14
+            } else {
+                0
+            };
+            self.stop_behind(place, self.machine.cpu.registers()[6].wrapping_sub(frame));
+        }
+        Ok(call)
+    }
+
+    /// `cpu finish`: the run ends where the current function returns.
+    pub fn stop_after_function(&mut self) -> Result<String, String> {
+        self.can_stop()?;
+        let calls = self.look(|names, view| names.calls(view));
+        let [_, caller, ..] = &calls[..] else {
+            return Err("cpu finish: no function called this one, or it has no frame".into());
+        };
+        // The stack is above the return address then.
+        let sp = self.machine.cpu.registers()[6].wrapping_add(2);
+        self.stop_behind(caller.place, sp);
+        Ok(self.debugger.names.text(caller.place))
+    }
+
+    fn stop_behind(&mut self, place: Place, sp: u16) {
+        let memory = |address| self.machine.bus.memory.peek(address);
+        let view = View {
+            cpu: &self.machine.cpu,
+            memory: &memory,
+        };
+        self.debugger.stops.stop_after_call(&view, place, sp);
+    }
+
+    /// A step for the debugger.
+    pub fn step_with_stops(&mut self, until: u64) -> Result<State, String> {
+        let Processor::Soft(m) = &mut self.machine else {
+            return Err("the stops of the debugger need `--cpu soft`".into());
+        };
+        let Debugger { names, stops, .. } = &mut self.debugger;
+        stops.step(m, names, until)
+    }
+
     pub fn load_names(&mut self, path: &str, mode: Mode) -> Reply {
         let name = Path::new(path)
             .file_name()
@@ -355,9 +521,47 @@ impl Kb11 {
     }
 
     pub fn clear_names(&mut self) -> Reply {
-        self.debugger = Debugger::default();
+        self.debugger.names.clear();
         Reply::ok("no names", Value::Null)
     }
+}
+
+/// `cpu next` and `cpu finish`: the processor runs, as after `cpu continue`.
+pub fn run_to_return(e: &mut Engine, how: Result<Option<String>, String>) -> Reply {
+    let text = match how {
+        Ok(text) => text,
+        Err(t) => return Reply::err(t),
+    };
+    if let Some(r) = <Kb11 as engine::Machine>::leave_stop(e, None) {
+        return r;
+    }
+    match e.input(Input::Continue) {
+        Ok(t) => Reply::ok(text.unwrap_or(t), Value::Null),
+        Err(t) => Reply::err(t),
+    }
+}
+
+/// `cpu step N` at a stop of the debugger. The record does not have it: a replay does not stop there.
+pub fn step_from_stop(e: &mut Engine, steps: u64) -> Reply {
+    let mut why = None;
+    for _ in 0..steps {
+        if let Err(t) = engine::Machine::step(&mut e.m) {
+            why = Some(t);
+            break;
+        }
+    }
+    // It is still at a stop of the debugger, if the program did not stop itself.
+    e.m.debugger.stops.stopped = e.m.machine.cpu.state() != State::Halt;
+    let count = engine::Machine::count(&e.m);
+    let mut text = format!(
+        "{} after {count} instructions",
+        engine::Machine::place(&e.m)
+    );
+    if let Some(why) = why {
+        text = format!("{why}\n{text}");
+        e.stopped = Some(why);
+    }
+    Reply::ok(text, Value::Null)
 }
 
 fn overlay_text(overlay: u16) -> String {

@@ -1,15 +1,18 @@
 # The debugger
 
 The operator console of `neokb11` has commands that look at the program in the machine: its instructions, its data, its calls
-and its pages. They use the names of 2.11BSD and Unix. [`console.md`](console.md) lists all commands. They also work through
-the control socket ([`engine.md`](../common/engine.md)).
+and its pages. Others stop the machine at a place or at a reference. They use the names of 2.11BSD and Unix.
+[`console.md`](console.md) lists all commands. They also work through the control socket
+([`engine.md`](../common/engine.md)).
 
-These commands only read. The guest does not see them:
+The guest does not see these commands:
 
 - They do not read a device register, and they do not set a bit of a page descriptor.
+- A stop does not change the time or the state of the guest.
 - They are not in a record, and a replay permits them.
 
-They work with both processors. If the processor runs, a command shows one moment. `cpu halt` stops it first.
+The commands that look at the machine work with both processors. If the processor runs, a command shows one moment. `cpu halt`
+stops it first. The stops need `--cpu soft`.
 
 ## An example
 
@@ -51,7 +54,7 @@ An address is `[SPACE:]ADDRESS`:
 | Part | Values |
 |---|---|
 | `SPACE` | `phys`, `kernel`, `super` or `user`, or its first letter. `i` or `d` behind it selects the instructions or the data: `ud` or `user-d` |
-| `ADDRESS` | An octal number, a name of the file, or a name with an octal offset: `namei+12`. A name of C can be without its `_`. `.` is the PC |
+| `ADDRESS` | An octal number, a name of the file, or a name with an octal offset: `namei+12`. A name of C can be without its `_`. `.` is the PC, and `r0` to `r5` and `sp` are the addresses in these registers |
 
 Without a space, a number is in the current mode, and a name is in the program that has it. `disasm` then uses the
 instructions, and `mem peek` the data.
@@ -71,11 +74,46 @@ A program of 2.11BSD with overlays has more than one function at the same addres
   If one of them runs, `bt` can miss the function that called it.
 - The number of the arguments comes from the instructions around the call. It is not always possible to find it.
 - `disasm` gives a name to each number that is the address of a function or in a variable. The number can have another meaning.
-- The debugger has no breakpoints yet ([`todo.md`](todo.md), "A debugger").
+- `cpu next` and `cpu finish` find the end of a call by its stack. If the program changes the stack in another way, for
+  example with `longjmp`, the machine does not stop.
+- The core in the PL has no stops yet ([`todo.md`](todo.md), "A debugger").
+
+## Stops
+
+```
+b namei
+b _syscall count=20.
+w nproc
+w phys:17776700 --read
+c
+```
+
+| Command | The machine stops |
+|---|---|
+| `break set WHERE [COND]` | Before the instruction at a place |
+| `watch set WHERE [COND]` | After an instruction or a device that writes a word. With `--read`, after an instruction that reads it |
+| `cpu next` | After the next instruction. A call, and a trap instruction as EMT, runs to its end |
+| `cpu finish` | At the return from the current function of C |
+| `cpu stop-at N` | Before the instruction with the count N |
+
+- **A function of C:** the breakpoint is behind the call of `csv`, so the frame is ready and `bt` shows the arguments. A call
+  from another overlay does not go through the first instruction. `NAME+0` is this first instruction.
+- **An overlay:** a breakpoint in an overlay is only for the function in this overlay.
+- **A physical address:** `break set phys:ADDRESS` is for one place in the memory. It needs no names, so it is also for a
+  system with other overlays.
+- **A word:** the address of a watchpoint becomes physical when the command is given. It can be a register of a device or of the
+  processor. A vector is a word too: a read of `phys:250` is an error of the memory management.
+- **A condition:** `COND` is a comparison, for example `r0=5`, `*nproc>=12` or `count=20.` ([`console.md`](console.md)).
+
+After a stop, `cpu step` and `cpu continue` go on as if the machine did not stop. If the stop is between an interrupt and the
+first instruction of its handler, a run with a record permits no input before `cpu step`.
+
+A run with a stop uses another copy of the processor code, which looks at each reference. A run without one has no work for it.
 
 ## The files
 
 | Path | Contents |
 |---|---|
 | `emu/pdp11/kb11-debug/` | The names (`symbols.rs`, `names.rs`), the view of the memory (`view.rs`) and the calls (`calls.rs`). `kb11-mca` and `neokb11-exec` use the same names for their reports |
-| `emu/pdp11/neokb11/src/debug.rs` | The commands |
+| `emu/pdp11/kb11-machine/src/observe.rs` | The step that shows each reference to the debugger |
+| `emu/pdp11/neokb11/src/debug.rs`, `stops.rs` | The commands and the stops |

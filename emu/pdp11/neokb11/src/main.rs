@@ -7,6 +7,7 @@ mod kb11;
 mod panel;
 mod processor;
 mod slip;
+mod stops;
 #[cfg(test)]
 mod tests;
 

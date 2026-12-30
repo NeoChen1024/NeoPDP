@@ -1,6 +1,6 @@
 //! The calls that wait, from the chain of R5.
 
-use crate::names::{Names, Place};
+use crate::names::{CSV, Names, Place};
 use crate::view::{Mode, Space, View};
 
 /// A function that waits for its call, or the one that runs.
@@ -11,8 +11,6 @@ pub struct Call {
     pub arguments: Vec<u16>,
 }
 
-/// `JSR R5,csv` is the first instruction of a function of C.
-const ENTRY: u16 = 0o004567;
 /// `RTS PC` is the last one of a function in assembly.
 const RETURN: u16 = 0o000207;
 /// No stack of a program has more calls, except after an error.
@@ -36,7 +34,7 @@ impl Names {
         let mut calls = Vec::new();
         // The function has no frame before csv, and none at its end. The return address is on the stack.
         let first = self.word(view, here);
-        if (first == Ok(ENTRY) || first == Ok(RETURN))
+        if (first == Ok(CSV) || first == Ok(RETURN))
             && let Some(back) = data(sp)
         {
             let place = code(self.overlay(view, mode, back), back);
@@ -213,6 +211,8 @@ mod tests {
         let mut bytes = file(0o431, 0, &[0o100, 0o100, 0o100], &all);
         // The code of 4 bytes in the file ends below the thunks: give it another size.
         bytes[2..4].copy_from_slice(&4u16.to_le_bytes());
+        // The first word of overlay 1, behind the header and the text.
+        bytes[48 + 4..][..2].copy_from_slice(&CSV.to_le_bytes());
         names.load(Mode::Kernel, "unix", &bytes).unwrap();
         (cpu, m, names)
     }
@@ -266,7 +266,7 @@ mod tests {
             OVERLAYS[1] + 0o20,
             &[0o010416, 0o010346, call, 0o2000, 0o005726],
         );
-        code(OVERLAYS[0], &[ENTRY, 0o3000]);
+        code(OVERLAYS[0], &[CSV, 0o3000]);
         // The frames: the old R5, the return address, the arguments, and the overlay below.
         let mut frame = |at: u32, overlay: u16, words: &[u16]| {
             m.write(at - 2, overlay);
@@ -307,6 +307,15 @@ mod tests {
         // The code of an overlay that is not in its page.
         let place = names.parse(&v, "second+20", Mode::Kernel, false).unwrap();
         assert_eq!((place.overlay, place.address), (2, 0o20020));
+        // The start of a function of C is behind its call of csv.
+        let first = names.parse(&v, "first", Mode::Kernel, false).unwrap();
+        assert_eq!(names.text(names.after_csv(first)), "_first+4");
+        assert_eq!(names.after_csv(place), place);
+        let second = names.parse(&v, "second", Mode::Kernel, false).unwrap();
+        assert_eq!(names.after_csv(second), second);
+        // A call of an overlay goes to a thunk.
+        let call = names.parse(&v, "main+14", Mode::Kernel, false).unwrap();
+        assert_eq!(names.instruction(&v, call).unwrap().0, "JSR PC,@#_second");
         assert_eq!(
             names.instruction(&v, place).unwrap(),
             ("MOV R4,(SP)".into(), 2)

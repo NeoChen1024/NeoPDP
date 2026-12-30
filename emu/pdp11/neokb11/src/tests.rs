@@ -551,7 +551,9 @@ fn program_file() -> Vec<u8> {
         ("_add", 0o42, 0o1040),
         ("_sum", 0o43, 0o2000),
     ];
-    let mut words = vec![0o407, 0, 0, 0, 24, 0, 0, 1];
+    let mut words = vec![0o407, 0o1100, 0, 0, 24, 0, 0, 1];
+    // The function `add` calls csv.
+    words.extend((0..0o440).map(|n| if 2 * n == 0o1040 { 0o4567 } else { 0 }));
     let mut strings = vec![0; 4];
     for (name, kind, value) in names {
         words.extend([0, strings.len() as u16, kind, value]);
@@ -605,6 +607,8 @@ fn the_debugger_only_reads() {
                     "mmu show",
                     "mem peek kd:20000 2",
                     "mem peek sum 1",
+                    "mem peek sp+2 1",
+                    "disasm r1 1",
                     "cpu show",
                 ] {
                     texts.push(ok(&mut e, line).text);
@@ -643,5 +647,214 @@ fn the_debugger_only_reads() {
     ] {
         assert!(all.contains(text), "{text:?} is not in {all}");
     }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Gives commands that must work.
+fn load(e: &mut Engine, lines: &[&str]) {
+    for line in lines {
+        let r = cmd(e, line);
+        assert!(r.ok, "{line}: {}", r.text);
+    }
+}
+
+/// Runs until the processor stops, and gives the reason.
+fn run_to_stop(e: &mut Engine, line: &str) -> String {
+    load(e, &[line]);
+    serve(e);
+    e.stopped.clone().unwrap_or_default()
+}
+
+/// A loop with a call of 1100 and a clock with the handler 700.
+const LOOP: &[&str] = &[
+    // MOV #600,SP; MOV #100,@#LKS; CLR R0; JSR PC,@#1100; INC R0; CMP R0,#5; BNE .-12; MOV R0,@#2000; WAIT; HALT
+    "mem deposit 1000 12706 600 12737 100 177546",
+    "mem deposit 1012 5000 4737 1100 5200 20027 5 1372 10037 2000 1 0",
+    // INC @#2002; RTS PC
+    "mem deposit 1100 5237 2002 207",
+    // INC R4; RTI
+    "mem deposit 700 5204 2",
+    "mem deposit 100 700 340",
+    "cpu start 1000",
+    "cpu halt",
+];
+
+#[test]
+fn stops() {
+    let mut e = engine(None, None);
+    load(&mut e, LOOP);
+    let text = |e: &mut Engine, line: &str| cmd(e, line).text;
+    let r = |e: &Engine, n: usize| e.m.machine.cpu.registers()[n];
+    assert_eq!(
+        text(&mut e, "break set 1100 count=3"),
+        "breakpoint 1: before 1100 if count=3"
+    );
+    assert_eq!(run_to_stop(&mut e, "cpu continue"), "breakpoint 1: 1100");
+    assert_eq!((r(&e, 0), r(&e, 7)), (2, 0o1100));
+    // It goes on from there, and does not stop at the same place again.
+    let step = text(&mut e, "cpu step");
+    assert!(step.starts_with("PC 001104"), "{step}");
+    // The end of the function, and a call as one step.
+    assert_eq!(
+        run_to_stop(&mut e, "break set 1022 r0>=5"),
+        "breakpoint 1: 1100"
+    );
+    assert_eq!(run_to_stop(&mut e, "cpu continue"), "breakpoint 2: 1022");
+    assert_eq!((r(&e, 0), r(&e, 7)), (5, 0o1022));
+    load(&mut e, &["break clear", "cpu step 2"]);
+    assert_eq!(r(&e, 7), 0o1030, "{:?}", e.stopped);
+    // A write, with the place of the instruction. The value is there already.
+    load(&mut e, &["watch set 2000"]);
+    assert_eq!(
+        run_to_stop(&mut e, "cpu continue"),
+        "watchpoint 3: 2000 written at 1030"
+    );
+    assert_eq!(e.m.machine.bus.memory.words()[0o2000 / 2], 5);
+    // The first instruction of a handler, after a WAIT.
+    load(&mut e, &["watch clear 3", "break set 700"]);
+    assert_eq!(run_to_stop(&mut e, "cpu continue"), "breakpoint 4: 700");
+    assert_eq!((r(&e, 4), r(&e, 7), r(&e, 6)), (0, 0o700, 0o574));
+    let show = text(&mut e, "break show");
+    assert_eq!(show, "4: before 700, 1 times\n");
+    load(&mut e, &["break clear"]);
+    assert_eq!(run_to_stop(&mut e, "cpu continue"), "HALT before 001040");
+    assert_eq!((r(&e, 4), r(&e, 0)), (1, 5));
+    for line in [
+        "break set 1101",
+        "break set 1100 r9=0",
+        "break set 1100 r0=9",
+        "break set 1100 r0",
+        "break clear 7",
+        "cpu stop-at 1",
+        "cpu finish",
+    ] {
+        assert!(!cmd(&mut e, line).ok, "{line}");
+    }
+}
+
+#[test]
+fn calls_in_one_step() {
+    let mut e = engine(None, None);
+    load(&mut e, LOOP);
+    load(&mut e, &["cpu step 3"]);
+    let mut places = Vec::new();
+    for _ in 0..4 {
+        // CLR R0 is the step before.
+        load(&mut e, &["cpu next"]);
+        serve(&mut e);
+        places.push(e.m.machine.cpu.registers()[7]);
+    }
+    assert_eq!(places, [0o1020, 0o1022, 0o1026, 0o1014]);
+    let count = e.m.machine.time();
+    assert_eq!(
+        run_to_stop(&mut e, &format!("cpu stop-at {}", count + 7)),
+        "the call returned"
+    );
+    assert_eq!(
+        run_to_stop(&mut e, "cpu continue"),
+        format!("{} instructions", count + 7)
+    );
+    assert_eq!(e.m.machine.time(), count + 7);
+}
+
+// A breakpoint on a function of C is behind its call of csv, which returns with more on the stack.
+#[test]
+fn a_function_of_c() {
+    let dir = test_dir("function");
+    let file = dir.join("program");
+    std::fs::write(&file, program_file()).unwrap();
+    let mut e = engine(None, None);
+    let load_names = format!("sym load {}", file.display());
+    load(
+        &mut e,
+        &[
+            // The names come first: the program can be out of the memory then.
+            &load_names,
+            "break set add",
+            "break set add+0",
+            // main: MOV #1500,SP; JSR PC,@#1040; HALT
+            "mem deposit 1000 12706 1500 4737 1040 0",
+            // add: JSR R5,csv; INC @#2000; MOV R5,SP; MOV (SP)+,R5; RTS PC
+            "mem deposit 1040 4567 14 5237 2000 10506 12605 207",
+            // csv: MOV R5,R1; MOV SP,R5; CLR -(SP); MOV R4,-(SP); MOV R3,-(SP); MOV R2,-(SP); JSR PC,(R1)
+            "mem deposit 1060 10501 10605 5046 10446 10346 10246 4711",
+            "cpu start 1000",
+        ],
+    );
+    serve(&mut e);
+    assert_eq!(e.stopped.as_deref(), Some("breakpoint 2: _add"));
+    load(&mut e, &["break clear 1"]);
+    assert_eq!(run_to_stop(&mut e, "cpu next"), "the call returned");
+    assert_eq!(
+        cmd(&mut e, "bt").text,
+        "#0  001044  _add+4()\n#1  001010  _main+10()\n"
+    );
+    assert_eq!(run_to_stop(&mut e, "cpu finish"), "the call returned");
+    assert_eq!(e.m.machine.cpu.registers()[7], 0o1010);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// The guest does the same with stops as without them: the time, the registers and the memory. Also if the machine stops
+// between an interrupt and the first instruction of its handler, or the record has inputs at a stop.
+#[test]
+fn the_guest_does_not_see_a_stop() {
+    let dir = test_dir("stops");
+    let (record, plain) = (dir.join("a.jsonl"), dir.join("b.jsonl"));
+    let end = |e: &mut Engine| {
+        let cpu = &e.m.machine.cpu;
+        let state = (cpu.registers(), cpu.ps(), e.m.machine.time());
+        (state, e.m.machine.bus.memory.copy(), report(e))
+    };
+    let run = |record: &PathBuf, stops: bool| {
+        let mut e = engine(Some(record.clone()), None);
+        load(&mut e, LOOP);
+        if stops {
+            load(
+                &mut e,
+                &[
+                    "break set 700",
+                    "break set 1100 count>2",
+                    "watch set 2002",
+                    "cpu continue",
+                ],
+            );
+            let mut divided = 0;
+            for _ in 0..100 {
+                serve(&mut e);
+                if e.stopped.as_deref().is_some_and(|s| s.starts_with("HALT")) {
+                    break;
+                }
+                if e.m.debugger.stops.split {
+                    // An input has no place in the record there.
+                    assert!(!cmd(&mut e, "cty send x").ok);
+                    load(&mut e, &["cpu step"]);
+                    divided += 1;
+                }
+                load(&mut e, &["cpu continue"]);
+            }
+            assert_eq!(divided, 1);
+        } else {
+            load(&mut e, &["cpu continue"]);
+            serve(&mut e);
+        }
+        end(&mut e)
+    };
+    let (stopped, straight) = (run(&record, true), run(&plain, false));
+    assert!(stopped == straight);
+    let text = |p: &PathBuf| std::fs::read_to_string(p).unwrap();
+    for (a, b) in text(&record).lines().zip(text(&plain).lines()) {
+        assert_eq!(a, b);
+    }
+    assert_eq!(text(&record), text(&plain));
+    // A replay can stop too.
+    let mut e = engine(None, Some(record));
+    load(&mut e, &["break set 1100"]);
+    serve(&mut e);
+    for _ in 0..5 {
+        assert_eq!(e.stopped.as_deref(), Some("breakpoint 1: 1100"));
+        load(&mut e, &["cpu continue"]);
+        serve(&mut e);
+    }
+    assert!(end(&mut e).1 == straight.1);
     std::fs::remove_dir_all(&dir).unwrap();
 }

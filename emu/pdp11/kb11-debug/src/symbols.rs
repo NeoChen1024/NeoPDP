@@ -1,7 +1,9 @@
 //! The names of the code in an executable file (`/usr/include/nlist.h`). The programs of 2.11BSD have none, but most of
 //! them have functions of its libraries. This module finds the code of the libraries in them.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use crate::names::CSV;
 
 /// The names of the code by their overlay (0 for the text that is always there) and their address. An empty name is the end
 /// of a part with names.
@@ -14,6 +16,10 @@ pub struct Symbols {
     /// Those of the data.
     data: BTreeMap<u16, String>,
     constants: BTreeMap<String, u16>,
+    /// The functions in overlays, by the address of their code in the text that is always there: a call goes to this code.
+    thunks: BTreeMap<u16, String>,
+    /// The functions of C with a frame: the first instruction calls `csv`.
+    framed: BTreeSet<(u16, u16)>,
     /// The first address of the overlays, if the file has some.
     pub overlays: Option<u16>,
 }
@@ -67,9 +73,13 @@ impl Symbols {
         let mut all = Self::default();
         let mut code = text;
         let mut at = 16;
+        // Where the text and each overlay start in the file.
+        let mut starts = vec![at];
         if matches!(magic, 0o430 | 0o431) {
             // The largest size, and the sizes of the overlays.
+            starts[0] += 32;
             for n in 1..16 {
+                starts.push(starts[0] + code);
                 code += word(at + 2 * n)?;
             }
             at += 32;
@@ -97,6 +107,14 @@ impl Symbols {
                 all.add(name, entry[4], entry[5].into(), part(entry, 6));
             }
         }
+        let first = all.overlays.unwrap_or(0);
+        let framed = all.code.keys().filter(|&&(overlay, address)| {
+            let offset = address.checked_sub(if overlay == 0 { 0 } else { first });
+            let start = starts.get(usize::from(overlay));
+            let place = start.zip(offset).map(|(s, o)| s + usize::from(o));
+            place.and_then(word) == Some(CSV.into())
+        });
+        all.framed = framed.copied().collect();
         Some(all)
     }
 
@@ -111,6 +129,7 @@ impl Symbols {
         let (name, overlay) = match name.strip_prefix('~') {
             Some(own) => (format!("_{own}"), overlay),
             None if overlay != 0 && self.overlays.is_some_and(|first| value < first) => {
+                self.thunks.insert(value, name);
                 (THUNK.into(), 0)
             }
             None => (name, overlay),
@@ -174,6 +193,16 @@ impl Symbols {
         found
             .filter(|f| !f.1.is_empty())
             .map(|(&place, name)| (place, name.as_str()))
+    }
+
+    /// The first instruction of the function at this place calls `csv`.
+    pub fn calls_csv(&self, overlay: u16, address: u16) -> bool {
+        self.framed.contains(&(overlay, address))
+    }
+
+    /// The function in an overlay to which a call of this address goes.
+    pub fn thunk(&self, address: u16) -> Option<&str> {
+        self.thunks.get(&address).map(String::as_str)
     }
 
     /// The data with this address: the start and the name. The linker puts `_end` behind the data: there is none from there on.

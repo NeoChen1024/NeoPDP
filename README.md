@@ -187,6 +187,8 @@ NeoKS10:
 NeoKB11, on the board at 100 MHz:
 
 * 72 MIPS in a session of Unix V5, and 66 MIPS while it compiles its own kernel, which takes 2 seconds.
+* 81 MIPS while 2.11BSD compiles its own kernel, network and all: 3.25 billion instructions in 40 seconds. The interpreter
+  on my PC needs 70.
 * 46 MIPS in a session of 2.11BSD that compiles `ls` and copies files. Its disk driver waits for a platter that
   isn't there, so `make bsd-install` patches that out, which makes it 53.
 * 56 MIPS while RT-11 works with files.

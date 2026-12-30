@@ -13,7 +13,7 @@ impl Random {
         Self((z ^ z >> 31) | 1)
     }
 
-    pub fn next(&mut self) -> u64 {
+    pub fn number(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
@@ -21,7 +21,7 @@ impl Random {
     }
 
     pub fn below(&mut self, n: u64) -> u64 {
-        (self.next() >> 8) % n
+        (self.number() >> 8) % n
     }
 
     pub fn one_in(&mut self, n: u64) -> bool {
@@ -114,7 +114,7 @@ impl Writer<'_> {
                 .pick(&[0, 1, 2, 0o177777, 0o100000, 0o77777, 0o200, 0o177]),
             1 | 2 => self.data(),
             3 => self.rng.below(16) as u16,
-            _ => self.rng.next() as u16,
+            _ => self.rng.number() as u16,
         }
     }
 
@@ -159,7 +159,7 @@ impl Writer<'_> {
 
     /// The address of a register, and a word for it.
     fn register(&mut self) -> (u16, u16) {
-        let any = self.rng.next() as u16;
+        let any = self.rng.number() as u16;
         match self.rng.below(16) {
             // The PS.
             0..=4 => {
@@ -247,7 +247,7 @@ impl Writer<'_> {
             34 => {
                 // The traps are not on in most programs.
                 let traps = if self.rng.one_in(4) { 0o7400 } else { 0 };
-                let bits = self.rng.next() as u16;
+                let bits = self.rng.number() as u16;
                 self.put(0o170127, &[bits & (traps | 0o360)]);
                 return;
             }
@@ -292,7 +292,7 @@ impl Writer<'_> {
                 .pick(&[0o10000, 0o30000, 0o140000, 0o170000, 0o4000]),
             false => 0,
         };
-        self.rng.next() as u16 & 0o357 | mode
+        self.rng.number() as u16 & 0o357 | mode
     }
 
     /// A write of the PS, of MMR0 or of a register of a page, and then an instruction that uses what
@@ -657,7 +657,7 @@ impl Writer<'_> {
             }
             // A new PS and a new PC, and then a return.
             46 => {
-                let mut ps = self.rng.next() as u16 & 0o4357;
+                let mut ps = self.rng.number() as u16 & 0o4357;
                 if self.mix.modes {
                     ps |= self
                         .rng
@@ -706,7 +706,7 @@ fn floating_number(rng: &mut Random) -> u64 {
         _ => 126 + rng.below(6),
     };
     const ONES: u64 = (1 << 55) - 1;
-    let any = rng.next() & ONES;
+    let any = rng.number() & ONES;
     let fraction = match rng.below(8) {
         0 => 0,
         1 => ONES,
@@ -716,7 +716,7 @@ fn floating_number(rng: &mut Random) -> u64 {
         5 => any & !0xffff_ffff,
         _ => any,
     };
-    (rng.next() & 1) << 63 | exponent << 55 | fraction
+    (rng.number() & 1) << 63 | exponent << 55 | fraction
 }
 
 /// The address of the first instruction, and the first words of the memory.
@@ -794,7 +794,7 @@ pub fn memory(rng: &mut Random, mix: Mix, words: usize) -> (u16, Vec<u16>) {
         let word = match rng.below(4) {
             0 => (DATA + rng.below(DATA_BYTES) as u16) & !1,
             1 => rng.pick(&starts),
-            _ => rng.next() as u16,
+            _ => rng.number() as u16,
         };
         put(DATA + 2 * k, word);
     }

@@ -11,10 +11,10 @@ use kb11_core_soft::instructions::decode;
 use kb11_machine::Machine as Whole;
 use kb11_perf::workload::Workload;
 
-use crate::bench::{Bench, R, Times};
-use crate::compare::{Counts, Stop, compare};
-use crate::machine::{Machine, Words};
-use crate::stops::is_for_the_ps;
+use kb11_cosim::bench::{Bench, R, Times};
+use kb11_cosim::compare::{Counts, Stop, compare};
+use kb11_cosim::machine::{Machine, Words};
+use kb11_cosim::stops::is_for_the_ps;
 
 /// A sample has SAMPLE of each PERIOD instructions, after the first START. The first WARM of
 /// them fill the caches, and are not in the result.

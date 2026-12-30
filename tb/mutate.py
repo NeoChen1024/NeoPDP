@@ -13,7 +13,8 @@ Usage: mutate.py --module NAME [--count N] [--seed S] [--jobs J] [--match REGEX]
   For rtl/pdp10/core, the test is ks10-cosim with tb/pdp10/core (seeds 1 to 3); `make
   mutate` builds it. For pdp10_regs and pdp10_panel, the tests are the proof of
   the registers and emu/pdp10/ks10-core-pl/tests/small.rs. For rtl/pdp11/core, the test
-  is kb11-cosim with tb/pdp11/core (seeds 1 to 3). For the other modules of
+  is kb11-cosim with tb/pdp11/core (seeds 1 to 3), and the clocks of tests/pdp11/clocks/ if
+  `make gcc-pdp11` ran. For the other modules of
   rtl/common/panel, the test is emu/pdp10/ks10-panel/tests/pl.rs.
 
 The module without a change must pass the same tests first.
@@ -76,6 +77,9 @@ KB11_RTL = [f"rtl/pdp11/core/kb11_{name}.sv" for name in ("pkg", "decode", "spli
 KB11_PL_RTL = KB11_RTL + ["rtl/pdp11/gen/regmap_pkg.sv", "rtl/pdp11/gen/panel_pkg.sv", "rtl/common/unibus/unibus_cells.sv",
                           "rtl/common/panel/panel_lamps.sv"] + [f"rtl/pdp11/core/kb11_{name}.sv" for name in ("panel", "mem", "regs", "pl")]
 KB11_COSIM = ROOT / "emu/target/release/kb11-cosim"
+KB11_MCA = ROOT / "emu/target/release/kb11-mca"
+KB11_TOOLS = ROOT / "build/pdp11-gcc/bin"
+KB11_PROBE = "tb/pdp11/core/kb11_probe.sv"
 
 
 def code_part(line):
@@ -199,17 +203,33 @@ def test_core_mutant(module, text, workdir):
     return "survived"
 
 
+def build_kb11(tree, name, sources, options):
+    return run(["nice", "-n", "19", "verilator", "--cc", "--exe", "--build", "-j", "2", "-Wno-fatal", "--assert", "--x-initial", "unique",
+                "--x-assign", "unique", *options, "--top-module", "kb11_core", "-Mdir", f"{name}.obj", "-o", f"../{name}", "-CFLAGS", "-O1",
+                "-CFLAGS", "-std=c++17", *KB11_RTL, *sources, "tb/pdp11/core/tb_core.cpp"], tree, 600)[0]
+
+
+def test_clocks(tree):
+    """The clocks of the small programs (make clocks-pdp11), for a mutant that only makes the core slower."""
+    if build_kb11(tree, "tb_mca", [KB11_PROBE], []) != 0:
+        return "invalid: does not compile with kb11_probe.sv"
+    programs = sorted(str(p) for p in (ROOT / "tests/pdp11/clocks").glob("*.s"))
+    rc, out = run([str(KB11_MCA), "--testbench", "./tb_mca", "--tools", str(KB11_TOOLS), "--short", *programs], tree, 240)
+    if rc is None:
+        return "killed: clocks timeout"
+    expected = (ROOT / "tests/pdp11/clocks.txt").read_text().splitlines()
+    wrong = [f"{' '.join(new.split())} (was {old.split()[1]})" for new, old in zip(out.splitlines(), expected) if new != old]
+    return f"killed: clocks: {'; '.join(wrong)[:160]}" if wrong or rc != 0 else "survived"
+
+
 def test_kb11_mutant(module, text, workdir):
     """As test_panel_mutant, for a module of rtl/pdp11/core. Lines come and go often in the small caches."""
     tree = Path(workdir)
-    for rel in KB11_RTL + ["tb/pdp11/core/tb_core.cpp"]:
+    for rel in KB11_RTL + [KB11_PROBE, "tb/pdp11/core/tb_core.cpp"]:
         (tree / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / rel, tree / rel)
     (tree / f"rtl/pdp11/core/{module}.sv").write_text(text)
-    rc, out = run(["nice", "-n", "19", "verilator", "--cc", "--exe", "--build", "-j", "2", "-Wno-fatal", "--assert", "--x-initial", "unique",
-                   "--x-assign", "unique", "-GSET_BITS=2", "--top-module", "kb11_core", "-Mdir", "obj", "-o", "../tb_core", "-CFLAGS", "-O1", "-CFLAGS",
-                   "-std=c++17"] + KB11_RTL + ["tb/pdp11/core/tb_core.cpp"], tree, 600)
-    if rc != 0:
+    if build_kb11(tree, "tb_core", [], ["-GSET_BITS=2"]) != 0:
         return "invalid: does not compile"
     for s in KB11_SEEDS:
         rc, out = run([str(KB11_COSIM), "./tb_core", str(s)], tree, 120)
@@ -219,7 +239,7 @@ def test_kb11_mutant(module, text, workdir):
     rc, out = run([str(ROOT / "tests/pdp11/core-seeds.sh"), str(KB11_COSIM), "./tb_core", "./tb_core"], tree, 240)
     if rc != 0:
         return f"killed: core-seeds: {out.strip()[-160:]!r}" if rc is not None else "killed: core-seeds timeout"
-    return "survived"
+    return test_clocks(tree) if KB11_TOOLS.is_dir() else "survived"
 
 
 def test_kb11_pl_mutant(source, text, workdir):
@@ -267,7 +287,8 @@ def main(argv=None):
     elif part == "unibus" or args.module in ("kb11_mem", "kb11_regs", "kb11_panel"):
         tests = "emu/pdp11/kb11-core-pl/tests/small.rs; formal no"
     elif part == "kb11":
-        tests = f"cosim seeds {KB11_SEEDS}, emu/pdp11/kb11-core-pl/tests/small.rs; formal no"
+        clocks = "the clocks" if KB11_TOOLS.is_dir() else "the clocks SKIPPED (make gcc-pdp11)"
+        tests = f"cosim seeds {KB11_SEEDS}, {clocks}, emu/pdp11/kb11-core-pl/tests/small.rs; formal no"
     else:
         tests = f"cosim seeds {COSIM_SEEDS}; formal no"
     print(f"{args.module}: {len(cands)} possible mutants{where}, testing {len(chosen)} "

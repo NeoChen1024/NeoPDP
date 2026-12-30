@@ -116,6 +116,8 @@ pub struct Bench {
     memory: Vec<u16>,
     /// The FPS and the accumulators after the last instruction.
     floating: (u16, [u64; 6]),
+    /// The lines of `kb11_probe.sv`, one for each clock, without the `p`. Only `tb_mca` gives them.
+    pub probe: Vec<String>,
 }
 
 fn text(e: std::io::Error) -> String {
@@ -145,6 +147,7 @@ impl Bench {
             known: [None; STATES],
             memory: vec![0; WORDS],
             floating: (0, [0; 6]),
+            probe: Vec::new(),
         })
     }
 
@@ -153,10 +156,15 @@ impl Bench {
     }
 
     fn line(&mut self) -> R<&str> {
-        self.line.clear();
-        match self.output.read_line(&mut self.line).map_err(text)? {
-            0 => Err("the testbench ended".into()),
-            _ => Ok(self.line.trim_end()),
+        loop {
+            self.line.clear();
+            if self.output.read_line(&mut self.line).map_err(text)? == 0 {
+                return Err("the testbench ended".into());
+            }
+            match self.line.strip_prefix('p') {
+                Some(clock) => self.probe.push(clock.trim().into()),
+                None => return Ok(self.line.trim_end()),
+            }
         }
     }
 
@@ -218,7 +226,7 @@ impl Bench {
         Ok(value)
     }
 
-    /// Starts a run. [`Bench::next`] gives what happens, up to the end.
+    /// Starts a run. [`Bench::event`] gives what happens, up to the end.
     pub fn run(&mut self, limit: u32, clocks: u64, times: Times, level: u8) -> R<()> {
         self.send(format_args!(
             "g {limit:x} {clocks:x} {:x} {level:x}\n",
@@ -232,7 +240,7 @@ impl Bench {
         self.input.flush().map_err(text)
     }
 
-    pub fn next(&mut self) -> R<Event> {
+    pub fn event(&mut self) -> R<Event> {
         let mut line = self.line()?.to_string();
         if let Some(numbers) = line.strip_prefix("f ") {
             let mut words = numbers.split(' ');

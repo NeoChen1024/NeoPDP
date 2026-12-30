@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 
 use kb11_core_soft::State;
+use kb11_core_soft::disasm::disassemble;
 
 use crate::bench::{self, Bench, Cause, Event, Kind, R, Record, Request, Times};
 use crate::machine::{Machine, Words};
@@ -61,14 +62,19 @@ fn store(s: Option<&bench::Store>) -> String {
     })
 }
 
-/// The words at an address, for a message.
+/// The instruction at an address, for a message.
 fn words<B: Words>(m: &mut Machine<B>, pc: u16) -> String {
     let base = m.code_page(pc);
     let word = |k: u32| {
         let at = (base + u32::from(pc & 0o17776)) / 2 + k;
         m.memory.bus.words().get(at as usize).copied().unwrap_or(0)
     };
-    format!("{:06o} {:06o} {:06o}", word(0), word(1), word(2))
+    let words = [word(0), word(1), word(2)];
+    let (text, length) = disassemble(words, pc, &|a| format!("{a:o}"));
+    let words = words[..usize::from(length / 2)]
+        .iter()
+        .map(|w| format!("{w:06o}"));
+    format!("{} {text}", words.collect::<Vec<_>>().join(" "))
 }
 
 /// How a run ended.
@@ -100,7 +106,7 @@ pub fn compare<B: Words>(
     let mut ahead: Option<(Option<u16>, usize)> = None;
     let mut before = state(m);
     let (cause, clocks, spl) = loop {
-        match bench.next()? {
+        match bench.event()? {
             Event::Store(store) => stores.push(store),
             Event::Request(request) => {
                 if ahead.is_none() {

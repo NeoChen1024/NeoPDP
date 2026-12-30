@@ -8,6 +8,7 @@
 //! "Table B" appendix B of the PDP-11 Architecture Handbook of 1983.
 
 mod cpu;
+pub mod disasm;
 mod exec;
 mod fpp;
 #[rustfmt::skip]

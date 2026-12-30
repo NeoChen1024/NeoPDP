@@ -28,8 +28,9 @@ PDP11_SEEDS ?= 1 2 3 4
 PDP11_CASES ?= 5000
 check-oracle-pdp11:
 	@if [ ! -x $(ORACLE_PDP11) ]; then echo "$@: SKIPPED, $(ORACLE_PDP11) is missing (make oracle-pdp11)"; exit 0; fi; \
-	cd emu && $(TEST) -q --no-run -p kb11-core-soft --test oracle || exit 1; \
-	pids=; for seed in $(PDP11_SEEDS); do \
+	cd emu && $(TEST) -q --no-run -p kb11-core-soft --test oracle --test disasm || exit 1; \
+	env KB11_ORACLE=$(ORACLE_PDP11) $(TEST) -q -p kb11-core-soft --test disasm -- --nocapture & pids=$$!; \
+	for seed in $(PDP11_SEEDS); do \
 	    env KB11_ORACLE=$(ORACLE_PDP11) KB11_SEED=$$seed KB11_CASES=$(PDP11_CASES) \
 	        $(TEST) -q -p kb11-core-soft --test oracle -- --nocapture & pids="$$pids $$!"; \
 	done; \

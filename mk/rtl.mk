@@ -71,8 +71,8 @@ tb_panel = $(call verilate,$(1),$(2)/panel_pkg.sv $(TB_PANEL_SOURCES),$(2)/panel
 $(eval $(call tb_panel,$(TB_PANEL_PDP10),rtl/pdp10/gen))
 $(eval $(call tb_panel,$(TB_PANEL_PDP11),rtl/pdp11/gen))
 
-.PHONY: cosim cosim-core cosim-pl cosim-panel cosim-pdp11 cosim-pl-pdp11
-cosim: cosim-core cosim-pl cosim-panel cosim-pdp11 cosim-pl-pdp11 ## The logic in simulation, against the emulator
+.PHONY: cosim cosim-core cosim-pl cosim-panel cosim-pdp11 cosim-pl-pdp11 clocks-pdp11 clocks-pdp11-new
+cosim: cosim-core cosim-pl cosim-panel cosim-pdp11 cosim-pl-pdp11 clocks-pdp11 ## The logic in simulation, against the emulator
 
 COSIM_SEEDS  ?= 1 2 3 4
 CORE_RECORDS ?= 300000
@@ -96,6 +96,9 @@ TB_KB11_SOURCES = $(KB11_RTL) tb/pdp11/core/tb_core.cpp
 TB_KB11_OPTIONS = -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM --assert --x-initial unique --x-assign unique --top-module kb11_core
 $(eval $(call verilate,$(TB_KB11),$(TB_KB11_SOURCES),,$(TB_KB11_OPTIONS)))
 $(eval $(call verilate,$(TB_KB11_SMALL),$(TB_KB11_SOURCES),,$(TB_KB11_OPTIONS) -GSET_BITS=2))
+# The same core as in TB_KB11, with a line for each clock, for kb11-mca (docs/pdp11/mca.md).
+TB_KB11_MCA = $(BUILD_DIR)/tb/kb11/tb_mca
+$(eval $(call verilate,$(TB_KB11_MCA),$(KB11_RTL) tb/pdp11/core/kb11_probe.sv tb/pdp11/core/tb_core.cpp,,$(TB_KB11_OPTIONS)))
 # The core with its registers, for the program of the PS.
 TB_KB11_PL = $(BUILD_DIR)/tb/kb11/tb_pl
 $(eval $(call verilate,$(TB_KB11_PL),$(KB11_RTL) $(KB11_PL_RTL) tb/common/pl/tb_pl.cpp,$(TB_CORE_HEADERS) tb/pdp11/gen/regmap.h,$(TB_CORE_OPTIONS) -Wno-UNUSEDPARAM -Wno-PINCONNECTEMPTY $(call tb_pl,kb11_pl,pdp11,4)))
@@ -116,6 +119,16 @@ cosim-pdp11: $(TB_KB11) $(TB_KB11_SMALL) kb11-cosim ## Random programs on the co
 	done; \
 	$(NICE) tests/pdp11/core-seeds.sh $(BIN)/kb11-cosim $(TB_KB11) $(TB_KB11_SMALL) & pids="$$pids $$!"; \
 	fail=0; for p in $$pids; do wait $$p || fail=1; done; exit $$fail
+
+MCA_PDP11 = $(BIN)/kb11-mca --tools $(GCC_PDP11)/bin --testbench $(TB_KB11_MCA)
+# The clocks of the programs in tests/pdp11/clocks/ must be those of clocks.txt. `make clocks-pdp11-new` writes that file.
+CLOCKS_PDP11 = $(BUILD_DIR)/tb/kb11/clocks.txt
+clocks-pdp11 clocks-pdp11-new: $(TB_KB11_MCA) kb11-mca
+clocks-pdp11: ## The clocks of small programs on the core of the PDP-11, against those in the repository
+	@if [ ! -x $(GCC_PDP11)/bin/pdp11-aout-as ]; then echo "$@: SKIPPED, no assembler (make gcc-pdp11)"; exit 0; fi; \
+	$(NICE) $(MCA_PDP11) --short tests/pdp11/clocks/*.s >$(CLOCKS_PDP11) && diff -u tests/pdp11/clocks.txt $(CLOCKS_PDP11)
+clocks-pdp11-new: ## Write the clocks of the core as it is now into the repository
+	$(NICE) $(MCA_PDP11) --short tests/pdp11/clocks/*.s >$(CLOCKS_PDP11) && cp $(CLOCKS_PDP11) tests/pdp11/clocks.txt
 
 cosim-pl-pdp11: $(TB_KB11_PL) ## Random programs with devices, with the driver of the PS
 	cd emu && KB11_PL_MODEL=$(abspath $(TB_KB11_PL)) $(TEST) -q -p kb11-core-pl --test small
@@ -148,7 +161,7 @@ formal: ## The proofs of tb/pdp10/core/<MODULE>.sby, or all
 # MATCH=<regex> mutates only the lines that match it (the code of a new behaviour).
 MUTANTS ?= 20
 .PHONY: mutate
-mutate: ks10-cosim kb11-cosim ## Mutants of a module of rtl/: MODULE=pdp10_mem [MATCH=<regex>] [MUTANTS=20]
+mutate: ks10-cosim kb11-cosim kb11-mca ## Mutants of a module of rtl/: MODULE=pdp10_mem [MATCH=<regex>] [MUTANTS=20]
 	$(PYTHON) tb/mutate.py --module $(MODULE) --count $(MUTANTS) $(if $(MATCH),--match '$(MATCH)')
 
 # Only the period of 10 ns gives a bitstream. Another period is a measurement. Set

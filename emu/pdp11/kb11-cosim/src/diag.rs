@@ -7,9 +7,9 @@ use kb11_core_soft::State;
 use kb11_machine::xxdp::{MicroBreak, Operator, START, file, load, text_of};
 use kb11_machine::{MEMORY, Machine as Whole};
 
-use crate::bench::{Bench, R, Times};
-use crate::compare::{Counts, Stop, compare, context};
-use crate::machine::{Machine, Words};
+use kb11_cosim::bench::{Bench, R, Times};
+use kb11_cosim::compare::{Counts, Stop, compare, context};
+use kb11_cosim::machine::{Machine, Words};
 
 /// The instructions between two looks at the devices.
 const RUN: u32 = 200;

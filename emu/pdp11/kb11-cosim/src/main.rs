@@ -11,22 +11,17 @@
 //! workload (`real.rs`), or `kb11-cosim TESTBENCH diag IMAGE NAME END [LIMIT]` for a DEC
 //! diagnostic, up to the message END or for LIMIT instructions (`diag.rs`).
 
-mod bench;
-mod compare;
 mod diag;
-mod machine;
-mod program;
 mod real;
-mod stops;
 
 use std::collections::VecDeque;
 
 use kb11_core_soft::Cpu;
 
-use bench::{Bench, R, Times};
-use compare::{Counts, compare, runs};
-use machine::{MEMORY, Machine, Small, Words};
-use program::{Mix, Random, STACK};
+use kb11_cosim::bench::{Bench, R, Times};
+use kb11_cosim::compare::{Counts, compare, runs};
+use kb11_cosim::machine::{MEMORY, Machine, Small, Words};
+use kb11_cosim::program::{self, Mix, Random, STACK};
 
 /// The programs of these seeds have floating point, or the work of a system. All others must stay as
 /// they are: `tests/pdp11/core-seeds.txt` has some of them.

@@ -117,7 +117,7 @@ cross: ## The programs for the board, with their lint and unit tests
 	cd emu && $(BUILD) $(CROSS_PACKAGES) --target $(CROSS_TARGET)
 
 # The programs of emu/ for this computer. cargo knows if there is something to build.
-PROGRAMS = neoks10 neokb11 ks10-cosim ks10-perf kb11-perf kb11-cosim
+PROGRAMS = neoks10 neokb11 ks10-cosim ks10-perf kb11-perf kb11-cosim kb11-mca
 .PHONY: $(PROGRAMS)
 $(PROGRAMS):
 	cd emu && $(BUILD) -p $@

@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Tests the functions of this directory for the C library of 2.11BSD, for `make libc-pdp11`.
+
+Usage: libc.py --out DIR --exec PROGRAM --root DIR [--count N] [--seed S]
+
+neokb11-exec builds two programs: one with these functions, and one with those of the system. Both get the same random
+formats, numbers and lines. The expected results come from the C library of this computer and from Python. It is an error if
+a result of the new functions is another one. The differences of the old ones are only counted.
+"""
+
+import argparse
+import ctypes
+import random
+import shutil
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+OBJECTS = "vfprintf digits sput fputc putc fgets ldiv lrem aldiv alrem uldiv ulrem ftoul lassign"
+BUILD = f"""
+for i in *.s; do as -o `basename $i .s`.o $i || exit 1; done
+for i in vfprintf fgets; do cc -O -I/usr/src/lib/libc/stdio -c $i.c || exit 1; done
+o=; for i in {OBJECTS}; do o="$o $i.o"; done
+for i in formats divide lines; do cc -O -o $i.new $i.c $o || exit 1; cc -O -o $i.old $i.c || exit 1; done
+"""
+host = ctypes.CDLL(None)
+
+
+def c_format(text, *arguments):
+    """What the C library of this computer prints."""
+    buffer = ctypes.create_string_buffer(2000)
+    n = host.snprintf(buffer, ctypes.c_size_t(2000), text.encode(), *arguments)
+    return buffer.raw[:n]
+
+
+def number(r, bits):
+    """A number with a sign: all lengths have the same chance, and also the limits."""
+    if r.random() < 0.1:
+        return r.choice([0, 1, -1, 9, 10, 99, 100, 9999, 10000, 2 ** (bits - 1) - 1, -(2 ** (bits - 1))])
+    return r.getrandbits(r.randint(1, bits - 1)) * r.choice([1, 1, 1, -1])
+
+
+def long_number(r):
+    if r.random() < 0.1:
+        return r.choice([65535, 65536, 99999999, 100000000, 327679999, 327680000, 999999999, 1000000000, 2100000000, -327680000])
+    return number(r, 32)
+
+
+def one_format(r):
+    """A case: its line for formats.c, and the expected text."""
+    kind = r.choice("iiilllssf")
+    flags = "".join(r.sample("-+ #0", r.choice([0, 0, 0, 1, 1, 2, 3])))
+    stars, spec = [], ""
+    if r.random() < 0.5:
+        width = r.randint(1, 30)
+        if r.random() < 0.2:
+            stars.append(width * r.choice([1, 1, -1]))
+            spec += "*"
+        else:
+            spec += str(width)
+    if r.random() < 0.3:
+        precision = r.randint(0, 12)
+        if r.random() < 0.2:
+            stars.append(precision)
+            spec += ".*"
+        else:
+            spec += "." + (str(precision) if precision or r.random() < 0.5 else "")
+    before, after = (r.choice(["", "", "x", "one ", "100%% of ", "a: "]) for _ in range(2))
+    if kind in "il":
+        letter = r.choice("dddiuuxXo")
+        value = number(r, 16) if kind == "i" else long_number(r)
+        bits = 16 if kind == "i" else 32
+        given = value if letter in "di" else value % 2**bits
+        argument = ctypes.c_int32(given) if letter in "di" else ctypes.c_uint32(given)
+        letters = letter if kind == "i" else "l" + letter
+        if "#" in flags and letter in "di":
+            flags = flags.replace("#", "")
+    elif kind == "s":
+        letter = letters = r.choice("sssc")
+        flags = flags if flags == "-" else ""
+        value = "".join(r.choices("abc XYZ.,", k=r.randint(1, 40)))
+        if letter == "c":
+            kind, value, spec = "i", ord(value[0]), spec.split(".")[0]
+            stars = stars[: spec.count("*")]
+            argument = ctypes.c_int(value)
+        else:
+            argument = value.encode()
+    else:
+        letter = letters = r.choice("feg")
+        # Not more than 14 digits, because the PDP-11 has 56 bits, and this computer 53. The last digit is not 5 or 0, so no
+        # result is in the middle between two texts.
+        value = f"{r.uniform(-1000, 1000) * 10 ** r.randint(-3, 5):.5f}" + r.choice("1379")
+        argument = ctypes.c_double(float(value))
+        flags = flags.replace("#", "")
+        if "." not in spec or letter == "f":
+            spec, stars = spec.split(".")[0] + ".4", stars[: spec.split(".")[0].count("*")]
+    text = f"{before}%{flags}{spec}"
+    expected = c_format(text + letter + after, *map(ctypes.c_int, stars), argument)
+    a, b = [*map(str, stars), "", ""][:2]
+    return f"{kind}\t{a}\t{b}\t{value}\t{text}{letters}{after}", expected
+
+
+def fixed():
+    """Cases that this computer does in another way."""
+    return [
+        ("i\t\t\t100\t%p", b"0144"),
+        ("i\t\t\t0\t%#o", b"0"),
+        ("i\t\t\t5\t%y", b"y"),
+        ("l\t\t\t70000\t%D %%", b"70000 %"),
+        ("l\t\t\t-1\t%U", b"4294967295"),
+        ("l\t\t\t65536\t%O", b"200000"),
+        ("n\t\t\t0\tseven c%n|", b"seven c|"),
+        ("i\t\t\t12\t%d%", b"12"),
+        ("i\t\t\t7\t%hd %", b"7 "),
+        ("s\t\t\tlast\t", b""),
+    ]
+
+
+def divide(a, b):
+    """The results of divide.c."""
+    q, m = (abs(a) // abs(b), abs(a) % abs(b)) if b else (abs(a), abs(a))
+    if b:
+        q, m = (-q if (a < 0) != (b < 0) else q), (-m if a < 0 else m)
+    else:
+        q, m = a, a
+    u, w = a % 2**32, b % 2**32
+    v, x = (u // w, u % w) if w else (u, u)
+    return [q % 2**32, m % 2**32] * 2 + [v, x] * 2
+
+
+def words(n):
+    """A long of the PDP-11: the high word first."""
+    return struct.pack("<2H", n >> 16 & 0xFFFF, n & 0xFFFF)
+
+
+def main():
+    p = argparse.ArgumentParser(usage=__doc__)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--exec", type=Path, required=True)
+    p.add_argument("--root", type=Path, required=True)
+    p.add_argument("--count", type=int, default=20000)
+    p.add_argument("--seed", type=int, default=1)
+    a = p.parse_args()
+    out, r, wrong = a.out.resolve(), random.Random(a.seed), 0
+    shutil.rmtree(out, ignore_errors=True)
+    shutil.copytree(HERE, out, ignore=shutil.ignore_patterns("*.py", "__pycache__"))
+    command = [a.exec.resolve(), "--root", a.root.resolve(), "--work", out]
+
+    def execute(*program, data=b""):
+        done = subprocess.run([*command, *program], input=data, capture_output=True, timeout=60)
+        if done.returncode:
+            sys.exit(f"{program}: {done.returncode} {done.stdout[-300:]!r} {done.stderr.decode('latin1')[-900:]}")
+        return done.stdout
+
+    execute("sh", "-c", BUILD)
+
+    cases = fixed() + [one_format(r) for _ in range(a.count)]
+    data = "".join(line + "\n" for line, _ in cases).encode()
+    for version in "new", "old":
+        lines = execute(f"./formats.{version}", data=data).split(b"\n")
+        bad = 0
+        for (case, expected), line in zip(cases, lines):
+            seen = b"7" if case[0] == "n" else b"-1"
+            if line != b"%d %s %s|" % (len(expected), seen, expected):
+                bad += 1
+                if version == "new" and bad <= 10:
+                    print(f"{case!r}: {line!r} and not {expected!r}")
+        print(f"printf, {version}: {bad} of {len(cases)} cases are different")
+        wrong += bad if version == "new" else 0
+
+    pairs = [(long_number(r), long_number(r) if r.random() < 0.5 else number(r, 16)) for _ in range(a.count)]
+    # C does not define the result of -(2**31) / -1.
+    pairs = [p for p in pairs if p != (-(2**31), -1)]
+    pairs += [(x, y) for x in (0, 1, -1, 65535, 65536, 2**31 - 1, -(2**31)) for y in (0, 1, 2, -3, 10, 32767, 32768, 65535, 65536)]
+    data = b"".join(words(x) + words(y) for x, y in pairs)
+    for version in "new", "old":
+        results = execute(f"./divide.{version}", data=data)
+        bad = 0
+        for n, (x, y) in enumerate(pairs):
+            expected = b"".join(map(words, divide(x, y)))
+            if results[32 * n :][:32] != expected:
+                bad += 1
+                if version == "new" and bad <= 10:
+                    print(f"{x} and {y}: {results[32 * n:][:32].hex()} and not {expected.hex()}")
+        print(f"divisions, {version}: {bad} of {len(pairs)} pairs are different")
+        wrong += bad if version == "new" else 0
+
+    text = b"\n".join(r.randbytes(r.choice([0, 1, 3, 20, 70, 300])).replace(b"\n", b"x").replace(b"\0", b"y") for _ in range(1500))
+    for version in "new", "old":
+        bad = execute(f"./lines.{version}", data=text) != lines_of(text)
+        print(f"fgets and fputc, {version}: {'different' if bad else 'good'}")
+        wrong += bad if version == "new" else 0
+    sys.exit(bool(wrong))
+
+
+def lines_of(text):
+    """The expected output of lines.c."""
+    out, sizes, k = [], [80, 2, 11, 500], 0
+    while text:
+        size = sizes[k % 4]
+        end = text.find(b"\n") + 1 or len(text)
+        part = text[: min(end, size - 1)]
+        out.append(part + b"|%d\n" % len(part))
+        text = text[len(part) :]
+        k += 1
+    return b"".join(out)
+
+
+if __name__ == "__main__":
+    main()

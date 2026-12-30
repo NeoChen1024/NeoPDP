@@ -21,17 +21,19 @@ The goal is a 2.11BSD that uses the core in the PL as well as possible. The gues
 The number of instructions is a bad measure: `bcopy` has a third of the instructions of `strlen`, but 61 % of its clocks.
 
 **[measured]** 2026-12-30, `make perf-exec-pdp11`: the part of the functions of the libraries in the clocks of the user mode,
-as the mean of 19 workloads with the same weight, and the workloads in which a function has 1 % or more:
+as the mean of 19 workloads with the same weight. The first column has the system of patch level 500, and the other ones the
+same system with the functions of [`libc.md`](libc.md) and [`libfm.md`](libfm.md):
 
-| Function | Mean | Workloads | Largest part |
-|---|---|---|---|
-| `__svfprintf`, the work of `printf` | 12.7 % | 12 | `ls -lR` 47 %, `wc` and `od` 41 % |
-| `cret` and `csv` | 14.4 % | 19 | `nroff` 25 %, `sh` 24 %, `csh` 23 % |
-| The divisions of `long`, such as `ulrem` and `uldiv` | 4.3 % | 12 | `diff` 22 % |
-| `fputc` | 2.7 % | 9 | `find` 12 % |
-| `fgets` | 1.8 % | 3 | `sort` 30 % |
-| `strlen` | 0.7 % | 3 | `sort` 8 % |
-| `memcpy` and `bcopy` | 1.1 % | 5 | `spell` 8 % |
+| Function | Original | New | Workloads with 1 % or more | Largest part |
+|---|---|---|---|---|
+| `cret` and `csv` | 14.7 % | 13.8 % | 19 | `nroff`, `sh` and `tbl` 24 % |
+| The work of `printf` | 12.5 % | 9.6 % | 12 | `diff` 51 %, `ls -lR` 38 % |
+| The divisions of `long` | 4.3 % | 1.2 % | 6 | `tar` 6 % |
+| `fputc` | 2.7 % | 0.0 % | 0 | |
+| `fgets` | 1.8 % | 0.7 % | 1 | `sort` 12 % |
+| `memcpy` and `bcopy` | 1.1 % | 1.2 % | 7 | `tar` 9 % |
+| `strlen` | 0.7 % | 0.7 % | 5 | `sort` 5 % |
+| `offtime`, for the date of a file | 0.5 % | 1.1 % | 2 | `ls -lR` 16 % |
 
 **[measured]** 2026-12-30, `time` in 2.11BSD on the emulator, where each instruction takes 1 µs: the kernel has 24 % of the
 time as the mean of the same workloads. It has less than 10 % for `sort`, `sed`, `awk` and `diff`, and more than 60 % for
@@ -39,18 +41,12 @@ time as the mean of the same workloads. It has less than 10 % for `sort`, `sed`,
 
 ### 1. `libc`
 
-The order is that of the table.
+[`libc.md`](libc.md) has the functions that are done: `printf`, the divisions, `fgets`, `fputc` and `putc`. The next ones:
 
-- `printf` compares each character of the format, also of normal text, with a table from its start. This loop has almost
-  half of the clocks of `__svfprintf` in `ls -lR`. It writes normal text character by character, and it does two
-  divisions of `long` for each digit.
-- A division of `long` can use `DIV` if the numbers are small enough.
-- `fgets` can look for the end of the line in the buffer, and copy the line in one part.
-- `csv` and `cret` have 19 instructions for each call of a function. A program needs them because `cc` calls them.
-- [`libfm`](libfm.md) has the faster functions of `libm`. `gamma`, `erf` and the Bessel functions are still those of the
-  system.
-
-A program of the system gets a faster function only if it is linked again.
+- `csv` and `cret` have 19 instructions for each call of a function. A program needs them because `cc` calls them, so only
+  the compiler can make them unnecessary.
+- `offtime` calculates a date with divisions of `long`.
+- `memcpy`, `bcopy` and `strlen` are short, and their parts are small.
 
 ### 2. The kernel
 
@@ -72,8 +68,6 @@ mode of a build is the compiler and its tools, so a compiler that compiles itsel
 ### Open questions
 
 - Where the patches and the ports are: in this repository, or in a separate repository for 2.11BSD.
-- Whether faster functions of `libc` replace those in `libc.a`, or are in a second library as `libfm`. Which programs of the
-  system are then linked again.
 - Which ports are first.
 
 ## The core

@@ -105,6 +105,24 @@ cosim-exec-pdp11: $(BSD_ROOT).stamp $(TB_KB11_MCA) neokb11-exec ## All instructi
 perf-exec-pdp11: $(BSD_ROOT).stamp $(TB_KB11_MCA) neokb11-exec ## The clocks of common programs of 2.11BSD on the core, by function (WORKLOADS)
 	$(NICE) $(PYTHON) tests/pdp11/exec/perf.py --out $(OUT)/perf-exec --exec $(BIN)/neokb11-exec --root $(BSD_ROOT) $(WORKLOADS)
 
+# Faster functions for the C library of 2.11BSD (docs/pdp11/libc.md)
+.PHONY: libc-pdp11
+libc-pdp11: $(BSD_ROOT).stamp neokb11-exec ## Faster functions for libc of 2.11BSD: random tests, also of those of the system
+	$(NICE) $(PYTHON) tests/pdp11/libc/libc.py --out $(OUT)/libc --exec $(BIN)/neokb11-exec --root $(BSD_ROOT)
+
+# 2.11BSD with these functions and those of libfm in its libraries, in which it builds all its programs again. This takes
+# about half an hour, one time. Then the programs must give the same output as those of the original system.
+FAST_FILES = $(wildcard tests/pdp11/libc/*.[cs] tests/pdp11/libfm/*.s) tests/pdp11/libc/install.sh
+.PHONY: bsd-world
+$(BSD)/fast.dsk: tests/pdp11/211bsd/world.py $(FAST_FILES) $(BSD)/net.dsk | neokb11
+	$(NICE) $(PYTHON) tests/pdp11/211bsd/world.py --neokb11 $(BIN)/neokb11 --disk $(BSD)/net.dsk --out $@
+$(OUT)/211bsd-fast-root.stamp: $(BSD)/fast.dsk tests/pdp11/211bsd/guest.py | neokb11
+	$(NICE) $(PYTHON) tests/pdp11/211bsd/guest.py root $(BIN)/neokb11 $< $(OUT)/211bsd-fast-root
+	touch $@
+bsd-world: $(OUT)/211bsd-fast-root.stamp neokb11 neokb11-exec ## 2.11BSD builds itself again with the faster functions: 211bsd-install/fast.dsk
+	$(NICE) $(PYTHON) tests/pdp11/exec/exec.py --out $(OUT)/exec-fast --neokb11 $(BIN)/neokb11 --exec $(BIN)/neokb11-exec \
+	    --disk $(BSD)/net.dsk --root $(OUT)/211bsd-fast-root --libraries
+
 # The faster mathematical functions for 2.11BSD (docs/pdp11/libfm.md)
 .PHONY: libfm-pdp11 libfm-clocks-pdp11
 LIBFM = $(OUT)/libfm

@@ -3,10 +3,10 @@
 
 Usage: perf.py --out DIR --exec PROGRAM --root DIR [--samples N] [--jobs N] [NAME...]
 
-Each workload of the file `workloads` runs in neokb11-exec with N samples. The table has the instructions of each one, the
-instructions for each clock, and the functions with the most clocks. Then come the functions of the libraries: the mean of
-their part of the clocks, in which all workloads have the same weight, and the number of the workloads in which the part
-is 1 % or more. The complete reports stay in DIR.
+Each workload of the file `workloads` runs in neokb11-exec with N samples. The table has the instructions of each one in
+millions, the instructions for each clock, the clocks of the complete run in millions, and the functions with the most
+clocks. Then come the functions of the libraries: the mean of their part of the clocks, in which all workloads have the same
+weight, and the number of the workloads in which the part is 1 % or more. The complete reports stay in DIR.
 """
 
 import argparse
@@ -46,7 +46,10 @@ def run(a, name, commands):
             return subprocess.run(command, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.PIPE).stderr.decode("latin1")
 
     # The first run gives the number of the instructions, for the distance of the samples.
-    total = int(re.search(r"^neokb11-exec: (\d+) instructions", execute("--stats"), re.M)[1])
+    text = execute("--stats")
+    if stop := re.search(r"^\w*sh: \d+ .*|.*core dumped.*", text, re.M):
+        sys.exit(f"{name}: a program did not end as it should: {stop[0]}")
+    total = int(re.search(r"^neokb11-exec: (\d+) instructions", text, re.M)[1])
     period = max(total // a.samples, 2 * SAMPLE)
     files(work, a.root)
     report = execute("--detail", "--lines", "100000", "--sample", f"{SAMPLE},{SAMPLE},{period}")
@@ -77,11 +80,11 @@ def main():
     with ThreadPoolExecutor(a.jobs) as pool:
         reports = dict(zip(work, pool.map(lambda w: run(a, *w), work.items())))
 
-    print(f"{'workload':10}{'million':>9}{'rate':>6}{'libraries':>11}  the functions with the most clocks, in %")
+    print(f"{'workload':10}{'million':>9}{'rate':>6}{'clocks':>8}{'libraries':>11}  the functions with the most clocks, in %")
     parts = defaultdict(dict)
     for name, report in reports.items():
-        total = int(re.search(r"^Instructions in them: \d+ of (\d+)", report, re.M)[1])
-        rate = float(re.search(r"^Instructions for each clock: ([\d.]+)", report, re.M)[1])
+        part, total = map(int, re.search(r"^Instructions in them: (\d+) of (\d+)", report, re.M).groups())
+        rate = part / int(re.search(r"^Clocks of these: (\d+)", report, re.M)[1])
         sums = defaultdict(float)
         for clocks, function, _ in functions(report):
             sums[function] += clocks
@@ -90,7 +93,7 @@ def main():
             parts[function][name] = clocks
         best = sorted(sums.items(), key=lambda f: -f[1])[:5]
         top = ", ".join(f"{f} {c:.0f}" for f, c in best if c >= 1)
-        print(f"{name:10}{total / 1e6:9.1f}{rate:6.2f}{100 - own:11.0f}  {top}")
+        print(f"{name:10}{total / 1e6:9.1f}{rate:6.2f}{total / rate / 1e6:8.1f}{100 - own:11.0f}  {top}")
     print(f"\n{'function':16}{'mean %':>7}{'in':>4}  most in")
     order = sorted(parts, key=lambda f: -sum(parts[f].values()))
     for function in order[:40]:

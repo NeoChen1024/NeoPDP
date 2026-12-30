@@ -238,6 +238,11 @@ and `make bsd-install` makes the disks from it. The other targets do this if it 
 - `make bench-pdp11` runs CoreMark, Dhrystone, Whetstone and `mnist` in 2.11BSD, from its own compiler and from
   GCC (`docs/pdp11/benchmarks.md`). `make gcc-pdp11` builds that GCC from the network with `tests/pdp11/bench/gcc.patch`, and
   `make check-gcc-pdp11` tests it with random programs. These targets are not rows of the table above.
+- `make libc-pdp11` builds the functions of `tests/pdp11/libc/` for `libc` in `neokb11-exec` and tests them
+  (`docs/pdp11/libc.md`). Run it after a change there.
+- `make bsd-world` puts the functions of `tests/pdp11/libc/` and `tests/pdp11/libfm/` into the sources of 2.11BSD, which then
+  builds itself again. It takes about half an hour. Run it after a change of these functions: a program with overlays can be
+  too large then.
 - `make libfm-pdp11` builds the mathematical functions of `tests/pdp11/libfm/` in `neokb11-exec` and tests them
   (`docs/pdp11/libfm.md`). Run it after a change there. `make libfm-clocks-pdp11` gives their clocks on the core.
 - `make exec-pdp11` runs programs of 2.11BSD in `neokb11-exec` and in 2.11BSD on the emulator. Their outputs and files must be

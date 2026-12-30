@@ -182,9 +182,10 @@ pub fn report(recorder: &Recorder, sums: &Sums, warm: bool, instructions: u64) -
     };
     let totals = &sums.totals;
     let mut out = format!(
-        "Samples: {}\nInstructions in them: {} of {instructions}\nInstructions for each clock: {:.2}\n",
+        "Samples: {}\nInstructions in them: {} of {instructions}\nClocks of these: {}\nInstructions for each clock: {:.2}\n",
         recorder.samples,
         totals.instructions,
+        totals.clocks,
         totals.instructions as f64 / totals.clocks.max(1) as f64
     );
     if !warm {

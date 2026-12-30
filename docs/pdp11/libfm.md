@@ -1,16 +1,18 @@
 # NeoKB11: `libfm`
 
-`libfm.a` is a library with the functions of `libm.a` of 2.11BSD, written in assembly for the FP11 of the core in the PL.
-It is faster, and its errors are smaller. It does not replace `libm.a`: a program selects it with `-lfm`.
+`tests/pdp11/libfm/` has the functions of `libm.a` of 2.11BSD, written in assembly for the FP11 of the core in the PL. They
+are faster, and their errors are smaller. Thus they replace those of the system (a design decision of 2026-12-30).
 
 The functions are `sqrt`, `floor`, `ceil`, `exp`, `log`, `log10`, `sin`, `cos`, `tan`, `atan`, `atan2`, `asin`, `acos`,
 `sinh`, `cosh`, `tanh`, `pow`, `hypot` and `cabs`. The other functions of `libm.a` (`gamma`, `erf`, `erfc` and the Bessel
-functions) are not in it.
+functions) stay those of the system.
 
 ## Use
 
-`make libfm-pdp11` builds the library in [`neokb11-exec`](exec.md), tests it, and writes `build/libfm/libfm.tap`. This tape
-installs it in another system:
+[`libc.md`](libc.md), "Installation", gives the way into `libm.a` of a system, and into all its programs.
+
+If a system must keep its `libm.a`, the functions can be a second library, `libfm.a`. `make libfm-pdp11` builds it in
+[`neokb11-exec`](exec.md), tests it, and writes `build/libfm/libfm.tap`. This tape installs it:
 
 ```
 tar xf /dev/rmt0

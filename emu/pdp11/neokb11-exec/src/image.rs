@@ -5,6 +5,8 @@ use kb11_core_soft::Cpu;
 use crate::space::{Overlays, PAGE, SPACE, Space};
 
 const HEADER: usize = 16;
+/// The bytes of the arguments and the environment have this limit (`NCARGS` in `/usr/include/sys/param.h`).
+const ARGUMENTS: u32 = 5120;
 
 pub struct Image {
     pub cpu: Cpu,
@@ -74,7 +76,7 @@ pub fn load(file: &[u8], arguments: &[Vec<u8>], environment: &[Vec<u8>]) -> Resu
     let strings = |list: &[Vec<u8>]| list.iter().map(|s| s.len() as u32 + 1).sum::<u32>();
     let bytes = (strings(arguments) + strings(environment)).next_multiple_of(2);
     let count = (arguments.len() + environment.len()) as u32;
-    if bytes + 2 * count + 8 > PAGE / 2 {
+    if bytes >= ARGUMENTS {
         return Err(Wrong::Size);
     }
     let mut string = (SPACE - 2 - bytes) as u16;

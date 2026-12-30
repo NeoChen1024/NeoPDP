@@ -19,5 +19,5 @@ nroff: nroff -man /usr/src/man/man1/csh.1; nroff -man /usr/src/man/man1/a*.1 | c
 tbl: tbl table | nroff | cat -s
 ex: ex - text <ex.in
 compress: compress <text >t.Z; uncompress <t.Z | cmp - text
-bc: echo 'scale=60; e(1); l(2); sqrt(2)' | bc -l; echo '2^300; 100000 000 000 001 / 7' | bc
+bc: echo 'scale=50; e(1); l(2); sqrt(2)' | bc -l; echo '2^300; 100000 000 000 001 / 7' | bc
 spell: spell /usr/src/man/man1/ls.1; deroff -w /usr/src/man/man1/sh.1 | sort -u | wc

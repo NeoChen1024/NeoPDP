@@ -6,6 +6,9 @@ Usage: libc.py --out DIR --exec PROGRAM --root DIR [--count N] [--seed S]
 neokb11-exec builds two programs: one with these functions, and one with those of the system. Both get the same random
 formats, numbers and lines. The expected results come from the C library of this computer and from Python. It is an error if
 a result of the new functions is another one. The differences of the old ones are only counted.
+
+It is also an error if the new functions are too large. A program of the system can be near the limit of its code or of its
+data, and one with less memory for the buffers of its files does a system call for each character.
 """
 
 import argparse
@@ -19,6 +22,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 OBJECTS = "vfprintf digits sput fputc putc fgets ldiv lrem aldiv alrem uldiv ulrem ftoul lassign"
+OLD = "vfprintf fputc putc fgets ldiv lrem aldiv alrem uldiv ulrem"
+# The bytes of code and of data that all functions together can have more than the old ones. All programs with overlays link
+# with this code (`make bsd-world`).
+MORE = 154, 8
 BUILD = f"""
 for i in *.s; do as -o `basename $i .s`.o $i || exit 1; done
 for i in vfprintf fgets; do cc -O -I/usr/src/lib/libc/stdio -c $i.c || exit 1; done
@@ -155,6 +162,14 @@ def main():
         return done.stdout
 
     execute("sh", "-c", BUILD)
+    old = " ".join(f"{name}.o" for name in OLD.split())
+    old = sizes(execute("sh", "-c", f"mkdir old; cd old; ar x /lib/libc.a {old}; size {old}"))
+    new = sizes(execute("size", *(f"{name}.o" for name in OBJECTS.split())))
+    large = any(n > o + more for n, o, more in zip(new, old, MORE))
+    print(
+        f"size: {new[0]} bytes of code and {new[1]} of data, the system has {old[0]} and {old[1]}: {'too large' if large else 'good'}"
+    )
+    wrong += large
 
     cases = fixed() + [one_format(r) for _ in range(a.count)]
     data = "".join(line + "\n" for line, _ in cases).encode()
@@ -193,6 +208,12 @@ def main():
         print(f"fgets and fputc, {version}: {'different' if bad else 'good'}")
         wrong += bad if version == "new" else 0
     sys.exit(bool(wrong))
+
+
+def sizes(text):
+    """The sums of the code and of the data, from the output of `size`."""
+    rows = [line.split() for line in text.decode().splitlines() if line[:1].isdigit()]
+    return [sum(int(row[k]) for row in rows) for k in (0, 1)]
 
 
 def lines_of(text):

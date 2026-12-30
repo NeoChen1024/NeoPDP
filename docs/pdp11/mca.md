@@ -79,6 +79,10 @@ of the workloads. The reports are in `build/perf-kernel/`.
 - The core leaves some instructions to the PS, for example an access to a register of a device. They have no clocks, and the
   report has their number.
 
+The state of the disk changes the result: `tar` needs 20 % more clocks on a disk on which the system built itself than on a new
+one, because the kernel looks longer for a free inode. If you compare two systems, use disks with the same history. With 16
+samples, a short workload can differ by 5 % without a reason. `kernel.py` has `--samples` for more of them.
+
 ## The test of the speed
 
 `tests/pdp11/clocks/` has small programs, one for each part of the core: the ALUs, the loads and stores, the units for

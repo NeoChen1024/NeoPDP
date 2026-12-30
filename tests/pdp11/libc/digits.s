@@ -1,13 +1,13 @@
-/ The digits of a number of 32 bits, for vfprintf.c. They go before `end`, which is even. The result is the first digit.
+/ The digits of a number of 32 bits, for vfprintf.c. They go before `end`. The result is the first digit.
 / 0 has one digit.
 /
 / char *__sdec(int high, int low, char *end): in decimal.
-/ char *__sbits(int high, int low, char *end, int mask, int shift, char *digits): in base 8 or 16. `mask` has the bits that
-/ are not of the last digit, and -`shift` is the number of the bits of a digit, less 1.
+/ char *__sbits(int high, int low, char *end, int mask, int shift, int small): in base 8 or 16. `mask` has the bits that are
+/ not of the last digit, and -`shift` is the number of the bits of a digit, less 1. `small` is 040 for small letters.
 /
-/ DIV gives two decimal digits at a time, and is right for a number below 32768 times the divisor.
+/ These functions have no tables: the data of a program can be near its limit.
 
-	.globl	___sdec, ___sbits
+	.globl	___sdec, ___sbits, __hextab
 
 .text
 ___sdec:
@@ -18,7 +18,8 @@ ___sdec:
 	mov	6(sp),r0
 	beq	3f
 
-	/ more than 16 bits: the last four digits. The rest of the number goes to r3 and the stack
+	/ More than 16 bits: the last four digits. The rest of the number goes to r3 and the stack. DIV is right for a number
+	/ below 32768 times the divisor
 1:	mov	r1,-(sp)
 	mov	r0,r1
 	clr	r0
@@ -33,33 +34,27 @@ ___sdec:
 	mov	$100000,(sp)
 2:	div	$10000.,r0
 	add	r0,(sp)
-	clr	r0
-	div	$100.,r0
-	asl	r1
-	mov	pairs(r1),-(r2)
-	asl	r0
-	mov	pairs(r0),-(r2)
+	jsr	pc,four
 	mov	(sp)+,r1
 	mov	r3,r0
 	bne	1b
 
-	/ r1 has 16 bits, r0 is 0
-3:	cmp	r1,$100.
-	blo	4f
-	div	$100.,r0
-	asl	r1
-	mov	pairs(r1),-(r2)
-	mov	r0,r1
-	clr	r0
-	br	3b
-4:	asl	r1
-	mov	pairs(r1),-(r2)
-	cmp	r1,$20.
-	bhis	5f
-	inc	r2
-5:	mov	r2,r0
+	/ r1 has 16 bits
+3:	jsr	pc,digit
+	bne	3b
+	mov	r2,r0
 	mov	(sp)+,r3
 	mov	(sp)+,r2
+	rts	pc
+
+	/ the last four digits of r1, and the last one. The rest of the number stays in r1
+four:	jsr	pc,two
+two:	jsr	pc,digit
+digit:	clr	r0
+	div	$10.,r0
+	add	$60,r1
+	movb	r1,-(r2)
+	mov	r0,r1
 	rts	pc
 
 ___sbits:
@@ -72,8 +67,9 @@ ___sbits:
 	mov	16(sp),r4
 1:	mov	r1,r3
 	bic	r4,r3
-	add	22(sp),r3
+	add	$__hextab,r3
 	movb	(r3),-(r2)
+	bisb	22(sp),(r2)
 	clc
 	ror	r0
 	ror	r1
@@ -84,16 +80,3 @@ ___sbits:
 	mov	(sp)+,r3
 	mov	(sp)+,r2
 	rts	pc
-
-.data
-.even
-pairs:	<00010203040506070809>
-	<10111213141516171819>
-	<20212223242526272829>
-	<30313233343536373839>
-	<40414243444546474849>
-	<50515253545556575859>
-	<60616263646566676869>
-	<70717273747576777879>
-	<80818283848586878889>
-	<90919293949596979899>

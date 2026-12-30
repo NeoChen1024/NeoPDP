@@ -26,18 +26,14 @@ same system with the functions of [`libc.md`](libc.md) and [`libfm.md`](libfm.md
 
 | Function | Original | New | Workloads with 1 % or more | Largest part |
 |---|---|---|---|---|
-| `cret` and `csv` | 14.7 % | 13.8 % | 19 | `nroff`, `sh` and `tbl` 24 % |
-| The work of `printf` | 12.5 % | 9.6 % | 12 | `diff` 51 %, `ls -lR` 38 % |
-| The divisions of `long` | 4.3 % | 1.2 % | 6 | `tar` 6 % |
+| `cret` and `csv` | 14.4 % | 13.6 % | 19 | `nroff` 24 %, `sh` and `tbl` 23 % |
+| The work of `printf` | 13.4 % | 11.1 % | 11 | `diff` 47 %, `ls -lR` 43 % |
+| The divisions of `long` | 3.1 % | 0.6 % | 3 | `spell` 3 % |
 | `fputc` | 2.7 % | 0.0 % | 0 | |
-| `fgets` | 1.8 % | 0.7 % | 1 | `sort` 12 % |
-| `memcpy` and `bcopy` | 1.1 % | 1.2 % | 7 | `tar` 9 % |
-| `strlen` | 0.7 % | 0.7 % | 5 | `sort` 5 % |
-| `offtime`, for the date of a file | 0.5 % | 1.1 % | 2 | `ls -lR` 16 % |
-
-**[measured]** 2026-12-30, `time` in 2.11BSD on the emulator, where each instruction takes 1 µs: the kernel has 24 % of the
-time as the mean of the same workloads. It has less than 10 % for `sort`, `sed`, `awk` and `diff`, and more than 60 % for
-`sh`, `tar` and `find`.
+| `fgets` | 1.4 % | 0.6 % | 2 | `spell` 7 %, `sort` 5 % |
+| `memcpy` and `bcopy` | 0.7 % | 1.0 % | 6 | `tar` 9 % |
+| `strlen` | 0.6 % | 0.7 % | 6 | `sort` 4 % |
+| `offtime`, for the date of a file | 0.5 % | 0.9 % | 2 | `ls -lR` 13 % |
 
 ### 1. `libc`
 
@@ -50,9 +46,22 @@ time as the mean of the same workloads. It has less than 10 % for `sort`, `sed`,
 
 ### 2. The kernel
 
-The candidates are `copy`, `fmove` and `clear`, `csv` and `cret`, and `namei`. **[measured]** 2026-12-30, `kb11-core-soft`: in
-a build of the 2.11BSD kernel, 17 % of the instructions are in the kernel. Of those, 30 % copy or clear memory, 14 % are
-the entry and exit of C functions and the change of overlays, and 14 % look up file names. The patch of the disk driver in `tests/pdp11/211bsd/kernel.script` is an example.
+**[measured]** 2026-12-30, `make perf-kernel-pdp11` with the system of `make bsd-world`: the kernel has 36 % of the clocks as
+the mean of the 19 workloads with the same weight. It has less than 15 % for `awk` and `sed`, and more than 65 % for `find`,
+`tar`, `yacc` and `sh`. The functions with the most clocks:
+
+| Function | Mean part of all clocks | Largest part | Cause |
+|---|---|---|---|
+| `copy` | 3.9 % | `yacc` 29 % | It writes two registers of the memory management for each 64 bytes |
+| `fmove` | 3.8 % | `grep` 9 % | The copy between the kernel and a program |
+| `namei` | 3.5 % | `find` 27 %, `ls -lR` 20 % | It maps the buffer of the directory again for each entry |
+| `ovhndlr` and `cret` | 3.5 % | `sh` 18 % | A call between overlays writes the two registers of the page, and the return does this again |
+| `getblk` | 1.4 % | `tar` 4 % | |
+| `sureg` and `mapin` | 1.8 % | `find` 6 % | Registers of the memory management |
+
+A write to such a register needs about 20 clocks on the core, because all instructions before it must end first. So `copy` and
+`namei` are the first candidates, and then the changes of overlays. [`debugger.md`](debugger.md) has the tools to find an
+error. The patch of the disk driver in `tests/pdp11/211bsd/kernel.script` is an example of a change.
 
 ### 3. Ports
 

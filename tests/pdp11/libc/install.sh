@@ -7,7 +7,7 @@
 here=`pwd`
 libc=/usr/src/lib/libc
 stdio=$libc/stdio crt=$libc/pdp/crt libm=/usr/src/usr.lib/libom libkern=/usr/src/lib/libkern
-for i in $stdio $crt $libm $libkern; do
+for i in $libc $stdio $crt $libm $libkern; do
 	if test -d $i/orig; then
 		echo "$i/orig is there: nothing done"
 		exit 1
@@ -25,6 +25,11 @@ for i in aldiv alrem ldiv lrem uldiv ulrem ftoul lassign digits sput fputc putc;
 done
 sed -e 's/ ultof\.s$/ ultof.s ftoul.s lassign.s digits.s sput.s fputc.s putc.s/' \
 	-e 's/ ultof\.o$/ ultof.o ftoul.o lassign.o digits.o sput.o fputc.o putc.o/' orig/Makefile >Makefile
+
+# `ld` reads the table of contents of a library until it finds nothing new. Its time is lower if the members that a function
+# needs are behind it. The Makefile puts pfcom.o, vfprintf.o and fpfcom.o together, and here they also go before digits.o.
+cd $libc || exit 1
+sed -e '/ma vfprintf\.o/p' -e 's/ma vfprintf\.o \(.*\.a\)/mb digits.o \1 pfcom.o vfprintf.o/' orig/Makefile >Makefile
 
 # The kernel cannot use floating point: its library keeps the old divisions, which have code for it.
 cd $libkern || exit 1

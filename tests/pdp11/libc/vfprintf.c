@@ -1,6 +1,7 @@
 /*
  * The work of printf for 2.11BSD (docs/pdp11/libc.md). It has the interface of the file of the system with this name: __pfcom
- * is there if a program uses floating point. The size counts: the programs with overlays have few bytes left.
+ * is there if a program uses floating point. The size counts: a program can be
+ * near the limit of its code or of its data.
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -11,52 +12,42 @@
 
 /* digits.s: they write before `end` and return the first character */
 extern char *__sdec(int high, int low, char *end);
-extern char *__sbits(int high, int low, char *end, int mask, int shift, char *digits);
+extern char *__sbits(int high, int low, char *end, int mask, int shift, int small);
 /* sput.s */
 extern void __sput(char *text, int count, struct prinfo *p);
 extern void __spad(int c, int count, struct prinfo *p);
 
-/* what a character of a conversion is */
+/* What a character of a conversion is: a flag of local.h with FLAG, or one of these. */
+#define FLAG	0100
+#define IGNORE	FLAG
 #define OTHER	0
-#define MINUS	1
-#define PLUS	2
-#define SPACE	3
-#define SHARP	4
-#define ZERO	5
-#define DIGIT	6
-#define STAR	7
-#define POINT	8
-#define LONG	9
-#define IGNORE	10
-#define CAPITAL	11	/* D, O and U: with a long */
-#define SIGNED	12
-#define UNSIGNED 13
-#define OCTAL	14
-#define HEX	15
-#define POINTER	16
-#define CHAR	17
-#define STRING	18
-#define COUNT	19
-#define FLOAT	20
-#define END	21
+#define ZERO	1
+#define DIGIT	2
+#define STAR	3
+#define POINT	4
+#define CHAR	5
+#define STRING	6
+#define COUNT	7
+#define FLOAT	8
+#define SIGNED	9	/* from here on an integer */
+#define UNSIGNED 10
+#define OCTAL	11
+#define HEX	12
+#define POINTER	13
 
 /* the hexadecimal digits, also for acvt.c */
 char _hextab[] = "0123456789ABCDEF";
 
+/* a capital letter is as the small one */
 static char kind[] = {
-	END, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-	SPACE, 0, 0, SHARP, 0, 0, 0, 0, 0, 0, STAR, PLUS, 0, MINUS, POINT, 0,
-	ZERO, DIGIT, DIGIT, DIGIT, DIGIT, DIGIT, DIGIT, DIGIT,
-	DIGIT, DIGIT, 0, 0, 0, 0, 0, 0,
-	/* @ A to O */
-	0, FLOAT, 0, 0, CAPITAL, FLOAT, FLOAT, FLOAT, 0, 0, 0, 0, IGNORE, 0, 0, CAPITAL,
-	/* P to _ */
-	0, 0, 0, 0, 0, CAPITAL, 0, 0, HEX, 0, 0, 0, 0, 0, 0, 0,
 	/* ` a to o */
-	0, FLOAT, 0, CHAR, SIGNED, FLOAT, FLOAT, FLOAT, IGNORE, SIGNED, LONG, 0, LONG, 0, COUNT, OCTAL,
+	0, FLOAT, 0, CHAR, SIGNED, FLOAT, FLOAT, FLOAT,
+	IGNORE, SIGNED, FLAG|MLONG, 0, FLAG|MLONG, 0, COUNT, OCTAL,
 	/* p to DEL */
-	POINTER, 0, 0, STRING, IGNORE, UNSIGNED, 0, 0, HEX, 0, IGNORE, 0, 0, 0, 0, 0
+	POINTER, 0, 0, STRING, IGNORE, UNSIGNED, 0, 0, HEX, 0, IGNORE, 0, 0, 0, 0, 0,
+	/* the space to ? */
+	FLAG|FSPC, 0, 0, FLAG|FALT, 0, 0, 0, 0, 0, 0, STAR, FLAG|FPLUS, 0, FLAG|FLADJ, POINT, 0,
+	ZERO, DIGIT, DIGIT, DIGIT, DIGIT, DIGIT, DIGIT, DIGIT, DIGIT, DIGIT, 0, 0, 0, 0, 0, 0
 };
 
 int
@@ -74,13 +65,13 @@ __svfprintf(FILE *iob, const char *fmt, va_list ap)
 		} w;
 	} value;
 	char sign[2];
-	int number[SIZE / 2];	/* so that its end is even */
+	char number[SIZE];
 
 	pri.nwrtn = 0;
 	pri.iob = iob;
 	pri.app = &ap;
 	pri.nallo = SIZE;
-	pri.bend = (char *)number + SIZE;
+	pri.bend = number + SIZE;
 again:
 	end = p = (char *)fmt;
 	do
@@ -98,21 +89,17 @@ again:
 next:
 	c = *p++;
 	fmt = p;
-small:
-	what = c < 0 ? OTHER : kind[c];
+	if (c < ' ') {
+		if (c == 0)
+			return (pri.nwrtn);
+		what = OTHER;
+	} else
+		what = kind[c & 0100 ? c & 037 : c];
+	if (what & FLAG) {
+		pri.flags |= what & ~FLAG;
+		goto next;
+	}
 	switch (what) {
-	case MINUS:
-		pri.flags |= FLADJ;
-		goto next;
-	case PLUS:
-		pri.flags |= FPLUS;
-		goto next;
-	case SPACE:
-		pri.flags |= FSPC;
-		goto next;
-	case SHARP:
-		pri.flags |= FALT;
-		goto next;
 	case POINT:
 		pri.flags |= NDFND;
 		pri.ndigit = 0;
@@ -144,23 +131,6 @@ size:
 			width = c;
 		}
 		goto next;
-	case CAPITAL:
-		pri.flags |= MLONG;
-		c += 'a' - 'A';
-		goto small;
-	case LONG:
-		pri.flags |= MLONG;
-	case IGNORE:
-		goto next;
-
-	case POINTER:
-		pri.flags |= FALT;
-	case SIGNED:
-	case UNSIGNED:
-	case OCTAL:
-	case HEX:
-		break;
-
 	case STRING:
 		end = p = va_arg(ap, char *);
 		if (pri.flags & NDFND) {
@@ -180,28 +150,30 @@ size:
 		p = __pfcom(c, &pri);
 		end = pri.bend;
 		goto prefix;
-	case END:
-		return (pri.nwrtn);
 	case CHAR:
 		c = va_arg(ap, int);
 		goto one;
-	default:
+	case OTHER:
 		/* also %% */
 		width = 0;
 one:
-		p = (char *)number;
+		p = number;
 		*p = c;
 		end = p + 1;
 		goto text;
 	}
 
-	/* an integer */
+	/* an integer. D, O and U are for a long */
+	if (c < 'X')
+		pri.flags |= MLONG;
 	value.w.low = va_arg(ap, int);
 	value.w.high = what == SIGNED && value.w.low < 0 ? -1 : 0;
 	if (pri.flags & MLONG) {
 		value.w.high = value.w.low;
 		value.w.low = va_arg(ap, int);
 	}
+	if (what == POINTER)
+		pri.flags |= FALT;
 	if (what != SIGNED)
 		pri.flags &= ~(FPLUS|FSPC);
 	else if (value.w.high < 0) {
@@ -219,9 +191,9 @@ one:
 			pri.flags ^= FALT|CHEX;
 			sign[1] = c;
 		}
-		p = __sbits(value.w.high, value.w.low, end, ~15, -3, c == 'x' ? "0123456789abcdef" : _hextab);
+		p = __sbits(value.w.high, value.w.low, end, ~15, -3, c & 040);
 	} else
-		p = __sbits(value.w.high, value.w.low, end, ~7, -2, _hextab);
+		p = __sbits(value.w.high, value.w.low, end, ~7, -2, 0);
 	if (pri.flags & NDFND) {
 		pri.flags &= ~FZERO;
 		/* 0 with the precision 0 has no digit */

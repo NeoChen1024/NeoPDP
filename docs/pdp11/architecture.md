@@ -87,35 +87,20 @@ route add default 10.0.2.2 1
 
 ## 2.11BSD
 
-Tests use 2.11BSD patch level 500. `make references` fetches the installation tape, and `make bsd-install` builds two RP06 disk images in `build/211bsd-install/` (a one-time step taking a few minutes):
+Tests use 2.11BSD patch level 500 from two installation tapes, which `make references` fetches. Each one becomes an RP06 disk image in `build/211bsd-install/`, in less than a minute:
 
-| Image | Contents |
-|---|---|
-| `system.dsk` | Stock distribution with `GENERIC` kernel (TM11, RK11, RH70; no networking) |
-| `net.dsk` | Same system with a custom kernel enabling DEUNA, SLIP, DZ11 (`tty00`–`tty07` logins), NAT addresses, and `/tmp` on a RAM disk |
-
-`tests/pdp11/211bsd/install.script` follows *Installing and Operating 2.11BSD on the PDP-11* (November 2026, chapter 2) from `boot tape` through `fsck`, using the standard RP06 partition layout. Running the same script on SIMH from the same tape produces identical file contents **[measured]** (2026-12-27), differing only in timestamps and unused directory-entry padding bytes.
-
-`kernel.script` derives the custom kernel from the `EXAMPLE` config and adjusts the enabled devices. Because `config`'s default overlay layout overflows, the script redistributes object files across overlays.
-
-The script also changes the sources of the kernel with the `sed` files in `tests/pdp11/211bsd/kernel/`. The original of each source is saved with the suffix `.dist`:
-
-| File | Source | Change |
+| Image | Tape | Contents |
 |---|---|---|
-| `xp.sed` | `pdpuba/xp.c` | One interrupt for each disk transfer in place of two, and seven register writes fewer. On multi-drive systems, the stock driver first issues a rotational search, so that a mechanical disk can seek while another drive transfers. Disk transfers here have no rotational latency. The driver writes the drive number and the high address bits only if they change |
-| `namei.sed` | `sys/ufs_namei.c` | A directory search maps its buffer once for each block, not once for each entry |
-| `copy.sed` | `pdp/mch_click.s` | The copy of physical memory moves its two pages after 8 KiB, not after 64 bytes. The pages still end with the last byte of the copy |
+| `net.dsk` (`make bsd-install`) | The release of [2.11BSD for NeoKB11](https://github.com/NeoChen1024/2.11BSD) that `third-party.lock` pins | Faster libraries ([`libc.md`](libc.md), [`libfm.md`](libfm.md)) in all programs, a kernel with DEUNA, SLIP and DZ11 (`tty00`–`tty07` logins), NAT addresses, and `/tmp` on a RAM disk |
+| `system.dsk` | The distribution from TUHS | Stock system with `GENERIC` kernel (TM11, RK11, RH70; no networking). The tests compare the other system with it |
 
-The last two avoid writes to PARs and PDRs: on the core in the PL, younger loads wait for such a write ([`core.md`](core.md)). No patch removes a check of the kernel or of the memory management.
+The [2.11BSD repository](https://github.com/NeoChen1024/2.11BSD) is the primary source of all changes to the system. Its `README.md` lists them, and its `tools/` make the tape. No patch removes a check of the kernel or of the memory management. Two kernel patches avoid writes to PARs and PDRs: on the core in the PL, younger loads wait for such a write ([`core.md`](core.md)).
 
-The custom kernel enables a 1 MiB RAM disk for `/tmp` so compiler temporary files stay in memory. `/etc/rc` recreates the filesystem on every boot. A kernel build uses at most 223 KiB of `/tmp`. If total RAM is too small (such as `--memory 1024`), the kernel prints `ram: nospace` and falls back to the root filesystem. At 1472 KiB and 1600 KiB, the RAM disk leaves too little free RAM for userspace and boot fails; use either at most 1280 KiB or at least 2048 KiB.
+`tests/pdp11/211bsd/install.script` follows *Installing and Operating 2.11BSD on the PDP-11* (November 2026, chapter 2), using the standard RP06 partition layout. `original.script` and `neokb11.script` do the rest for each tape, up to `fsck`. Running the script for the distribution on SIMH produces identical file contents **[measured]** (2026-12-27), differing only in timestamps and unused directory-entry padding bytes.
 
-The script also updates these guest configuration files:
+The kernel enables a 1 MiB RAM disk for `/tmp` so compiler temporary files stay in memory. `/etc/rc` recreates the filesystem on every boot. A kernel build uses at most 223 KiB of `/tmp`. If total RAM is too small (such as `--memory 1024`), the kernel prints `ram: nospace` and falls back to the root filesystem. At 1472 KiB and 1600 KiB, the RAM disk leaves too little free RAM for userspace and boot fails; use either at most 1280 KiB or at least 2048 KiB.
 
-- `/etc/dtab`: registers the second DL11 at vector `310`.
-- `/etc/rc.conf` and `/etc/hosts`: configure NAT IP addresses; `/etc/rc.conf` also sets `RAMSIZE` (in KiB), `/etc/fstab` mounts the RAM disk, and `/etc/rc` updates obsolete `mkfs` arguments.
-- `/etc/hosts.allow`: permits connections from the host gateway (the stock distribution rejects unknown hosts).
-- `/etc/resolv.conf`: renamed to `/etc/resolv.conf.dist` because the stock file queries public DNS servers and tests run offline. Rename it back to enable external DNS resolution.
+`/etc/hosts.allow` of `net.dsk` permits connections from the host gateway only. Its name server file is `/etc/resolv.conf.dist`, because the stock file queries public DNS servers and tests run offline. Rename it to `/etc/resolv.conf` to enable external DNS resolution.
 
 The 2.11BSD boot loader always requires a disk on unit 0 even when booting from unit 1; without unit 0, the kernel fails to boot **[measured]** (2026-12-27).
 
@@ -195,7 +180,7 @@ Verification follows the same three-pillar approach as NeoKS10 ([`verification.m
 | `make diag-pdp11` | Runs DEC diagnostics for CPU, MMU, Unibus map, FPU, KW11-L, DL11, DZ11, and RH70 on `kb11-machine` from a local XXDP+ RL01 image |
 | `make rt11-boot` | Scripted RT-11SJ V04.00C sessions on `neokb11`: Dungeon, file operations, and tape I/O |
 | `make unix-boot` | Scripted Unix V5 sessions on `neokb11`: assembler, sort, editor, clock, floating-point BASIC, self-hosted kernel build and boot, and a TM11 `tp` tape build |
-| `make bsd-install` | Scripted installation of 2.11BSD from tape onto an RP06, plus building the networked kernel |
+| `make bsd-install` | Scripted installation of 2.11BSD for NeoKB11 from its tape onto an RP06 |
 | `make bsd-boot` | Scripted 2.11BSD session on `neokb11`: C compiler, creating and checking an RP07 filesystem, writing two tapes, and booting from the first tape |
 | `make bsd-lines` | Connects 8 concurrent Telnet clients across all DZ11 lines in 2.11BSD (`--pace normal`), verifying echo, file round-trips, and clean session teardown on disconnect |
 | `make bsd-net` | Exercises 2.11BSD TCP/IP over both SLIP and DEUNA (`--pace normal`): FINGER, echo server, inbound TELNET and FTP from the host, and outbound TELNET to the host |

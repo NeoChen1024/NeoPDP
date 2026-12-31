@@ -4,7 +4,7 @@ Four benchmark programs run under 2.11BSD using two compilers: the native 2.11BS
 
 ## Results
 
-**[measured]** 2026-12-30, 2.11BSD on `net.dsk`, PL core at 100 MHz, median of three runs. The PC is a Ryzen 7 5700X3D running `kb11-core-soft` (PC numbers for CoreMark and GCC builds are from a single run).
+**[measured]** 2026-12-30, 2.11BSD with the libraries of the distribution, PL core at 100 MHz, median of three runs. The PC is a Ryzen 7 5700X3D running `kb11-core-soft` (PC numbers for CoreMark and GCC builds are from a single run).
 
 | Program | PL core, `cc -O` | PL core, GCC `-O2` | PL core, GCC `-O3` | PC, `cc -O` | PC, GCC `-O2` | Real PDP-11, `cc -O` |
 |---|---|---|---|---|---|---|

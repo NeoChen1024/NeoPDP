@@ -78,15 +78,14 @@ The new functions must not be much larger than the old ones, for two reasons:
 ## The order in the library
 
 `ld` reads the table of contents of a library again and again, until it finds nothing new. A program links faster if each
-file is before the files that it needs. The Makefile of the library puts `vfprintf.o` at a good place, and `install.sh` adds a
-line that also puts it before `digits.o` and `sput.o`. Without this line, `ld` has 45 % more instructions for a small program
-**[measured]** (2026-12-30, `neokb11-exec --stats`). `make bsd-world` compares the number of passes for each function with that
-of the old library.
+file is before the files that it needs. The Makefile of the library puts `vfprintf.o` before `digits.o` and
+`sput.o`, too. If these two come first, `ld` has 45 % more instructions for a small program **[measured]** (2026-12-30,
+`neokb11-exec --stats`).
 
 ## The kernel
 
 The library of the kernel, `libkern.a`, comes from the same sources. The kernel cannot use floating point, and the files of
-the system have other code for it. `install.sh` thus gives the old files to `libkern.a`.
+the distribution have other code for it. So `libkern.a` keeps the old divisions.
 
 ## Differences
 
@@ -100,19 +99,11 @@ the system have other code for it. `install.sh` thus gives the old files to `lib
 
 ## Installation
 
-`install.sh` runs in 2.11BSD, in a directory with these files and those of [`libfm`](libfm.md). It puts them into the
-sources of the system, `/usr/src/lib/libc` and `/usr/src/usr.lib/libom`. The old files go to directories with the name
-`orig`. Then `make build` and `make installsrc` in `/usr/src` make the libraries and all programs again. This is necessary
-because a program of 2.11BSD contains its copy of the functions.
+[2.11BSD for NeoKB11](https://github.com/NeoChen1024/2.11BSD) has these functions and those of [`libfm`](libfm.md) in its
+sources (`usr/src/lib/libc` and `usr/src/usr.lib/libom`). All its programs are built with them, because a program of 2.11BSD
+contains its copy of the functions. `make bsd-install` installs this system.
 
-`make bsd-world` does this in the emulator, on a copy of the disk, `build/211bsd-install/fast.dsk`. It takes about half an
-hour, and 13 minutes on the core in the PL **[measured]** (2026-12-30, 67.4 billion instructions). The target fails in these cases:
-
-- A program does not compile or link.
-- `ld` needs more passes than with the old library.
-- The library of the kernel is not the same as before.
-- A program of the new system gives another output than that of the original system, in the scripts of
-  [`make exec-pdp11`](exec.md).
+`make exec-pdp11` ([`exec.md`](exec.md)) compares the output of its programs with that of the programs of the distribution.
 
 ## Test
 

@@ -29,7 +29,7 @@ def main():
     lines = [
         "sh three.sh -priv >self.log 2>&1; echo status $?",
         "(cd three; make install) >>self.log 2>&1; echo status $?",
-        "cd /usr/src/sys/NEOKB11; make clean >/dev/null",
+        "cd /usr/src/sys/conf; ./config NEOKB11 && cd ../NEOKB11; echo status $?",
         f'make CC=\\"{KERNEL}\\" >/usr/b/kernel.log 2>&1; echo status $?',
         "make install >/dev/null; echo status $?; size unix netnix; cp unix netnix /usr/b; make clean >/dev/null",
         "cd /usr/b; tar cf /dev/rmt0 *.log unix netnix three/k? three/kb11cc; cd /; rm -r /usr/b",
@@ -44,7 +44,7 @@ def main():
         keep=out.with_suffix(".new"),
     )
     wrong = [f"{f.name}: {line}" for f in sorted(logs.glob("*.log")) for line in errors(f.read_text("latin1"))]
-    if text.count("\nstatus 0\n") != 4 or "the second and the third compiler are the same" not in (logs / "self.log").read_text():
+    if text.count("\nstatus 0\n") != 5 or "the second and the third compiler are the same" not in (logs / "self.log").read_text():
         wrong.append("a command failed")
     if wrong:
         sys.exit("\n".join([*wrong[:20], text]))

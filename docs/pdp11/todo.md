@@ -61,9 +61,9 @@ same system with the functions of [`libc.md`](libc.md) and [`libfm.md`](libfm.md
 
 ### 2. The kernel
 
-`tests/pdp11/211bsd/kernel/` has the changes that are done ([2.11BSD](architecture.md#211bsd)).
+[2.11BSD for NeoKB11](https://github.com/NeoChen1024/2.11BSD) has the changes that are done.
 
-**[measured]** 2026-12-31, `kernel.py --samples 96` with the system of `make bsd-world`: the kernel has 33 % of the clocks as
+**[measured]** 2026-12-31, `kernel.py --samples 96` with the system of `make bsd-install`: the kernel has 33 % of the clocks as
 the mean of the 19 workloads with the same weight. It has less than 15 % for `awk` and `sed`, and more than 70 % for `find`,
 `tar` and `yacc`. The functions with the most clocks:
 
@@ -96,14 +96,30 @@ has third-party programs in `/usr/src/new` and `/usr/src/local`.
 compiles itself and the kernel (`make native-pdp11`). It does not yet take the place of `cc` in the system.
 
 Its linker, `kld`, writes the same programs as `ld`. With `-lto`, it optimizes a complete program: it removes functions that the
-program does not reach, and gives functions with known callers a faster convention. All programs of 2.11BSD fit then. The next
-steps are functions of other files in the place of their calls, overlays that `kld` divides itself, an own preprocessor, and
-`kb11cc` in the place of `cc`. Its
-[`docs/linker.md`](https://github.com/NeoChen1024/kb11cc/blob/master/docs/linker.md) has the measurements and the steps.
+program does not reach, and gives functions with known callers a faster convention. All programs of 2.11BSD fit then.
+Its preprocessor, `kcpp`, can take the place of `/lib/cpp`. The next step is `kb11cc` in the place of `cc`
+(`make bsd-cc`, [`exec.md`](exec.md)).
+[`docs/linker.md`](https://github.com/NeoChen1024/kb11cc/blob/master/docs/linker.md) has the measurements and the other steps.
+
+### 5. Temporary paged memory (`libtmpmem`)
+
+Large programs or ports can exceed the 64 KiB data space of a toolchain pass (`kld`, `klto`, `kcpp`, or `kas`) or user
+program. Rather than using the 2.11BSD-only `libvmf`, a proposed portable C89 library (`libtmpmem`) pages large tables to a
+temporary file. On 2.11BSD, this file uses the 1 MiB `/tmp` RAM disk (or `TMPDIR` as fallback):
+
+- **Append-only blob pool (`tm_blob`).** Stores string pools, macro bodies, inline IR, and debug strings. Full pages flush
+  sequentially and become read-only, avoiding dirty tracking and writeback.
+- **Fixed-size paged array (`tm_vec`).** Stores symbol and relocation tables with elements aligned inside a page so no entry
+  crosses a boundary. Separate read (`tm_ro`) and write (`tm_mut`) calls mark dirty pages automatically, with a small tag
+  cache for fast hits.
+- **Portability and safety.** The library unlinks its backing file on open so crashes leave no temporary files. On a host
+  computer, a large cache avoids swapping, while a 1-page stress mode with AddressSanitizer catches stale pointers.
+- **Scope.** Targets large symbol tables, string pools, macro stores, and ports. Hot arrays in `k2` and `k4` keep plain
+  memory and statement-level splitting (`piece.c`).
 
 ### Open questions
 
-- Where the patches and the ports are: in this repository, or in a separate repository for 2.11BSD.
+- Where the ports are: in this repository, or in that of 2.11BSD.
 - Which ports are first.
 
 ## A debugger
@@ -150,6 +166,35 @@ Unix V5, and an overlay is looked for only if the file of the names has overlays
 
 The structures of a system, for example the processes of 2.11BSD or the monitor of RT-11, stay out of the emulator. A script
 can read them through the control socket, with `sym find` and `mem peek`.
+
+### 4. Debug tables and `kdb`
+
+`kb11cc -priv` and the private convention of `kld` omit the `csv` frame and can reuse `R5` as a general register. `bt` and
+`finish` then lose the `R5` chain, and 2.11BSD itself has only `adb` without source lines or C types. A proposed debug
+format and two `kdb` front ends address both with no runtime cost to the guest.
+
+**Shared `a.out` tail sections.** Behind the string table of an `a.out` file, `kld` can append tagged `(magic, length)`
+sections beside any LTO IR section. The 2.11BSD kernel and `/boot` ignore this tail, so guest RAM and runtime overhead are
+zero. `kb11cc -g` and `kas` supply three incremental tables:
+
+- **ORC-style unwind table.** Because PDP-11 functions have no variable-length stack allocations, the `SP` offset to the
+  return address is known at each PC. A sorted per-overlay table holds 4-byte entries: PC, base kind (`SP`, `R5`, or trap),
+  saved `R2`–`R5` mask, and `SP` word offset. A debugger binary-searches it to unwind mixed `csv` and frameless calls,
+  including prologues, argument pushes, and shared tails. `longjmp` does not use this table: `setjmp` saves registers
+  directly in `jmp_buf`. Without toolchain changes, static `SP` scanning in `kb11-debug` is a less exact fallback.
+- **Compact line table.** Delta-encoded `(PC, file, line)` records enable source listing, `file:line` breakpoints, and line
+  stepping under both `-O0` and `-O`.
+- **Mini-BTF type and variable table.** A compact C type table (structs, fields, offsets, and bitfields) plus variable
+  locations enables typed display (`p *bp`). Local locations are exact under `-O0` (frame slots). Tracking register live
+  ranges under `-O` is a later step.
+
+**Two `kdb` front ends sharing the format:**
+
+- **Host/PS `kdb` (control socket).** Connects to `neokb11` over the JSON control socket to debug both the kernel and
+  userland with hardware breakpoints, watchpoints, and trace. It keeps 2.11BSD kernel views (`ps`, buffers, overlays)
+  outside the emulator, and can provide a TUI or a Debug Adapter Protocol adapter.
+- **Native 2.11BSD `kdb` (`ptrace`).** Runs inside 2.11BSD as a replacement for `adb` on userland programs and `/dev/kmem`.
+  It reads the `a.out` tail tables on demand with `lseek` and binary search to fit inside 64 KiB D-space.
 
 ## The core
 

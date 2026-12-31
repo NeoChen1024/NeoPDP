@@ -245,7 +245,7 @@ The PS/PL boundary follows NeoKS10 ([`../pdp10/core.md`](../pdp10/core.md), "PS 
 | 2.11BSD, `tape` | 2.22 MIPS | 47.4 MIPS | 0.75 |
 | 2.11BSD, `session` | 2.23 MIPS | 46.3 MIPS | 0.83 |
 
-Time breakdown on the system of `make bsd-world` **[measured]** (2026-12-31, `--pace fast`). The build is `make unix` for the kernel. The file work is `tar`, `find`, `ls -lR` and `rm -r` on `/usr/src` and `/usr`:
+Time breakdown on the system of `make bsd-install` **[measured]** (2026-12-31, `--pace fast`). The build is `make unix` for the kernel. The file work is `tar`, `find`, `ls -lR` and `rm -r` on `/usr/src` and `/usr`:
 
 | Phase | Kernel build | File work |
 |---|---|---|

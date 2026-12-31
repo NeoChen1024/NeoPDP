@@ -74,13 +74,14 @@ oracle-pdp11: ## Get SIMH from the network and build its PDP-11 with the trace h
 # their path of the site.
 TRAILING_EDGE = https://pdp-10.trailing-edge.com/
 TUHS          = https://www.tuhs.org/
+GITHUB        = https://github.com/
 # $(call curl-site,DIRECTORY,URL)
 define curl-site
 	@for p in $$(grep -v '^#' third-party.lock | sed -n 's|^[0-9a-f]*  $(2)||p'); do \
 	    f=references/$(1)/$$p; \
 	    test -f $$f && continue; \
 	    mkdir -p $$(dirname $$f) && echo "curl $$p" \
-	        && curl -s -f -A "Mozilla/5.0" -o $$f $(2)$$p || exit 1; \
+	        && curl -s -f -L -A "Mozilla/5.0" -o $$f $(2)$$p || exit 1; \
 	done
 endef
 .PHONY: references
@@ -92,9 +93,11 @@ references: ## Get the files of third-party.lock from the network, and check the
 	    references/bitsavers/
 	$(call curl-site,trailing-edge,$(TRAILING_EDGE))
 	$(call curl-site,tuhs,$(TUHS))
+	$(call curl-site,github,$(GITHUB))
 	@grep -v '^#' third-party.lock \
 	    | sed -e 's|https://bitsavers.org/|references/bitsavers/|' \
 	          -e 's|$(TRAILING_EDGE)|references/trailing-edge/|' \
 	          -e 's|$(TUHS)|references/tuhs/|' \
+	          -e 's|$(GITHUB)|references/github/|' \
 	    | sha256sum --quiet -c -
 	@echo "references: all files match third-party.lock"

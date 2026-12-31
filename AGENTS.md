@@ -193,8 +193,10 @@ command line or in `local.mk`, which git ignores:
 | `KB11_RT11` | An RK05 image of RT-11 |
 | `KB11_UNIX` | An RK05 image of Unix V5 |
 
-The tests of 2.11BSD need no such variable. `make references` gets the installation tape,
-and `make bsd-install` makes the disks from it. The other targets do this if it is necessary.
+The tests of 2.11BSD need no such variable. `make references` gets two installation tapes: that of the distribution, and that
+of <https://github.com/NeoChen1024/2.11BSD>, which has all changes of the system for this machine. `make bsd-install` makes
+the disk from the second one. The other targets make the disks that they need. `third-party.lock` and the `Makefile` name the
+release of this tape.
 
 - `make -j verify` runs `make check` and the rows of both machines as parallel jobs,
   after one build of the test programs. It continues after a failure and prints the
@@ -240,9 +242,6 @@ and `make bsd-install` makes the disks from it. The other targets do this if it 
   `make check-gcc-pdp11` tests it with random programs. These targets are not rows of the table above.
 - `make libc-pdp11` builds the functions of `tests/pdp11/libc/` for `libc` in `neokb11-exec` and tests them
   (`docs/pdp11/libc.md`). Run it after a change there.
-- `make bsd-world` puts the functions of `tests/pdp11/libc/` and `tests/pdp11/libfm/` into the sources of 2.11BSD, which then
-  builds itself again. It takes about half an hour. Run it after a change of these functions: a program with overlays can be
-  too large then.
 - `make libfm-pdp11` builds the mathematical functions of `tests/pdp11/libfm/` in `neokb11-exec` and tests them
   (`docs/pdp11/libfm.md`). Run it after a change there. `make libfm-clocks-pdp11` gives their clocks on the core.
 - `make exec-pdp11` runs programs of 2.11BSD in `neokb11-exec` and in 2.11BSD on the emulator. Their outputs and files must be
@@ -250,7 +249,9 @@ and `make bsd-install` makes the disks from it. The other targets do this if it 
 - `make system-pdp11` builds all programs of 2.11BSD with `kb11cc` and compares their outputs with those of the programs from the
   compiler of 2.11BSD. Then they build the system again (`docs/pdp11/exec.md`). Run it after a change of `kb11cc`.
 - `make native-pdp11` lets `kb11cc` compile itself and the kernel in 2.11BSD, and tests this kernel (`docs/pdp11/exec.md`). Run
-  it after a change of `kb11cc` or of `tests/pdp11/211bsd/kernel/`.
+  it after a change of `kb11cc`.
+- `make bsd-cc` puts `kb11cc` in the place of the compiler of 2.11BSD, which then builds itself again (`docs/pdp11/exec.md`). It
+  needs the disk of `make native-pdp11`.
 - `make perf-exec-pdp11` gives the clocks of the user mode of 19 common workloads of 2.11BSD on the core, by function. Give its
   output before and after a change of a library of 2.11BSD that is for speed. `WORKLOADS` selects some of them.
 - `make perf-kernel-pdp11` runs the same workloads in 2.11BSD on the complete machine and gives the clocks of the kernel on the

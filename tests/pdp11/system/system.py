@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The complete 2.11BSD from another C compiler, for `make system-pdp11`. All of it runs in neokb11-exec.
 
-Four systems build all programs of /usr/src: `cc` with the compiler of 2.11BSD, `new` with kb11cc, `lto` with kb11cc -lto and
-its linker, and `tools` with the compiler of 2.11BSD again, but with the programs of `new`: its shell, make, compiler,
+Four systems build all programs of /usr/src: `cc` with the compiler of 2.11BSD, `new` with kb11cc, `lto` with kb11cc -lto, its
+preprocessor and its linker, and `tools` with the compiler of 2.11BSD again, but with the programs of `new`: its shell, make, compiler,
 assembler, linker, yacc and so on. Then:
 
 1. `new` and `lto` have each program that `cc` has.
@@ -11,7 +11,7 @@ assembler, linker, yacc and so on. Then:
 
 Usage: system.py --out DIR --neokb11 PROGRAM --exec PROGRAM --disk DSK --root DIR --kb11cc DIR [--jobs N] [--only STEP...]
 
-DSK and DIR are from `make bsd-world`, and --kb11cc is the repository of the compiler after its `make`. The steps are
+DSK and DIR are the disk of `make bsd-install` and its files, and --kb11cc is the repository of the compiler after its `make`. The steps are
 sources, compiler, cc, new, tools, check (the first three systems), lto, and check-lto. Without --only, all of them run, in some minutes on a computer with many cores.
 """
 
@@ -36,17 +36,6 @@ import perf  # noqa: E402
 PATH = "PATH=/bin:/usr/bin:/usr/ucb:/sbin:/usr/sbin:/etc"
 TIME = 567993600  # for all files of a script
 MAGIC = (0o405, 0o407, 0o410, 0o411, 0o430, 0o431)
-
-# Lines that kb11cc does not take, or that depend on what is on the stack.
-EDITS = [
-    ("ucb/tn3270/datastream.c", "count - = (1 + i);", "count -= (1 + i);"),
-    ("ucb/pascal/pxp/pmon.c", "inf.bp -= inf.off;", "inf.bp -= (int)inf.off;"),
-    ("ucb/pascal/pxp/pmon.c", "pxp.buf -= inf.off;", "pxp.buf -= (int)inf.off;"),
-    # one argument too few: the kernel writes the time zone to an address from the stack
-    ("bin/dd.c", "gettimeofday(&tstart);", "gettimeofday(&tstart, (struct timezone *)0);"),
-    # 8 words into a structure of 7: the word behind it is another variable, and which one depends on the linker
-    ("ucb/pascal/pxp/yycopy.s", "$8.,r2", "$7.,r2"),
-]
 
 # Programs with overlays that have no room for a larger text (`Known limits` in docs/design.md of kb11cc).
 FULL = {
@@ -133,8 +122,8 @@ class System:
         with ThreadPoolExecutor(self.a.jobs) as pool:
             list(pool.map(lambda j: self.job(*j), jobs))
 
-    def build(self, compiler=None, tools=None, linker=False):
-        """The system from its sources. `compiler` is the line of a shell script for /bin/cc. With `linker`, kld is /bin/ld."""
+    def build(self, compiler=None, tools=None, own=False):
+        """The system from its sources. `compiler` is the line of a shell script for /bin/cc. With `own`, kcpp is /lib/cpp and kld is /bin/ld."""
         start = time.time()
         shutil.rmtree(self.top, ignore_errors=True)
         self.logs.mkdir(parents=True)
@@ -144,16 +133,16 @@ class System:
         if compiler:
             library = self.root / "usr/local/lib/kb11cc"
             library.mkdir(parents=True)
-            for p in "k1", "k2", "k3", "k4", "kld", "klto":
+            for p in "kcpp", "k1", "k2", "k3", "k4", "kld", "klto":
                 shutil.copy(self.a.out / "compiler" / p, library)
             (self.root / "usr/local/bin").mkdir(exist_ok=True)
             shutil.copy(self.a.out / "compiler/kb11cc", self.root / "usr/local/bin")
             (self.root / "bin/cc").unlink()
             (self.root / "bin/cc").write_text(f"#!/bin/sh\n{compiler}\n")
             (self.root / "bin/cc").chmod(0o755)
-        if linker:
-            (self.root / "bin/ld").unlink()
-            shutil.copy(self.a.out / "compiler/kld", self.root / "bin/ld")
+        for program, name in (("kcpp", "lib/cpp"), ("kld", "bin/ld")) if own else ():
+            (self.root / name).unlink()
+            shutil.copy(self.a.out / "compiler" / program, self.root / name)
         if tools:
             install(tools.src, self.root)
         libc = self.src / "lib/libc"
@@ -198,14 +187,6 @@ def install(src, root):
 def sources(a):
     """/usr/src of the disk."""
     guest.run(a.neokb11, a.disk, a.out / "guest", ["cd /usr/src; tar cf /dev/rmt0 ."], results=a.out / "src", links="tar")
-    for f, old, new in EDITS:
-        p = a.out / "src" / f
-        text, times = p.read_text("latin1"), p.stat()
-        if text.count(old) != 1:
-            sys.exit(f"{f} does not have one time: {old}")
-        p.chmod(0o644)
-        p.write_text(text.replace(old, new), "latin1")
-        os.utime(p, ns=(times.st_atime_ns, times.st_mtime_ns))
 
 
 def compiler(a):
@@ -234,10 +215,13 @@ def compiler(a):
 
 
 def complete(old, new, full):
-    """The number of programs that only `old` has."""
+    """The number of programs that only `old` has, and of links in which a pass of -lto failed."""
     missing = sorted(programs(old.src) - programs(new.src) - full)
     print(f"programs: {len(programs(old.src))}, {len(missing)} missing: {' '.join(missing)}")
-    return len(missing)
+    failed = sorted(f.name for f in new.logs.iterdir() if "no optimization of the program" in f.read_text("latin1"))
+    if failed:
+        print(f"a pass failed in the link: {' '.join(failed)}")
+    return len(missing) + len(failed)
 
 
 def plain(data):
@@ -355,7 +339,7 @@ def main():
         "cc": old.build,
         "new": lambda: new.build(compiler='exec /usr/local/bin/kb11cc -O -trad "$@"'),
         "tools": lambda: tools.build(tools=new),
-        "lto": lambda: lto.build(compiler='exec /usr/local/bin/kb11cc -O -trad -lto "$@"', linker=True),
+        "lto": lambda: lto.build(compiler='exec /usr/local/bin/kb11cc -O -trad -lto "$@"', own=True),
     }
     for name in a.only:
         if not name.startswith("check"):

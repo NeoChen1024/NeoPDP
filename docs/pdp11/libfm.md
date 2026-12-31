@@ -9,7 +9,7 @@ functions) stay those of the system.
 
 ## Use
 
-[`libc.md`](libc.md), "Installation", gives the way into `libm.a` of a system, and into all its programs.
+[2.11BSD for NeoKB11](https://github.com/NeoChen1024/2.11BSD) has them in `libm.a` and in all its programs.
 
 If a system must keep its `libm.a`, the functions can be a second library, `libfm.a`. `make libfm-pdp11` builds it in
 [`neokb11-exec`](exec.md), tests it, and writes `build/libfm/libfm.tap`. This tape installs it:

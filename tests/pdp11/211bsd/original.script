@@ -1,0 +1,21 @@
+# The second part of install.script for the tape of the distribution. The results of fsck are those of the same steps on SIMH.
+cty send "PS1=ok:; date 2612270000; disklabel -r -B xp0 rp06\r"
+expect "\r\nok:" --steps 1000000000
+cty send "cd /dev; rm *mt*; ./MAKEDEV tm0; sync\r"
+expect "\r\nok:" --steps 1000000000
+cty send "newfs xp0g; mount /dev/xp0g /usr; umask 22; cd /usr\r"
+expect "isize = 39184\r\n" --steps 1000000000
+expect "ok:" --steps 1000000000
+cty send "mt rew; mt -f /dev/rmt12 fsf 6; tar xpbf 20 /dev/rmt12; echo status $?\r"
+expect "\r\nstatus 0\r\nok:" --steps 5000000000
+cty send "mkdir src; cd src; mt -f /dev/rmt12 fsf; tar xpbf 20 /dev/rmt12; echo status $?\r"
+expect "\r\nstatus 0\r\nok:" --steps 5000000000
+cty send "mt rew; mt -f /dev/rmt12 fsf 8; tar xpbf 20 /dev/rmt12; echo status $?\r"
+expect "\r\nstatus 0\r\nok:" --steps 5000000000
+cty send "cd /; chmod 755 / /usr /usr/src /usr/src/sys; sync; umount /dev/xp0g; fsck -t /tmp/f /dev/rxp0g\r"
+expect "\r\n10931 files, 68263 used, 86036 free\r\n" --steps 5000000000
+expect "ok:" --steps 1000000000
+# The tape has the partition h for /usr.
+cty send "sed s/xp0h/xp0g/ /etc/fstab > /tmp/f; cp /tmp/f /etc/fstab; rm /tmp/f; sync; halt\r"
+expect "halting" --steps 1000000000
+quit

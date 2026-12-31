@@ -24,7 +24,7 @@ HERE = Path(__file__).resolve().parent
 OBJECTS = "vfprintf digits sput fputc putc fgets ldiv lrem aldiv alrem uldiv ulrem ftoul lassign"
 OLD = "vfprintf fputc putc fgets ldiv lrem aldiv alrem uldiv ulrem"
 # The bytes of code and of data that all functions together can have more than the old ones. All programs with overlays link
-# with this code (`make bsd-world`).
+# with this code.
 MORE = 154, 8
 BUILD = f"""
 for i in *.s; do as -o `basename $i .s`.o $i || exit 1; done

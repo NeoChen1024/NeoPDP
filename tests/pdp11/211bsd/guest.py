@@ -6,6 +6,7 @@ import struct
 import subprocess
 import sys
 import tarfile
+import time
 from pathlib import Path
 
 RECORD = 10240  # of a tape
@@ -85,7 +86,11 @@ def run(neokb11, disk, work, lines, files=None, results=None, keep=None, limit=N
         part = results.with_name(results.name + ".part")
         shutil.rmtree(part, ignore_errors=True)
         with tarfile.open(fileobj=io.BytesIO(read_tape(work / "new.tap"))) as t:
-            t.extractall(part, filter=links)
+            # The clock of 2.11BSD can be ahead of that of this computer, and `make` in neokb11-exec compares both.
+            files, now = t.getmembers(), time.time()
+            for f in files:
+                f.mtime = min(f.mtime, now)
+            t.extractall(part, files, filter=links)
         shutil.rmtree(results, ignore_errors=True)
         part.rename(results)
     if keep:
@@ -104,13 +109,15 @@ def root(neokb11, disk, directory):
     run(neokb11, disk, directory.with_name(directory.name + ".guest"), lines, results=directory, links="tar")
     for name in "tmp", "usr/tmp", "var/tmp", "dev":
         (directory / name).mkdir(parents=True, exist_ok=True)
+    # Some programs can only be executed. In 2.11BSD, root can read them, but the user of this computer cannot.
+    for f in directory.rglob("*"):
+        if f.is_file(follow_symlinks=False) and not f.stat().st_mode & 0o400:
+            f.chmod(f.stat().st_mode & 0o7777 | 0o400)
 
 
 if __name__ == "__main__":
     match sys.argv[1:]:
         case "root", neokb11, disk, directory:
             root(*(Path(a).resolve() for a in (neokb11, disk, directory)))
-        case "tape", directory, tape:
-            write_tape(Path(tape), archive(directory))
         case _:
-            sys.exit("usage: guest.py root NEOKB11 DISK DIRECTORY\n       guest.py tape DIRECTORY TAPE")
+            sys.exit("usage: guest.py root NEOKB11 DISK DIRECTORY")

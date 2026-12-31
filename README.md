@@ -99,11 +99,11 @@ emu/target/release/neoks10-panel --control ~/its/neoks10.sock
 (cd emu && cargo build --release -p neokb11 -p neokb11-panel)
 ```
 
-2.11BSD can be installed directly from its public distribution tape. `make bsd-install` fetches the tape, installs the
-system onto an RP06 image, and builds a kernel with networking enabled (takes a few minutes):
+[2.11BSD for NeoKB11](https://github.com/NeoChen1024/2.11BSD) has an installation tape with faster libraries and a kernel for
+this machine, including networking. `make bsd-install` installs it onto an RP06 image in less than a minute:
 
 ```shell
-make references                         # also downloads the DEC manuals
+make references                         # the tape, and also the DEC manuals
 make bsd-install
 cp build/211bsd-install/net.dsk bsd.dsk
 cat > bsd.toml <<'END'

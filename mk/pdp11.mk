@@ -26,25 +26,26 @@ unix-boot: need-KB11_UNIX neokb11 ## Unix V5: a session, BASIC, a new kernel, an
 	$(call sessions,$(KB11_UNIX),$(OUT)/unix-v5,$(addprefix tests/pdp11/unix-v5/,session.script basic.script kernel.script tape.script))
 	$(call tape,$(OUT)/unix-v5,unix-v5)
 
-# 2.11BSD comes from its installation tape. install.script makes system.dsk, and
-# kernel.script makes net.dsk from it, with a kernel and the addresses for the network. That
-# takes some minutes, one time.
+# 2.11BSD comes from two installation tapes: that of the distribution (system.dsk), and that of
+# https://github.com/NeoChen1024/2.11BSD, with faster libraries, and a kernel and the files of /etc for this machine (net.dsk).
+# This takes some minutes, one time.
 BSD = $(OUT)/211bsd-install
-bsd-install: $(BSD)/net.dsk ## 2.11BSD from its installation tape, with a network: build/211bsd-install/net.dsk
+bsd-install: $(BSD)/net.dsk ## 2.11BSD for this machine from its installation tape: build/211bsd-install/net.dsk
 
-# $(call bsd-script,SCRIPT,OUTPUT) runs SCRIPT, which makes or changes new.dsk.
-bsd-script = cd $(@D) && $(NICE) $(BIN)/neokb11 --no-control --script $(CURDIR)/$(1) </dev/null >$(2) 2>&1 || \
-    { tail -n 5 $(2); echo "$(1) failed, see $(@D)/$(2)" >&2; exit 1; }
-$(BSD)/system.dsk: tests/pdp11/211bsd/install.script $(BSD_TAPE) | neokb11
-	mkdir -p $(@D) && rm -f $(@D)/new.dsk
-	bzip2 -dc $(BSD_TAPE) >$(@D)/PL500.tap
-	$(call bsd-script,$<,install.out)
-	mv $(@D)/new.dsk $@
-$(BSD)/net.dsk: tests/pdp11/211bsd/kernel.script $(wildcard tests/pdp11/211bsd/kernel/*) $(BSD)/system.dsk | neokb11
-	cp $(BSD)/system.dsk $(@D)/new.dsk
-	$(PYTHON) tests/pdp11/211bsd/guest.py tape tests/pdp11/211bsd/kernel $(@D)/kernel.tap
-	$(call bsd-script,$<,kernel.out)
-	mv $(@D)/new.dsk $@
+# $(call bsd-tape,TAPE): the disk from this tape, with the scripts of the rule
+define bsd-tape
+	rm -rf $(@:.dsk=) && mkdir -p $(@:.dsk=)
+	bzip2 -dc $(1) >$(@:.dsk=)/install.tap
+	cat $(filter %.script,$^) >$(@:.dsk=)/script
+	cd $(@:.dsk=) && $(NICE) $(BIN)/neokb11 --no-control --script script </dev/null >output 2>&1 || \
+	    { tail -n 5 output; echo "the installation failed, see $(@:.dsk=)/output" >&2; exit 1; }
+	mv $(@:.dsk=)/new.dsk $@ && rm $(@:.dsk=)/install.tap
+endef
+BSD_SCRIPT = tests/pdp11/211bsd
+$(BSD)/system.dsk: $(BSD_SCRIPT)/install.script $(BSD_SCRIPT)/original.script $(BSD_TAPE) | neokb11
+	$(call bsd-tape,$(BSD_TAPE))
+$(BSD)/net.dsk: $(BSD_SCRIPT)/install.script $(BSD_SCRIPT)/neokb11.script $(NEOKB11_TAPE) | neokb11
+	$(call bsd-tape,$(NEOKB11_TAPE))
 
 bsd-boot: $(BSD)/system.dsk neokb11 ## 2.11BSD from an RP06: a compiler, a new RP07, and tapes
 	$(call sessions,$(BSD)/system.dsk,$(OUT)/211bsd,$(addprefix tests/pdp11/211bsd/,session.script tape.script))
@@ -97,17 +98,24 @@ check-gcc-pdp11: $(BSD_ROOT).stamp $(GCC_PDP11)/bin/pdp11-aout-gcc neokb11 neokb
 $(BSD_ROOT).stamp: $(BSD)/net.dsk tests/pdp11/211bsd/guest.py | neokb11
 	$(NICE) $(PYTHON) tests/pdp11/211bsd/guest.py root $(BIN)/neokb11 $< $(BSD_ROOT)
 	touch $@
+# The system of the distribution, for comparisons
+BSD_OLD_ROOT  = $(OUT)/211bsd-original-root
+$(BSD_OLD_ROOT).stamp: $(BSD)/system.dsk tests/pdp11/211bsd/guest.py | neokb11
+	$(NICE) $(PYTHON) tests/pdp11/211bsd/guest.py root $(BIN)/neokb11 $< $(BSD_OLD_ROOT)
+	touch $@
 
-exec-pdp11: $(BSD_ROOT).stamp neokb11 neokb11-exec ## Programs of 2.11BSD in neokb11-exec and in 2.11BSD: the same output
+exec-pdp11: $(BSD_ROOT).stamp $(BSD)/system.dsk neokb11 neokb11-exec ## Programs of 2.11BSD in neokb11-exec, in 2.11BSD, and in that of the distribution: the same output
 	$(NICE) $(PYTHON) tests/pdp11/exec/exec.py --out $(OUT)/exec --neokb11 $(BIN)/neokb11 --exec $(BIN)/neokb11-exec \
 	    --disk $(BSD)/net.dsk --root $(BSD_ROOT)
+	$(NICE) $(PYTHON) tests/pdp11/exec/exec.py --out $(OUT)/exec-original --neokb11 $(BIN)/neokb11 --exec $(BIN)/neokb11-exec \
+	    --disk $(BSD)/system.dsk --root $(BSD_ROOT) --libraries
 cosim-exec-pdp11: $(BSD_ROOT).stamp $(TB_KB11_MCA) neokb11-exec ## All instructions of some programs of 2.11BSD on the core of the PDP-11
 	$(NICE) sh tests/pdp11/exec/rtl.sh $(BIN)/neokb11-exec $(BSD_ROOT) $(TB_KB11_MCA) $(OUT)/exec-rtl
 perf-exec-pdp11: $(BSD_ROOT).stamp $(TB_KB11_MCA) neokb11-exec ## The clocks of common programs of 2.11BSD on the core, by function (WORKLOADS)
 	$(NICE) $(PYTHON) tests/pdp11/exec/perf.py --out $(OUT)/perf-exec --exec $(BIN)/neokb11-exec --root $(BSD_ROOT) $(WORKLOADS)
 
 # The same workloads in 2.11BSD on the complete machine: the functions of its kernel (docs/pdp11/mca.md, "The kernel").
-# KERNEL_DISK is another disk, for example that of bsd-world.
+# KERNEL_DISK is another disk, for example that of bsd-cc.
 KERNEL_DISK ?= $(BSD)/net.dsk
 KERNEL_JOBS ?= $(shell expr $$(nproc) / 2)
 .PHONY: perf-kernel-pdp11
@@ -117,44 +125,47 @@ perf-kernel-pdp11: $(KERNEL_DISK) $(TB_KB11_MCA) neokb11 kb11-mca ## The clocks 
 
 # Faster functions for the C library of 2.11BSD (docs/pdp11/libc.md)
 .PHONY: libc-pdp11
-libc-pdp11: $(BSD_ROOT).stamp neokb11-exec ## Faster functions for libc of 2.11BSD: random tests, also of those of the system
-	$(NICE) $(PYTHON) tests/pdp11/libc/libc.py --out $(OUT)/libc --exec $(BIN)/neokb11-exec --root $(BSD_ROOT)
-
-# 2.11BSD with these functions and those of libfm in its libraries, in which it builds all its programs again. This takes
-# about half an hour, one time. Then the programs must give the same output as those of the original system.
-FAST_FILES = $(wildcard tests/pdp11/libc/*.[cs] tests/pdp11/libfm/*.s) tests/pdp11/libc/install.sh
-.PHONY: bsd-world
-$(BSD)/fast.dsk: tests/pdp11/211bsd/world.py $(FAST_FILES) $(BSD)/net.dsk | neokb11
-	$(NICE) $(PYTHON) tests/pdp11/211bsd/world.py --neokb11 $(BIN)/neokb11 --disk $(BSD)/net.dsk --out $@
-$(OUT)/211bsd-fast-root.stamp: $(BSD)/fast.dsk tests/pdp11/211bsd/guest.py | neokb11
-	$(NICE) $(PYTHON) tests/pdp11/211bsd/guest.py root $(BIN)/neokb11 $< $(OUT)/211bsd-fast-root
-	touch $@
-bsd-world: $(OUT)/211bsd-fast-root.stamp neokb11 neokb11-exec ## 2.11BSD builds itself again with the faster functions: 211bsd-install/fast.dsk
-	$(NICE) $(PYTHON) tests/pdp11/exec/exec.py --out $(OUT)/exec-fast --neokb11 $(BIN)/neokb11 --exec $(BIN)/neokb11-exec \
-	    --disk $(BSD)/net.dsk --root $(OUT)/211bsd-fast-root --libraries
+libc-pdp11: $(BSD_OLD_ROOT).stamp neokb11-exec ## Faster functions for libc of 2.11BSD: random tests, also of those of the system
+	$(NICE) $(PYTHON) tests/pdp11/libc/libc.py --out $(OUT)/libc --exec $(BIN)/neokb11-exec --root $(BSD_OLD_ROOT)
 
 # The complete 2.11BSD from kb11cc, against that from the compiler of the system (docs/pdp11/exec.md, "The complete system")
 .PHONY: system-pdp11
-system-pdp11: $(OUT)/211bsd-fast-root.stamp neokb11 neokb11-exec ## All programs of 2.11BSD from kb11cc: the same output, and they build the same system
+system-pdp11: $(BSD_ROOT).stamp neokb11 neokb11-exec ## All programs of 2.11BSD from kb11cc: the same output, and they build the same system
 	$(MAKE) -C 3rdparty/kb11cc
 	$(NICE) $(PYTHON) tests/pdp11/system/system.py --out $(OUT)/system --neokb11 $(BIN)/neokb11 --exec $(BIN)/neokb11-exec \
-	    --disk $(BSD)/fast.dsk --root $(OUT)/211bsd-fast-root --kb11cc 3rdparty/kb11cc
+	    --disk $(BSD)/net.dsk --root $(BSD_ROOT) --kb11cc 3rdparty/kb11cc
 
 # kb11cc in 2.11BSD, and a kernel from it (docs/pdp11/exec.md, "The compiler and the kernel")
 .PHONY: native-pdp11
 NATIVE = $(BSD)/native.dsk
-$(NATIVE): tests/pdp11/211bsd/native.py $(wildcard 3rdparty/kb11cc/src/*) $(BSD)/fast.dsk | neokb11
-	$(NICE) $(PYTHON) tests/pdp11/211bsd/native.py --neokb11 $(BIN)/neokb11 --disk $(BSD)/fast.dsk --kb11cc 3rdparty/kb11cc --out $@
+$(NATIVE): tests/pdp11/211bsd/native.py $(wildcard 3rdparty/kb11cc/src/*) $(BSD)/net.dsk | neokb11
+	$(NICE) $(PYTHON) tests/pdp11/211bsd/native.py --neokb11 $(BIN)/neokb11 --disk $(BSD)/net.dsk --kb11cc 3rdparty/kb11cc --out $@
 native-pdp11: $(NATIVE) neokb11 ## kb11cc compiles itself and the kernel in 2.11BSD; then the network and the lines with it
 	$(NICE) $(PYTHON) tests/pdp11/211bsd/net.py $(BIN)/neokb11 $< $(OUT)/native-slip slip
 	$(NICE) $(PYTHON) tests/pdp11/211bsd/net.py $(BIN)/neokb11 $< $(OUT)/native-deuna deuna
 	$(NICE) $(PYTHON) tests/pdp11/211bsd/lines.py $(BIN)/neokb11 $< $(OUT)/native-lines
 
+# This disk with kb11cc in the place of cc, and all programs from it
+.PHONY: bsd-cc
+CC_DISK = $(BSD)/cc.dsk
+CC_ROOT = $(OUT)/211bsd-cc-root
+$(CC_DISK): tests/pdp11/211bsd/world.py tests/pdp11/211bsd/compiler.sh $(NATIVE) | neokb11
+	$(NICE) $(PYTHON) tests/pdp11/211bsd/world.py --neokb11 $(BIN)/neokb11 --disk $(NATIVE) --out $@
+$(CC_ROOT).stamp: $(CC_DISK) tests/pdp11/211bsd/guest.py | neokb11
+	$(NICE) $(PYTHON) tests/pdp11/211bsd/guest.py root $(BIN)/neokb11 $< $(CC_ROOT)
+	touch $@
+bsd-cc: $(CC_ROOT).stamp neokb11 neokb11-exec ## 2.11BSD with kb11cc in the place of cc, which builds itself again: 211bsd-install/cc.dsk
+	$(NICE) $(PYTHON) tests/pdp11/exec/exec.py --out $(OUT)/exec-cc --neokb11 $(BIN)/neokb11 --exec $(BIN)/neokb11-exec \
+	    --disk $(BSD)/net.dsk --root $(CC_ROOT) --libraries
+	$(NICE) $(PYTHON) tests/pdp11/211bsd/net.py $(BIN)/neokb11 $(CC_DISK) $(OUT)/cc-slip slip
+	$(NICE) $(PYTHON) tests/pdp11/211bsd/net.py $(BIN)/neokb11 $(CC_DISK) $(OUT)/cc-deuna deuna
+	$(NICE) $(PYTHON) tests/pdp11/211bsd/lines.py $(BIN)/neokb11 $(CC_DISK) $(OUT)/cc-lines
+
 # The faster mathematical functions for 2.11BSD (docs/pdp11/libfm.md)
 .PHONY: libfm-pdp11 libfm-clocks-pdp11
 LIBFM = $(OUT)/libfm
-libfm-pdp11: $(BSD_ROOT).stamp neokb11-exec ## A faster libm for 2.11BSD: its tape, and its errors against those of libm
-	$(NICE) $(PYTHON) tests/pdp11/libfm/libfm.py --out $(LIBFM) --exec $(BIN)/neokb11-exec --root $(BSD_ROOT)
+libfm-pdp11: $(BSD_OLD_ROOT).stamp neokb11-exec ## A faster libm for 2.11BSD: its tape, and its errors against those of libm
+	$(NICE) $(PYTHON) tests/pdp11/libfm/libfm.py --out $(LIBFM) --exec $(BIN)/neokb11-exec --root $(BSD_OLD_ROOT)
 libfm-clocks-pdp11: libfm-pdp11 $(TB_KB11_MCA) kb11-mca bench-disk-pdp11 ## The clocks of these functions on the core
 	$(NICE) $(PYTHON) tests/pdp11/libfm/libfm.py --out $(LIBFM) --clocks $(BENCH)/library $(MCA_PDP11)
 

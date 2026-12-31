@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::lines::Lines;
+use crate::types::{Type, Types};
 
 /// The names of the code by their overlay (0 for the text that is always there) and their address. An empty name is the end
 /// of a part with names.
@@ -22,6 +23,7 @@ pub struct Symbols {
     text: Vec<Vec<u8>>,
     /// The lines of the source, if there is a file with them.
     pub lines: Option<Lines>,
+    pub types: Types,
     /// The first address of the overlays, if the file has some.
     pub overlays: Option<u16>,
 }
@@ -155,6 +157,19 @@ impl Symbols {
         }
     }
 
+    /// The types of the program. An absolute name with a type is one of data, for example the user structure of the kernel.
+    pub(crate) fn set_types(&mut self, types: Types) {
+        for (name, &value) in &self.constants {
+            let known = name
+                .strip_prefix('_')
+                .is_some_and(|n| types.variable(n, None).is_some());
+            if known {
+                self.data.entry(value).or_insert_with(|| name.clone());
+            }
+        }
+        self.types = types;
+    }
+
     /// The number of the names.
     pub fn count(&self) -> usize {
         self.code.len() + self.data.len()
@@ -190,6 +205,11 @@ impl Symbols {
         found
             .filter(|f| !f.1.is_empty())
             .map(|(&place, name)| (place, name.as_str()))
+    }
+
+    /// The number of functions with this name before a place.
+    pub fn same_name(&self, start: (u16, u16), name: &str) -> usize {
+        self.code.range(..start).filter(|(_, n)| *n == name).count()
     }
 
     /// The last address before the next function.
@@ -236,10 +256,26 @@ impl Symbols {
     }
 
     /// The data with this address: the start and the name. The linker puts `_end` behind the data: there is none from there on.
-    /// A name far before the address says nothing about it.
+    /// A name far before the address says nothing about it, if its type does not say that the variable is so large.
     pub fn data(&self, address: u16) -> Option<(u16, &str)> {
         let (&at, name) = self.data.range(..=address).next_back()?;
-        (name != "_end" && address - at < FAR).then_some((at, name.as_str()))
+        let near = address - at < FAR || self.has(name, address - at);
+        (name != "_end" && near).then_some((at, name.as_str()))
+    }
+
+    /// The variable has a byte with this distance from its start.
+    fn has(&self, name: &str, offset: u16) -> bool {
+        let variable = name
+            .strip_prefix('_')
+            .and_then(|n| self.types.variable(n, None));
+        variable.is_some_and(|(context, kind)| match kind {
+            // Only the file with the definition knows the number of the elements.
+            Type::Array(0, _) => true,
+            _ => self
+                .types
+                .size(context, kind)
+                .is_some_and(|n| n > offset.into()),
+        })
     }
 
     /// All names with this text in them: the overlay, for code, the address and the name.
@@ -394,6 +430,29 @@ pub(crate) mod tests {
         bytes.extend(table);
         bytes.extend(strings);
         bytes
+    }
+
+    // The types say how large a variable is, and which of the absolute names is one.
+    #[test]
+    fn names_from_the_types() {
+        let all = [
+            ("_table", 0o43, 0, 0o2000),
+            ("_two", 0o43, 0, 0o10000),
+            ("_end", 0o44, 0, 0o20000),
+            ("_u", 0o41, 0, 0o140000),
+            ("_limit", 0o41, 0, 0o150000),
+        ];
+        let mut s = Symbols::read(&file(0o407, 1, &[], &all)).unwrap();
+        let places = [0o2776, 0o7776, 0o11776, 0o12000, 0o140002, 0o150000];
+        let names = |s: &Symbols| places.map(|at| s.data(at).map(|d| d.1.to_string()));
+        let known = |all: [&str; 6]| all.map(|n| (!n.is_empty()).then(|| n.to_string()));
+        assert_eq!(names(&s), known(["_table", "", "", "", "", ""]));
+        let mut types = Types::default();
+        types
+            .part(b"e\nvtable [0;i\nvtwo [512;i\nvu [9;i\n")
+            .unwrap();
+        s.set_types(types);
+        assert_eq!(names(&s), known(["_table", "_table", "_two", "", "_u", ""]));
     }
 
     #[test]

@@ -136,8 +136,10 @@ Then there are three checks:
 
 1. The compiler of 2.11BSD makes `kb11cc`. This one compiles its own sources, and the result does it again. The second and the
    third compiler must be the same.
-2. The third compiler makes a kernel with `-trad -vol`. The disk `native.dsk` has both.
+2. The third compiler makes a kernel with `-trad -vol -g`, with `kas` and `kld`. The disk `native.dsk` has both.
 3. With this kernel, the tests of the network (SLIP and DEUNA) and of the terminal lines must pass.
+4. `ps` of [`kdb`](debugger.md) must show the same processes as `ps` of 2.11BSD, and `bt` all their calls in the kernel
+   (`tests/pdp11/211bsd/debugger.py`).
 
 The kernel of the distribution cannot come from `kb11cc`: a part of `in_cksum` in C knows the registers of its variables. In the
 sources of [2.11BSD for NeoKB11](https://github.com/NeoChen1024/2.11BSD), this function is in assembly, `make CC=...` gives the

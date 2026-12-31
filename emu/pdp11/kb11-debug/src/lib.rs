@@ -4,6 +4,7 @@
 pub mod lines;
 pub mod names;
 pub mod symbols;
+pub mod types;
 
 mod calls;
 mod depth;

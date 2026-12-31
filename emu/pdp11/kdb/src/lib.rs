@@ -1,7 +1,9 @@
 //! The debugger for programs of 2.11BSD and Unix in `neokb11` (docs/pdp11/debugger.md). The emulator knows addresses, pages and
 //! stops. All that is of a program or of its system is here: names, lines of the source, overlays and calls.
 
+mod bsd;
 mod cmd;
+mod expr;
 mod link;
 mod run;
 mod source;
@@ -16,6 +18,7 @@ use kb11_debug::{Call, Names, Place};
 
 pub use cmd::TABLE;
 use cmd::{Cmd, Command};
+use expr::{Format, Scope};
 use link::{Link, Moment};
 use source::Source;
 
@@ -40,7 +43,9 @@ pub struct Kdb {
     code: Option<Place>,
     data: Option<Place>,
     list: Option<(String, u16)>,
-    /// The number of instructions at the last command: after a step, `disasm` and `list` start at the PC again.
+    /// The call of `bt` that `print` is about.
+    frame: usize,
+    /// The number of instructions at the last command: after a step, all of these start at the PC again.
     count: u64,
 }
 
@@ -137,6 +142,21 @@ fn condition(names: &Names, view: &View, text: &str) -> Result<String, String> {
     Ok(all?.join(","))
 }
 
+/// The form and the expression of a line that is `print`, `p` or `p/x`.
+fn print(line: &str) -> Option<(Result<Format, String>, &str)> {
+    let line = line.trim();
+    let end = line.find([' ', '/']).unwrap_or(line.len());
+    let (first, rest) = line.split_at(end);
+    if !matches!(first, "p" | "print") {
+        return None;
+    }
+    let Some(form) = rest.strip_prefix('/') else {
+        return Some((Ok(Format::Usual), rest.trim()));
+    };
+    let (form, rest) = form.split_once(' ').unwrap_or((form, ""));
+    Some((Format::parse(form), rest.trim()))
+}
+
 impl Kdb {
     /// `keys` gives the keys while the machine runs, if there is a terminal.
     pub fn connect(path: &Path, keys: Option<Keys>) -> Result<Self, String> {
@@ -148,6 +168,7 @@ impl Kdb {
             code: None,
             data: None,
             list: None,
+            frame: 0,
             count: 0,
         })
     }
@@ -170,6 +191,9 @@ impl Kdb {
 
     /// The complete words of a line that a person typed. The emulator has more commands than the table.
     pub fn typed(&self, line: &str) -> Result<String, String> {
+        if print(line).is_some() {
+            return Ok(line.into());
+        }
         let first = words(line)?.into_iter().next().unwrap_or_default();
         let known = |n: &str| n.starts_with(&first);
         let own =
@@ -185,6 +209,9 @@ impl Kdb {
         let line = line.trim();
         if let Some(rest) = line.strip_prefix("emu ") {
             return self.emulator(rest);
+        }
+        if let Some((format, rest)) = print(line) {
+            return self.print(format?, rest);
         }
         let call = match TABLE.parse(line) {
             Ok(Some(call)) => call,
@@ -238,7 +265,12 @@ impl Kdb {
             }
             Cmd::List(at) => self.list(at.as_deref()),
             Cmd::Show => self.show(),
-            Cmd::Calls => self.calls(),
+            Cmd::Calls(None) => self.calls(),
+            Cmd::Calls(Some(pid)) => self.process_calls(pid),
+            Cmd::Print => unreachable!("the caller has the line"),
+            Cmd::Frame(n) => self.frame(n),
+            Cmd::Processes => self.processes(),
+            Cmd::Buffers => self.buffers(),
             Cmd::Disassemble(at, count) => self.disassemble(at.as_deref(), count),
             Cmd::Peek(at, count) => self.peek(at.as_deref(), count),
             Cmd::Pages(mode) => self.pages(mode),
@@ -344,7 +376,7 @@ impl Kdb {
                 ),
             )
         })?;
-        (self.count, self.code, self.list) = (count, None, None);
+        (self.count, self.code, self.list, self.frame) = (count, None, None, 0);
         let mut text = name;
         let mut source = None;
         if let Some((file, n)) = &line {
@@ -396,36 +428,110 @@ impl Kdb {
     }
 
     fn calls(&self) -> Result<String, String> {
-        self.look(|_, view| {
-            let names = &self.names;
-            let named = names.of(view.mode()).is_some();
-            let calls = names.calls(view);
-            let mut text = String::new();
-            for (n, call) in calls.iter().enumerate() {
-                let arguments = call.arguments.iter().map(|a| format!("{a:o}"));
-                let place = call.place;
-                let _ = writeln!(
-                    text,
-                    "#{n:<2} {:06o}  {}({}){}{}",
-                    place.address,
-                    names.text(place),
-                    arguments.collect::<Vec<_>>().join(", "),
-                    overlay_text(place.overlay),
-                    self.line_of_call(call)
-                        .map_or(String::new(), |l| format!("  {l}"))
-                );
-                if call.missing && named {
-                    text += match n + 1 == calls.len() {
-                        true => "    the calls before this one are not known\n",
-                        false => "    a call can be missing here\n",
-                    };
-                }
+        self.look(|_, view| self.calls_text(view))
+    }
+
+    fn calls_text(&self, view: &View) -> String {
+        let names = &self.names;
+        let named = names.of(view.mode()).is_some();
+        let calls = names.calls(view);
+        let mut text = String::new();
+        for (n, call) in calls.iter().enumerate() {
+            let place = call.place;
+            let _ = writeln!(
+                text,
+                "#{n:<2} {:06o}  {}({}){}{}",
+                place.address,
+                names.text(place),
+                self.arguments(view, call),
+                overlay_text(place.overlay),
+                self.line_of_call(call)
+                    .map_or(String::new(), |l| format!("  {l}"))
+            );
+            if call.missing && named {
+                text += match n + 1 == calls.len() {
+                    true => "    the calls before this one are not known\n",
+                    false => "    a call can be missing here\n",
+                };
             }
-            if !named {
-                text += "without names (`sym load`), only functions with a frame are here\n";
+        }
+        if !named {
+            text += "without names (`sym load`), only functions with a frame are here\n";
+        }
+        text
+    }
+
+    /// What the names in the function of a call are.
+    fn scope<'a>(&'a self, view: &'a View<'a>, call: &Call) -> Scope<'a> {
+        let address = call.place.address.saturating_sub(call.waits.into());
+        Scope {
+            names: &self.names,
+            view,
+            place: Place {
+                address,
+                ..call.place
+            },
+            arguments: call.after,
+            frame: call.frame,
+        }
+    }
+
+    /// The arguments of a call. With the types of the program, they have names. Without them, their number comes from the code
+    /// around the call.
+    fn arguments(&self, view: &View, call: &Call) -> String {
+        let scope = self.scope(view, call);
+        let known = scope.function().is_some() && call.after.is_some() && !call.missing;
+        if !known || scope.in_registers(call.arguments.len()) {
+            let numbers = call.arguments.iter().map(|a| format!("{a:o}"));
+            return numbers.collect::<Vec<_>>().join(", ");
+        }
+        let arguments = scope.arguments_of_function().into_iter();
+        let arguments = arguments.map(|(name, value)| format!("{name}={}", value.short(&scope)));
+        arguments.collect::<Vec<_>>().join(", ")
+    }
+
+    fn frame(&mut self, n: Option<u64>) -> Result<String, String> {
+        let result = self.look(|moment, view| {
+            let same = moment.count == self.count;
+            let n = n.map_or(if same { self.frame } else { 0 }, |n| n as usize);
+            let calls = self.names.calls(view);
+            let call = calls
+                .get(n)
+                .ok_or_else(|| format!("frame: `bt` has the calls 0 to {}", calls.len() - 1))?;
+            let line = self.line_of_call(call);
+            let line = line.map_or(String::new(), |l| format!("  {l}"));
+            let text = format!("#{n}  {}{line}", self.names.text(call.place));
+            Ok::<_, String>((moment.count, n, text))
+        });
+        let (count, n, text) = result??;
+        if count != self.count {
+            (self.count, self.code, self.list) = (count, None, None);
+        }
+        self.frame = n;
+        Ok(text)
+    }
+
+    fn print(&self, format: Format, text: &str) -> Result<String, String> {
+        self.look(|moment, view| {
+            let n = if moment.count == self.count {
+                self.frame
+            } else {
+                0
+            };
+            let calls = self.names.calls(view);
+            let call = calls.get(n).ok_or("there is no such call any more")?;
+            let scope = self.scope(view, call);
+            if !text.is_empty() {
+                return Ok(scope.eval(text)?.text(&scope, format));
             }
-            text
-        })
+            let variables = scope.variables();
+            if variables.is_empty() {
+                return Err("the variables of this function are not known".into());
+            }
+            let lines = variables.iter();
+            let lines = lines.map(|(name, v)| format!("{name} = {}\n", v.text(&scope, format)));
+            Ok(lines.collect())
+        })?
     }
 
     /// The line of a call is that of the JSR, not that of the instruction behind it.

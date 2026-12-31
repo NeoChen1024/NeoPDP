@@ -46,9 +46,10 @@ impl Names {
     pub fn load_lines(&mut self, mode: Mode, file: &[u8]) -> Result<usize, String> {
         let program = self.0[Self::at(mode)].as_mut();
         let (_, symbols) = program.ok_or("no names are here: `sym load`")?;
-        let lines = Lines::read(file, symbols)?;
+        let (lines, types) = Lines::read(file, symbols)?;
         let count = lines.count();
         symbols.lines = Some(lines);
+        symbols.set_types(types);
         Ok(count)
     }
 
@@ -153,6 +154,17 @@ impl Names {
             .of(mode)?
             .function(place.overlay, place.address as u16)?;
         Some(function.1)
+    }
+
+    /// The name of the function at a place, and the number of functions with the same name before it: static functions of
+    /// different files can have one name.
+    pub fn function_number(&self, place: Place) -> Option<(&str, usize)> {
+        let Space::I(mode) = place.space else {
+            return None;
+        };
+        let symbols = self.of(mode)?;
+        let (start, name) = symbols.function(place.overlay, place.address as u16)?;
+        Some((name, symbols.same_name(start, name)))
     }
 
     /// The text of a place: a name with an offset, or an octal number.

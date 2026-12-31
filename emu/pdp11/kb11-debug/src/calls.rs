@@ -12,6 +12,8 @@ pub struct Call {
     pub arguments: Vec<u16>,
     /// SP behind the return of this function, if its return address is known.
     pub after: Option<u16>,
+    /// R5 in this function, if it is known.
+    pub frame: Option<u16>,
     /// `place` is behind the call that it waits for.
     pub waits: bool,
     /// Calls between this one and the next one can be missing. If it is the last one, those before it are not known.
@@ -90,6 +92,7 @@ impl Names {
                 place,
                 arguments: Vec::new(),
                 after: None,
+                frame,
                 waits,
                 missing: false,
             };

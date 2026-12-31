@@ -17,7 +17,14 @@ pub enum Cmd {
     /// The source around a place, or the next lines.
     List(Option<String>),
     Show,
-    Calls,
+    /// The calls of the program, or of a process of 2.11BSD.
+    Calls(Option<u64>),
+    /// `print` takes its line as it is.
+    Print,
+    /// The function for the names of `print`.
+    Frame(Option<u64>),
+    Processes,
+    Buffers,
     /// An address, or none for the next instructions, and a number.
     Disassemble(Option<String>, Option<u64>),
     Peek(Option<String>, Option<u64>),
@@ -105,9 +112,31 @@ pub static TABLE: Table<Cmd> = Table {
             |_| own(Cmd::Show)
         ),
         row!(
-            &[Lit("bt")],
-            "Show the calls that wait: the functions with their arguments",
-            |_| own(Cmd::Calls)
+            &[Lit("bt"), OptArg("PID")],
+            "Show the calls that wait, with their arguments; with PID, those of a sleeping process of 2.11BSD in the kernel",
+            |a| match a.opt_text(0).map(|t| t.parse()) {
+                None => own(Cmd::Calls(None)),
+                Some(Ok(pid)) => own(Cmd::Calls(Some(pid))),
+                Some(Err(_)) => Err("bt: the number of a process expected".into()),
+            }
+        ),
+        row!(
+            &[Lit("print"), OptArg("EXPR")],
+            "Show the value of an expression of C, or without it the arguments and the variables of the function; `p/o`, `p/d`, `p/x` and `p/c` select the form",
+            |_| own(Cmd::Print)
+        ),
+        row!(
+            &[Lit("frame"), OptCount],
+            "Take the names for `print` from call N of `bt`",
+            |a| own(Cmd::Frame(a.count()))
+        ),
+        row!(&[Lit("ps")], "Show the processes of 2.11BSD", |_| own(
+            Cmd::Processes
+        )),
+        row!(
+            &[Lit("buf")],
+            "Show the buffers of the disks in 2.11BSD",
+            |_| own(Cmd::Buffers)
         ),
         row!(
             &[Lit("disasm"), OptArg("WHERE"), OptCount],
@@ -248,16 +277,20 @@ pub static TABLE: Table<Cmd> = Table {
     nouns: &[
         ("break", "The breakpoints: set, once, show, off, on, clear"),
         ("bt", "The calls that wait"),
+        ("buf", "The buffers of 2.11BSD"),
         (
             "cpu",
             "The processor: show, halt, continue, step, next, finish",
         ),
         ("disasm", "The instructions in the memory"),
+        ("frame", "A call of bt"),
         ("help", "List the commands"),
         ("list", "The source"),
         ("mem", "The memory: peek"),
         ("mmu", "The memory management: its pages"),
         ("next", "Run to the next line of the function"),
+        ("print", "The value of an expression"),
+        ("ps", "The processes of 2.11BSD"),
         ("quit", "End the debugger; the machine goes on"),
         ("source", "A directory with the source"),
         ("step", "Run to the next line"),
@@ -277,6 +310,7 @@ pub static TABLE: Table<Cmd> = Table {
         ("tb", "break once"),
         ("w", "watch set"),
         ("l", "list"),
+        ("p", "print"),
         ("d", "disasm"),
         ("x", "mem peek"),
         ("t", "trace show"),

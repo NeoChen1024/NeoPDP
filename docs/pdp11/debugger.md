@@ -1,7 +1,7 @@
 # The debugger
 
 `kdb` is a program on the host that debugs what runs in `neokb11`: the kernel and the programs of 2.11BSD and Unix. It shows
-instructions, data, calls and the source, and stops the machine at a place or at a reference. [`kdb.md`](kdb.md) lists its
+instructions, calls, the source and variables with their C types, and stops the machine at a place or at a reference. [`kdb.md`](kdb.md) lists its
 commands.
 
 ## The two parts
@@ -12,7 +12,7 @@ commands.
 | Part | Contents |
 |---|---|
 | `neokb11` | Registers, memory, pages, instructions as numbers, the last instructions, and stops at an address with a condition ([`console.md`](console.md)) |
-| `kdb` | Names, lines of the source, overlays, calls, and the steps over a line, a call or a function |
+| `kdb` | Names, lines of the source, C types, overlays, calls, the steps over a line, a call or a function, and the processes of 2.11BSD |
 
 - **One moment:** if the machine runs, `kdb` lets it wait with `cpu hold` while it reads. The guest does not see this.
 - **A stop:** the emulator decides about each stop, because the machine cannot wait for another program at each instruction. `kdb`
@@ -49,7 +49,7 @@ f
 
 ```
 #0  166002  _open+4()  overlay 1  ../sys/ufs_syscalls.c:107
-#1  167466  _syscall+224(0)  overlay 4  ../machine/trap.c:357
+#1  167466  _syscall+224(dev=0, sp=0177502, r1=5040, ov=4, nps=12480, r0=378, pc=05512 <_ttlowat+6>, ps=-4088)  overlay 4  ../machine/trap.c:357
 #2  005074  syscall+34()
 ```
 
@@ -82,14 +82,55 @@ program of the file.
   instruction, as `si` and `ni` always do.
 - An interrupt during a step runs to its end, so the step stays in the program.
 
-The Makefile of the kernel of 2.11BSD calls `as` and `ld` itself. On the disk of `make native-pdp11`, these commands make
-`unix.kdbg` and `netnix.kdbg` next to the kernel, which is the same as without them:
+The Makefile of the kernel of 2.11BSD calls `as` and `ld` itself. `make native-pdp11` leaves its kernel with `unix.kdbg` and
+`netnix.kdbg` in `build/211bsd-install/native.logs/`. On its disk, these commands make them again. The kernel is the same as
+without them:
 
 ```
 mkdir /usr/k; cp /usr/local/lib/kb11cc/kld /usr/k/ld; PATH=/usr/k:$PATH; export PATH
 cd /usr/src/sys/conf; ./config NEOKB11; cd ../NEOKB11
 make CC="/usr/local/bin/kb11cc -trad -vol -g" AS="/usr/local/lib/kb11cc/kas -g -V"
 ```
+
+## Expressions
+
+`PROGRAM.kdbg` also has the types of the program. `p EXPR` shows the value of an expression of C:
+
+```
+p u.u_procp->p_pid
+p *(struct buf *)r5
+p proc[3].p_un
+p/x nbuf * 2
+```
+
+- **Names:** first the arguments and the variables of the function, then the variables of the program and of the other modes. A
+  register (`r0` to `r5`, `sp`, `pc`) is a number without a sign. A cast gives a type to a number.
+- **Operators:** those of C without an effect: no assignment, no call, no `&&`, `||` and `?:`. Numbers are as in C: `010` is
+  octal, and `10` is decimal.
+- **Values:** a number with a sign is decimal. One without a sign, a bit field and an address are octal, with a `0` before them.
+  `p/o`, `p/d`, `p/x` and `p/c` select another form. An address has its name behind it, and a pointer to `char` its text.
+- **Members:** the compiler does not keep the macros. If a structure does not have a member itself, `p` looks for it in the
+  structures inside of it. For the macro `p_addr` of the kernel, `P_addr` is thus sufficient.
+- **The function:** `p` without an expression shows the arguments and the variables of the function at the PC. `frame N` takes
+  call N of `bt` in its place, until the next instruction.
+
+The table has the variables of a function only with `kb11cc -O0`. With the optimizer, only the arguments are there. `p` reads
+them from the stack, so it does not see a new value that is only in a register.
+
+`bt` shows the arguments with their names. After `kb11cc -lto`, the first ones can be in registers. If the caller put fewer words
+on the stack than the function has arguments, `bt` shows only these words.
+
+## The processes and the buffers of 2.11BSD
+
+These commands need a kernel with types:
+
+- `ps` shows the processes. `>` is before the one that has the processor.
+- `bt PID` shows the calls in the kernel of a process that waits. `swtch` put its registers into its user structure. The
+  process must be in the memory. A process can wait in the part for the network, which has the supervisor mode. The list then ends at
+  the call from there.
+- `buf` shows the buffers of the disks.
+
+The places of all members come from the types. Only the numbers of the states and of the flags are in `kdb` (`bsd.rs`).
 
 ## Addresses
 
@@ -220,8 +261,8 @@ If a frequent instruction has a breakpoint with a condition that is false, the p
 
 | Path | Contents |
 |---|---|
-| `emu/pdp11/kdb/` | The debugger: its commands (`cmd.rs`, `lib.rs`), the stops and the steps (`run.rs`), the socket (`link.rs`) |
-| `emu/pdp11/kb11-debug/` | The names (`symbols.rs`, `names.rs`), the lines (`lines.rs`) and the calls (`calls.rs`, `depth.rs`). `kb11-mca` and `neokb11-exec` use the same names for their reports |
+| `emu/pdp11/kdb/` | The debugger: its commands (`cmd.rs`, `lib.rs`), the stops and the steps (`run.rs`), the socket (`link.rs`), the expressions (`expr.rs`) and what it knows of 2.11BSD (`bsd.rs`) |
+| `emu/pdp11/kb11-debug/` | The names (`symbols.rs`, `names.rs`), the lines (`lines.rs`), the types (`types.rs`) and the calls (`calls.rs`, `depth.rs`). `kb11-mca` and `neokb11-exec` use the same names for their reports |
 | `emu/pdp11/kb11-core-soft/src/view.rs` | The view of the memory and the pages without an effect, for `kdb` and `neokb11` |
 | `emu/pdp11/kb11-machine/src/observe.rs` | The step that shows each reference to the debugger |
 | `emu/pdp11/kb11-core-pl/src/machine.rs` | The places in the logic, and the instructions that the PS does for them |

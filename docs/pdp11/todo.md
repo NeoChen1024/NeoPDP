@@ -166,28 +166,20 @@ Unix V5, and an overlay is looked for only if the file of the names has overlays
 The structures of a system, for example the processes of 2.11BSD or the monitor of RT-11, are for `kdb` or for a front end of
 their own, and stay out of the emulator.
 
-### 4. C types and `kdb`
+### 4. `kdb` in 2.11BSD
 
-`kdb` on the host shows the names, the lines and the source of a program ([`debugger.md`](debugger.md)). It knows no C types yet.
-2.11BSD itself has only `adb`.
+2.11BSD itself has only `adb`. A `kdb` that runs in 2.11BSD can take its place: with `ptrace` for a program, and with `/dev/kmem`
+for the kernel. It can use the same file `PROGRAM.kdbg` as `kdb` on the host ([`debugger.md`](debugger.md)), and read it with
+`lseek` when it needs a part, because the tables of the kernel do not fit into 64 KiB with the program. The commands and the number
+of the steps are open.
 
-`kb11cc -g` makes the table of the lines, and `kld` writes it to a file of its own, `PROGRAM.kdbg`
-([`debug.md`](https://github.com/NeoChen1024/kb11cc/blob/master/docs/debug.md) of `kb11cc`). This is a design decision of
-2026-12-31: `strip` cuts everything behind the string table of a program, and most Makefiles of `/usr/src` install with
-`install -s`. The program is the same as without `-g`, so it costs no memory and no time. An unwind table is not necessary: `bt`
-calculates the depth of the stack from the code. The next steps are the types and the native `kdb`.
+These parts are proposed for both:
 
-**Mini-BTF type and variable table (proposed).** A compact C type table (structs, fields, offsets, and bitfields) plus variable
-locations enables typed display (`p *bp`). It can be one more part of `PROGRAM.kdbg`. Local locations are exact under `-O0` (frame
-slots). Tracking register live ranges under `-O` is a later step.
-
-**Two `kdb` front ends sharing the format:**
-
-- **Host `kdb` (control socket).** It is there, as a command line. With the types, it can show structures of the kernel, for
-  example the processes and the buffers. A display with windows or an adapter for the Debug Adapter Protocol is possible
-  later.
-- **Native 2.11BSD `kdb` (`ptrace`).** Runs inside 2.11BSD as a replacement for `adb` on userland programs and `/dev/kmem`.
-  It reads `PROGRAM.kdbg` on demand with `lseek` to fit inside 64 KiB D-space.
+- **Variables with the optimizer:** the table has them only for `-O0`. With `-O`, a variable can be in a register, in the frame or
+  nowhere, and this changes in the function. The table then needs the ranges of the addresses for each place.
+- **The calls from the supervisor mode:** `bt PID` ends where the part for the network calls the kernel. The next calls are on
+  the stack of that mode.
+- **Another display:** windows, or an adapter for the Debug Adapter Protocol.
 
 ## The core
 

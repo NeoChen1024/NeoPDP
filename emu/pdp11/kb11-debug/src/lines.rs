@@ -1,9 +1,10 @@
-//! The lines of the source of a program: the file PROGRAM.kdbg, which `kld` writes for `kb11cc -g`
+//! The lines of the source of a program and its types: the file PROGRAM.kdbg, which `kld` writes for `kb11cc -g`
 //! (<https://github.com/NeoChen1024/kb11cc>, docs/debug.md).
 
 use std::collections::BTreeMap;
 
 use crate::symbols::Symbols;
+use crate::types::Types;
 
 const VERSION: u16 = 1;
 /// The bits of a line. Those above them are the number of a file of the function.
@@ -50,8 +51,8 @@ impl<'a> Reader<'a> {
 }
 
 impl Lines {
-    /// The lines in a file, if it belongs to the program with these symbols.
-    pub fn read(file: &[u8], program: &Symbols) -> Result<Self, String> {
+    /// The lines and the types in a file, if it belongs to the program with these symbols.
+    pub fn read(file: &[u8], program: &Symbols) -> Result<(Self, Types), String> {
         let mut r = Reader(file);
         if r.bytes(4) != Some(b"kdbg") {
             return Err("it is no file of kld with lines".into());
@@ -66,22 +67,28 @@ impl Lines {
         if (usize::from(text), r.long().ok_or_else(broken)?) != program.sum() {
             return Err("it belongs to another program".into());
         }
-        let mut all = Self::default();
+        let (mut all, mut types) = (Self::default(), Types::default());
+        let mut objects = 0;
         while !r.0.is_empty() {
-            all.part(&mut r).ok_or_else(broken)?;
+            objects += usize::from(r.0.starts_with(b"klin"));
+            all.part(&mut r, &mut types).ok_or_else(broken)?;
         }
-        Ok(all)
+        types.together = objects < types.with_functions();
+        Ok((all, types))
     }
 
     /// The lines of one object.
-    fn part(&mut self, r: &mut Reader) -> Option<()> {
-        let lines = r.bytes(4)? == b"klin";
+    fn part(&mut self, r: &mut Reader, types: &mut Types) -> Option<()> {
+        let name = r.bytes(4)?;
         let length = r.long()? as usize;
         let mut part = Reader(r.bytes(length)?);
         if length % 2 != 0 {
             r.bytes(1);
         }
-        if !lines {
+        if name == b"klty" {
+            return types.part(part.0);
+        }
+        if name != b"klin" {
             return Some(());
         }
         let (overlay, base) = (part.word()?, part.word()?);
@@ -218,7 +225,7 @@ mod tests {
     #[test]
     fn lines_of_functions() {
         // The text of the program has 4 bytes with all bits.
-        let l = Lines::read(&table(2 * 0xffff), &program()).unwrap();
+        let l = Lines::read(&table(2 * 0xffff), &program()).unwrap().0;
         let expected = [
             (0o76, None),
             (0o100, Some(("x.h", 1))),

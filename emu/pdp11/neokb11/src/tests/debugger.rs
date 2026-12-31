@@ -327,6 +327,152 @@ fn lines_of_the_source_on(choice: Choice) {
     });
 }
 
+// The types from the file of `kb11cc -g`: the names of the arguments, the variables, and expressions of C.
+#[test]
+fn types_of_c() {
+    types_of_c_on(Choice::default());
+}
+
+#[test]
+fn types_of_c_in_the_pl() {
+    if let Some(choice) = model() {
+        types_of_c_on(choice);
+    }
+}
+
+const TYPES: &str = "\
+fmain i
+fadd i
+a0 n i
+a2 at *Snode
+l-16 local l
+l-18 text *c
+e
+vsum Snode
+s14 1:1 node
+m0 next *Snode
+m2 key i
+m4:3:4 bits I
+m6 un <
+m0 all l
+m0 half {
+m0 High c
+m1 Low C
+m2 name [2;c
+}
+}
+m10 weight f
+";
+
+fn types_of_c_on(choice: Choice) {
+    let mut table = b"kdbg".to_vec();
+    let words = [1, 0o1100, 0, 0, 0, CSV_CALL];
+    table.extend(words.iter().flat_map(|w: &u16| w.to_le_bytes()));
+    // An object without lines
+    table.extend(b"klin\0\0\x04\0\0\0\0\0");
+    let lines = 16..table.len();
+    table.extend(b"klty\0\0");
+    table.extend((TYPES.len() as u16).to_le_bytes());
+    table.extend(TYPES.bytes());
+    let inputs = [
+        // main: MOV #1500,SP; MOV #2000,-(SP); MOV #7,-(SP); JSR PC,@#1040; HALT
+        "mem deposit 1000 12706 1500 12746 2000 12746 7 4737 1040 0",
+        ADD,
+        CSV,
+        // next, key, the word with the field, "\376\1ok", and 1.5
+        "mem deposit 2000 2000 177773 70 776 65557 40300 0",
+        // Two variables of `add`, below the registers that csv saves: R5 is 1470.
+        "mem deposit 1446 2020 1 2",
+        "mem deposit 2020 64550 0",
+    ];
+    debug("types", choice, &inputs, |kdb, dir| {
+        std::fs::write(dir.join("program.kdbg"), &table).unwrap();
+        text(kdb, &format!("sym load {}", dir.join("program").display()));
+        text(kdb, "b add");
+        assert_eq!(start(kdb), "breakpoint 1: _add+4");
+        assert_eq!(
+            first_line(kdb, "bt"),
+            "#0  001044  _add+4(n=7, at=02000 <_sum>)"
+        );
+        for (line, value) in [
+            ("p n", "7"),
+            ("p/o n", "07"),
+            ("p/x n + 9", "0x10"),
+            ("p at", "02000 <_sum>"),
+            ("print at->key", "-5"),
+            ("p at.next->next->key * 2", "-10"),
+            ("p/x sum.key", "0xfffb"),
+            ("p sum.bits", "07"),
+            // Members of a structure without a name, as with the macros of the kernel
+            ("p sum.High", "-2 '\\376'"),
+            ("p sum.Low", "01"),
+            ("p sum.name", "\"ok\""),
+            ("p sum.name[1] == 'k'", "1"),
+            ("p sum.weight", "1.5"),
+            ("p &sum.weight", "02012 <_sum+12>"),
+            ("p &sum + 1 - &sum", "1"),
+            ("p &sum + 1", "02016 <_sum+16>"),
+            ("p (int)&sum + 1", "1025"),
+            ("p *(int *)02002", "-5"),
+            // R1 is 1044, where the instruction INC @#2000 is.
+            ("p ((struct node *)r1)->key", "1024"),
+            ("p sum.all >> 16 | 1 << 2", "510"),
+            ("p -7 / 2 + ~0 - !5", "-4"),
+            ("p n - -n", "14"),
+        ] {
+            assert_eq!(text(kdb, line), value, "{line}");
+        }
+        assert_eq!(
+            text(kdb, "p *at"),
+            "{\n  next = 02000 <_sum>\n  key = -5\n  bits = 07\n  un = {\n    all = 33450863\n    half = {\n      High = -2 '\\376'\n      \
+             Low = 01\n      name = \"ok\"\n    }\n  }\n  weight = 1.5\n}"
+        );
+        assert_eq!(
+            text(kdb, "p"),
+            "n = 7\nat = 02000 <_sum>\nlocal = 65538\ntext = 02020 \"hi\"\n"
+        );
+        for line in [
+            "p nobody",
+            "p n && at",
+            "p n||n",
+            "p --n",
+            "p n--n",
+            "p n = 1",
+            "p at->nobody",
+            "p n->key",
+            "p sum + 1",
+            "p (",
+            "p 1 2",
+            "p 1 / 0",
+            "p 09",
+            "p/z 1",
+            "p &7",
+            "ps",
+            "buf",
+            "bt 1",
+            "frame 9",
+        ] {
+            assert!(kdb.command(line).is_err(), "{line}");
+        }
+        // The names are those of another call.
+        assert_eq!(text(kdb, "frame 1"), "#1  _main+20");
+        assert!(kdb.command("p n").is_err());
+        assert_eq!(text(kdb, "p sum.key"), "-5");
+        text(kdb, "frame 0");
+        assert_eq!(text(kdb, "p n"), "7");
+        // After an instruction, `print` is about the function with the PC again.
+        text(kdb, "frame 1");
+        text(kdb, "si");
+        assert_eq!(text(kdb, "p n"), "7");
+        // Fewer objects with lines than with functions: `kb11cc -lto` could put arguments into registers. The caller does not
+        // remove two words from the stack, so nobody knows what is there.
+        table.drain(lines);
+        std::fs::write(dir.join("program.kdbg"), &table).unwrap();
+        text(kdb, &format!("sym load {}", dir.join("program").display()));
+        assert_eq!(first_line(kdb, "bt"), "#0  001050  _add+10()");
+    });
+}
+
 // An interrupt in a step runs to its end, so the step stays in the program.
 #[test]
 fn an_interrupt_in_a_step() {

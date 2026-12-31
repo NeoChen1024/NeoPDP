@@ -4,8 +4,8 @@
 Usage: native.py --neokb11 PROGRAM --disk DISK --kb11cc DIRECTORY --out NEW-DISK
 
 The compiler of 2.11BSD makes the first kb11cc. This one compiles its own sources, and the result does it again: the second and
-the third compiler must be the same. NEW-DISK has the third compiler in /usr/local and a kernel from it. The logs, the
-compiler and the kernel go to a directory next to NEW-DISK.
+the third compiler must be the same. NEW-DISK has the third compiler in /usr/local and a kernel from it, with tables for a
+debugger (-g). The logs, the compiler, the kernel and its tables go to a directory next to NEW-DISK.
 """
 
 import argparse
@@ -16,7 +16,8 @@ from pathlib import Path
 import guest
 from world import errors
 
-KERNEL = "/usr/local/bin/kb11cc -trad -vol"
+KERNEL = "/usr/local/bin/kb11cc -trad -vol -g"
+PASSES = "/usr/local/lib/kb11cc"
 
 
 def main():
@@ -30,9 +31,11 @@ def main():
         "sh three.sh -priv >self.log 2>&1; echo status $?",
         "(cd three; make install) >>self.log 2>&1; echo status $?",
         "cd /usr/src/sys/conf; ./config NEOKB11 && cd ../NEOKB11; echo status $?",
-        f'make CC=\\"{KERNEL}\\" >/usr/b/kernel.log 2>&1; echo status $?',
-        "make install >/dev/null; echo status $?; size unix netnix; cp unix netnix /usr/b; make clean >/dev/null",
-        "cd /usr/b; tar cf /dev/rmt0 *.log unix netnix three/k? three/kb11cc; cd /; rm -r /usr/b",
+        # The Makefile has the name of ld, and kld writes the tables.
+        f"mkdir /usr/b/ld; cp {PASSES}/kld /usr/b/ld/ld; PATH=/usr/b/ld:$PATH; export PATH",
+        f'make CC=\\"{KERNEL}\\" AS=\\"{PASSES}/kas -g -V\\" >/usr/b/kernel.log 2>&1; echo status $?',
+        "make install >/dev/null; echo status $?; size unix netnix; cp unix netnix unix.kdbg netnix.kdbg /usr/b; make clean >/dev/null",
+        "cd /usr/b; tar cf /dev/rmt0 *.log unix netnix *.kdbg three/k? three/kb11cc; cd /; rm -r /usr/b",
     ]
     text = guest.run(
         a.neokb11.resolve(),

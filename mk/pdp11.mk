@@ -140,10 +140,11 @@ system-pdp11: $(BSD_ROOT).stamp neokb11 neokb11-exec ## All programs of 2.11BSD 
 NATIVE = $(BSD)/native.dsk
 $(NATIVE): tests/pdp11/211bsd/native.py $(wildcard 3rdparty/kb11cc/src/*) $(BSD)/net.dsk | neokb11
 	$(NICE) $(PYTHON) tests/pdp11/211bsd/native.py --neokb11 $(BIN)/neokb11 --disk $(BSD)/net.dsk --kb11cc 3rdparty/kb11cc --out $@
-native-pdp11: $(NATIVE) neokb11 ## kb11cc compiles itself and the kernel in 2.11BSD; then the network and the lines with it
+native-pdp11: $(NATIVE) neokb11 kdb ## kb11cc compiles itself and the kernel in 2.11BSD; then the network, the lines and kdb with it
 	$(NICE) $(PYTHON) tests/pdp11/211bsd/net.py $(BIN)/neokb11 $< $(OUT)/native-slip slip
 	$(NICE) $(PYTHON) tests/pdp11/211bsd/net.py $(BIN)/neokb11 $< $(OUT)/native-deuna deuna
 	$(NICE) $(PYTHON) tests/pdp11/211bsd/lines.py $(BIN)/neokb11 $< $(OUT)/native-lines
+	$(NICE) $(PYTHON) tests/pdp11/211bsd/debugger.py $(BIN)/neokb11 $(BIN)/kdb $< $(NATIVE:.dsk=.logs)/unix $(OUT)/native-kdb
 
 # This disk with kb11cc in the place of cc, and all programs from it
 .PHONY: bsd-cc

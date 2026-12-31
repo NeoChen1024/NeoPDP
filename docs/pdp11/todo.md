@@ -75,8 +75,8 @@ has third-party programs in `/usr/src/new` and `/usr/src/local`.
 
 ### 4. A C compiler
 
-[kb11cc](https://github.com/NeoChen1024/kb11cc) (`3rdparty/kb11cc`) is an optimizing C compiler for 2.11BSD that is to run on
-2.11BSD too. Its `docs/design.md` has the plan, the stages and the measurements.
+[kb11cc](https://github.com/NeoChen1024/kb11cc) (`3rdparty/kb11cc`) is an optimizing C compiler for 2.11BSD that also runs on
+2.11BSD. Its `docs/design.md` has the plan, the stages and the measurements. The next stage compiles the programs of 2.11BSD.
 
 ### Open questions
 

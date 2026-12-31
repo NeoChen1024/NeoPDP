@@ -215,10 +215,44 @@ pub fn read_phys32(addr: u64) -> io::Result<u32> {
     Ok(m.read32(usize::try_from(addr - page).unwrap_or(0)))
 }
 
+/// The first CPU of a list of Linux, for example `1` or `2-3,5`.
+fn first_cpu(list: &str) -> Option<usize> {
+    list.trim().split([',', '-']).next()?.parse().ok()
+}
+
+/// Give this thread the CPU that Linux keeps free (`isolcpus`), if there is one. Linux itself puts no thread there.
+///
+/// The threads that this one starts later also have this CPU, but not those from before.
+pub fn take_isolated_cpu() -> io::Result<()> {
+    let list = std::fs::read_to_string("/sys/devices/system/cpu/isolated")?;
+    let Some(cpu) = first_cpu(&list).filter(|&n| n < libc::CPU_SETSIZE as usize) else {
+        return Ok(());
+    };
+    // SAFETY: the set is plain bits, `cpu` is one of them, and the call only reads the set.
+    let result = unsafe {
+        let mut set: libc::cpu_set_t = std::mem::zeroed();
+        libc::CPU_SET(cpu, &mut set);
+        libc::sched_setaffinity(0, size_of::<libc::cpu_set_t>(), &raw const set)
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn lists_of_cpus() {
+        assert_eq!(first_cpu("\n"), None);
+        assert_eq!(first_cpu("1\n"), Some(1));
+        assert_eq!(first_cpu("2-3,5\n"), Some(2));
+        assert_eq!(first_cpu("4,6\n"), Some(4));
+    }
 
     fn temp_file(tag: &str, len: usize) -> (File, std::path::PathBuf) {
         let path = std::env::temp_dir().join(format!("plio-mmio-{tag}-{}", std::process::id()));

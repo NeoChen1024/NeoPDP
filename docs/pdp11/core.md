@@ -262,6 +262,7 @@ The PS needs 0.23 µs for one poll of `STATUS`, and these mean times for each se
 | An RH70 command | 7 µs |
 | The end of a disk transfer, with the restart of the core | 15 µs |
 
+- **A CPU for this thread.** If Linux keeps a CPU of the board free (`isolcpus=1` in its command line), the thread that runs the core takes it. All other threads and programs stay on the other CPU. The driver of the PDP-10 core does the same. **[measured]** 2026-12-31, `211bsd/session` beside two busy programs: 7.9 s, as on an idle board. Without `isolcpus`, it takes 12.3 to 13.2 s.
 - One thread does this work. The core gets no answer faster from a second thread: the PS only polls while the core runs, and the data of a disk transfer is less than half of the time of its end.
 - With the patched `xp.c` driver ([2.11BSD](architecture.md#211bsd)), a transfer has two or three blocking accesses: the command, the vector, and `BAE` if the high address bits change.
 

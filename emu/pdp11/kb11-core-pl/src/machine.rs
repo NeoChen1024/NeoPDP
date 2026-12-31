@@ -100,6 +100,8 @@ pub struct Machine {
     pub counts: Counts,
     clocks_at_start: (u64, u64),
     marks: Marks,
+    /// The thread that runs the core polls it all the time. It takes a CPU of the board that Linux keeps free.
+    takes_cpu: bool,
 }
 
 /// The places at which the core stops for a debugger. The PS then does the instruction, and decides if the program stops
@@ -232,7 +234,9 @@ impl Machine {
     /// The core of the board, for a machine that did not run.
     pub fn on_board(m: kb11_machine::Machine) -> R<Machine> {
         let p = place::on_board(&DESIGN, m.bus.memory.bytes())?;
-        Machine::new(m, p)
+        let mut m = Machine::new(m, p)?;
+        m.takes_cpu = true;
+        Ok(m)
     }
 
     /// The Verilator model `program`.
@@ -279,6 +283,7 @@ impl Machine {
             counts: Counts::default(),
             clocks_at_start: (0, 0),
             marks: Marks::default(),
+            takes_cpu: false,
         };
         for (register, word) in Marks::default().words() {
             m.write(register, word);
@@ -581,6 +586,10 @@ impl Machine {
     /// The machine is complete after it only for the devices, the time and the memory.
     /// [`Machine::sync`] completes it.
     pub fn step_idle(&mut self, until: Time) -> R<(State, Time)> {
+        if std::mem::take(&mut self.takes_cpu) {
+            // Without it the program only has less time if the board has other work.
+            let _ = plio::mmio::take_isolated_cpu();
+        }
         let printed = self.m.bus.console.output.len();
         let mut waited = 0;
         while self.m.time() < until && self.m.bus.console.output.len() == printed {

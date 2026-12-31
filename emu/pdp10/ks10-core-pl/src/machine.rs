@@ -95,6 +95,8 @@ pub struct Machine {
     panel: (u32, u32),
     /// The most instructions of the next start, after the idle loop ([`FIRST`]).
     first: u64,
+    /// The thread that runs the core polls it all the time. It takes a CPU of the board that Linux keeps free.
+    takes_cpu: bool,
 }
 
 /// The front panel stays on the screen without this program: its lamps must
@@ -123,7 +125,9 @@ impl Machine {
     pub fn on_board() -> Result<Machine, String> {
         let m = ks10_core_soft::Machine::new();
         let p = place::on_board(m.mem.len())?;
-        Machine::new(m, p)
+        let mut m = Machine::new(m, p)?;
+        m.takes_cpu = true;
+        Ok(m)
     }
 
     /// The Verilator model `program`.
@@ -159,6 +163,7 @@ impl Machine {
             clocks_at_start: (0, 0),
             panel: (0, 0),
             first: u64::MAX,
+            takes_cpu: false,
         };
         let (stopped, _) = m.wait().map_err(|e| format!("{e:?}"))?;
         if map::status::STATE.get(stopped) == map::status::state::IO {
@@ -371,6 +376,10 @@ impl Machine {
     /// The machine is complete after it only for the count, the console, the
     /// devices, the timer and the memory. [`Machine::sync`] completes it.
     pub fn step_idle(&mut self, limit: u64) -> R<u64> {
+        if std::mem::take(&mut self.takes_cpu) {
+            // Without it the program only has less time if the board has other work.
+            let _ = plio::mmio::take_isolated_cpu();
+        }
         let mut passes = 0;
         let limit = limit.min(self.m.debug.stop_at.unwrap_or(u64::MAX));
         if self.soft_only() || limit <= self.m.count {

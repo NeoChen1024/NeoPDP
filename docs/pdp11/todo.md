@@ -95,24 +95,15 @@ has third-party programs in `/usr/src/new` and `/usr/src/local`.
 2.11BSD, and `make system-pdp11` ([`exec.md`](exec.md), "The complete system") compares them with those of `cc`. In 2.11BSD, it
 compiles itself and the kernel (`make native-pdp11`). It does not yet take the place of `cc` in the system.
 
-Proposed toolchain work after stages 3 and 4:
-
-- **A modern preprocessor (`kcpp`).** Replace the pre-ANSI `/lib/cpp` of 2.11BSD with a C89/C99 preprocessor (`#`, `##`,
-  `__VA_ARGS__`, and standard macro expansion). Keep a `-trad` mode for the older macros in `/usr/src`.
-- **A new `a.out` linker (`kld`).** Replace `/bin/ld` with a linker for 2.11BSD `a.out` formats (`0407`, `0410`, `0411`,
-  `0430`, and `0431` with overlays). The linker accepts both object files and `kb11cc` IR archives. Makefiles that call `ld`
-  directly then need no changes, and cross-linking runs without `neokb11-exec`.
-- **Static ThinLTO and dead-function elimination.** Because 2.11BSD has no dynamic linking, store `libc` and `libm` C
-  functions as IR archives alongside hand-written `.s` objects. Before code generation, mark reachable functions and data
-  objects from entry points (as `--gc-sections` and `--as-needed`), and drop unused code and library dependencies. Run
-  summary-based ThinLTO within 64 KiB D-space for cross-file register arguments, callee clobber tracking, removal of unused
-  ABI stubs, and optional overlay packing.
+The next step is a linker, `kld`, that can optimize a complete program: it removes functions that a program does not reach,
+and it gives functions with known callers a faster convention. Its
+[`docs/linker.md`](https://github.com/NeoChen1024/kb11cc/blob/master/docs/linker.md) has the measurements and the proposed steps.
+It also has the state of the preprocessor: that of 2.11BSD already has the C of 1999.
 
 ### Open questions
 
 - Where the patches and the ports are: in this repository, or in a separate repository for 2.11BSD.
 - Which ports are first.
-- Whether `kcpp` and `kld` live in `kb11cc` or in a separate toolchain repository.
 
 ## A debugger
 

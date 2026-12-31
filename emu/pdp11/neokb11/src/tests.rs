@@ -839,10 +839,26 @@ fn a_function_of_c_on(choice: Choice) {
     assert_eq!(run_to_stop(&mut e, "cpu next"), "the call returned");
     assert_eq!(
         cmd(&mut e, "bt").text,
-        "#0  001044  _add+4()\n#1  001010  _main+10()\n"
+        // `main` gives SP a new value, so the depth of its stack is not known.
+        "#0  001044  _add+4()\n#1  001010  _main+10()\n    the calls before this one are not known\n"
     );
     assert_eq!(run_to_stop(&mut e, "cpu finish"), "the call returned");
     assert_eq!(e.m.machine.cpu.registers()[7], 0o1010);
+    // add: MOV R2,-(SP); MOV R3,-(SP); CMP (SP)+,(SP)+; RTS PC, without a frame
+    load(
+        &mut e,
+        &[
+            "mem deposit 1040 10246 10346 22626 207",
+            "break clear",
+            "cpu start 1000",
+            "break set 1044",
+        ],
+    );
+    assert_eq!(run_to_stop(&mut e, "cpu continue"), "breakpoint 3: _add+4");
+    assert_eq!(run_to_stop(&mut e, "cpu finish"), "the call returned");
+    assert_eq!(e.m.machine.cpu.registers()[7], 0o1010);
+    // The address of the return of `main` is not known.
+    assert!(!cmd(&mut e, "cpu finish").ok);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

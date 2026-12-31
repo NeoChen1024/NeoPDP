@@ -6,6 +6,7 @@ pub mod symbols;
 pub mod view;
 
 mod calls;
+mod depth;
 
 pub use calls::Call;
 pub use names::{Names, Place};

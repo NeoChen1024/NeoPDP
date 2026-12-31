@@ -5,7 +5,7 @@ use std::fmt::Write;
 use std::path::Path;
 
 use engine::Reply;
-use kb11_debug::{Mode, Names, Place, Space, View};
+use kb11_debug::{Call, Mode, Names, Place, Space, View};
 use kb11_machine::State;
 use serde_json::{Value, json};
 
@@ -227,12 +227,10 @@ impl Kb11 {
     }
 
     pub fn calls(&self) -> Reply {
-        let calls = self.look(|names, view| {
-            let calls = names.calls(view);
-            calls
-                .into_iter()
-                .map(|c| (names.text(c.place), c))
-                .collect::<Vec<_>>()
+        let (calls, named) = self.look(|names, view| {
+            let calls = names.calls(view).into_iter();
+            let calls: Vec<_> = calls.map(|c| (names.text(c.place), c)).collect();
+            (calls, names.of(view.mode()).is_some())
         });
         let mut text = String::new();
         let mut list = Vec::new();
@@ -246,12 +244,22 @@ impl Kb11 {
                 arguments.join(", "),
                 overlay_text(place.overlay)
             );
+            if call.missing && named {
+                text += match n + 1 == calls.len() {
+                    true => "    the calls before this one are not known\n",
+                    false => "    a call can be missing here\n",
+                };
+            }
             list.push(json!({
                 "address": format!("{:06o}", place.address),
                 "overlay": place.overlay,
                 "name": name,
                 "arguments": arguments,
+                "missing": call.missing,
             }));
+        }
+        if !named {
+            text += "without names (`sym load`), only functions with a frame are here\n";
         }
         Reply::ok(text, json!({ "calls": list }))
     }
@@ -487,12 +495,17 @@ impl Kb11 {
     /// `cpu finish`: the run ends where the current function returns.
     pub fn stop_after_function(&mut self) -> Result<String, String> {
         let calls = self.look(|names, view| names.calls(view));
-        let [_, caller, ..] = &calls[..] else {
-            return Err("cpu finish: no function called this one, or it has no frame".into());
+        let [
+            Call {
+                after: Some(sp), ..
+            },
+            caller,
+            ..,
+        ] = &calls[..]
+        else {
+            return Err("cpu finish: the return address of this function is not known".into());
         };
-        // The stack is above the return address then.
-        let sp = self.machine.cpu.registers()[6].wrapping_add(2);
-        self.stop_behind(caller.place, sp)?;
+        self.stop_behind(caller.place, *sp)?;
         Ok(self.debugger.names.text(caller.place))
     }
 

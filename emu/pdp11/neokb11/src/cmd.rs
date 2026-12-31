@@ -354,7 +354,7 @@ pub static TABLE: Table<Cmd> = Table {
         },
         Spec {
             toks: &[Lit("cpu"), Lit("finish")],
-            help: "Run to the end of the current function of C",
+            help: "Run to the end of the current function",
             halted: true,
             input: false,
             make: |_| own(Cmd::Finish),

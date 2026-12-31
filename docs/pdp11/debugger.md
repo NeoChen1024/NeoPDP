@@ -29,12 +29,13 @@ mmu show
 `bt` shows the calls, the last one first. This is the idle loop of 2.11BSD:
 
 ```
-#0  005300  _idle+54()
-#1  033302  _tsleep+412(52740, 0)
-#2  033732  _sleep+36(52740)
-#3  131142  _sched+150()
-#4  162104  _main+1776()  overlay 6
-#5  004270  start+232()
+#0  005420  _idle+54()
+#1  035334  _swtch+264()
+#2  033422  _tsleep+412(52762, 0, 0)
+#3  034052  _sleep+36(52762, 0)
+#4  171722  _sched+150()  overlay 9
+#5  162104  _main+1776()  overlay 6
+#6  004410  start+232()
 ```
 
 ## Names
@@ -64,8 +65,24 @@ A program of 2.11BSD with overlays has more than one function at the same addres
 
 - **The kernel:** the table `ova` has the page address of each overlay. The debugger compares it with the page register. It can
   also show an overlay that is not in its page, because all of them are in the memory.
-- **A program:** the word `__ovno` has the number of the current overlay. The other overlays are not visible.
+- **A program:** the word `__ovno` has the number of the current overlay. The code of the other overlays comes from the file of
+  the names.
 - **A function that waits for a call:** `csv` puts the number of the overlay below the saved R5.
+
+## The calls
+
+`bt` calculates the depth of the stack at an instruction from the code of its function. It follows all ways from the start of the
+function to the instruction, and adds what each instruction does with SP. This gives the place of the return address, also for
+a function without a frame, for example from `kb11cc -priv`. The objects need no table for this.
+
+- **An interrupt or a trap in the kernel:** the list continues with the function that it stopped. The first function after an
+  interrupt of the user mode is the end of the list.
+- **An unknown depth:** some functions in assembly take a new value for SP or take the return address from the stack. `bt` also
+  makes sure that an instruction before the return address is a call. If it finds no return address, it takes the next frame
+  from R5, which `csv` makes at the start of a function of C. It then shows `a call can be missing here`.
+- **In `csv`, `cret` and the code that changes the overlay:** the function for which they run is not in the list, and `bt`
+  shows the same line.
+- **Without names:** `bt` does not know where a function starts. It shows only the functions with a frame.
 
 ## An abort of the memory management
 
@@ -81,8 +98,7 @@ instruction: it is behind the words that the processor read. The trap handler of
 
 ## Limits
 
-- `bt` follows the chain of R5, which `csv` makes at the start of each function of C. A function in assembly has no such frame.
-  If one of them runs, `bt` can miss the function that called it.
+- `bt` cannot always find the return address of a function in assembly ("The calls"). It then says that a call can be missing.
 - The number of the arguments comes from the instructions around the call. It is not always possible to find it.
 - `disasm` gives a name to each number that is the address of a function or in a variable. The number can have another meaning.
 - `cpu next` and `cpu finish` find the end of a call by its stack. If the program changes the stack in another way, for
@@ -104,7 +120,7 @@ c
 | `break once WHERE [COND]` | As `break set`, but only one time: the breakpoint then goes away |
 | `watch set WHERE [COND]` | After an instruction or a device that writes a word. With `--read`, after an instruction that reads it |
 | `cpu next` | After the next instruction. A call, and a trap instruction as EMT, runs to its end |
-| `cpu finish` | At the return from the current function of C |
+| `cpu finish` | At the return from the current function, if `bt` finds its return address |
 | `cpu stop-at N` | Before the instruction with the count N |
 
 - **A function of C:** the breakpoint is behind the call of `csv`, so the frame is ready and `bt` shows the arguments. A call

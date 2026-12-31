@@ -77,6 +77,17 @@ impl Names {
         symbols.find_data("__ovno").and_then(word).unwrap_or(0)
     }
 
+    /// The name of the function at a place.
+    pub(crate) fn function(&self, place: Place) -> Option<&str> {
+        let Space::I(mode) = place.space else {
+            return None;
+        };
+        let function = self
+            .of(mode)?
+            .function(place.overlay, place.address as u16)?;
+        Some(function.1)
+    }
+
     /// The text of a place: a name with an offset, or an octal number.
     pub fn text(&self, place: Place) -> String {
         let name = |start: u16, name: &str, address: u16| match address - start {
@@ -193,7 +204,7 @@ impl Names {
         ))
     }
 
-    /// The word at a place. A place in an overlay that is not in its page now has none.
+    /// The word at a place.
     pub fn word(&self, view: &View, place: Place) -> Result<u16, String> {
         let Space::I(mode) = place.space else {
             let physical = match place.space {
@@ -202,19 +213,30 @@ impl Names {
             };
             return view.word_at(physical);
         };
-        let address = place.address as u16;
-        if place.overlay == 0 || place.overlay == self.overlay(view, mode, address) {
-            return view.word(place.space, address);
-        }
-        // The kernel has all its overlays in the memory.
-        let table = self
-            .of(mode)
+        self.code(view, mode, place.overlay)(place.address as u16)
+    }
+
+    /// Reads the code of an overlay, or that which is always there. The kernel has all its overlays in the memory, and the file
+    /// of the names has those of a program.
+    pub(crate) fn code<'a>(
+        &'a self,
+        view: &'a View,
+        mode: Mode,
+        overlay: u16,
+    ) -> impl Fn(u16) -> Result<u16, String> + 'a {
+        let symbols = self.of(mode);
+        let first = symbols.and_then(|s| s.overlays).unwrap_or(0);
+        let here = overlay == 0 || overlay == self.overlay(view, mode, first);
+        let table = symbols
             .filter(|_| mode == Mode::Kernel)
             .and_then(|s| s.find_data("ova"));
-        let page = table.and_then(|t| view.word(Space::D(mode), t + 2 * place.overlay).ok());
-        match page {
+        let page = table.and_then(|t| view.word(Space::D(mode), t + 2 * overlay).ok());
+        move |address| match page {
+            _ if here || address < first => view.word(Space::I(mode), address),
             Some(page) => view.word_at(64 * u32::from(page) + u32::from(address & 0o17777)),
-            None => Err(format!("overlay {} is not in the memory", place.overlay)),
+            None => symbols
+                .and_then(|s| s.code(overlay, address))
+                .ok_or_else(|| format!("overlay {overlay} is not in the memory")),
         }
     }
 
@@ -226,7 +248,7 @@ impl Names {
             Space::I(mode) => {
                 let address = place.address as u16;
                 self.of(mode)
-                    .is_some_and(|s| s.calls_csv(place.overlay, address))
+                    .is_some_and(|s| s.code(place.overlay, address) == Some(CSV))
             }
             _ => false,
         };

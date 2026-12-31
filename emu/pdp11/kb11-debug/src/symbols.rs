@@ -1,9 +1,7 @@
 //! The names of the code in an executable file (`/usr/include/nlist.h`). The programs of 2.11BSD have none, but most of
 //! them have functions of its libraries. This module finds the code of the libraries in them.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-
-use crate::names::CSV;
+use std::collections::{BTreeMap, HashMap};
 
 /// The names of the code by their overlay (0 for the text that is always there) and their address. An empty name is the end
 /// of a part with names.
@@ -18,8 +16,8 @@ pub struct Symbols {
     constants: BTreeMap<String, u16>,
     /// The functions in overlays, by the address of their code in the text that is always there: a call goes to this code.
     thunks: BTreeMap<u16, String>,
-    /// The functions of C with a frame: the first instruction calls `csv`.
-    framed: BTreeSet<(u16, u16)>,
+    /// The text that is always there, and that of each overlay.
+    text: Vec<Vec<u8>>,
     /// The first address of the overlays, if the file has some.
     pub overlays: Option<u16>,
 }
@@ -73,17 +71,20 @@ impl Symbols {
         let mut all = Self::default();
         let mut code = text;
         let mut at = 16;
-        // Where the text and each overlay start in the file.
-        let mut starts = vec![at];
+        let mut sizes = vec![text];
         if matches!(magic, 0o430 | 0o431) {
             // The largest size, and the sizes of the overlays.
-            starts[0] += 32;
             for n in 1..16 {
-                starts.push(starts[0] + code);
-                code += word(at + 2 * n)?;
+                sizes.push(word(at + 2 * n)?);
             }
+            code = sizes.iter().sum();
             at += 32;
             all.overlays = (text as u16).checked_next_multiple_of(0o20000);
+        }
+        let mut start = at;
+        for size in sizes {
+            all.text.push(file.get(start..start + size)?.to_vec());
+            start += size;
         }
         // The relocation has the size of the code and of the data.
         let parts = if stripped? == 0 { 2 } else { 1 };
@@ -107,14 +108,6 @@ impl Symbols {
                 all.add(name, entry[4], entry[5].into(), part(entry, 6));
             }
         }
-        let first = all.overlays.unwrap_or(0);
-        let framed = all.code.keys().filter(|&&(overlay, address)| {
-            let offset = address.checked_sub(if overlay == 0 { 0 } else { first });
-            let start = starts.get(usize::from(overlay));
-            let place = start.zip(offset).map(|(s, o)| s + usize::from(o));
-            place.and_then(word) == Some(CSV.into())
-        });
-        all.framed = framed.copied().collect();
         Some(all)
     }
 
@@ -195,9 +188,25 @@ impl Symbols {
             .map(|(&place, name)| (place, name.as_str()))
     }
 
-    /// The first instruction of the function at this place calls `csv`.
-    pub fn calls_csv(&self, overlay: u16, address: u16) -> bool {
-        self.framed.contains(&(overlay, address))
+    /// The last address before the next function.
+    pub fn last(&self, overlay: u16, start: u16) -> u16 {
+        let behind = self
+            .code
+            .range((overlay, start)..=(overlay, u16::MAX))
+            .nth(1);
+        match behind {
+            Some((&(_, next), _)) => next - 1,
+            None if overlay == 0 => self.overlays.map_or(u16::MAX, |first| first - 1),
+            None => u16::MAX,
+        }
+    }
+
+    /// The word of the code at this place in the file.
+    pub fn code(&self, overlay: u16, address: u16) -> Option<u16> {
+        let first = if overlay == 0 { 0 } else { self.overlays? };
+        let text = self.text.get(usize::from(overlay))?;
+        let at = usize::from(address.checked_sub(first)?);
+        Some(u16::from_le_bytes(*text.get(at..)?.first_chunk()?))
     }
 
     /// The function in an overlay to which a call of this address goes.

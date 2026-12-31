@@ -5,7 +5,7 @@ use crate::instructions::{Format, Info, OPS, Op};
 const REGISTERS: [&str; 8] = ["R0", "R1", "R2", "R3", "R4", "R5", "SP", "PC"];
 
 /// The entry of the table for an instruction word.
-fn info(word: u16) -> Option<&'static Info> {
+pub fn info(word: u16) -> Option<&'static Info> {
     let n = OPS.partition_point(|i| i.code <= word);
     let info = OPS.get(n.checked_sub(1)?)?;
     (u32::from(word - info.code) < 1 << info.bits).then_some(info)

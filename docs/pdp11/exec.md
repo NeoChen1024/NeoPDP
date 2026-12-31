@@ -108,23 +108,24 @@ keys in both systems.
 ### The complete system
 
 `make system-pdp11` tests [kb11cc](https://github.com/NeoChen1024/kb11cc) with all programs of `/usr/src`. It needs the system
-of `make bsd-world`, and runs for some minutes on a computer with many cores. `tests/pdp11/system/system.py` makes three
+of `make bsd-world`, and runs for some minutes on a computer with many cores. `tests/pdp11/system/system.py` makes four
 systems, with one process for each directory:
 
 - `cc` has the programs from the compiler of 2.11BSD.
 - `new` has the programs from `kb11cc -O -trad`.
 - `tools` has the programs from the compiler of 2.11BSD, but the shell, `make`, the compiler, the assembler, the linker and
   the other tools for this are those of `new`.
+- `lto` has the programs from `kb11cc -O -trad -lto` with the linker `kld`, which optimizes each complete program.
 
 Then there are three checks:
 
-1. `new` has each program that `cc` has. The exceptions are six programs whose overlays are full.
+1. `new` and `lto` have each program that `cc` has. The exceptions are six programs of `new` whose overlays are full.
 2. The scripts of `tests/pdp11/system/scripts` and `tests/pdp11/exec/commands` and the 19 workloads give the same output and
-   the same files with the programs of `cc` and of `new`.
+   the same files with the programs of `cc`, `new` and `lto`.
 3. `tools` has the same files as `cc`, byte for byte. The exceptions are files with a date, and `boggle`: the second pass
    of the compiler of 2.11BSD needs a little more memory for it than its program from `kb11cc` leaves.
 
-The script changes four lines of the sources. They are in its list `EDITS`.
+The script changes five lines of the sources. They are in its list `EDITS`.
 
 ### The compiler and the kernel
 

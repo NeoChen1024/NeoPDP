@@ -1,23 +1,25 @@
 #!/usr/bin/env python3
 """The complete 2.11BSD from another C compiler, for `make system-pdp11`. All of it runs in neokb11-exec.
 
-Three systems build all programs of /usr/src: `cc` with the compiler of 2.11BSD, `new` with kb11cc, and `tools` with the
-compiler of 2.11BSD again, but with the programs of `new`: its shell, make, compiler, assembler, linker, yacc and so on. Then:
+Four systems build all programs of /usr/src: `cc` with the compiler of 2.11BSD, `new` with kb11cc, `lto` with kb11cc -lto and
+its linker, and `tools` with the compiler of 2.11BSD again, but with the programs of `new`: its shell, make, compiler,
+assembler, linker, yacc and so on. Then:
 
-1. `new` has each program that `cc` has.
-2. The scripts of `scripts` and of ../exec give the same output and the same files with the programs of `cc` and of `new`.
+1. `new` and `lto` have each program that `cc` has.
+2. The scripts of `scripts` and of ../exec give the same output and the same files with the programs of `cc`, `new` and `lto`.
 3. `tools` has the same files as `cc`, byte for byte.
 
 Usage: system.py --out DIR --neokb11 PROGRAM --exec PROGRAM --disk DSK --root DIR --kb11cc DIR [--jobs N] [--only STEP...]
 
 DSK and DIR are from `make bsd-world`, and --kb11cc is the repository of the compiler after its `make`. The steps are
-sources, compiler, cc, new, tools, and check. Without --only, all of them run, in some minutes on a computer with many cores.
+sources, compiler, cc, new, tools, check (the first three systems), lto, and check-lto. Without --only, all of them run, in some minutes on a computer with many cores.
 """
 
 import argparse
 import os
 import re
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -42,6 +44,8 @@ EDITS = [
     ("ucb/pascal/pxp/pmon.c", "pxp.buf -= inf.off;", "pxp.buf -= (int)inf.off;"),
     # one argument too few: the kernel writes the time zone to an address from the stack
     ("bin/dd.c", "gettimeofday(&tstart);", "gettimeofday(&tstart, (struct timezone *)0);"),
+    # 8 words into a structure of 7: the word behind it is another variable, and which one depends on the linker
+    ("ucb/pascal/pxp/yycopy.s", "$8.,r2", "$7.,r2"),
 ]
 
 # Programs with overlays that have no room for a larger text (`Known limits` in docs/design.md of kb11cc).
@@ -96,6 +100,18 @@ def variable(file, name):
     return re.sub(r"\$[{(](\w+)[)}]", lambda m: " ".join(variable(file, m[1])), m[1].split("#")[0]).split() if m else []
 
 
+def run(command, limit, **more):
+    """subprocess.run() with a time limit for the processes that the program starts, too."""
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=True, **more) as p:
+        try:
+            out, err = p.communicate(timeout=limit)
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL)
+            p.communicate()
+            raise
+        return subprocess.CompletedProcess(command, p.returncode, out, err)
+
+
 class System:
     def __init__(self, a, name):
         self.a, self.top = a, a.out / name
@@ -109,7 +125,7 @@ class System:
         command = [self.a.exec, "--root", self.root, "--work", work, "--env", PATH, "sh", "-c", f"cd /usr/src/{where} && {what}"]
         with open(self.logs / f"{tag}.log", "ab") as f:
             try:
-                subprocess.run(command, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, timeout=1800)
+                run(command, 1800, stdout=f, stderr=subprocess.STDOUT)
             except subprocess.TimeoutExpired:
                 f.write(b"*** no end\n")
 
@@ -117,8 +133,8 @@ class System:
         with ThreadPoolExecutor(self.a.jobs) as pool:
             list(pool.map(lambda j: self.job(*j), jobs))
 
-    def build(self, compiler=None, tools=None):
-        """The system from its sources. `compiler` is the line of a shell script for /bin/cc."""
+    def build(self, compiler=None, tools=None, linker=False):
+        """The system from its sources. `compiler` is the line of a shell script for /bin/cc. With `linker`, kld is /bin/ld."""
         start = time.time()
         shutil.rmtree(self.top, ignore_errors=True)
         self.logs.mkdir(parents=True)
@@ -128,13 +144,16 @@ class System:
         if compiler:
             library = self.root / "usr/local/lib/kb11cc"
             library.mkdir(parents=True)
-            for p in "k1", "k2", "k3", "k4":
+            for p in "k1", "k2", "k3", "k4", "kld", "klto":
                 shutil.copy(self.a.out / "compiler" / p, library)
             (self.root / "usr/local/bin").mkdir(exist_ok=True)
             shutil.copy(self.a.out / "compiler/kb11cc", self.root / "usr/local/bin")
             (self.root / "bin/cc").unlink()
             (self.root / "bin/cc").write_text(f"#!/bin/sh\n{compiler}\n")
             (self.root / "bin/cc").chmod(0o755)
+        if linker:
+            (self.root / "bin/ld").unlink()
+            shutil.copy(self.a.out / "compiler/kld", self.root / "bin/ld")
         if tools:
             install(tools.src, self.root)
         libc = self.src / "lib/libc"
@@ -214,9 +233,9 @@ def compiler(a):
 # ---- The checks ----
 
 
-def complete(old, new):
+def complete(old, new, full):
     """The number of programs that only `old` has."""
-    missing = sorted(programs(old.src) - programs(new.src) - FULL)
+    missing = sorted(programs(old.src) - programs(new.src) - full)
     print(f"programs: {len(programs(old.src))}, {len(missing)} missing: {' '.join(missing)}")
     return len(missing)
 
@@ -275,7 +294,7 @@ def outputs(a, old, new):
             "script_",
         ]
         try:
-            r = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=200)
+            r = run(command, 200, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             results = r.stdout, r.stderr, str(r.returncode).encode()
         except subprocess.TimeoutExpired:
             results = f"no end in {s.top.name}".encode(), b"", b""  # an error, also if it is so in both
@@ -326,22 +345,27 @@ def main():
     for name in "--out", "--neokb11", "--exec", "--disk", "--root", "--kb11cc":
         p.add_argument(name, type=lambda s: Path(s).resolve(), required=True)
     p.add_argument("--jobs", type=int, default=max(1, len(os.sched_getaffinity(0)) - 2))
-    p.add_argument("--only", nargs="*", default=["sources", "compiler", "cc", "new", "tools", "check"])
+    p.add_argument("--only", nargs="*", default=["sources", "compiler", "cc", "new", "tools", "check", "lto", "check-lto"])
     a = p.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
-    old, new, tools = (System(a, name) for name in ("cc", "new", "tools"))
+    old, new, tools, lto = (System(a, name) for name in ("cc", "new", "tools", "lto"))
     steps = {
         "sources": lambda: sources(a),
         "compiler": lambda: compiler(a),
         "cc": old.build,
         "new": lambda: new.build(compiler='exec /usr/local/bin/kb11cc -O -trad "$@"'),
         "tools": lambda: tools.build(tools=new),
+        "lto": lambda: lto.build(compiler='exec /usr/local/bin/kb11cc -O -trad -lto "$@"', linker=True),
     }
     for name in a.only:
-        if name != "check":
+        if not name.startswith("check"):
             steps[name]()
+    errors = 0
     if "check" in a.only:
-        sys.exit(bool(complete(old, new) + outputs(a, old, new) + files(old, tools)))
+        errors += complete(old, new, FULL) + outputs(a, old, new) + files(old, tools)
+    if "check-lto" in a.only:
+        errors += complete(old, lto, set()) + outputs(a, old, lto)
+    sys.exit(bool(errors))
 
 
 if __name__ == "__main__":

@@ -95,10 +95,11 @@ has third-party programs in `/usr/src/new` and `/usr/src/local`.
 2.11BSD, and `make system-pdp11` ([`exec.md`](exec.md), "The complete system") compares them with those of `cc`. In 2.11BSD, it
 compiles itself and the kernel (`make native-pdp11`). It does not yet take the place of `cc` in the system.
 
-The next step is a linker, `kld`, that can optimize a complete program: it removes functions that a program does not reach,
-and it gives functions with known callers a faster convention. Its
-[`docs/linker.md`](https://github.com/NeoChen1024/kb11cc/blob/master/docs/linker.md) has the measurements and the proposed steps.
-It also has the state of the preprocessor: that of 2.11BSD already has the C of 1999.
+Its linker, `kld`, writes the same programs as `ld`. With `-lto`, it optimizes a complete program: it removes functions that the
+program does not reach, and gives functions with known callers a faster convention. All programs of 2.11BSD fit then. The next
+steps are functions of other files in the place of their calls, overlays that `kld` divides itself, an own preprocessor, and
+`kb11cc` in the place of `cc`. Its
+[`docs/linker.md`](https://github.com/NeoChen1024/kb11cc/blob/master/docs/linker.md) has the measurements and the steps.
 
 ### Open questions
 

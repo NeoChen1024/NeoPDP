@@ -73,11 +73,10 @@ past the end of an overlay. A change for speed must keep each check of the hardw
 A list of sources with their hashes, a patch for each program, and a script that builds and installs it. 2.11BSD already
 has third-party programs in `/usr/src/new` and `/usr/src/local`.
 
-### 4. A C compiler (HPCC)
+### 4. A C compiler
 
-An optimizing compiler that runs on 2.11BSD itself and can compile the complete system. It is the largest item. The user
-mode of a build is the compiler and its tools, so a compiler that compiles itself better makes a build faster. The old
-`cc` has three registers for variables, and `c2` is only a peephole optimizer.
+[kb11cc](https://github.com/NeoChen1024/kb11cc) (`3rdparty/kb11cc`) is an optimizing C compiler for 2.11BSD that is to run on
+2.11BSD too. Its `docs/design.md` has the plan, the stages and the measurements.
 
 ### Open questions
 

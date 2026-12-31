@@ -8,3 +8,6 @@
 	path = 3rdparty/KS10FPGA
 	url = https://github.com/KS10FPGA/KS10FPGA.git
 	shallow = true
+[submodule "3rdparty/kb11cc"]
+	path = 3rdparty/kb11cc
+	url = https://github.com/NeoChen1024/kb11cc.git

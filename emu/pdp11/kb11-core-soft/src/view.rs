@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use kb11_core_soft::{Cpu, IO_PAGE, Mapping};
+use crate::{Cpu, IO_PAGE, Mapping};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -58,6 +58,42 @@ pub enum Space {
     I(Mode),
     /// Data of a mode.
     D(Mode),
+}
+
+impl Space {
+    /// The space of a prefix: a mode or its first letter, with `-i`, `-d`, `i` or `d` behind it. `data` selects the space of a
+    /// mode alone.
+    pub fn parse(text: &str, data: bool) -> Result<Self, String> {
+        let both = |mode| if data { Self::D(mode) } else { Self::I(mode) };
+        if matches!(text, "p" | "phys") {
+            return Ok(Self::Physical);
+        }
+        for mode in Mode::ALL {
+            let name = mode.name();
+            for start in [name, &name[..1]] {
+                let Some(rest) = text.strip_prefix(start) else {
+                    continue;
+                };
+                match rest {
+                    "" => return Ok(both(mode)),
+                    "i" | "-i" => return Ok(Self::I(mode)),
+                    "d" | "-d" => return Ok(Self::D(mode)),
+                    _ => {}
+                }
+            }
+        }
+        Err(format!(
+            "{text:?}: phys, kernel, super or user expected, or p, k, s or u, with i or d behind it"
+        ))
+    }
+
+    /// The last address.
+    pub fn last(self) -> u32 {
+        match self {
+            Self::Physical => 0o17_777_777,
+            _ => 0o177_777,
+        }
+    }
 }
 
 impl fmt::Display for Space {

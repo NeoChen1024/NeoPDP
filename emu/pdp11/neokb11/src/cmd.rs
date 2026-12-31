@@ -4,7 +4,7 @@
 use engine::Kind;
 use engine::command::{self, Args, Space, Spec, Table, Tok::*, Unit, attach, octal};
 
-use kb11_debug::Mode;
+use kb11_core_soft::view::Mode;
 
 use crate::config::DISK_TYPES;
 
@@ -30,21 +30,16 @@ pub enum Cmd {
     Switches(u16),
     SlipShow,
     DeunaShow,
-    /// The names of a file, for the program in this mode.
-    SymLoad(String, Mode),
-    SymShow,
-    SymFind(String),
-    SymClear,
     /// An address, or none for the next instructions, and a number.
     Disassemble(Option<String>, Option<u64>),
     Peek(Option<String>, Option<u64>),
-    Calls,
     /// The pages of a mode, or of the current one.
     Pages(Option<Mode>),
     /// A place, and a condition.
     Break {
         at: String,
         condition: Option<String>,
+        label: Option<String>,
         once: bool,
     },
     /// Stops go on or off.
@@ -58,6 +53,7 @@ pub enum Cmd {
         read: bool,
         write: bool,
         condition: Option<String>,
+        label: Option<String>,
     },
     /// The breakpoints, or the watchpoints.
     Stops {
@@ -73,7 +69,6 @@ pub enum Cmd {
     Trace(bool),
     TraceShow(Option<u64>),
     Next,
-    Finish,
 }
 
 /// The modes, in the order of [`Mode::ALL`].
@@ -201,27 +196,33 @@ pub static TABLE: Table<Cmd> = Table {
             make: |a| own(Cmd::Disassemble(a.opt_text(0), a.count())),
         },
         Spec {
-            toks: &[Lit("bt")],
-            help: "Show the calls that wait: the functions with their arguments",
-            halted: false,
-            input: false,
-            make: |_| own(Cmd::Calls),
-        },
-        Spec {
-            toks: &[Lit("break"), Lit("set"), Arg("WHERE"), OptArg("COND")],
-            help: "Stop before the instruction at WHERE, if COND is true",
+            toks: &[
+                Lit("break"),
+                Lit("set"),
+                Arg("WHERE"),
+                OptArg("COND"),
+                Value("--label", "TEXT"),
+            ],
+            help: "Stop before the instruction at WHERE, if COND is true; messages have TEXT in the place of the address",
             halted: false,
             input: false,
             make: |a| {
                 own(Cmd::Break {
                     at: a.text(),
                     condition: a.opt_text(1),
+                    label: a.value("--label"),
                     once: false,
                 })
             },
         },
         Spec {
-            toks: &[Lit("break"), Lit("once"), Arg("WHERE"), OptArg("COND")],
+            toks: &[
+                Lit("break"),
+                Lit("once"),
+                Arg("WHERE"),
+                OptArg("COND"),
+                Value("--label", "TEXT"),
+            ],
             help: "As `break set`, but the breakpoint goes away when it stops the machine",
             halted: false,
             input: false,
@@ -229,6 +230,7 @@ pub static TABLE: Table<Cmd> = Table {
                 own(Cmd::Break {
                     at: a.text(),
                     condition: a.opt_text(1),
+                    label: a.value("--label"),
                     once: true,
                 })
             },
@@ -286,6 +288,7 @@ pub static TABLE: Table<Cmd> = Table {
                 OptArg("COND"),
                 Flag("--read"),
                 Flag("--write"),
+                Value("--label", "TEXT"),
             ],
             help: "Stop after an instruction or a device that writes the word at WHERE, or that reads it with --read",
             halted: false,
@@ -297,6 +300,7 @@ pub static TABLE: Table<Cmd> = Table {
                     read,
                     write: write || !read,
                     condition: a.opt_text(1),
+                    label: a.value("--label"),
                 })
             },
         },
@@ -352,13 +356,9 @@ pub static TABLE: Table<Cmd> = Table {
             input: false,
             make: |_| own(Cmd::Next),
         },
-        Spec {
-            toks: &[Lit("cpu"), Lit("finish")],
-            help: "Run to the end of the current function",
-            halted: true,
-            input: false,
-            make: |_| own(Cmd::Finish),
-        },
+        Spec::CPU_WAIT,
+        Spec::CPU_HOLD,
+        Spec::CPU_RELEASE,
         Spec {
             toks: &[Lit("cpu"), Lit("stop-at"), Count],
             help: "Stop before the instruction with count N (the instructions done)",
@@ -394,34 +394,6 @@ pub static TABLE: Table<Cmd> = Table {
             input: false,
             make: |a| own(Cmd::Pages(a.opt_name().map(|n| Mode::ALL[n]))),
         },
-        Spec {
-            toks: &[Lit("sym"), Lit("load"), File(&[]), OptName("MODE", MODES)],
-            help: "Read the names of the program in a mode (default kernel) from an executable file of 2.11BSD or Unix",
-            halted: false,
-            input: false,
-            make: |a| own(Cmd::SymLoad(a.path(), Mode::ALL[a.name()])),
-        },
-        Spec {
-            toks: &[Lit("sym"), Lit("show")],
-            help: "Show the files with names",
-            halted: false,
-            input: false,
-            make: |_| own(Cmd::SymShow),
-        },
-        Spec {
-            toks: &[Lit("sym"), Lit("find"), Arg("NAME")],
-            help: "Show the names with this text in them, and their addresses",
-            halted: false,
-            input: false,
-            make: |a| own(Cmd::SymFind(a.text())),
-        },
-        Spec {
-            toks: &[Lit("sym"), Lit("clear")],
-            help: "Forget all names",
-            halted: false,
-            input: false,
-            make: |_| own(Cmd::SymClear),
-        },
         Spec::CTY_SEND,
         Spec::SEND,
         Spec::CTY_READ,
@@ -453,10 +425,9 @@ pub static TABLE: Table<Cmd> = Table {
     nouns: &[
         ("boot", "Start the system on a disk or a tape"),
         ("break", "The breakpoints: set, once, show, off, on, clear"),
-        ("bt", "The calls that wait"),
         (
             "cpu",
-            "The processor: show, halt, continue, step, next, finish, stop-at, start",
+            "The processor: show, halt, continue, step, next, stop-at, start, wait, hold, release",
         ),
         ("cty", "The console terminal"),
         ("deuna", "The Ethernet interface"),
@@ -474,7 +445,6 @@ pub static TABLE: Table<Cmd> = Table {
         ("send", "Type text on the CTY"),
         ("show", "Show the devices"),
         ("slip", "The network on the second DL11"),
-        ("sym", "The names of the programs: load, show, find, clear"),
         ("tape", "The TU10 tape transports"),
         ("trace", "The last instructions: show, on, off"),
         ("watch", "The watchpoints: set, show, off, on, clear"),
@@ -499,18 +469,21 @@ pub static TABLE: Table<Cmd> = Table {
     word: |s| octal(s, 0o177777),
     word_text: "an octal word up to 177777",
     markdown: (
+        "Operator console commands",
         "Generated by `neokb11 help --markdown` from `emu/pdp11/neokb11/src/cmd.rs`. \
          Do not edit. The design is in `docs/common/engine.md`.",
         "ADDR is the octal physical address of a byte; bit 0 has no effect. \
          WORD is octal. UNIT is 0 to 7. \
          TEXT is one word, or text in double quotes.\n\n\
-         WHERE is `[SPACE:]ADDRESS`. The address is octal, a name, or a name with an offset, for example `namei+12`; `.` is \
-         the PC, and `r0` to `r5` and `sp` are the addresses in these registers, also with a space before them as `ud:r0`. SPACE is `phys`, `kernel`, `super` or `user`, or only the first letter. `i` or `d` behind it selects the \
-         instructions or the data, for example `ud:0`. Without a space, it is that of the current mode, or of the program \
-         that has the name.\n\n\
-         COND is a comparison without spaces, for example `r0=5`, `sp<140400` or `*_nproc>=12`. The left side is `r0` to `r5`, \
-         `sp`, `ps`, `*WHERE` for a word of the memory, or `count`, which is how often the program came to the stop. The right side \
-         is octal, or decimal with a point at the end, as `count=10.`.",
+         WHERE is `[SPACE:]ADDRESS`. The address is octal, also with an offset as `1000+12`; `.` is the PC, and `r0` to `r5` \
+         and `sp` are the addresses in these registers, also with a space before them as `ud:r0`. SPACE is `phys`, `kernel`, \
+         `super` or `user`, or only the first letter. `i` or `d` behind it selects the instructions or the data, for example \
+         `ud:0`. Without a space, it is that of the current mode. `kdb` takes names \
+         ([`debugger.md`](debugger.md)).\n\n\
+         COND is one or more comparisons without spaces and with `,` between them, for example `r0=5` or \
+         `sp<140400,*kd:1200>=12`. All of them must be true. The left side is `r0` to `r5`, `sp`, `ps`, `*WHERE` for a word of \
+         the memory, `&WHERE` for the physical address of a place, or `count`, which is how often the program came to the \
+         stop with the other comparisons true. An address here is a number. The right side is octal, or decimal with a point at the end, as `count=10.`.",
     ),
 };
 

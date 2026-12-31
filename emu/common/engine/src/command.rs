@@ -44,6 +44,8 @@ pub enum Tok {
     Flag(&'static str),
     /// An optional flag with a decimal number.
     Num(&'static str),
+    /// An optional flag with a word of text, with its name in the help.
+    Value(&'static str, &'static str),
     /// An optional flag with one of these names.
     Choice(&'static str, &'static [&'static str]),
 }
@@ -104,6 +106,10 @@ pub enum Command<C> {
     CpuHalt,
     CpuContinue,
     CpuStep(u64),
+    /// The reply comes when the processor stops.
+    CpuWait,
+    /// The machine waits, or goes on, for this connection of the control socket.
+    CpuHold(bool),
     Attach {
         kind: Kind,
         unit: usize,
@@ -227,6 +233,20 @@ impl<C> Spec<C> {
         )
         .input()
     };
+    pub const CPU_WAIT: Self = Spec::new(
+        &[Lit("cpu"), Lit("wait")],
+        "Wait until the processor stops, and show its state",
+        |_| Ok(Command::CpuWait),
+    );
+    pub const CPU_HOLD: Self = Spec::new(
+        &[Lit("cpu"), Lit("hold")],
+        "Do no instructions until `cpu release` or the end of this connection, without a stop for the guest or the record (control socket)",
+        |_| Ok(Command::CpuHold(true)),
+    );
+    pub const CPU_RELEASE: Self =
+        Spec::new(&[Lit("cpu"), Lit("release")], "End `cpu hold`", |_| {
+            Ok(Command::CpuHold(false))
+        });
     pub const DISK_ATTACH: Self = Spec::new(
         &[
             Lit("disk"),
@@ -400,8 +420,8 @@ pub struct Table<C: 'static> {
     pub word: fn(&str) -> Option<u64>,
     /// What `word` takes, for a message: "an octal word or LH,,RH".
     pub word_text: &'static str,
-    /// The text of `console.md` before the table and after it.
-    pub markdown: (&'static str, &'static str),
+    /// The title of the document of the commands, and its text before the table and after it.
+    pub markdown: (&'static str, &'static str, &'static str),
 }
 
 /// A value of an argument.
@@ -420,6 +440,7 @@ enum Val {
     Flag(&'static str),
     Num(&'static str, u64),
     Choice(&'static str, &'static str),
+    Value(&'static str, String),
 }
 
 /// The short forms of the common commands.
@@ -491,6 +512,13 @@ impl Args {
     pub fn choice(&self, name: &str) -> Option<&'static str> {
         self.find(|v| match v {
             Val::Choice(f, n) if *f == name => Some(*n),
+            _ => None,
+        })
+    }
+
+    pub fn value(&self, name: &str) -> Option<String> {
+        self.find(|v| match v {
+            Val::Value(f, text) if *f == name => Some(text.clone()),
             _ => None,
         })
     }
@@ -654,6 +682,7 @@ fn tok_name(t: Tok) -> String {
         Count => "N".into(),
         Flag(f) => format!("[{f}]"),
         Num(f) => format!("[{f} N]"),
+        Value(f, n) => format!("[{f} {n}]"),
         Choice(f, names) => format!("[{f} {}]", names.join("|")),
     }
 }
@@ -661,7 +690,7 @@ fn tok_name(t: Tok) -> String {
 fn optional(t: Tok) -> bool {
     matches!(
         t,
-        OptUnit(_) | OptArg(_) | OptName(..) | OptCount | Flag(_) | Num(_) | Choice(..)
+        OptUnit(_) | OptArg(_) | OptName(..) | OptCount | Flag(_) | Num(_) | Value(..) | Choice(..)
     )
 }
 
@@ -671,7 +700,7 @@ fn opt_matches(t: Tok, x: &str) -> bool {
         OptArg(_) => !x.starts_with("--"),
         OptName(_, names) => names.contains(&x),
         OptCount => x.parse::<u64>().is_ok(),
-        Flag(f) | Num(f) | Choice(f, _) => x == f,
+        Flag(f) | Num(f) | Value(f, _) | Choice(f, _) => x == f,
         _ => false,
     }
 }
@@ -832,6 +861,11 @@ impl<C> Table<C> {
                         .ok_or((i, format!("{f}: a decimal number expected")))?;
                     vals.push(Val::Num(f, n));
                 }
+                Value(f, name) => {
+                    i += 1;
+                    let text = w.get(i).ok_or((i, format!("{f}: {name} expected")))?;
+                    vals.push(Val::Value(f, text.clone()));
+                }
                 Choice(f, names) => {
                     i += 1;
                     let name = w.get(i).and_then(|n| names.iter().find(|x| *x == n));
@@ -972,11 +1006,11 @@ impl<C> Table<C> {
         text
     }
 
-    /// The `console.md` of the machine.
+    /// The document of the commands, for example `console.md` of a machine.
     pub fn markdown(&self) -> String {
-        let (before, after) = self.markdown;
+        let (title, before, after) = self.markdown;
         let mut s = format!(
-            "# Operator console commands\n\n{before}\n\n\
+            "# {title}\n\n{before}\n\n\
              | Command | Function | Needs a halt |\n|---|---|---|\n"
         );
         for sp in self.commands {
@@ -989,7 +1023,7 @@ impl<C> Table<C> {
         }
         s += &format!("\n{after}\n\n## Short forms\n\n");
         s += "At the prompt, the start of each fixed word is sufficient if no other word has the same start. `quit` \
-              needs all its letters. Scripts and `ctl` need the complete words. The forms of this table are good \
+              needs all its letters. Scripts and the command lines of a shell need the complete words. The forms of this table are good \
               everywhere:\n\n| Short form | Command |\n|---|---|\n";
         for (short, long) in self.short {
             s += &format!("| `{short}` | `{long}` |\n");

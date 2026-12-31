@@ -14,6 +14,7 @@ mod fpp;
 #[rustfmt::skip]
 pub mod instructions;
 mod mmu;
+pub mod view;
 
 pub use cpu::{Bus, CoreState, Cpu, IO_PAGE, State};
 pub use fpp::Fpp;

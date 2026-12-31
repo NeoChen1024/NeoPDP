@@ -25,6 +25,7 @@ members = [
     "pdp11/kb11-cosim",
     "pdp11/kb11-debug",
     "pdp11/kb11-mca",
+    "pdp11/kdb",
     "pdp11/neokb11",
     "pdp11/neokb11-exec",
     "pdp11/neokb11-panel",

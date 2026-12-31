@@ -22,6 +22,7 @@ use crate::debug::{self, Debugger};
 use crate::panel::{Console, Panel, for_pl, sample};
 use crate::processor::{Choice, Processor};
 use crate::slip::{self, Decoder, Slip};
+use kb11_core_soft::view;
 
 pub type Engine = engine::Engine<Kb11>;
 pub type Input = engine::Input<Own>;
@@ -382,13 +383,16 @@ impl engine::Machine for Kb11 {
                 "{}\nPS {:06o}  {}  CPU error {:06o}\n{state} at {count} instructions\n{}",
                 text.join("  "),
                 cpu.ps(),
-                kb11_debug::status_text(cpu.ps()),
+                view::status_text(cpu.ps()),
                 cpu.error(),
                 e.m.next_instruction(),
             ),
             json!({
                 "registers": registers.map(octal),
+                "all_registers": cpu.all_registers().map(octal),
                 "ps": octal(cpu.ps()),
+                "management": cpu.management().map(octal),
+                "pages": cpu.pages().iter().map(|p| [octal(p.0), octal(p.1)]).collect::<Vec<_>>(),
                 "cpu_error": octal(cpu.error()),
                 "running": e.running,
                 "stopped": e.stopped,
@@ -459,42 +463,35 @@ impl engine::Machine for Kb11 {
                 Some((network, nat)) => network.show(Some(nat)),
                 None => nat::not_connected("deuna"),
             },
-            Cmd::SymLoad(path, mode) => e.m.load_names(&path, mode),
-            Cmd::SymShow => e.m.show_names(),
-            Cmd::SymFind(text) => e.m.find_names(&text),
-            Cmd::SymClear => e.m.clear_names(),
             Cmd::Disassemble(at, count) => e.m.disassemble(at.as_deref(), count),
             Cmd::Peek(at, count) => e.m.peek(at.as_deref(), count),
-            Cmd::Calls => e.m.calls(),
             Cmd::Pages(mode) => e.m.pages(mode),
             Cmd::Break {
                 at,
                 condition,
+                label,
                 once,
-            } => e.m.break_set(&at, condition.as_deref(), once).into(),
+            } => e.m.break_set(&at, condition.as_deref(), label, once),
             Cmd::Turn { watch, number, on } => e.m.turn_stops(watch, number, on).into(),
             Cmd::Watch {
                 at,
                 read,
                 write,
                 condition,
-            } => e.m.watch_set(&at, read, write, condition.as_deref()).into(),
+                label,
+            } => e.m.watch_set(&at, read, write, condition.as_deref(), label),
             Cmd::Stops { watch } => e.m.show_stops(watch),
             Cmd::Clear { watch, number } => e.m.clear_stops(watch, number),
             Cmd::StopAt(time) => e.m.stop_at(time).into(),
             Cmd::Trace(on) => e.m.trace(on),
             Cmd::TraceShow(count) => e.m.show_trace(count),
             Cmd::Next => match e.m.stop_after_call() {
-                Ok(true) => debug::run_to_return(e, Ok(None)),
+                Ok(true) => debug::run_to_return(e),
                 Ok(false) => {
                     Self::leave_stop(e, Some(1)).unwrap_or_else(|| e.input(Input::Step(1)).into())
                 }
                 Err(t) => Reply::err(t),
             },
-            Cmd::Finish => {
-                let how = e.m.stop_after_function();
-                debug::run_to_return(e, how.map(|to| Some(format!("running to {to}"))))
-            }
             Cmd::AddressSelect(p) => {
                 e.m.console.address_select = p;
                 ok()

@@ -214,6 +214,14 @@ impl Symbols {
         (self.text.first().map_or(0, Vec::len), sum)
     }
 
+    /// The place of an overlay behind the start of the text in the memory, if all parts of the text are one after the other.
+    /// The memory has blocks of 64 bytes.
+    pub(crate) fn start_of(&self, overlay: u16) -> Option<u32> {
+        let before = self.text.get(..usize::from(overlay))?;
+        let sizes = before.iter().map(|t| t.len().next_multiple_of(64) as u32);
+        self.text.get(usize::from(overlay)).map(|_| sizes.sum())
+    }
+
     /// The word of the code at this place in the file.
     pub fn code(&self, overlay: u16, address: u16) -> Option<u16> {
         let first = if overlay == 0 { 0 } else { self.overlays? };

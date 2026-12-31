@@ -131,8 +131,8 @@ an error of a kernel is easier to find with it.
 
 Principles:
 
-- The debugger is in the operator console, with its commands also on the JSON control socket
-  ([`engine.md`](../common/engine.md)). A stub for GDB is not the first step: separate I and D spaces, the overlays of
+- The emulator knows addresses, pages and stops, but no names and no operating system. All that is of a program or of its
+  system is in `kdb`, which uses the JSON control socket ([`engine.md`](../common/engine.md)). A stub for GDB is not the first step: separate I and D spaces, the overlays of
   2.11BSD and words of 36 bits do not fit it well. An adapter for the Debug Adapter Protocol can use the socket later.
 - The guest does not see the debugger. It changes no state of the guest and nothing in a record. If it is off, the software
   processor must not be slower.
@@ -141,7 +141,7 @@ Principles:
 
 ### 1. `neokb11-exec`
 
-`kb11-debug` has no part of `neokb11`, so `neokb11-exec` can use it too: `bt` at an error of a program, the same commands and
+`kb11-debug` has no part of an emulator, so `neokb11-exec` can use it too: `bt` at an error of a program, the same commands and
 stops, and a stop at a system call.
 
 ### 2. A longer trace
@@ -163,19 +163,19 @@ Unix V5, and an overlay is looked for only if the file of the names has overlays
 - **A common part for both machines:** the table of the names can move to `emu/common/` when the KS10 uses it. An address of
   the KS10 has 18 bits, and it has other spaces.
 
-The structures of a system, for example the processes of 2.11BSD or the monitor of RT-11, stay out of the emulator. A script
-can read them through the control socket, with `sym find` and `mem peek`.
+The structures of a system, for example the processes of 2.11BSD or the monitor of RT-11, are for `kdb` or for a front end of
+their own, and stay out of the emulator.
 
-### 4. Debug tables and `kdb`
+### 4. C types and `kdb`
 
-The debugger of `neokb11` shows the lines of the source, but not the source itself and no C types ([`debugger.md`](debugger.md)).
+`kdb` on the host shows the names, the lines and the source of a program ([`debugger.md`](debugger.md)). It knows no C types yet.
 2.11BSD itself has only `adb`.
 
 `kb11cc -g` makes the table of the lines, and `kld` writes it to a file of its own, `PROGRAM.kdbg`
 ([`debug.md`](https://github.com/NeoChen1024/kb11cc/blob/master/docs/debug.md) of `kb11cc`). This is a design decision of
 2026-12-31: `strip` cuts everything behind the string table of a program, and most Makefiles of `/usr/src` install with
 `install -s`. The program is the same as without `-g`, so it costs no memory and no time. An unwind table is not necessary: `bt`
-calculates the depth of the stack from the code. The next steps are `kdb` on the host, and then the types and the native `kdb`.
+calculates the depth of the stack from the code. The next steps are the types and the native `kdb`.
 
 **Mini-BTF type and variable table (proposed).** A compact C type table (structs, fields, offsets, and bitfields) plus variable
 locations enables typed display (`p *bp`). It can be one more part of `PROGRAM.kdbg`. Local locations are exact under `-O0` (frame
@@ -183,9 +183,9 @@ slots). Tracking register live ranges under `-O` is a later step.
 
 **Two `kdb` front ends sharing the format:**
 
-- **Host/PS `kdb` (control socket).** Connects to `neokb11` over the JSON control socket to debug both the kernel and
-  userland with hardware breakpoints, watchpoints, and trace. It keeps 2.11BSD kernel views (`ps`, buffers, overlays)
-  outside the emulator, and can provide a TUI or a Debug Adapter Protocol adapter.
+- **Host `kdb` (control socket).** It is there, as a command line. With the types, it can show structures of the kernel, for
+  example the processes and the buffers. A display with windows or an adapter for the Debug Adapter Protocol is possible
+  later.
 - **Native 2.11BSD `kdb` (`ptrace`).** Runs inside 2.11BSD as a replacement for `adb` on userland programs and `/dev/kmem`.
   It reads `PROGRAM.kdbg` on demand with `lseek` to fit inside 64 KiB D-space.
 

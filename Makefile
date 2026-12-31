@@ -62,6 +62,7 @@ gen: ## Write the files that come from spec/
 	$(call generators,)
 	$(call CONSOLE_MD,neoks10) > ../docs/pdp10/console.md
 	$(call CONSOLE_MD,neokb11) > ../docs/pdp11/console.md
+	$(call CONSOLE_MD,kdb) > ../docs/pdp11/kdb.md
 
 check: check-gen check-py check-rust check-rtl check-cachesim check-oracle-pdp10 check-oracle-pdp11 ## Format, lint, unit tests, generated files, short random runs
 
@@ -69,6 +70,7 @@ check-gen:
 	$(call generators,--check)
 	$(call CONSOLE_MD,neoks10) | diff -u ../docs/pdp10/console.md -
 	$(call CONSOLE_MD,neokb11) | diff -u ../docs/pdp11/console.md -
+	$(call CONSOLE_MD,kdb) | diff -u ../docs/pdp11/kdb.md -
 
 check-py:
 	for d in common pdp10 pdp11; do $(PYTHON) -m unittest discover -s spec/$$d || exit 1; done
@@ -101,7 +103,7 @@ verify-pdp11: $(NEED_PDP11) verify-build ## check, diag-pdp11, rt11-boot, unix-b
 verify-build:
 	cd emu && $(NICE) $(CARGO) test --locked --no-run
 	cd emu && $(TEST) --no-run -p ks10-core-soft -p ks10-core-uop -p ks10-core-pl -p kb11-core-soft -p kb11-machine
-	cd emu && $(BUILD) -p neoks10 -p ks10-cosim -p neokb11 -p neokb11-exec
+	cd emu && $(BUILD) -p neoks10 -p ks10-cosim -p neokb11 -p neokb11-exec -p kdb
 
 # The programs of emu/ for the board: static armv7 musl binaries in
 # emu/target/armv7-unknown-linux-musleabihf/release/. emu/.cargo/config.toml has the
@@ -118,7 +120,7 @@ cross: ## The programs for the board, with their lint and unit tests
 	cd emu && $(BUILD) $(CROSS_PACKAGES) --target $(CROSS_TARGET)
 
 # The programs of emu/ for this computer. cargo knows if there is something to build.
-PROGRAMS = neoks10 neokb11 ks10-cosim ks10-perf kb11-perf kb11-cosim kb11-mca neokb11-exec
+PROGRAMS = neoks10 neokb11 ks10-cosim ks10-perf kb11-perf kb11-cosim kb11-mca neokb11-exec kdb
 .PHONY: $(PROGRAMS)
 $(PROGRAMS):
 	cd emu && $(BUILD) -p $@

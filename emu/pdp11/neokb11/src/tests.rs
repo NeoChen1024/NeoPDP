@@ -1,5 +1,7 @@
 //! The tests of the engine with a PDP-11/70.
 
+mod debugger;
+
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
@@ -563,35 +565,10 @@ fn the_lamps_of_the_devices_and_the_number() {
     assert_eq!(e.feed.last().get(MIPS), front_panel::number(0));
 }
 
-/// An executable file with two functions and a word of data.
-/// JSR R5,csv
-const CSV_CALL: u16 = 0o4567;
-
-fn program_file() -> Vec<u8> {
-    let names = [
-        ("_main", 0o42u16, 0o1000u16),
-        ("_add", 0o42, 0o1040),
-        ("_sum", 0o43, 0o2000),
-    ];
-    let mut words = vec![0o407, 0o1100, 0, 0, 24, 0, 0, 1];
-    // The function `add` calls csv.
-    words.extend((0..0o440).map(|n| if 2 * n == 0o1040 { CSV_CALL } else { 0 }));
-    let mut strings = vec![0; 4];
-    for (name, kind, value) in names {
-        words.extend([0, strings.len() as u16, kind, value]);
-        strings.extend(name.bytes().chain([0]));
-    }
-    let words = words.iter().flat_map(|w: &u16| w.to_le_bytes());
-    words.chain(strings).collect()
-}
-
 // The commands of the debugger read the memory with the relocation of the program. The guest does not see them: neither
 // the bits of a page descriptor nor the time change.
 #[test]
 fn the_debugger_only_reads() {
-    let dir = test_dir("debugger");
-    let file = dir.join("program");
-    std::fs::write(&file, program_file()).unwrap();
     let run = |debug: bool| {
         let mut e = engine(None, None);
         let ok = |e: &mut Engine, line: &str| {
@@ -620,15 +597,11 @@ fn the_debugger_only_reads() {
         let mut texts = Vec::new();
         for _ in 0..20 {
             if debug {
-                let load = format!("sym load {}", file.display());
-                assert_eq!(ok(&mut e, &load).result["names"], 3);
                 for line in [
-                    "bt",
                     "disasm . 3",
                     "disasm",
                     "mmu show",
                     "mem peek kd:20000 2",
-                    "mem peek sum 1",
                     "mem peek sp+2 1",
                     "disasm r1 1",
                     "cpu show",
@@ -638,7 +611,7 @@ fn the_debugger_only_reads() {
                 for line in [
                     "mem peek k:177560",
                     "mem peek kd:40000",
-                    "disasm nobody",
+                    "disasm 200000",
                     "mem peek p:17760000",
                 ] {
                     assert!(!cmd(&mut e, line).ok, "{line}");
@@ -657,19 +630,15 @@ fn the_debugger_only_reads() {
     // The page of the stack has the bit W only after the program wrote it.
     let all = looked.2.join("\n");
     for text in [
-        "_main+6                  MOV @#20000,(SP)",
+        ">001006  MOV @#20000,(SP)",
         "kernel-d:020000: 000123 000456",
         "S...",
-        "#0  001050  _add+10(123)\n#1  001016  _main+16()",
         "kernel-d 0  000000-017777  00000000  write\n",
         "kernel-d 0  000000-017777  00000000  write  written\n",
-        "#0  001054  _add+14(123)\n#1  001016  _main+16()",
-        "_add+4: MOV 4(R5),R0",
-        "_sum",
+        "MOV 4(R5),R0",
     ] {
         assert!(all.contains(text), "{text:?} is not in {all}");
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// Gives commands that must work.
@@ -720,9 +689,12 @@ fn stops_on(choice: Choice) {
     let r = |e: &Engine, n: usize| e.m.machine.cpu.registers()[n];
     assert_eq!(
         text(&mut e, "break set 1100 count=3"),
-        "breakpoint 1: before 1100 if count=3"
+        "breakpoint 1: before kernel-i:1100 if count=3"
     );
-    assert_eq!(run_to_stop(&mut e, "cpu continue"), "breakpoint 1: 1100");
+    assert_eq!(
+        run_to_stop(&mut e, "cpu continue"),
+        "breakpoint 1: kernel-i:1100"
+    );
     assert_eq!((r(&e, 0), r(&e, 7)), (2, 0o1100));
     // It goes on from there, and does not stop at the same place again.
     let step = text(&mut e, "cpu step");
@@ -730,9 +702,12 @@ fn stops_on(choice: Choice) {
     // The end of the function, and a call as one step.
     assert_eq!(
         run_to_stop(&mut e, "break set 1022 r0>=5"),
-        "breakpoint 1: 1100"
+        "breakpoint 1: kernel-i:1100"
     );
-    assert_eq!(run_to_stop(&mut e, "cpu continue"), "breakpoint 2: 1022");
+    assert_eq!(
+        run_to_stop(&mut e, "cpu continue"),
+        "breakpoint 2: kernel-i:1022"
+    );
     assert_eq!((r(&e, 0), r(&e, 7)), (5, 0o1022));
     load(&mut e, &["break clear", "cpu step 2"]);
     assert_eq!(r(&e, 7), 0o1030, "{:?}", e.stopped);
@@ -740,15 +715,18 @@ fn stops_on(choice: Choice) {
     load(&mut e, &["watch set 2000"]);
     assert_eq!(
         run_to_stop(&mut e, "cpu continue"),
-        "watchpoint 3: 2000 written at 1030"
+        "watchpoint 1: kernel-d:2000 written at kernel-i:1030"
     );
     assert_eq!(e.m.machine.bus.memory.peek(0o2000), Some(5));
     // The first instruction of a handler, after a WAIT.
-    load(&mut e, &["watch clear 3", "break set 700"]);
-    assert_eq!(run_to_stop(&mut e, "cpu continue"), "breakpoint 4: 700");
+    load(&mut e, &["watch clear 1", "break set 700"]);
+    assert_eq!(
+        run_to_stop(&mut e, "cpu continue"),
+        "breakpoint 1: kernel-i:700"
+    );
     assert_eq!((r(&e, 4), r(&e, 7), r(&e, 6)), (0, 0o700, 0o574));
     let show = text(&mut e, "break show");
-    assert_eq!(show, "4: before 700, 1 times\n");
+    assert_eq!(show, "1: before kernel-i:700, 1 times\n");
     load(&mut e, &["break clear"]);
     assert_eq!(run_to_stop(&mut e, "cpu continue"), "HALT before 001040");
     assert_eq!((r(&e, 4), r(&e, 0)), (1, 5));
@@ -759,7 +737,9 @@ fn stops_on(choice: Choice) {
         "break set 1100 r0",
         "break clear 7",
         "cpu stop-at 1",
-        "cpu finish",
+        "break set 1100 r0=5,",
+        "break set 1100 *r0=5",
+        "break set 1100 &1100",
     ] {
         assert!(!cmd(&mut e, line).ok, "{line}");
     }
@@ -801,130 +781,45 @@ fn calls_in_one_step_on(choice: Choice) {
     assert_eq!(e.m.machine.time(), count + 7);
 }
 
-// A breakpoint on a function of C is behind its call of csv, which returns with more on the stack.
+// All comparisons of a condition must be true, and the count has only the times at which the others are.
 #[test]
-fn a_function_of_c() {
-    a_function_of_c_on(Choice::default());
+fn conditions() {
+    conditions_on(Choice::default());
 }
 
 #[test]
-fn a_function_of_c_in_the_pl() {
+fn conditions_in_the_pl() {
     if let Some(choice) = model() {
-        a_function_of_c_on(choice);
+        conditions_on(choice);
     }
 }
 
-fn a_function_of_c_on(choice: Choice) {
-    let dir = test_dir(&format!("function-{:?}", choice.kind));
-    let file = dir.join("program");
-    std::fs::write(&file, program_file()).unwrap();
-    let mut e = engine_on(choice.clone(), None, None);
-    let load_names = format!("sym load {}", file.display());
-    load(
-        &mut e,
-        &[
-            // The names come first: the program can be out of the memory then.
-            &load_names,
-            "break set add",
-            "break set add+0",
-            // main: MOV #1500,SP; JSR PC,@#1040; HALT
-            "mem deposit 1000 12706 1500 4737 1040 0",
-            // add: JSR R5,csv; INC @#2000; MOV R5,SP; MOV (SP)+,R5; RTS PC
-            "mem deposit 1040 4567 14 5237 2000 10506 12605 207",
-            // csv: MOV R5,R1; MOV SP,R5; CLR -(SP); MOV R4,-(SP); MOV R3,-(SP); MOV R2,-(SP); JSR PC,(R1)
-            "mem deposit 1060 10501 10605 5046 10446 10346 10246 4711",
-            "cpu start 1000",
-        ],
-    );
-    serve(&mut e);
-    assert_eq!(e.stopped.as_deref(), Some("breakpoint 2: _add"));
-    load(&mut e, &["break clear 1"]);
-    assert_eq!(run_to_stop(&mut e, "cpu next"), "the call returned");
-    assert_eq!(
-        cmd(&mut e, "bt").text,
-        // `main` gives SP a new value, so the depth of its stack is not known.
-        "#0  001044  _add+4()\n#1  001010  _main+10()\n    the calls before this one are not known\n"
-    );
-    assert_eq!(run_to_stop(&mut e, "cpu finish"), "the call returned");
-    assert_eq!(e.m.machine.cpu.registers()[7], 0o1010);
-    // add: MOV R2,-(SP); MOV R3,-(SP); CMP (SP)+,(SP)+; RTS PC, without a frame
-    load(
-        &mut e,
-        &[
-            "mem deposit 1040 10246 10346 22626 207",
-            "break clear",
-            "cpu start 1000",
-            "break set 1044",
-        ],
-    );
-    assert_eq!(run_to_stop(&mut e, "cpu continue"), "breakpoint 3: _add+4");
-    assert_eq!(run_to_stop(&mut e, "cpu finish"), "the call returned");
-    assert_eq!(e.m.machine.cpu.registers()[7], 0o1010);
-    // The address of the return of `main` is not known.
-    assert!(!cmd(&mut e, "cpu finish").ok);
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-// The lines of the source from the file of `kb11cc -g`: in the calls, in the instructions, and as the place of a breakpoint.
-#[test]
-fn lines_of_the_source() {
-    let dir = test_dir("lines");
-    let file = dir.join("program");
-    std::fs::write(&file, program_file()).unwrap();
-    // The sizes and the sum of the text. Then `main` in the lines 3, 4 and 5 of a.c, and `add` from the line 10 on.
-    let mut table = b"kdbg".to_vec();
-    let lines = b"\0\0\0\x02\x16\x28\x28\x02\x0a\0\x03a.c\0\x01\x20\0\x0a\0\x02\x24\0\0";
-    let words = [1, 0o1100, 0, 0, 0, CSV_CALL];
-    table.extend(words.iter().flat_map(|w: &u16| w.to_le_bytes()));
-    table.extend(b"klin\0\0");
-    table.extend((lines.len() as u16).to_le_bytes());
-    table.extend(lines);
-    let names = dir.join("program.kdbg");
-    std::fs::write(&names, &table).unwrap();
-    let mut e = engine(None, None);
-    let text = |e: &mut Engine, line: &str| {
-        let r = cmd(e, line);
-        assert!(r.ok, "{line}: {}", r.text);
-        r.text
-    };
-    let load_names = format!("sym load {}", file.display());
-    assert_eq!(
-        text(&mut e, &load_names),
-        "3 names for the kernel mode, 4 lines"
-    );
-    load(
-        &mut e,
-        &[
-            // main: MOV #1500,SP; JSR PC,@#1040; HALT, and add: NOP; RTS PC
-            "mem deposit 1000 12706 1500 4737 1040 0",
-            "mem deposit 1040 240 207",
-            "break set a.c:6",
-            "cpu start 1000",
-        ],
-    );
-    serve(&mut e);
-    assert_eq!(e.stopped.as_deref(), Some("breakpoint 1: _add"));
-    let calls = text(&mut e, "bt");
-    let calls: Vec<_> = calls.lines().take(2).collect();
-    assert_eq!(
-        calls,
-        [
-            "#0  001040  _add()  a.c:10",
-            "#1  001010  _main+10()  a.c:4"
-        ]
-    );
-    let code = text(&mut e, "disasm main 3");
-    let heads: Vec<_> = code.lines().filter(|l| l.ends_with(':')).collect();
-    assert_eq!(heads, ["kernel-i:", "a.c:3:", "a.c:4:", "a.c:5:"], "{code}");
-    assert!(!cmd(&mut e, "break set a.c:11").ok);
-    assert!(!cmd(&mut e, "break set b.c:3").ok);
-    // The file of another program: the names stay without lines.
-    table[14] ^= 1;
-    std::fs::write(&names, &table).unwrap();
-    let reply = text(&mut e, &load_names);
-    assert!(reply.contains("belongs to another program"), "{reply}");
-    assert!(!cmd(&mut e, "break set a.c:3").ok);
-    std::fs::remove_dir_all(&dir).unwrap();
+fn conditions_on(choice: Choice) {
+    for (condition, r0) in [
+        ("r0>=1,count=2", 2),
+        ("count=2,r0>=1", 2),
+        ("r0>=1,r0!=1", 2),
+        ("&ki:1100=1100,*kd:1102=2002,count=4", 3),
+        ("*kd:2002>1", 2),
+    ] {
+        let mut e = engine_on(choice.clone(), None, None);
+        load(&mut e, LOOP);
+        load(
+            &mut e,
+            &[
+                "break set 1100 &ki:1100=3100 --label never",
+                &format!("break set 1100 {condition} --label \"the loop\""),
+            ],
+        );
+        assert_eq!(
+            run_to_stop(&mut e, "cpu continue"),
+            "breakpoint 2: the loop"
+        );
+        assert_eq!(e.m.machine.cpu.registers()[0], r0, "{condition}");
+        // The place of the first one is in another part of the memory.
+        let stops = cmd(&mut e, "break show").result;
+        assert_eq!(stops["stops"][0]["count"], 0);
+    }
 }
 
 // The guest does the same with stops as without them: the time, the registers and the memory. Also if the machine stops
@@ -998,7 +893,7 @@ fn the_guest_does_not_see_a_stop_on(choice: Choice) {
     load(&mut e, &["break set 1100"]);
     serve(&mut e);
     for _ in 0..5 {
-        assert_eq!(e.stopped.as_deref(), Some("breakpoint 1: 1100"));
+        assert_eq!(e.stopped.as_deref(), Some("breakpoint 1: kernel-i:1100"));
         load(&mut e, &["cpu continue"]);
         serve(&mut e);
     }
@@ -1024,25 +919,34 @@ fn stops_on_and_off_on(choice: Choice) {
     load(&mut e, LOOP);
     let r0 = |e: &Engine| e.m.machine.cpu.registers()[0];
     load(&mut e, &["break set 1100", "break once 1022 r0=2"]);
-    assert_eq!(run_to_stop(&mut e, "cpu continue"), "breakpoint 1: 1100");
+    assert_eq!(
+        run_to_stop(&mut e, "cpu continue"),
+        "breakpoint 1: kernel-i:1100"
+    );
     // The first one is off, and comes back. The second one is there for one stop.
     load(&mut e, &["break off 1"]);
     assert_eq!(
         cmd(&mut e, "break show").text,
-        "1: before 1100, 1 times, off\n2: before 1022 if r0=2, once, 0 times\n"
+        "1: before kernel-i:1100, 1 times, off\n2: before kernel-i:1022 if r0=2, once, 0 times\n"
     );
-    assert_eq!(run_to_stop(&mut e, "cpu continue"), "breakpoint 2: 1022");
+    assert_eq!(
+        run_to_stop(&mut e, "cpu continue"),
+        "breakpoint 2: kernel-i:1022"
+    );
     assert_eq!(r0(&e), 2);
     assert_eq!(
         cmd(&mut e, "break show").text,
-        "1: before 1100, 1 times, off\n"
+        "1: before kernel-i:1100, 1 times, off\n"
     );
     load(&mut e, &["break on"]);
-    assert_eq!(run_to_stop(&mut e, "cpu continue"), "breakpoint 1: 1100");
+    assert_eq!(
+        run_to_stop(&mut e, "cpu continue"),
+        "breakpoint 1: kernel-i:1100"
+    );
     assert_eq!(r0(&e), 2);
     // A watchpoint that is off does not stop, and other numbers are errors.
-    load(&mut e, &["break clear", "watch set 2002", "watch off 3"]);
-    for line in ["watch on 9", "watch on 1", "break off 3"] {
+    load(&mut e, &["break clear", "watch set 2002", "watch off 1"]);
+    for line in ["watch on 9", "break off 1"] {
         assert!(!cmd(&mut e, line).ok, "{line}");
     }
     assert_eq!(run_to_stop(&mut e, "cpu continue"), "HALT before 001040");
@@ -1085,13 +989,13 @@ fn an_abort() {
     load(&mut e, &["watch set p:250 --read"]);
     assert_eq!(
         run_to_stop(&mut e, "cpu continue"),
-        "watchpoint 1: 250 read at 4"
+        "watchpoint 1: phys:250 read at user-i:4"
     );
     let show = cmd(&mut e, "cpu show").text;
     let ps = "PS 030340  kernel, previous user, priority 7, set 0  CPU error 000000\nstopped (watchpoint 1";
     assert!(show.contains(ps), "{show}");
     let pages = cmd(&mut e, "mmu show");
-    let abort = "abort: a write to a page only for reads, user-i 1, by the instruction at 4, R1 +2, R2 -2\n";
+    let abort = "abort: a write to a page only for reads, user-i 1, by the instruction at user-i:4, R1 +2, R2 -2\n";
     assert!(pages.text.contains(abort), "{}", pages.text);
     assert_eq!(pages.result["abort"]["instruction"], "000004");
     // The registers are those of the user: R1 is 1002 and R2 is 20006.
@@ -1100,7 +1004,7 @@ fn an_abort() {
         ("mem peek ud:r2+2 1", "user-d:020010: "),
         ("mem peek r1 1", "kernel-d:001002: "),
         // The PC in the stack is behind the word of the instruction.
-        ("mem peek p:sp 1", "000574: 000006"),
+        ("mem peek p:sp 1", "phys:000574: 000006"),
         ("disasm ui:r1 1", "user-i:\n 001002  "),
     ] {
         let text = cmd(&mut e, line).text;
@@ -1119,11 +1023,11 @@ fn the_trace() {
     load(&mut e, &["trace on"]);
     assert_eq!(run_to_stop(&mut e, "cpu continue"), "HALT before 001040");
     // The bit Z is from the CMP. The interrupt comes in the WAIT.
-    let text = "000004  001030  1030                     MOV R0,@#2000\n\
-                000000  001034  1034                     WAIT\n\
-                000340  000700  700                      INC R4\n\
-                000340  000702  702                      RTI\n\
-                000000  001036  1036                     HALT\n";
+    let text = "000004  kernel-i:1030     MOV R0,@#2000\n\
+                000000  kernel-i:1034     WAIT\n\
+                000340  kernel-i:700      INC R4\n\
+                000340  kernel-i:702      RTI\n\
+                000000  kernel-i:1036     HALT\n";
     assert_eq!(cmd(&mut e, "trace show 5").text, text);
     load(&mut e, &["trace off"]);
     assert!(!cmd(&mut e, "trace show").ok);
@@ -1174,7 +1078,7 @@ fn a_word_from_a_disk_on(choice: Choice, name: &str) -> (String, u64, [u16; 8]) 
 #[test]
 fn a_word_from_a_disk() {
     let soft = a_word_from_a_disk_on(Choice::default(), "word-soft");
-    assert_eq!(soft.0, "watchpoint 1: 4000 written by a device");
+    assert_eq!(soft.0, "watchpoint 1: kernel-d:4000 written by a device");
     if let Some(choice) = model() {
         assert_eq!(a_word_from_a_disk_on(choice, "word-pl"), soft);
     }

@@ -4,7 +4,7 @@ use kb11_core_soft::disasm::disassemble;
 
 use crate::lines::Lines;
 use crate::symbols::Symbols;
-use crate::view::{Mode, Space, View};
+use kb11_core_soft::view::{Mode, Space, View};
 
 /// `JSR R5,csv` with a relative address is the first instruction of a function of C.
 pub(crate) const CSV: u16 = 0o004567;
@@ -97,8 +97,55 @@ impl Names {
         symbols.find_data("__ovno").and_then(word).unwrap_or(0)
     }
 
+    /// The page address of an overlay of the kernel, which has all of them in the memory.
+    fn overlay_page(&self, view: &View, mode: Mode, overlay: u16) -> Option<u16> {
+        let symbols = self.of(mode).filter(|_| mode == Mode::Kernel)?;
+        let table = symbols.find_data("ova")?;
+        view.word(Space::D(mode), table.wrapping_add(2 * overlay))
+            .ok()
+    }
+
+    /// What tells that the program has the overlay of a place, for an emulator without names: a comparison for `break set`.
+    /// None: the place is in no overlay.
+    pub fn overlay_condition(&self, view: &View, place: Place) -> Option<String> {
+        let Space::I(mode) = place.space else {
+            return None;
+        };
+        if place.overlay == 0 {
+            return None;
+        }
+        if let Some(page) = self.overlay_page(view, mode, place.overlay) {
+            let physical = 64 * u32::from(page) + (place.address & 0o17777);
+            return Some(format!("&{}:{:o}={physical:o}", place.space, place.address));
+        }
+        let number = self.of(mode)?.find_data("__ovno")?;
+        Some(format!(
+            "*{}:{number:o}={:o}",
+            Space::D(mode),
+            place.overlay
+        ))
+    }
+
+    /// The overlay of an address whose physical address is known, for example from a trace: the overlays can have changed since
+    /// then. The text of a program is in one part of the memory, with its overlays one after the other (`kern_exec.c`).
+    pub fn overlay_of(&self, view: &View, mode: Mode, address: u16, physical: u32) -> u16 {
+        let symbols = self.of(mode);
+        let Some((symbols, first)) = symbols.and_then(|s| Some((s, s.overlays?))) else {
+            return 0;
+        };
+        let Some(offset) = address.checked_sub(first).map(u32::from) else {
+            return 0;
+        };
+        let start = |n: u16| match self.overlay_page(view, mode, n) {
+            Some(page) => Some(64 * u32::from(page)),
+            None => Some(view.physical(Space::I(mode), 0).ok()? + symbols.start_of(n)?),
+        };
+        let same = |&n: &u16| start(n).is_some_and(|at| at + offset == physical);
+        (1..16).find(same).unwrap_or(0)
+    }
+
     /// The name of the function at a place.
-    pub(crate) fn function(&self, place: Place) -> Option<&str> {
+    pub fn function(&self, place: Place) -> Option<&str> {
         let Space::I(mode) = place.space else {
             return None;
         };
@@ -146,12 +193,12 @@ impl Names {
                     });
                 }
             }
-            if Self::space(file, data).is_err() {
+            if Space::parse(file, data).is_err() {
                 return Err(format!("{text:?}: no instruction has this line"));
             }
         }
         let (space, rest) = match text.split_once(':') {
-            Some((space, rest)) => (Some(Self::space(space, data)?), rest),
+            Some((space, rest)) => (Some(Space::parse(space, data)?), rest),
             None => (None, text),
         };
         let (base, offset) = match rest.split_once('+') {
@@ -166,11 +213,7 @@ impl Names {
         };
         if base.starts_with(|c: char| c.is_ascii_digit()) {
             let space = space.unwrap_or(if data { Space::D(mode) } else { Space::I(mode) });
-            let last = if space == Space::Physical {
-                0o17_777_777
-            } else {
-                0o177_777
-            };
+            let last = space.last();
             let address = u32::from_str_radix(base, 8).ok().map(|a| a + offset);
             let address = address.filter(|&a| a <= last);
             let address = address
@@ -217,31 +260,6 @@ impl Names {
         })
     }
 
-    /// The space of a prefix: a mode or its first letter, with `-i`, `-d`, `i` or `d` behind it.
-    pub fn space(text: &str, data: bool) -> Result<Space, String> {
-        let both = |mode| if data { Space::D(mode) } else { Space::I(mode) };
-        if matches!(text, "p" | "phys") {
-            return Ok(Space::Physical);
-        }
-        for mode in Mode::ALL {
-            let name = mode.name();
-            for start in [name, &name[..1]] {
-                let Some(rest) = text.strip_prefix(start) else {
-                    continue;
-                };
-                match rest {
-                    "" => return Ok(both(mode)),
-                    "i" | "-i" => return Ok(Space::I(mode)),
-                    "d" | "-d" => return Ok(Space::D(mode)),
-                    _ => {}
-                }
-            }
-        }
-        Err(format!(
-            "{text:?}: phys, kernel, super or user expected, or p, k, s or u, with i or d behind it"
-        ))
-    }
-
     /// The word at a place.
     pub fn word(&self, view: &View, place: Place) -> Result<u16, String> {
         let Space::I(mode) = place.space else {
@@ -265,10 +283,7 @@ impl Names {
         let symbols = self.of(mode);
         let first = symbols.and_then(|s| s.overlays).unwrap_or(0);
         let here = overlay == 0 || overlay == self.overlay(view, mode, first);
-        let table = symbols
-            .filter(|_| mode == Mode::Kernel)
-            .and_then(|s| s.find_data("ova"));
-        let page = table.and_then(|t| view.word(Space::D(mode), t + 2 * overlay).ok());
+        let page = self.overlay_page(view, mode, overlay);
         move |address| match page {
             _ if here || address < first => view.word(Space::I(mode), address),
             Some(page) => view.word_at(64 * u32::from(page) + u32::from(address & 0o17777)),

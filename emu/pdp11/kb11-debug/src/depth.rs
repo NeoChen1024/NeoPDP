@@ -10,7 +10,7 @@ use kb11_core_soft::disasm::info;
 use kb11_core_soft::instructions::{Format, Op};
 
 use crate::names::{CSV, Names, Place};
-use crate::view::{Mode, Space, View};
+use kb11_core_soft::view::{Mode, Space, View};
 
 const SP: u16 = 6;
 const PC: u16 = 7;

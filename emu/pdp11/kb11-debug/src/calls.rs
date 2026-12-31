@@ -2,7 +2,7 @@
 
 use crate::depth::{Depth, Frame};
 use crate::names::{CSV, Names, Place};
-use crate::view::{Mode, Space, View};
+use kb11_core_soft::view::{Mode, Space, View};
 
 /// A function that waits for its call, or the one that runs.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,0 +1,19 @@
+[package]
+name = "kdb"
+version = "0.1.0"
+description = "The debugger for the programs in neokb11, over its control socket (docs/pdp11/debugger.md)"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+engine = { path = "../../common/engine" }
+kb11-core-soft = { path = "../kb11-core-soft" }
+kb11-debug = { path = "../kb11-debug" }
+crossterm = { version = "0.29.0", default-features = false, features = ["events"] }
+reedline = "0.53.0"
+serde_json = "1.0.154"

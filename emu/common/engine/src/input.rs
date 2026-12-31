@@ -245,7 +245,7 @@ impl<M: Machine> Engine<M> {
             Input::Halt => {
                 self.running = false;
                 self.stopped = Some("halted by the operator".into());
-                self.fail_expects("expect: the processor was halted");
+                self.processor_stopped("expect: the processor was halted");
                 self.m.halt()?;
                 Ok(format!("halted at {}", self.m.place()))
             }

@@ -43,11 +43,13 @@ pub(crate) fn find(hay: &[u8], pat: &[u8]) -> Option<usize> {
 }
 
 impl<M: Machine> Engine<M> {
-    /// The expects of the clients cannot succeed while the processor
-    /// stops: the instruction count does not move.
-    pub fn fail_expects(&mut self, why: &str) {
+    /// Answers the clients that wait for a stop. Their expects cannot succeed now: the instruction count does not move.
+    pub fn processor_stopped(&mut self, why: &str) {
         for e in std::mem::take(&mut self.expects) {
             let _ = e.reply.send((Reply::err(why), e.from));
+        }
+        for (from, reply) in std::mem::take(&mut self.waits) {
+            let _ = reply.send((M::show(self), from));
         }
     }
 

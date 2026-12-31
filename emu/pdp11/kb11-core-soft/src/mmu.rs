@@ -207,6 +207,19 @@ impl Mmu {
             .then_some([self.mmr0 | (self.last as u16) << 1, self.mmr1, self.mmr2])
     }
 
+    pub(crate) fn registers(&self) -> [u16; 4] {
+        let mmr0 = self.mmr0 | (self.last as u16) << 1;
+        [mmr0, self.mmr1, self.mmr2, self.mmr3]
+    }
+
+    pub(crate) fn set_registers(&mut self, [mmr0, mmr1, mmr2, mmr3]: [u16; 4]) {
+        self.last = usize::from(mmr0 >> 1 & 0o77);
+        self.mmr0 = mmr0 & !(0o77 << 1);
+        (self.mmr1, self.mmr2, self.mmr3) = (mmr1, mmr2, mmr3);
+        self.first = first_pages(mmr3);
+        self.windows = Windows::CLOSED;
+    }
+
     pub(crate) fn data_spaces(&self) -> u16 {
         self.mmr3 & 7
     }

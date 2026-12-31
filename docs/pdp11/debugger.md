@@ -1,42 +1,61 @@
 # The debugger
 
-The operator console of `neokb11` has commands that look at the program in the machine: its instructions, its data, its calls
-and its pages. Others stop the machine at a place or at a reference. They use the names of 2.11BSD and Unix.
-[`console.md`](console.md) lists all commands. They also work through the control socket
-([`engine.md`](../common/engine.md)).
+`kdb` is a program on the host that debugs what runs in `neokb11`: the kernel and the programs of 2.11BSD and Unix. It shows
+instructions, data, calls and the source, and stops the machine at a place or at a reference. [`kdb.md`](kdb.md) lists its
+commands.
 
-The guest does not see these commands:
+## The two parts
 
-- They do not read a device register, and they do not set a bit of a page descriptor.
+`kdb` uses the control socket of `neokb11` ([`engine.md`](../common/engine.md)). This division is a design decision of
+2027-01-01: an emulator without knowledge of an operating system stays small, and another system can have a front end of its own.
+
+| Part | Contents |
+|---|---|
+| `neokb11` | Registers, memory, pages, instructions as numbers, the last instructions, and stops at an address with a condition ([`console.md`](console.md)) |
+| `kdb` | Names, lines of the source, overlays, calls, and the steps over a line, a call or a function |
+
+- **One moment:** if the machine runs, `kdb` lets it wait with `cpu hold` while it reads. The guest does not see this.
+- **A stop:** the emulator decides about each stop, because the machine cannot wait for another program at each instruction. `kdb`
+  thus gives it an address and a condition with numbers. For a function in an overlay of the kernel, this is
+  `&kernel-i:ADDRESS=PHYSICAL`: the page has this part of the memory now.
+- **A label:** `break set ... --label TEXT` gives the emulator the name for its messages. A breakpoint stays there when `kdb` ends,
+  and another `kdb` shows it with its name.
+- **The board:** the socket can be on another computer. `ssh -L ./sock:DIRECTORY/neokb11.sock BOARD` brings it here.
+
+The guest does not see the debugger:
+
+- It does not read a device register, and it does not set a bit of a page descriptor.
 - A stop does not change the time or the state of the guest.
-- They are not in a record, and a replay permits them.
+- The looks and the stops are not in a record, and a replay permits them.
 
-The commands work with both processors. If the processor runs, a command shows one moment. `cpu halt` stops it first.
+Both processors are possible. If the machine runs, a command shows one moment, and `cpu halt` stops it first.
 
 ## An example
 
-`/unix` of the disk is necessary as a file of the host. `make perf-kernel-pdp11` leaves it in `build/perf-kernel/kernel/`.
+The kernel of the disk is necessary as a file of the host, with its names. `make perf-kernel-pdp11` leaves `/unix` in
+`build/perf-kernel/kernel/`. The operator console stays free, because `kdb` is on another terminal.
 
 ```
-sym load build/perf-kernel/kernel/unix
-cpu halt
+kdb --control neokb11.sock --source /usr/src/sys unix netnix:super
+b open
+c
 bt
-d namei 4
-x _u 8
-mmu show
+s
+n
+f
 ```
 
-`bt` shows the calls, the last one first. This is the idle loop of 2.11BSD:
+`bt` shows the calls, the last one first. This is a stop in 2.11BSD:
 
 ```
-#0  005420  _idle+54()
-#1  035334  _swtch+264()
-#2  033422  _tsleep+412(52762, 0, 0)
-#3  034052  _sleep+36(52762, 0)
-#4  171722  _sched+150()  overlay 9
-#5  162104  _main+1776()  overlay 6
-#6  004410  start+232()
+#0  166002  _open+4()  overlay 1  ../sys/ufs_syscalls.c:107
+#1  167466  _syscall+224(0)  overlay 4  ../machine/trap.c:357
+#2  005074  syscall+34()
 ```
+
+`c` waits for the next stop. While it waits, Ctrl-C stops the machine, and Enter gives the prompt while the machine runs. A
+command that `kdb` does not have goes to the emulator, for example `cty send "ls\r"`. For scripts, `kdb` takes commands with `-c`
+or from its standard input.
 
 ## Names
 
@@ -57,7 +76,11 @@ program of the file.
 - `b namei.c:120` stops at the first instruction of this line, or of the next line with code. The line is decimal. The name can
   be without its directory. A part of a loop can be in two places: the breakpoint is at the first one.
 
-The debugger does not read the source itself.
+- `list` shows the source, and each stop shows its line. `source DIRECTORY` or `--source DIRECTORY` says where the files are. The
+  table has the names from the compiler, for example `../sys/ufs_namei.c`. `kdb` also looks for them without the `../`.
+- `s` runs to another line, also into a function that has lines. In `n`, a call runs to its end. Without lines, both do one
+  instruction, as `si` and `ni` always do.
+- An interrupt during a step runs to its end, so the step stays in the program.
 
 The Makefile of the kernel of 2.11BSD calls `as` and `ld` itself. On the disk of `make native-pdp11`, these commands make
 `unix.kdbg` and `netnix.kdbg` next to the kernel, which is the same as without them:
@@ -110,7 +133,7 @@ a function without a frame, for example from `kb11cc -priv`. The objects need no
 After an abort, MMR0, MMR1 and MMR2 keep their state until the handler writes MMR0. `mmu show` then has a line for it:
 
 ```
-abort: a write to a page only for reads, user-d 1, by the instruction at 4, R1 +2, R2 -2
+abort: a write to a page only for reads, user-d 1, by the instruction at user-i:4, R1 +2, R2 -2
 ```
 
 The changes of the registers are those that the instruction made before the abort. The PC on the stack is not the address of the
@@ -122,8 +145,11 @@ instruction: it is behind the words that the processor read. The trap handler of
 - `bt` cannot always find the return address of a function in assembly ("The calls"). It then says that a call can be missing.
 - The number of the arguments comes from the instructions around the call. It is not always possible to find it.
 - `disasm` gives a name to each number that is the address of a function or in a variable. The number can have another meaning.
-- `cpu next` and `cpu finish` find the end of a call by its stack. If the program changes the stack in another way, for
-  example with `longjmp`, the machine does not stop.
+- `ni`, `n` and `f` find the end of a call by its stack. If the program changes the stack in another way, for example with
+  `longjmp`, the machine does not stop.
+- `cpu next` of the emulator does not know the function `csv`. It stops behind each `JSR` with a link register that is not the
+  PC, without a look at the stack. If the data of the call are behind the `JSR`, the return is not at this place.
+- `s` and `n` do one instruction after the other. A long loop in one line takes some time, and they stop after 20 000 instructions.
 
 ## Stops
 
@@ -140,8 +166,9 @@ c
 | `break set WHERE [COND]` | Before the instruction at a place |
 | `break once WHERE [COND]` | As `break set`, but only one time: the breakpoint then goes away |
 | `watch set WHERE [COND]` | After an instruction or a device that writes a word. With `--read`, after an instruction that reads it |
+| `step`, `next` | At another line of the source |
 | `cpu next` | After the next instruction. A call, and a trap instruction as EMT, runs to its end |
-| `cpu finish` | At the return from the current function, if `bt` finds its return address |
+| `cpu finish` | At the return from the current function, if `bt` finds its return address. It also shows R0 |
 | `cpu stop-at N` | Before the instruction with the count N |
 
 - **A function of C:** the breakpoint is behind the call of `csv`, so the frame is ready and `bt` shows the arguments. A call
@@ -151,14 +178,16 @@ c
   system with other overlays.
 - **A word:** the address of a watchpoint becomes physical when the command is given. It can be a register of a device or of the
   processor. A vector is a word too: a read of `phys:250` is an error of the memory management.
-- **A condition:** `COND` is a comparison, for example `r0=5`, `*nproc>=12` or `count=20.` ([`console.md`](console.md)).
+- **A condition:** `COND` has one or more comparisons, for example `r0=5`, `*nproc>=12` or `r0=5,count=20.` ([`kdb.md`](kdb.md)).
+  All of them must be true. `count` has only the times at which the others are true, so other overlays at the same address do not
+  count.
 - **Only for one program:** `*_u+76` is the start of the name of the current program in 2.11BSD (`u_comm`), and `*_u+72` is the
   address of its process (`u_procp`). `b namei *_u+76=71554` stops only in `ls`, because 071554 is the word with these two
   letters.
 - **Off and on:** `break off N` keeps a breakpoint with its condition, but the machine does not stop there. `break on N` turns
   it on again. Without `N`, they are for all breakpoints. `watch off` and `watch on` are the same for watchpoints.
 
-After a stop, `cpu step` and `cpu continue` go on as if the machine did not stop. If the stop is between an interrupt and the
+After a stop, a step and `cpu continue` go on as if the machine did not stop. If the stop is between an interrupt and the
 first instruction of its handler, a run with a record permits no input before `cpu step`.
 
 The software processor has another copy of its code for a run with stops, which looks at each reference. A run without them has
@@ -166,11 +195,11 @@ no work for it.
 
 ### The core in the PL
 
-The logic has places for four breakpoints and two watchpoints ([`core.md`](core.md), "The stops of a debugger"). The conditions,
-the overlays and the counts are the same as with `--cpu soft`, because the PS decides about each stop. The differences:
+The logic has places for four breakpoints and two watchpoints ([`core.md`](core.md), "The stops of a debugger"). The conditions
+and the counts are the same as with `--cpu soft`, because the PS decides about each stop. The differences:
 
 - A breakpoint that is off needs no place.
-- `cpu next` and `cpu finish` need one of the four places for the time of their run. Two breakpoints at the same address, for
+- A step over a call and `cpu finish` need one of the four places for the time of their run, and `step` into an overlay two. Two breakpoints at the same address, for
   example in two overlays, need only one place.
 - A breakpoint at a physical address needs `--cpu soft`.
 - CLR and SXT do not read their operand in the logic. A watchpoint only for reads thus does not see them.
@@ -181,7 +210,8 @@ If a frequent instruction has a breakpoint with a condition that is false, the p
 
 `trace show N` (`t N`) gives the last instructions, with the PS and the name of each one.
 
-- **The software processor:** `trace on` starts it. It keeps 4096 instructions.
+- **The software processor:** `trace on` starts it. It keeps 4096 instructions with their physical addresses, so `kdb` finds the
+  overlay that each one had.
 - **The core in the PL:** the logic always keeps its last 512 ends of instructions, also for a program that ran without the
   debugger. One of them is for one or two instructions, so some instructions are missing. Those that the PS did are also not
   there. The overlay of an address is the one that the page has now.
@@ -190,7 +220,9 @@ If a frequent instruction has a breakpoint with a condition that is false, the p
 
 | Path | Contents |
 |---|---|
-| `emu/pdp11/kb11-debug/` | The names (`symbols.rs`, `names.rs`), the view of the memory (`view.rs`) and the calls (`calls.rs`). `kb11-mca` and `neokb11-exec` use the same names for their reports |
+| `emu/pdp11/kdb/` | The debugger: its commands (`cmd.rs`, `lib.rs`), the stops and the steps (`run.rs`), the socket (`link.rs`) |
+| `emu/pdp11/kb11-debug/` | The names (`symbols.rs`, `names.rs`), the lines (`lines.rs`) and the calls (`calls.rs`, `depth.rs`). `kb11-mca` and `neokb11-exec` use the same names for their reports |
+| `emu/pdp11/kb11-core-soft/src/view.rs` | The view of the memory and the pages without an effect, for `kdb` and `neokb11` |
 | `emu/pdp11/kb11-machine/src/observe.rs` | The step that shows each reference to the debugger |
 | `emu/pdp11/kb11-core-pl/src/machine.rs` | The places in the logic, and the instructions that the PS does for them |
-| `emu/pdp11/neokb11/src/debug.rs`, `stops.rs` | The commands and the stops |
+| `emu/pdp11/neokb11/src/debug.rs`, `stops.rs` | What the emulator shows of the machine, and its stops |

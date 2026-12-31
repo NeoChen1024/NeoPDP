@@ -1,13 +1,15 @@
-//! The stops of the debugger: breakpoints, watchpoints, and the end of `cpu next`, `cpu finish` and `cpu stop-at`
+//! The stops of the debugger: breakpoints, watchpoints, and the end of `cpu next` and `cpu stop-at`
 //! (docs/pdp11/debugger.md, "Stops"). The guest does not see them.
 
+use std::cmp::Ordering::{self, Equal, Greater, Less};
 use std::collections::VecDeque;
 use std::fmt;
 
 use kb11_core_pl::{Marks, Watch};
-use kb11_debug::{Mode, Names, Place, Space, View};
+use kb11_core_soft::view::{Mode, Space, View};
 use kb11_machine::{Cpu, Memory, Observer, State, Time};
 
+use crate::debug::Place;
 use crate::processor::Processor;
 
 /// The left side of a condition.
@@ -19,30 +21,40 @@ enum Value {
     Count,
     /// The word at a place.
     Word(Place),
+    /// The physical address of a place.
+    Physical(Place),
 }
 
-/// A condition of a stop, for example `r0=5` or `*nproc>=12`.
+/// The results of a comparison of the left and the right side that are good.
+type Good = &'static [Ordering];
+
+const OPERATORS: [(&str, Good); 6] = [
+    ("!=", &[Less, Greater]),
+    ("<=", &[Less, Equal]),
+    (">=", &[Greater, Equal]),
+    ("=", &[Equal]),
+    ("<", &[Less]),
+    (">", &[Greater]),
+];
+
+/// A condition of a stop, for example `r0=5` or `*kd:1200>=12,sp<1000`. All of its comparisons must be true.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Condition {
-    left: Value,
-    /// The results of a comparison of the left and the right side that are good.
-    good: &'static [std::cmp::Ordering],
-    right: u64,
+    comparisons: Vec<(Value, Good, u64)>,
     text: String,
 }
 
 impl Condition {
-    pub fn parse(names: &Names, view: &View, text: &str) -> Result<Self, String> {
-        use std::cmp::Ordering::{Equal, Greater, Less};
-        let operators: [(&str, &[std::cmp::Ordering]); 6] = [
-            ("!=", &[Less, Greater]),
-            ("<=", &[Less, Equal]),
-            (">=", &[Greater, Equal]),
-            ("=", &[Equal]),
-            ("<", &[Less]),
-            (">", &[Greater]),
-        ];
-        let split = operators
+    pub fn parse(text: &str, mode: Mode) -> Result<Self, String> {
+        let comparisons = text.split(',').map(|t| Self::comparison(t, mode));
+        Ok(Self {
+            comparisons: comparisons.collect::<Result<_, _>>()?,
+            text: text.into(),
+        })
+    }
+
+    fn comparison(text: &str, mode: Mode) -> Result<(Value, Good, u64), String> {
+        let split = OPERATORS
             .iter()
             .find_map(|(o, good)| Some((text.split_once(o)?, *good)));
         let Some(((left, right), good)) = split else {
@@ -57,11 +69,12 @@ impl Condition {
             "r0" | "r1" | "r2" | "r3" | "r4" | "r5" => {
                 Value::Register(usize::from(left.as_bytes()[1] - b'0'))
             }
-            _ => match left.strip_prefix('*') {
-                Some(place) => Value::Word(names.parse(view, place, view.mode(), true)?),
-                None => {
+            _ => match (left.strip_prefix('*'), left.strip_prefix('&')) {
+                (Some(place), _) => Value::Word(Place::parse(place, mode, true)?),
+                (_, Some(place)) => Value::Physical(Place::parse(place, mode, true)?),
+                _ => {
                     return Err(format!(
-                        "{left:?}: r0 to r5, sp, ps, count or *WHERE expected"
+                        "{left:?}: r0 to r5, sp, ps, count, *WHERE or &WHERE expected"
                     ));
                 }
             },
@@ -74,26 +87,24 @@ impl Condition {
         let right = number.ok_or_else(|| {
             format!("{right:?}: an octal number, or a decimal one as 10. expected")
         })?;
-        let text = text.into();
-        Ok(Self {
-            left,
-            good,
-            right,
-            text,
-        })
+        Ok((left, good, right))
     }
 
-    fn holds(&self, names: &Names, view: &View, count: u64) -> bool {
-        let left = match self.left {
-            Value::Register(n) => view.cpu.registers()[n].into(),
-            Value::Ps => view.cpu.ps().into(),
-            Value::Count => count,
-            Value::Word(place) => match names.word(view, place) {
-                Ok(word) => word.into(),
-                Err(_) => return false,
-            },
-        };
-        self.good.contains(&left.cmp(&self.right))
+    /// All comparisons are true. Without a count, those of `count` are left out.
+    fn holds(&self, view: &View, count: Option<u64>) -> bool {
+        self.comparisons.iter().all(|(left, good, right)| {
+            let left = match *left {
+                Value::Register(n) => Some(view.cpu.registers()[n].into()),
+                Value::Ps => Some(view.cpu.ps().into()),
+                Value::Count => match count {
+                    Some(count) => Some(count),
+                    None => return true,
+                },
+                Value::Word(place) => place.word(view).ok().map(u64::from),
+                Value::Physical(place) => place.physical(view).ok().map(u64::from),
+            };
+            left.is_some_and(|left| good.contains(&left.cmp(right)))
+        })
     }
 }
 
@@ -112,10 +123,11 @@ pub enum What {
 pub struct Stop {
     pub number: u64,
     pub what: What,
-    /// The place as the operator gave it.
-    pub name: String,
+    pub place: Place,
     pub condition: Option<Condition>,
-    /// How often the program came to it.
+    /// What a message has in the place of the address and the condition, from a debugger that knows names.
+    pub label: Option<String>,
+    /// How often the program came to it with a condition that is true, apart from the count in it.
     pub count: u64,
     pub on: bool,
     /// It goes away when it stops the machine.
@@ -131,13 +143,31 @@ impl Stop {
     fn is(&self, watch: bool, number: Option<u64>) -> bool {
         matches!(self.what, What::Watch { .. }) == watch && number.is_none_or(|n| n == self.number)
     }
+
+    /// The program came to this place or this word: true if the machine stops. A debugger with names can tell only in the
+    /// condition that the place is in another overlay now, so the count has only the times at which the rest of it is true.
+    fn stops(&mut self, view: &View) -> bool {
+        let holds = |count| self.condition.as_ref().is_none_or(|c| c.holds(view, count));
+        if !holds(None) {
+            return false;
+        }
+        let count = self.count + 1;
+        let stops = holds(Some(count));
+        self.count = count;
+        stops
+    }
+
+    fn name(&self) -> String {
+        let label = self.label.clone();
+        label.unwrap_or_else(|| self.place.to_string())
+    }
 }
 
 impl fmt::Display for Stop {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "{}: ", self.number)?;
         match self.what {
-            What::Break(_) => write!(f, "before {}", self.name)?,
+            What::Break(_) => write!(f, "before {}", self.name())?,
             What::Watch {
                 address,
                 read,
@@ -148,10 +178,10 @@ impl fmt::Display for Stop {
                     (false, true) => "writes",
                     _ => "reads and writes",
                 };
-                write!(f, "{kind} of {} (phys:{address:o})", self.name)?;
+                write!(f, "{kind} of {} (phys:{address:o})", self.name())?;
             }
         }
-        if let Some(c) = &self.condition {
+        if let Some(c) = self.condition.as_ref().filter(|_| self.label.is_none()) {
             write!(f, " if {}", c.text)?;
         }
         if self.once {
@@ -161,19 +191,18 @@ impl fmt::Display for Stop {
     }
 }
 
-/// The place behind a call, for `cpu next` and `cpu finish`.
+/// The place behind a call, for `cpu next`.
 #[derive(Clone, Copy, Debug)]
 struct Return {
     place: Place,
     /// The stack at the call, and its physical address. A call of the same function by itself has a lower one, and another
-    /// process has another memory.
-    stack: (u16, Option<u32>),
+    /// process has another memory. None: the call can leave data on the stack.
+    stack: Option<(u16, Option<u32>)>,
 }
 
 #[derive(Default)]
 pub struct Stops {
     list: Vec<Stop>,
-    last: u64,
     /// The time of `cpu stop-at`.
     at: Option<Time>,
     back: Option<Return>,
@@ -192,20 +221,31 @@ pub struct Stops {
 pub struct Entry {
     pub ps: u16,
     pub place: Place,
+    pub physical: Option<u32>,
+}
+
+impl Entry {
+    pub fn new(view: &View, mode: Mode, pc: u16, ps: u16) -> Self {
+        let place = Place {
+            space: Space::I(mode),
+            address: pc.into(),
+        };
+        Self {
+            ps,
+            place,
+            physical: place.physical(view).ok(),
+        }
+    }
 }
 
 /// The entries of the trace.
 const ENTRIES: usize = 4096;
 
-fn same_place(names: &Names, view: &View, place: Place) -> bool {
+fn same_place(view: &View, place: Place) -> bool {
     let (mode, pc) = (view.mode(), view.cpu.registers()[7]);
     match place.space {
         Space::Physical => view.physical(Space::I(mode), pc) == Ok(place.address),
-        Space::I(own) | Space::D(own) => {
-            place.address == u32::from(pc)
-                && own == mode
-                && (place.overlay == 0 || names.overlay(view, mode, pc) == place.overlay)
-        }
+        Space::I(own) | Space::D(own) => place.address == u32::from(pc) && own == mode,
     }
 }
 
@@ -222,16 +262,18 @@ impl Stops {
     pub fn add(
         &mut self,
         what: What,
-        name: String,
+        place: Place,
         condition: Option<Condition>,
+        label: Option<String>,
         once: bool,
     ) -> &Stop {
-        self.last += 1;
+        let last = self.list.iter().map(|s| s.number).max();
         self.list.push(Stop {
-            number: self.last,
+            number: last.unwrap_or(0) + 1,
             what,
-            name,
+            place,
             condition,
+            label,
             count: 0,
             on: true,
             once,
@@ -317,7 +359,7 @@ impl Stops {
         }
         if breaks.len() > marks.breaks.len() || watches.len() > marks.watches.len() {
             return Err(format!(
-                "the core in the PL has {} places for breakpoints, with that of `cpu next` and `cpu finish`, and {} for \
+                "the core in the PL has {} places for breakpoints, with that of `cpu next`, and {} for \
                  watchpoints; `--cpu soft` has no limit",
                 marks.breaks.len(),
                 marks.watches.len()
@@ -349,18 +391,18 @@ impl Stops {
         self.at = time;
     }
 
-    /// Stop at `place` if the stack is at `sp` or above.
+    /// Stop at `place`, if `sp` is there only with the stack at `sp` or above.
     pub fn stop_after_call(
         &mut self,
         m: &Processor,
         view: &View,
         place: Place,
-        sp: u16,
+        sp: Option<u16>,
     ) -> Result<(), String> {
-        let physical = view.physical(Space::D(view.mode()), sp).ok();
+        let physical = |sp| view.physical(Space::D(view.mode()), sp).ok();
         self.back = Some(Return {
             place,
-            stack: (sp, physical),
+            stack: sp.map(|sp| (sp, physical(sp))),
         });
         self.check(m).inspect_err(|_| self.back = None)
     }
@@ -377,7 +419,7 @@ impl Stops {
     }
 
     /// One step. Err: why it stopped.
-    pub fn step(&mut self, m: &mut Processor, names: &Names, until: Time) -> Result<State, String> {
+    pub fn step(&mut self, m: &mut Processor, until: Time) -> Result<State, String> {
         let time = m.time();
         if !self.split && self.at.is_some_and(|at| at <= time) {
             self.at = None;
@@ -395,7 +437,6 @@ impl Stops {
         }
         let mut look = Look {
             stops: &mut *self,
-            names,
             at: (Mode::Kernel, 0),
             why: None,
             seen: Vec::new(),
@@ -438,24 +479,17 @@ impl Stops {
             if program.is_none() && !device {
                 continue;
             }
-            s.count += 1;
-            if s.condition
-                .as_ref()
-                .is_none_or(|c| c.holds(names, &view, s.count))
-            {
-                let text = |(mode, pc): (Mode, u16)| {
-                    names.text(Place {
-                        space: Space::I(mode),
-                        overlay: names.overlay(&view, mode, pc),
-                        address: pc.into(),
-                    })
+            if s.stops(&view) {
+                let text = |(mode, pc): (Mode, u16)| Place {
+                    space: Space::I(mode),
+                    address: pc.into(),
                 };
                 let how = match program {
                     Some(&(_, true, at)) => format!("written at {}", text(at)),
                     Some(&(_, _, at)) => format!("read at {}", text(at)),
                     None => "written by a device".into(),
                 };
-                why.get_or_insert(format!("watchpoint {}: {} {how}", s.number, s.name));
+                why.get_or_insert(format!("watchpoint {}: {} {how}", s.number, s.name()));
             }
         }
         match why {
@@ -468,7 +502,6 @@ impl Stops {
 /// The observer of one step.
 struct Look<'a> {
     stops: &'a mut Stops,
-    names: &'a Names,
     /// The mode and the PC at the start of the instruction.
     at: (Mode, u16),
     /// Why it stopped before an instruction.
@@ -488,18 +521,10 @@ impl Observer for Look<'_> {
         if let Some(trace) = &mut self.stops.trace {
             let peek = |address| memory.peek(address);
             let view = View { cpu, memory: &peek };
-            let place = Place {
-                space: Space::I(mode),
-                overlay: self.names.overlay(&view, mode, pc),
-                address: pc.into(),
-            };
             if trace.len() == ENTRIES {
                 trace.pop_front();
             }
-            trace.push_back(Entry {
-                ps: cpu.ps(),
-                place,
-            });
+            trace.push_back(Entry::new(&view, mode, pc, cpu.ps()));
         }
     }
 
@@ -514,25 +539,19 @@ impl Observer for Look<'_> {
             let What::Break(place) = s.what else {
                 continue;
             };
-            if same_place(self.names, &view, place) {
-                s.count += 1;
-                if s.condition
-                    .as_ref()
-                    .is_none_or(|c| c.holds(self.names, &view, s.count))
-                {
-                    s.reached = true;
-                    self.why
-                        .get_or_insert(format!("breakpoint {}: {}", s.number, s.name));
-                }
+            if same_place(&view, place) && s.stops(&view) {
+                s.reached = true;
+                self.why
+                    .get_or_insert(format!("breakpoint {}: {}", s.number, s.name()));
             }
         }
-        if let Some(Return {
-            place,
-            stack: (sp, physical),
-        }) = self.stops.back
-            && same_place(self.names, &view, place)
-            && view.cpu.registers()[6] >= sp
-            && view.physical(Space::D(view.mode()), sp).ok() == physical
+        let returned = |sp, physical| {
+            view.cpu.registers()[6] >= sp
+                && view.physical(Space::D(view.mode()), sp).ok() == physical
+        };
+        if let Some(Return { place, stack }) = self.stops.back
+            && same_place(&view, place)
+            && stack.is_none_or(|(sp, physical)| returned(sp, physical))
         {
             self.why.get_or_insert("the call returned".into());
         }

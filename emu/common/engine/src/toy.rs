@@ -77,7 +77,7 @@ pub static TABLE: Table<Cmd> = Table {
     }],
     word: |s| octal(s, 0o177777),
     word_text: "an octal word",
-    markdown: ("Before.", "After."),
+    markdown: ("Operator console commands", "Before.", "After."),
 };
 
 static LAYOUT: Layout = Layout {

@@ -15,7 +15,7 @@ use reedline::Signal;
 use serde_json::Value;
 
 use crate::command::{UNITS, Units, quote};
-use crate::{Command, Machine, Reply, Request, relative, terminal};
+use crate::{Call, Command, Machine, Reply, Request, relative, terminal};
 
 /// The name of the socket in the directory of a run: `neoks10.sock`.
 pub fn socket_name<M: Machine>() -> String {
@@ -78,14 +78,48 @@ pub fn remove(path: &Path) {
     let _ = std::fs::remove_file(short(path));
 }
 
+/// The machine waits for a connection. The end of the connection ends this too.
+struct Hold<'a, M: Machine> {
+    tx: &'a Sender<Request<M>>,
+    on: bool,
+}
+
+impl<M: Machine> Hold<'_, M> {
+    fn set(&mut self, on: bool) -> Reply {
+        if on != self.on {
+            let (tx, done) = channel();
+            if self.tx.send(Request::Hold(on, tx)).is_err() || done.recv().is_err() {
+                return Reply::err("the machine has stopped");
+            }
+            self.on = on;
+        }
+        Reply::ok("", Value::Null)
+    }
+}
+
+impl<M: Machine> Drop for Hold<'_, M> {
+    fn drop(&mut self) {
+        self.set(false);
+    }
+}
+
 fn serve<M: Machine>(s: UnixStream, tx: Sender<Request<M>>) {
     let Ok(mut w) = s.try_clone() else { return };
     let mut from = 0usize;
+    let mut hold = Hold { tx: &tx, on: false };
     for line in BufReader::new(s).lines() {
         let Ok(line) = line else { break };
         let reply = match M::TABLE.parse(&line) {
             Ok(None) => continue,
             Ok(Some(c)) if c.command == Command::Panel => return panel(w, &tx),
+            Ok(Some(Call {
+                command: Command::CpuHold(on),
+                ..
+            })) => hold.set(on),
+            // The processor cannot stop while it waits for the same connection.
+            Ok(Some(c)) if c.command == Command::CpuWait && hold.on => {
+                Reply::err("cpu wait: `cpu release` first")
+            }
             Ok(Some(call)) => {
                 let (rtx, rrx) = channel();
                 if tx
@@ -302,8 +336,8 @@ pub fn console<M: Machine>(args: &[String]) -> Result<i32, String> {
     let path = client_path::<M>(path);
     let mut c = Client::connect(&path)?;
     let shared = std::sync::Arc::new(std::sync::Mutex::new(remote_units(&mut c)));
-    let mut ed = terminal::editor::<M>(shared.clone());
-    let prompt = terminal::prompt::<M>();
+    let mut ed = terminal::editor(M::TABLE, shared.clone());
+    let prompt = terminal::prompt(M::NAME);
     println!("{} console on {}; Ctrl-D ends it", M::NAME, path.display());
     loop {
         let line = match ed.read_line(&prompt) {

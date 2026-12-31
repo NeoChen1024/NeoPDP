@@ -51,7 +51,7 @@ ADDR is octal, with an optional space: `phys:` (the default), `exec:` or `user:`
 
 ## Short forms
 
-At the prompt, the start of each fixed word is sufficient if no other word has the same start. `quit` needs all its letters. Scripts and `ctl` need the complete words. The forms of this table are good everywhere:
+At the prompt, the start of each fixed word is sufficient if no other word has the same start. `quit` needs all its letters. Scripts and the command lines of a shell need the complete words. The forms of this table are good everywhere:
 
 | Short form | Command |
 |---|---|

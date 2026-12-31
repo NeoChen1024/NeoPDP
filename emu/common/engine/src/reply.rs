@@ -79,6 +79,8 @@ pub enum Request<M: Machine> {
         from: usize,
         reply: Sender<(Reply, usize)>,
     },
+    /// The machine waits for a connection, or goes on. The reply comes when it does so.
+    Hold(bool, Sender<()>),
     /// Keys from the terminal.
     Keys(Vec<u8>),
     /// Send the output and the notices to this channel from now on.

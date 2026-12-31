@@ -68,6 +68,10 @@ pub struct Engine<M: Machine> {
     /// The output that the subscribers have.
     sent: usize,
     pub(crate) expects: Vec<Expect>,
+    /// The clients that wait for a stop of the processor.
+    pub(crate) waits: Vec<(usize, Sender<(Reply, usize)>)>,
+    /// The connections for which the machine waits.
+    holds: usize,
     pub images: Images,
     /// The wall clock and the virtual time in ns of the last start, for `--pace
     /// realtime` and `normal`.
@@ -147,6 +151,8 @@ impl<M: Machine> Engine<M> {
             subscribers: Vec::new(),
             sent: 0,
             expects: Vec::new(),
+            waits: Vec::new(),
+            holds: 0,
             images: Default::default(),
             base: (Instant::now(), 0),
             ticks: 0,
@@ -192,7 +198,7 @@ impl<M: Machine> Engine<M> {
         self.running = false;
         self.notice(format!("processor stopped: {t}"));
         self.stopped = Some(t);
-        self.fail_expects("expect: the processor stopped");
+        self.processor_stopped("expect: the processor stopped");
     }
 
     /// A message for the terminal and the clients.
@@ -342,6 +348,17 @@ impl<M: Machine> Engine<M> {
                 });
                 return None;
             }
+            Command::CpuWait => {
+                if self.running {
+                    self.waits.push((from, tx.clone()));
+                    return None;
+                }
+                M::show(self)
+            }
+            // The connection does it (`control.rs`).
+            Command::CpuHold(_) => {
+                Reply::err("only a connection of the control socket can hold the machine")
+            }
             Command::ShowDevices => self.show_devices(),
             Command::DzShow => self.dz_show(),
             Command::DzListen(line, addr) => self.dz_listen(line, &addr).into(),
@@ -437,6 +454,10 @@ impl<M: Machine> Engine<M> {
                 let _ = reply.send(self.m.own_lamps());
             }
             Request::Command { call, from, reply } => self.command(call, from, reply),
+            Request::Hold(on, reply) => {
+                self.holds = if on { self.holds + 1 } else { self.holds - 1 };
+                let _ = reply.send(());
+            }
             Request::Keys(k) => {
                 if !self.replaying() {
                     let _ = self.input(Input::Cty(k));
@@ -550,7 +571,7 @@ impl<M: Machine> Engine<M> {
     /// The next request. `None` if none waits; then `connected` is false if none can
     /// come.
     fn next_request(&self, rx: &Receiver<Request<M>>, connected: &mut bool) -> Option<Request<M>> {
-        let closed = if self.running || !*connected {
+        let closed = if self.running && self.holds == 0 || !*connected {
             match rx.try_recv() {
                 Ok(r) => return Some(r),
                 Err(e) => e == TryRecvError::Disconnected,
@@ -597,6 +618,10 @@ impl<M: Machine> Engine<M> {
                 if self.quit {
                     return;
                 }
+            }
+            if self.holds != 0 {
+                self.distribute();
+                continue;
             }
             self.replay_inputs();
             if self.quit {

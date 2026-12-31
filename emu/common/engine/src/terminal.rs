@@ -53,7 +53,7 @@ impl<C> Completer for Complete<C> {
 
 /// A line editor with the command completion, a menu on Tab, and hints
 /// from the history.
-pub(crate) fn editor<M: Machine>(units: Arc<Mutex<Units>>) -> Reedline {
+pub fn editor<C>(table: &'static Table<C>, units: Arc<Mutex<Units>>) -> Reedline {
     let menu = ColumnarMenu::default().with_name("completion_menu");
     let mut keys = default_emacs_keybindings();
     keys.add_binding(
@@ -66,10 +66,7 @@ pub(crate) fn editor<M: Machine>(units: Arc<Mutex<Units>>) -> Reedline {
     );
     let history = FileBackedHistory::new(1000).map(Box::new);
     let mut ed = Reedline::create()
-        .with_completer(Box::new(Complete {
-            table: M::TABLE,
-            units,
-        }))
+        .with_completer(Box::new(Complete { table, units }))
         .with_menu(ReedlineMenu::EngineCompleter(Box::new(menu)))
         .with_hinter(Box::new(DefaultHinter::default()))
         .with_edit_mode(Box::new(Emacs::new(keys)))
@@ -81,9 +78,9 @@ pub(crate) fn editor<M: Machine>(units: Arc<Mutex<Units>>) -> Reedline {
     ed
 }
 
-pub(crate) fn prompt<M: Machine>() -> DefaultPrompt {
+pub fn prompt(name: &str) -> DefaultPrompt {
     DefaultPrompt::new(
-        DefaultPromptSegment::Basic(M::NAME.into()),
+        DefaultPromptSegment::Basic(name.into()),
         DefaultPromptSegment::Empty,
     )
 }
@@ -220,8 +217,8 @@ pub(crate) fn run<M: Machine>(tx: Sender<Request<M>>, ended: &AtomicBool) {
     let h = held.clone();
     std::thread::spawn(move || printer(orx, h));
     let shared = Arc::new(Mutex::new(units(&tx)));
-    let mut ed = editor::<M>(shared.clone());
-    let prompt = prompt::<M>();
+    let mut ed = editor(M::TABLE, shared.clone());
+    let prompt = prompt(M::NAME);
     loop {
         if ended.load(Ordering::SeqCst) {
             break;

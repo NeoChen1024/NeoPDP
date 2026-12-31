@@ -325,6 +325,16 @@ impl Cpu {
         self.mmu.set_page(page, value);
     }
 
+    /// MMR0 to MMR3.
+    pub fn management(&self) -> [u16; 4] {
+        self.mmu.registers()
+    }
+
+    /// Takes MMR0 to MMR3 from another processor, as a debugger in another program does.
+    pub fn set_management(&mut self, registers: [u16; 4]) {
+        self.mmu.set_registers(registers);
+    }
+
     /// MMR0, without the page of the last reference.
     pub fn page_status(&self) -> u16 {
         self.mmu.status()

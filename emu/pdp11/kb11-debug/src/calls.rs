@@ -12,6 +12,8 @@ pub struct Call {
     pub arguments: Vec<u16>,
     /// SP behind the return of this function, if its return address is known.
     pub after: Option<u16>,
+    /// `place` is behind the call that it waits for.
+    pub waits: bool,
     /// Calls between this one and the next one can be missing. If it is the last one, those before it are not known.
     pub missing: bool,
 }
@@ -55,7 +57,7 @@ impl Names {
         let mut overlay = first.map_or(0, |first| self.overlay(view, mode, first));
         let (mut sp, mut frame) = (Some(sp), Some(frame));
         let mut place = code(overlay, pc);
-        let mut calls = Vec::new();
+        let (mut calls, mut waits) = (Vec::new(), false);
         loop {
             let name = self.function(place);
             let known = self
@@ -88,6 +90,7 @@ impl Names {
                 place,
                 arguments: Vec::new(),
                 after: None,
+                waits,
                 missing: false,
             };
             let next = if let Some((at, size, overlay, caller)) = found {
@@ -133,6 +136,7 @@ impl Names {
             }
             (place, overlay, frame) = (caller, before, r5);
             sp = Some(at.wrapping_add(size));
+            waits = size == 2;
         }
     }
 

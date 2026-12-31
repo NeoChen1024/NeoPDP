@@ -564,6 +564,9 @@ fn the_lamps_of_the_devices_and_the_number() {
 }
 
 /// An executable file with two functions and a word of data.
+/// JSR R5,csv
+const CSV_CALL: u16 = 0o4567;
+
 fn program_file() -> Vec<u8> {
     let names = [
         ("_main", 0o42u16, 0o1000u16),
@@ -572,7 +575,7 @@ fn program_file() -> Vec<u8> {
     ];
     let mut words = vec![0o407, 0o1100, 0, 0, 24, 0, 0, 1];
     // The function `add` calls csv.
-    words.extend((0..0o440).map(|n| if 2 * n == 0o1040 { 0o4567 } else { 0 }));
+    words.extend((0..0o440).map(|n| if 2 * n == 0o1040 { CSV_CALL } else { 0 }));
     let mut strings = vec![0; 4];
     for (name, kind, value) in names {
         words.extend([0, strings.len() as u16, kind, value]);
@@ -859,6 +862,68 @@ fn a_function_of_c_on(choice: Choice) {
     assert_eq!(e.m.machine.cpu.registers()[7], 0o1010);
     // The address of the return of `main` is not known.
     assert!(!cmd(&mut e, "cpu finish").ok);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// The lines of the source from the file of `kb11cc -g`: in the calls, in the instructions, and as the place of a breakpoint.
+#[test]
+fn lines_of_the_source() {
+    let dir = test_dir("lines");
+    let file = dir.join("program");
+    std::fs::write(&file, program_file()).unwrap();
+    // The sizes and the sum of the text. Then `main` in the lines 3, 4 and 5 of a.c, and `add` from the line 10 on.
+    let mut table = b"kdbg".to_vec();
+    let lines = b"\0\0\0\x02\x16\x28\x28\x02\x0a\0\x03a.c\0\x01\x20\0\x0a\0\x02\x24\0\0";
+    let words = [1, 0o1100, 0, 0, 0, CSV_CALL];
+    table.extend(words.iter().flat_map(|w: &u16| w.to_le_bytes()));
+    table.extend(b"klin\0\0");
+    table.extend((lines.len() as u16).to_le_bytes());
+    table.extend(lines);
+    let names = dir.join("program.kdbg");
+    std::fs::write(&names, &table).unwrap();
+    let mut e = engine(None, None);
+    let text = |e: &mut Engine, line: &str| {
+        let r = cmd(e, line);
+        assert!(r.ok, "{line}: {}", r.text);
+        r.text
+    };
+    let load_names = format!("sym load {}", file.display());
+    assert_eq!(
+        text(&mut e, &load_names),
+        "3 names for the kernel mode, 4 lines"
+    );
+    load(
+        &mut e,
+        &[
+            // main: MOV #1500,SP; JSR PC,@#1040; HALT, and add: NOP; RTS PC
+            "mem deposit 1000 12706 1500 4737 1040 0",
+            "mem deposit 1040 240 207",
+            "break set a.c:6",
+            "cpu start 1000",
+        ],
+    );
+    serve(&mut e);
+    assert_eq!(e.stopped.as_deref(), Some("breakpoint 1: _add"));
+    let calls = text(&mut e, "bt");
+    let calls: Vec<_> = calls.lines().take(2).collect();
+    assert_eq!(
+        calls,
+        [
+            "#0  001040  _add()  a.c:10",
+            "#1  001010  _main+10()  a.c:4"
+        ]
+    );
+    let code = text(&mut e, "disasm main 3");
+    let heads: Vec<_> = code.lines().filter(|l| l.ends_with(':')).collect();
+    assert_eq!(heads, ["kernel-i:", "a.c:3:", "a.c:4:", "a.c:5:"], "{code}");
+    assert!(!cmd(&mut e, "break set a.c:11").ok);
+    assert!(!cmd(&mut e, "break set b.c:3").ok);
+    // The file of another program: the names stay without lines.
+    table[14] ^= 1;
+    std::fs::write(&names, &table).unwrap();
+    let reply = text(&mut e, &load_names);
+    assert!(reply.contains("belongs to another program"), "{reply}");
+    assert!(!cmd(&mut e, "break set a.c:3").ok);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

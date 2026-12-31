@@ -47,6 +47,27 @@ V7 are possible. A file after `strip` has no names.
 The debugger does not know which program the user mode has at the moment. The names for `user` are correct only for the
 program of the file.
 
+## Lines of the source
+
+`kb11cc -g` gives a program a table of its lines, and `kld` writes this table to `PROGRAM.kdbg`
+([`debug.md`](https://github.com/NeoChen1024/kb11cc/blob/master/docs/debug.md) of `kb11cc`). `sym load PROGRAM` also reads
+`PROGRAM.kdbg`, if it is there. If the file belongs to another program, `sym load` says so, and the names stay without lines.
+
+- `bt` shows the line of each call, and `disasm` the line before its instructions.
+- `b namei.c:120` stops at the first instruction of this line, or of the next line with code. The line is decimal. The name can
+  be without its directory. A part of a loop can be in two places: the breakpoint is at the first one.
+
+The debugger does not read the source itself.
+
+The Makefile of the kernel of 2.11BSD calls `as` and `ld` itself. On the disk of `make native-pdp11`, these commands make
+`unix.kdbg` and `netnix.kdbg` next to the kernel, which is the same as without them:
+
+```
+mkdir /usr/k; cp /usr/local/lib/kb11cc/kld /usr/k/ld; PATH=/usr/k:$PATH; export PATH
+cd /usr/src/sys/conf; ./config NEOKB11; cd ../NEOKB11
+make CC="/usr/local/bin/kb11cc -trad -vol -g" AS="/usr/local/lib/kb11cc/kas -g -V"
+```
+
 ## Addresses
 
 An address is `[SPACE:]ADDRESS`:
@@ -54,7 +75,7 @@ An address is `[SPACE:]ADDRESS`:
 | Part | Values |
 |---|---|
 | `SPACE` | `phys`, `kernel`, `super` or `user`, or its first letter. `i` or `d` behind it selects the instructions or the data: `ud` or `user-d` |
-| `ADDRESS` | An octal number, a name of the file, or a name with an octal offset: `namei+12`. A name of C can be without its `_`. `.` is the PC, and `r0` to `r5` and `sp` are the addresses in these registers. A space can be before them: `ud:r0` is a pointer of the user mode in R0 |
+| `ADDRESS` | An octal number, a name of the file, or a name with an octal offset: `namei+12`. `FILE:LINE` is also an address ("Lines of the source"). A name of C can be without its `_`. `.` is the PC, and `r0` to `r5` and `sp` are the addresses in these registers. A space can be before them: `ud:r0` is a pointer of the user mode in R0 |
 
 Without a space, a number is in the current mode, and a name is in the program that has it. `disasm` then uses the
 instructions, and `mem peek` the data.

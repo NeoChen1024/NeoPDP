@@ -3,6 +3,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::lines::Lines;
+
 /// The names of the code by their overlay (0 for the text that is always there) and their address. An empty name is the end
 /// of a part with names.
 type Names = BTreeMap<(u16, u16), String>;
@@ -18,6 +20,8 @@ pub struct Symbols {
     thunks: BTreeMap<u16, String>,
     /// The text that is always there, and that of each overlay.
     text: Vec<Vec<u8>>,
+    /// The lines of the source, if there is a file with them.
+    pub lines: Option<Lines>,
     /// The first address of the overlays, if the file has some.
     pub overlays: Option<u16>,
 }
@@ -199,6 +203,15 @@ impl Symbols {
             None if overlay == 0 => self.overlays.map_or(u16::MAX, |first| first - 1),
             None => u16::MAX,
         }
+    }
+
+    /// The size of the text that is always there, and the sum of the words of all text.
+    pub(crate) fn sum(&self) -> (usize, u32) {
+        let words = self.text.iter().flat_map(|t| t.as_chunks::<2>().0);
+        let sum = words.fold(0u32, |sum, &w| {
+            sum.wrapping_add(u16::from_le_bytes(w).into())
+        });
+        (self.text.first().map_or(0, Vec::len), sum)
     }
 
     /// The word of the code at this place in the file.

@@ -42,6 +42,10 @@ fn space_name(space: Space) -> String {
     }
 }
 
+fn line_text((file, line): (&str, u16)) -> String {
+    format!("{file}:{line}")
+}
+
 impl Kb11 {
     /// Calls `f` with the names and with the processor and the memory.
     pub fn look<T>(&self, f: impl FnOnce(&Names, &View) -> T) -> T {
@@ -80,7 +84,7 @@ impl Kb11 {
     fn place_of(&self, text: &str, data: bool) -> Result<Place, String> {
         // `.` is the PC. The registers are addresses of the current mode, or of the space before them.
         let (space, rest) = match text.split_once(':') {
-            Some((space, rest)) => (Some(Names::space(space, data)?), rest),
+            Some((space, rest)) => (Some(space), rest),
             None => (None, text),
         };
         let (base, offset) = rest.split_once('+').unwrap_or((rest, "0"));
@@ -88,6 +92,7 @@ impl Kb11 {
             self.here()
         } else if let Some(n) = REGISTERS.iter().position(|r| *r == base) {
             let address = self.machine.cpu.registers()[n];
+            let space = space.map(|s| Names::space(s, data)).transpose()?;
             self.look(|names, view| {
                 let mode = view.mode();
                 let space = space.unwrap_or(if data { Space::D(mode) } else { Space::I(mode) });
@@ -123,7 +128,7 @@ impl Kb11 {
         };
         let here = self.here();
         let mut place = start;
-        let (mut text, mut list) = (String::new(), Vec::new());
+        let (mut text, mut list, mut line) = (String::new(), Vec::new(), None);
         self.look(|names, view| {
             for _ in 0..count.unwrap_or(INSTRUCTIONS).min(MOST) {
                 let (code, length) = match names.instruction(view, place) {
@@ -135,11 +140,17 @@ impl Kb11 {
                 };
                 let mark = if place == here { '>' } else { ' ' };
                 let name = names.text(place);
+                let new = names.line(place).map(line_text);
+                if new != line {
+                    let _ = writeln!(text, "{}:", new.as_deref().unwrap_or("no line"));
+                    line = new;
+                }
                 let _ = writeln!(text, "{mark}{:06o}  {name:<24} {code}", place.address);
                 list.push(json!({
                     "address": format!("{:06o}", place.address),
                     "overlay": place.overlay,
                     "name": name,
+                    "line": line,
                     "text": code,
                 }));
                 place.address = (place.address + u32::from(length)) & 0o177_777;
@@ -229,20 +240,26 @@ impl Kb11 {
     pub fn calls(&self) -> Reply {
         let (calls, named) = self.look(|names, view| {
             let calls = names.calls(view).into_iter();
-            let calls: Vec<_> = calls.map(|c| (names.text(c.place), c)).collect();
+            // The line of a call is that of the JSR, not that of the instruction behind it.
+            let line = |c: &Call| {
+                let address = c.place.address.saturating_sub(c.waits.into());
+                names.line(Place { address, ..c.place }).map(line_text)
+            };
+            let calls: Vec<_> = calls.map(|c| (names.text(c.place), line(&c), c)).collect();
             (calls, names.of(view.mode()).is_some())
         });
         let mut text = String::new();
         let mut list = Vec::new();
-        for (n, (name, call)) in calls.iter().enumerate() {
+        for (n, (name, line, call)) in calls.iter().enumerate() {
             let arguments: Vec<String> = call.arguments.iter().map(|a| format!("{a:o}")).collect();
             let place = call.place;
             let _ = writeln!(
                 text,
-                "#{n:<2} {:06o}  {name}({}){}",
+                "#{n:<2} {:06o}  {name}({}){}{}",
                 place.address,
                 arguments.join(", "),
-                overlay_text(place.overlay)
+                overlay_text(place.overlay),
+                line.as_ref().map_or(String::new(), |l| format!("  {l}"))
             );
             if call.missing && named {
                 text += match n + 1 == calls.len() {
@@ -255,6 +272,7 @@ impl Kb11 {
                 "overlay": place.overlay,
                 "name": name,
                 "arguments": arguments,
+                "line": line,
                 "missing": call.missing,
             }));
         }
@@ -594,13 +612,28 @@ impl Kb11 {
         let result = std::fs::read(path)
             .map_err(|e| e.to_string())
             .and_then(|file| names.load(mode, &name, &file));
-        match result {
-            Ok(n) => Reply::ok(
-                format!("{n} names for the {} mode", mode.name()),
-                json!({ "names": n, "mode": mode.name() }),
-            ),
-            Err(e) => Reply::err(format!("{path}: {e}")),
-        }
+        let count = match result {
+            Ok(n) => n,
+            Err(e) => return Reply::err(format!("{path}: {e}")),
+        };
+        // kb11cc -g
+        let table = format!("{path}.kdbg");
+        let lines = match std::fs::read(&table) {
+            Ok(file) => names
+                .load_lines(mode, &file)
+                .map_err(|e| format!("{table}: {e}")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
+            Err(e) => Err(format!("{table}: {e}")),
+        };
+        let more = match &lines {
+            Ok(0) => String::new(),
+            Ok(n) => format!(", {n} lines"),
+            Err(e) => format!("\nno lines: {e}"),
+        };
+        Reply::ok(
+            format!("{count} names for the {} mode{more}", mode.name()),
+            json!({ "names": count, "lines": lines.unwrap_or(0), "mode": mode.name() }),
+        )
     }
 
     pub fn show_names(&self) -> Reply {

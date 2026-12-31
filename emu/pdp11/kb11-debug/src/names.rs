@@ -2,6 +2,7 @@
 
 use kb11_core_soft::disasm::disassemble;
 
+use crate::lines::Lines;
 use crate::symbols::Symbols;
 use crate::view::{Mode, Space, View};
 
@@ -39,6 +40,25 @@ impl Names {
         }
         self.0[Self::at(mode)] = Some((name.into(), symbols));
         Ok(count)
+    }
+
+    /// The lines of the source for the names of a mode, from another file. The result is their number.
+    pub fn load_lines(&mut self, mode: Mode, file: &[u8]) -> Result<usize, String> {
+        let program = self.0[Self::at(mode)].as_mut();
+        let (_, symbols) = program.ok_or("no names are here: `sym load`")?;
+        let lines = Lines::read(file, symbols)?;
+        let count = lines.count();
+        symbols.lines = Some(lines);
+        Ok(count)
+    }
+
+    /// The line of the source of an instruction: its file and its number.
+    pub fn line(&self, place: Place) -> Option<(&str, u16)> {
+        let Space::I(mode) = place.space else {
+            return None;
+        };
+        let lines = self.of(mode)?.lines.as_ref()?;
+        lines.at(place.overlay, place.address as u16)
     }
 
     pub fn clear(&mut self) {
@@ -110,8 +130,26 @@ impl Names {
     }
 
     /// The place of an argument: `[SPACE:]ADDRESS`, where the address is octal or a name, with `+OCTAL` behind it. Without a
-    /// space, it is `mode`, or the program that has the name. `data` selects the D space of a mode.
+    /// space, it is `mode`, or the program that has the name. `data` selects the D space of a mode. `FILE:LINE` is the first
+    /// instruction of a line of the source.
     pub fn parse(&self, view: &View, text: &str, mode: Mode, data: bool) -> Result<Place, String> {
+        if let Some((file, line)) = text.split_once(':')
+            && let Ok(line) = line.parse()
+        {
+            for mode in [mode].into_iter().chain(Mode::ALL) {
+                let lines = self.of(mode).and_then(|s| s.lines.as_ref());
+                if let Some((overlay, address)) = lines.and_then(|l| l.find(file, line)) {
+                    return Ok(Place {
+                        space: Space::I(mode),
+                        overlay,
+                        address: address.into(),
+                    });
+                }
+            }
+            if Self::space(file, data).is_err() {
+                return Err(format!("{text:?}: no instruction has this line"));
+            }
+        }
         let (space, rest) = match text.split_once(':') {
             Some((space, rest)) => (Some(Self::space(space, data)?), rest),
             None => (None, text),

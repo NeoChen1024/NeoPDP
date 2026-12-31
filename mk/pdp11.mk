@@ -40,8 +40,9 @@ $(BSD)/system.dsk: tests/pdp11/211bsd/install.script $(BSD_TAPE) | neokb11
 	bzip2 -dc $(BSD_TAPE) >$(@D)/PL500.tap
 	$(call bsd-script,$<,install.out)
 	mv $(@D)/new.dsk $@
-$(BSD)/net.dsk: tests/pdp11/211bsd/kernel.script $(BSD)/system.dsk | neokb11
+$(BSD)/net.dsk: tests/pdp11/211bsd/kernel.script $(wildcard tests/pdp11/211bsd/kernel/*) $(BSD)/system.dsk | neokb11
 	cp $(BSD)/system.dsk $(@D)/new.dsk
+	$(PYTHON) tests/pdp11/211bsd/guest.py tape tests/pdp11/211bsd/kernel $(@D)/kernel.tap
 	$(call bsd-script,$<,kernel.out)
 	mv $(@D)/new.dsk $@
 

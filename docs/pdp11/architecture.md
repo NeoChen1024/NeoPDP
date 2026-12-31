@@ -98,7 +98,15 @@ Tests use 2.11BSD patch level 500. `make references` fetches the installation ta
 
 `kernel.script` derives the custom kernel from the `EXAMPLE` config and adjusts the enabled devices. Because `config`'s default overlay layout overflows, the script redistributes object files across overlays.
 
-The script also patches the RP06 driver (`sys/pdpuba/xp.c`; the original is saved as `xp.c.dist`). On multi-drive systems, the stock driver issues a rotational search command and starts the transfer on the search-complete interrupt so a mechanical disk can seek while another drive transfers. Because disk transfers here have no rotational latency, the patch removes the search phase, halving interrupts per transfer from two to one, and removes three now-unneeded register writes per transfer.
+The script also changes the sources of the kernel with the `sed` files in `tests/pdp11/211bsd/kernel/`. The original of each source is saved with the suffix `.dist`:
+
+| File | Source | Change |
+|---|---|---|
+| `xp.sed` | `pdpuba/xp.c` | One interrupt for each disk transfer in place of two, and three register writes fewer. On multi-drive systems, the stock driver first issues a rotational search, so that a mechanical disk can seek while another drive transfers. Disk transfers here have no rotational latency |
+| `namei.sed` | `sys/ufs_namei.c` | A directory search maps its buffer once for each block, not once for each entry |
+| `copy.sed` | `pdp/mch_click.s` | The copy of physical memory moves its two pages after 8 KiB, not after 64 bytes. The pages still end with the last byte of the copy |
+
+The last two avoid writes to PARs and PDRs: on the core in the PL, younger loads wait for such a write ([`core.md`](core.md)). No patch removes a check of the kernel or of the memory management.
 
 The custom kernel enables a 1 MiB RAM disk for `/tmp` so compiler temporary files stay in memory. `/etc/rc` recreates the filesystem on every boot. A kernel build uses at most 223 KiB of `/tmp`. If total RAM is too small (such as `--memory 1024`), the kernel prints `ram: nospace` and falls back to the root filesystem. At 1472 KiB and 1600 KiB, the RAM disk leaves too little free RAM for userspace and boot fails; use either at most 1280 KiB or at least 2048 KiB.
 

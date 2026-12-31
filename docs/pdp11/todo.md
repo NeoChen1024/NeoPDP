@@ -46,22 +46,27 @@ same system with the functions of [`libc.md`](libc.md) and [`libfm.md`](libfm.md
 
 ### 2. The kernel
 
-**[measured]** 2026-12-30, `make perf-kernel-pdp11` with the system of `make bsd-world`: the kernel has 36 % of the clocks as
-the mean of the 19 workloads with the same weight. It has less than 15 % for `awk` and `sed`, and more than 65 % for `find`,
-`tar`, `yacc` and `sh`. The functions with the most clocks:
+`tests/pdp11/211bsd/kernel/` has the changes that are done ([2.11BSD](architecture.md#211bsd)).
+
+**[measured]** 2026-12-31, `kernel.py --samples 96` with the system of `make bsd-world`: the kernel has 33 % of the clocks as
+the mean of the 19 workloads with the same weight. It has less than 15 % for `awk` and `sed`, and more than 70 % for `find`,
+`tar` and `yacc`. The functions with the most clocks:
 
 | Function | Mean part of all clocks | Largest part | Cause |
 |---|---|---|---|
-| `copy` | 3.9 % | `yacc` 29 % | It writes two registers of the memory management for each 64 bytes |
-| `fmove` | 3.8 % | `grep` 9 % | The copy between the kernel and a program |
-| `namei` | 3.5 % | `find` 27 %, `ls -lR` 20 % | It maps the buffer of the directory again for each entry |
-| `ovhndlr` and `cret` | 3.5 % | `sh` 18 % | A call between overlays writes the two registers of the page, and the return does this again |
-| `getblk` | 1.4 % | `tar` 4 % | |
-| `sureg` and `mapin` | 1.8 % | `find` 6 % | Registers of the memory management |
+| `fmove` | 3.8 % | `tar` 10 % | The copy between the kernel and a program |
+| `namei` | 3.5 % | `find` 27 %, `ls -lR` 18 % | The work for each entry of a directory, with offsets of 32 bits |
+| `copy` | 2.8 % | `yacc` 19 % | The copy of the memory of a process |
+| `ovhndlr` | 1.8 % | `sh` 8 % | A call between overlays writes the two registers of the page, and the return does this again |
+| `getblk` | 1.5 % | `find` 3 % | |
+| `sureg` | 0.9 % | `tar` 4 % | The registers of the memory management for a process |
 
-A write to such a register needs about 20 clocks on the core, because all instructions before it must end first. So `copy` and
-`namei` are the first candidates, and then the changes of overlays. [`debugger.md`](debugger.md) has the tools to find an
-error. The patch of the disk driver in `tests/pdp11/211bsd/kernel.script` is an example of a change.
+A write to a PAR or PDR costs 6 to 9 clocks **[measured]** (2026-12-30, a loop on the Verilator model). `namei` and the copies
+between the kernel and a program are the next candidates.
+
+A constant PDR for all overlays makes `sh` 2 % faster. This change is not used: the hardware then does not stop code that runs
+past the end of an overlay. A change for speed must keep each check of the hardware and of the kernel.
+[`debugger.md`](debugger.md) has the tools to find an error.
 
 ### 3. Ports
 

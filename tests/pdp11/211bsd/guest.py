@@ -9,6 +9,7 @@ import tarfile
 from pathlib import Path
 
 RECORD = 10240  # of a tape
+TIME = 1577836800  # of the files on a tape: 2020-01-01
 # The commands to the console of the emulator, up to the first prompt.
 LOGIN = """disk 0 attach {disk}
 {tape}boot disk 0
@@ -26,6 +27,14 @@ def commands(lines):
     """The lines of a script that type each command and wait for the prompt. A pair has the keys and the text to wait for."""
     pairs = [c if isinstance(c, tuple) else (c + "\\r", "\\r\\nok:") for c in lines]
     return "".join(f'cty send "{keys}"\nexpect "{text}" --steps 900000000000\n' for keys, text in pairs)
+
+
+def archive(directory):
+    """The files of a directory as an archive. The same files always give the same archive: the owner and the time are fixed."""
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w", format=tarfile.USTAR_FORMAT) as t:
+        t.add(directory, ".", filter=lambda i: i.replace(uid=0, gid=0, uname="root", gname="wheel", mtime=TIME, deep=False))
+    return data.getvalue()
 
 
 def write_tape(path, data):
@@ -55,9 +64,7 @@ def run(neokb11, disk, work, lines, files=None, results=None, keep=None, limit=N
     shutil.copyfile(disk, work / "system.dsk")
     tape, script = "", commands(["PS1=ok:"])
     if files:
-        with tarfile.open(work / "files.tar", "w", format=tarfile.USTAR_FORMAT) as t:
-            t.add(files, ".", filter=lambda i: i.replace(uid=0, gid=0, uname="root", gname="wheel", deep=False))
-        write_tape(work / "files.tap", (work / "files.tar").read_bytes())
+        write_tape(work / "files.tap", archive(files))
         tape = "tape 0 mount files.tap\n"
         script += commands(["mkdir /usr/b; cd /usr/b; tar xf /dev/rmt0"])
     if results:
@@ -100,6 +107,10 @@ def root(neokb11, disk, directory):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 5 or sys.argv[1] != "root":
-        sys.exit("usage: guest.py root NEOKB11 DISK DIRECTORY")
-    root(*(Path(a).resolve() for a in sys.argv[2:]))
+    match sys.argv[1:]:
+        case "root", neokb11, disk, directory:
+            root(*(Path(a).resolve() for a in (neokb11, disk, directory)))
+        case "tape", directory, tape:
+            write_tape(Path(tape), archive(directory))
+        case _:
+            sys.exit("usage: guest.py root NEOKB11 DISK DIRECTORY\n       guest.py tape DIRECTORY TAPE")

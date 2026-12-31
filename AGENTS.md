@@ -247,6 +247,8 @@ and `make bsd-install` makes the disks from it. The other targets do this if it 
   (`docs/pdp11/libfm.md`). Run it after a change there. `make libfm-clocks-pdp11` gives their clocks on the core.
 - `make exec-pdp11` runs programs of 2.11BSD in `neokb11-exec` and in 2.11BSD on the emulator. Their outputs and files must be
   the same (`docs/pdp11/exec.md`).
+- `make system-pdp11` builds all programs of 2.11BSD with `kb11cc` and compares their outputs with those of the programs from the
+  compiler of 2.11BSD. Then they build the system again (`docs/pdp11/exec.md`). Run it after a change of `kb11cc`.
 - `make perf-exec-pdp11` gives the clocks of the user mode of 19 common workloads of 2.11BSD on the core, by function. Give its
   output before and after a change of a library of 2.11BSD that is for speed. `WORKLOADS` selects some of them.
 - `make perf-kernel-pdp11` runs the same workloads in 2.11BSD on the complete machine and gives the clocks of the kernel on the

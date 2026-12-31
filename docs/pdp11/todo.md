@@ -43,6 +43,16 @@ same system with the functions of [`libc.md`](libc.md) and [`libfm.md`](libfm.md
   the compiler can make them unnecessary.
 - `offtime` calculates a date with divisions of `long`.
 - `memcpy`, `bcopy` and `strlen` are short, and their parts are small.
+- `malloc` uses circular next-fit with a 2-byte header and does not merge a trailing free block into an `sbrk` growth. It
+  also aligns each `sbrk` growth to 1024 bytes without a smaller retry, and never shrinks the heap with a negative `sbrk`.
+  Its `realloc` frees the block first, so a failed growth loses the data, and `free(NULL)` is unsafe. Programs near 64 KiB,
+  for example `cpp` or `kb11cc`, can fail because of this. Proposed directions, keeping the 2-byte header and low static
+  data ([`libc.md`](libc.md), "Size"):
+  - Measure call counts, clock share, and peak `brk` across the 19 workloads and heap-heavy tools (`kb11cc`, `cpp`, `awk`,
+    `diff`, `sort`, `yacc`, `nroff`). Check whether any `/usr/src` program relies on `realloc` after `free`.
+  - Evaluate address-ordered best-fit with an exact-fit early exit, plus trailing free-block reuse, smaller-increment retry,
+    and heap shrinking on `sbrk`.
+  - Add `free(NULL)` safety, `realloc(NULL, n)`, and in-place or backward-sliding `realloc` that preserves data on failure.
 
 ### 2. The kernel
 
@@ -73,15 +83,31 @@ past the end of an overlay. A change for speed must keep each check of the hardw
 A list of sources with their hashes, a patch for each program, and a script that builds and installs it. 2.11BSD already
 has third-party programs in `/usr/src/new` and `/usr/src/local`.
 
-### 4. A C compiler
+### 4. A C compiler and toolchain
 
 [kb11cc](https://github.com/NeoChen1024/kb11cc) (`3rdparty/kb11cc`) is an optimizing C compiler for 2.11BSD that also runs on
-2.11BSD. Its `docs/design.md` has the plan, the stages and the measurements. The next stage compiles the programs of 2.11BSD.
+2.11BSD. Its `docs/design.md` has the plan, the stages, the measurements and the known limits. It compiles all programs of
+2.11BSD, and `make system-pdp11` ([`exec.md`](exec.md), "The complete system") compares them with those of `cc`. The next
+stage is the kernel, and the compiler that compiles itself on a PDP-11.
+
+Proposed toolchain work after stages 3 and 4:
+
+- **A modern preprocessor (`kcpp`).** Replace the pre-ANSI `/lib/cpp` of 2.11BSD with a C89/C99 preprocessor (`#`, `##`,
+  `__VA_ARGS__`, and standard macro expansion). Keep a `-trad` mode for the older macros in `/usr/src`.
+- **A new `a.out` linker (`kld`).** Replace `/bin/ld` with a linker for 2.11BSD `a.out` formats (`0407`, `0410`, `0411`,
+  `0430`, and `0431` with overlays). The linker accepts both object files and `kb11cc` IR archives. Makefiles that call `ld`
+  directly then need no changes, and cross-linking runs without `neokb11-exec`.
+- **Static ThinLTO and dead-function elimination.** Because 2.11BSD has no dynamic linking, store `libc` and `libm` C
+  functions as IR archives alongside hand-written `.s` objects. Before code generation, mark reachable functions and data
+  objects from entry points (as `--gc-sections` and `--as-needed`), and drop unused code and library dependencies. Run
+  summary-based ThinLTO within 64 KiB D-space for cross-file register arguments, callee clobber tracking, removal of unused
+  ABI stubs, and optional overlay packing.
 
 ### Open questions
 
 - Where the patches and the ports are: in this repository, or in a separate repository for 2.11BSD.
 - Which ports are first.
+- Whether `kcpp` and `kld` live in `kb11cc` or in a separate toolchain repository.
 
 ## A debugger
 

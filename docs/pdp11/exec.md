@@ -20,7 +20,7 @@ neokb11-exec vi hello.c
   can change these files.
 - The working directory of the host is `/work`. `--work` selects another one. Its files are the only ones of the host that
   the program has.
-- `/tmp` is a new directory for each run.
+- `/tmp`, `/usr/tmp` and `/var/tmp` are new directories for each run.
 - `--env NAME=TEXT` sets a variable. The environment of the host does not go to the program. `TERM` is `vt100`.
 - The exit status is that of the program. If a signal ends the program, the status is 128 and the number of the signal.
 - `--stats` prints the number of the instructions and their rate.
@@ -104,6 +104,29 @@ Ctrl-C ends the program.
 `neokb11-exec`. Each output and each file that they make must be the same. The scripts use the shells, the tools for files
 and text, `cc`, `as`, `ld`, `make`, `lex` and `yacc`, and programs that test signals, pipes and memory. `vi` gets the same
 keys in both systems.
+
+### The complete system
+
+`make system-pdp11` tests [kb11cc](https://github.com/NeoChen1024/kb11cc) with all programs of `/usr/src`. It needs the system
+of `make bsd-world`, and runs for some minutes on a computer with many cores. `tests/pdp11/system/system.py` makes three
+systems, with one process for each directory:
+
+- `cc` has the programs from the compiler of 2.11BSD.
+- `new` has the programs from `kb11cc -O -trad`.
+- `tools` has the programs from the compiler of 2.11BSD, but the shell, `make`, the compiler, the assembler, the linker and
+  the other tools for this are those of `new`.
+
+Then there are three checks:
+
+1. `new` has each program that `cc` has. The exceptions are six programs whose overlays are full.
+2. The scripts of `tests/pdp11/system/scripts` and `tests/pdp11/exec/commands` and the 19 workloads give the same output and
+   the same files with the programs of `cc` and of `new`.
+3. `tools` has the same files as `cc`, byte for byte. The exceptions are files with a date, `tcsh` and `boggle`. For these two,
+   the compiler of 2.11BSD needs a little more memory than the programs of `new` leave.
+
+The script changes four lines of the sources. They are in its list `EDITS`.
+
+### Other tests
 
 `make libfm-pdp11` and `make check-gcc-pdp11` use `neokb11-exec`.
 

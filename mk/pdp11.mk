@@ -133,6 +133,13 @@ bsd-world: $(OUT)/211bsd-fast-root.stamp neokb11 neokb11-exec ## 2.11BSD builds 
 	$(NICE) $(PYTHON) tests/pdp11/exec/exec.py --out $(OUT)/exec-fast --neokb11 $(BIN)/neokb11 --exec $(BIN)/neokb11-exec \
 	    --disk $(BSD)/net.dsk --root $(OUT)/211bsd-fast-root --libraries
 
+# The complete 2.11BSD from kb11cc, against that from the compiler of the system (docs/pdp11/exec.md, "The complete system")
+.PHONY: system-pdp11
+system-pdp11: $(OUT)/211bsd-fast-root.stamp neokb11 neokb11-exec ## All programs of 2.11BSD from kb11cc: the same output, and they build the same system
+	$(MAKE) -C 3rdparty/kb11cc
+	$(NICE) $(PYTHON) tests/pdp11/system/system.py --out $(OUT)/system --neokb11 $(BIN)/neokb11 --exec $(BIN)/neokb11-exec \
+	    --disk $(BSD)/fast.dsk --root $(OUT)/211bsd-fast-root --kb11cc 3rdparty/kb11cc
+
 # The faster mathematical functions for 2.11BSD (docs/pdp11/libfm.md)
 .PHONY: libfm-pdp11 libfm-clocks-pdp11
 LIBFM = $(OUT)/libfm

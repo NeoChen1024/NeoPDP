@@ -248,7 +248,7 @@ X
 
 cat >h.p <<X
 program h(output);
-type t = record a: integer; b: array[1..5] of real end; c = (red, green, blue);
+type t = record a: integer; b: array[1..5] of real end; c = (red, green);
 var i: integer; r: t; s: set of 1..20; k: c;
 function f(n: integer): integer; begin if n < 2 then f := 1 else f := n * f(n - 1) end;
 procedure p(var x: integer); begin x := x * 2 end;

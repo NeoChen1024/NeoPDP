@@ -2,8 +2,8 @@
 """The complete 2.11BSD from another C compiler, for `make system-pdp11`. All of it runs in neokb11-exec.
 
 Four systems build all programs of /usr/src: `cc` with the compiler of 2.11BSD, `new` with kb11cc, `lto` with kb11cc -lto, its
-preprocessor and its linker, and `tools` with the compiler of 2.11BSD again, but with the programs of `new`: its shell, make, compiler,
-assembler, linker, yacc and so on. Then:
+preprocessor, assembler and linker, and `tools` with the compiler of 2.11BSD again, but with the programs of `new`: its shell, make,
+compiler, linker, yacc and so on, and with kas as its assembler. Then:
 
 1. `new` and `lto` have each program that `cc` has.
 2. The scripts of `scripts` and of ../exec give the same output and the same files with the programs of `cc`, `new` and `lto`.
@@ -122,8 +122,8 @@ class System:
         with ThreadPoolExecutor(self.a.jobs) as pool:
             list(pool.map(lambda j: self.job(*j), jobs))
 
-    def build(self, compiler=None, tools=None, own=False):
-        """The system from its sources. `compiler` is the line of a shell script for /bin/cc. With `own`, kcpp is /lib/cpp and kld is /bin/ld."""
+    def build(self, compiler=None, tools=None, own=()):
+        """The system from its sources. `compiler` is the line of a shell script for /bin/cc. `own`: programs of kb11cc in the place of others."""
         start = time.time()
         shutil.rmtree(self.top, ignore_errors=True)
         self.logs.mkdir(parents=True)
@@ -133,18 +133,18 @@ class System:
         if compiler:
             library = self.root / "usr/local/lib/kb11cc"
             library.mkdir(parents=True)
-            for p in "kcpp", "k1", "k2", "k3", "k4", "kld", "klto":
+            for p in "kcpp", "k1", "k2", "k3", "k4", "kas", "kld", "klto":
                 shutil.copy(self.a.out / "compiler" / p, library)
             (self.root / "usr/local/bin").mkdir(exist_ok=True)
             shutil.copy(self.a.out / "compiler/kb11cc", self.root / "usr/local/bin")
             (self.root / "bin/cc").unlink()
             (self.root / "bin/cc").write_text(f"#!/bin/sh\n{compiler}\n")
             (self.root / "bin/cc").chmod(0o755)
-        for program, name in (("kcpp", "lib/cpp"), ("kld", "bin/ld")) if own else ():
-            (self.root / name).unlink()
-            shutil.copy(self.a.out / "compiler" / program, self.root / name)
         if tools:
             install(tools.src, self.root)
+        for program, name in own:
+            (self.root / name).unlink()
+            shutil.copy(self.a.out / "compiler" / program, self.root / name)
         libc = self.src / "lib/libc"
         parts = [f"lib/libc/{p}" for p in variable(libc / "Makefile", "ALL") if p != "pdp"] + ["lib/libc/net/named"]
         parts += [f"lib/libc/pdp/{p.name}" for p in (libc / "pdp").iterdir() if (p / "Makefile").exists()]
@@ -338,8 +338,11 @@ def main():
         "compiler": lambda: compiler(a),
         "cc": old.build,
         "new": lambda: new.build(compiler='exec /usr/local/bin/kb11cc -O -trad "$@"'),
-        "tools": lambda: tools.build(tools=new),
-        "lto": lambda: lto.build(compiler='exec /usr/local/bin/kb11cc -O -trad -lto "$@"', own=True),
+        "tools": lambda: tools.build(tools=new, own=[("kas", "bin/as")]),
+        "lto": lambda: lto.build(
+            compiler='exec /usr/local/bin/kb11cc -O -trad -lto "$@"',
+            own=[("kcpp", "lib/cpp"), ("kas", "bin/as"), ("kld", "bin/ld")],
+        ),
     }
     for name in a.only:
         if not name.startswith("check"):

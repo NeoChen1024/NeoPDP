@@ -116,10 +116,10 @@ systems, with one process for each directory:
 
 - `cc` has the programs from the compiler of 2.11BSD.
 - `new` has the programs from `kb11cc -O -trad`.
-- `tools` has the programs from the compiler of 2.11BSD, but the shell, `make`, the compiler, the assembler, the linker and
-  the other tools for this are those of `new`.
-- `lto` has the programs from `kb11cc -O -trad -lto`, which optimizes each complete program. The preprocessor and the linker of
-  this system are `kcpp` and `kld`.
+- `tools` has the programs from the compiler of 2.11BSD, but the shell, `make`, the compiler, the linker and the other tools
+  for this are those of `new`, and the assembler is `kas` of `kb11cc`.
+- `lto` has the programs from `kb11cc -O -trad -lto`, which optimizes each complete program. The preprocessor, the assembler and
+  the linker of this system are `kcpp`, `kas` and `kld`.
 
 Then there are three checks:
 
@@ -146,11 +146,12 @@ compiler to all Makefiles of the kernel, and the overlays have room for the code
 ### 2.11BSD with `kb11cc` as its compiler
 
 `make bsd-cc` makes the disk `cc.dsk` from `native.dsk`. In 2.11BSD, `tests/pdp11/211bsd/compiler.sh` puts `kb11cc` in the
-place of `/bin/cc`, `kcpp` in the place of `/lib/cpp`, and `kld` in the place of `/bin/ld`. The old programs stay there with the
-end `.orig`. The Makefiles of `/usr/src` do not install the old programs again.
+place of `/bin/cc`, `kcpp` in the place of `/lib/cpp`, `kas` in the place of `/bin/as`, and `kld` in the place of `/bin/ld`. The old
+programs stay there with the end `.orig`. The Makefiles of `/usr/src` do not install the old programs again.
 
 Then the system builds and installs its libraries and programs with `-lto`, which is in the environment variable `KB11CC`.
-With this disk, the test of `make exec-pdp11` and those of the network and the terminal lines must pass.
+With this system, the scripts of `make exec-pdp11` must give the same in 2.11BSD and in `neokb11-exec`, and the tests of the
+network and the terminal lines must pass. `make system-pdp11` compares programs from `kb11cc` with those from `cc`.
 
 ### Other tests
 

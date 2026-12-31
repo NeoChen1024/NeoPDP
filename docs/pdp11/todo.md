@@ -93,12 +93,11 @@ has third-party programs in `/usr/src/new` and `/usr/src/local`.
 [kb11cc](https://github.com/NeoChen1024/kb11cc) (`3rdparty/kb11cc`) is an optimizing C compiler for 2.11BSD that also runs on
 2.11BSD. Its `docs/design.md` has the plan, the stages, the measurements and the known limits. It compiles all programs of
 2.11BSD, and `make system-pdp11` ([`exec.md`](exec.md), "The complete system") compares them with those of `cc`. In 2.11BSD, it
-compiles itself and the kernel (`make native-pdp11`). It does not yet take the place of `cc` in the system.
+compiles itself and the kernel (`make native-pdp11`), and it takes the place of `cc` and builds the system again (`make bsd-cc`).
 
 Its linker, `kld`, writes the same programs as `ld`. With `-lto`, it optimizes a complete program: it removes functions that the
 program does not reach, and gives functions with known callers a faster convention. All programs of 2.11BSD fit then.
-Its preprocessor, `kcpp`, can take the place of `/lib/cpp`. The next step is `kb11cc` in the place of `cc`
-(`make bsd-cc`, [`exec.md`](exec.md)).
+Its preprocessor, `kcpp`, takes the place of `/lib/cpp`, and its assembler, `kas`, that of `/bin/as`.
 [`docs/linker.md`](https://github.com/NeoChen1024/kb11cc/blob/master/docs/linker.md) has the measurements and the other steps.
 
 ### 5. Temporary paged memory (`libtmpmem`)
@@ -169,24 +168,30 @@ can read them through the control socket, with `sym find` and `mem peek`.
 
 ### 4. Debug tables and `kdb`
 
-`kb11cc -priv` and the private convention of `kld` omit the `csv` frame and can reuse `R5` as a general register. `bt` and
-`finish` then lose the `R5` chain, and 2.11BSD itself has only `adb` without source lines or C types. A proposed debug
-format and two `kdb` front ends address both with no runtime cost to the guest.
+The debugger of `neokb11` shows no source lines and no C types, and 2.11BSD itself has only `adb`. A proposed debug format and
+two `kdb` front ends address both with no runtime cost to the guest.
 
 **Shared `a.out` tail sections.** Behind the string table of an `a.out` file, `kld` can append tagged `(magic, length)`
 sections beside any LTO IR section. The 2.11BSD kernel and `/boot` ignore this tail, so guest RAM and runtime overhead are
-zero. `kb11cc -g` and `kas` supply three incremental tables:
+zero. `kb11cc -g` and `kas` supply two incremental tables:
 
-- **ORC-style unwind table.** Because PDP-11 functions have no variable-length stack allocations, the `SP` offset to the
-  return address is known at each PC. A sorted per-overlay table holds 4-byte entries: PC, base kind (`SP`, `R5`, or trap),
-  saved `R2`–`R5` mask, and `SP` word offset. A debugger binary-searches it to unwind mixed `csv` and frameless calls,
-  including prologues, argument pushes, and shared tails. `longjmp` does not use this table: `setjmp` saves registers
-  directly in `jmp_buf`. Without toolchain changes, static `SP` scanning in `kb11-debug` is a less exact fallback.
 - **Compact line table.** Delta-encoded `(PC, file, line)` records enable source listing, `file:line` breakpoints, and line
   stepping under both `-O0` and `-O`.
 - **Mini-BTF type and variable table.** A compact C type table (structs, fields, offsets, and bitfields) plus variable
   locations enables typed display (`p *bp`). Local locations are exact under `-O0` (frame slots). Tracking register live
   ranges under `-O` is a later step.
+
+What these tables need, and where they are:
+
+- **The line table goes through `kas`.** The output of the front end has no line numbers now, and `as` of 2.11BSD has no way to
+  put them into an object.
+- **`strip` cuts everything behind the string table,** and most Makefiles of `/usr/src` install with `install -s`. So `kld`, or
+  a `strip` of `kb11cc`, can write the tables to a file of their own, `PROGRAM.kdbg`. The installed program stays small, and
+  both `kdb` read this file. A checksum in it shows if it belongs to the program.
+- **An unwind table is not necessary.** `bt` and `cpu finish` calculate the depth of the stack from the code of a function
+  ([`debugger.md`](debugger.md), "The calls"). A native `kdb` can do the same.
+
+`kas` is there. The order of the rest is the line table, `kdb` on the host, and then the types and the native `kdb`.
 
 **Two `kdb` front ends sharing the format:**
 

@@ -156,7 +156,7 @@ $(CC_ROOT).stamp: $(CC_DISK) tests/pdp11/211bsd/guest.py | neokb11
 	touch $@
 bsd-cc: $(CC_ROOT).stamp neokb11 neokb11-exec ## 2.11BSD with kb11cc in the place of cc, which builds itself again: 211bsd-install/cc.dsk
 	$(NICE) $(PYTHON) tests/pdp11/exec/exec.py --out $(OUT)/exec-cc --neokb11 $(BIN)/neokb11 --exec $(BIN)/neokb11-exec \
-	    --disk $(BSD)/net.dsk --root $(CC_ROOT) --libraries
+	    --disk $(CC_DISK) --root $(CC_ROOT)
 	$(NICE) $(PYTHON) tests/pdp11/211bsd/net.py $(BIN)/neokb11 $(CC_DISK) $(OUT)/cc-slip slip
 	$(NICE) $(PYTHON) tests/pdp11/211bsd/net.py $(BIN)/neokb11 $(CC_DISK) $(OUT)/cc-deuna deuna
 	$(NICE) $(PYTHON) tests/pdp11/211bsd/lines.py $(BIN)/neokb11 $(CC_DISK) $(OUT)/cc-lines

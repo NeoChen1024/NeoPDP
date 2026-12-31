@@ -289,7 +289,10 @@ impl Drive {
 
     /// The sectors from byte `place` of the image on. After the end of the image, they have words of 0.
     fn read_sectors(&self, mut place: u64, data: &mut [u8]) -> io::Result<()> {
-        let file = self.file.as_ref().ok_or(io::Error::other("no disk"))?;
+        let file = self
+            .file
+            .as_ref()
+            .ok_or_else(|| io::Error::other("no disk"))?;
         let mut rest = data;
         while !rest.is_empty() {
             match file.read_at(rest, place) {
@@ -309,7 +312,10 @@ impl Drive {
     }
 
     fn write_sectors(&self, place: u64, data: &[u8]) -> io::Result<()> {
-        let file = self.file.as_ref().ok_or(io::Error::other("no disk"))?;
+        let file = self
+            .file
+            .as_ref()
+            .ok_or_else(|| io::Error::other("no disk"))?;
         file.write_all_at(data, place)
     }
 }
@@ -430,7 +436,8 @@ impl Rh11 {
         self.cs1 & cs1::RDY != 0
     }
 
-    fn special(&self) -> bool {
+    /// The bit SC: a drive asks for attention, or the controller has an error.
+    pub fn special(&self) -> bool {
         let attention = self.drives.iter().flatten().any(|d| d.attention);
         attention || self.cs1 & (cs1::TRE | cs1::MCPE) != 0
     }
@@ -502,6 +509,11 @@ impl Rh11 {
     pub fn no_command(&self, bits: u16) -> bool {
         let drive = self.drives[self.unit()].as_ref();
         bits & cs1::GO == 0 && drive.is_some_and(|d| !d.busy())
+    }
+
+    /// If a write of `bits` to CS1 is the command for a transfer.
+    pub fn starts_transfer(&self, bits: u16) -> bool {
+        bits & cs1::GO != 0 && bits & cs1::CMD >= TRANSFER
     }
 
     /// If a write of `bits` to CS2 selects the same drive again, and does nothing else.

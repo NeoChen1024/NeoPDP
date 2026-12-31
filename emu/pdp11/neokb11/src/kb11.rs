@@ -433,7 +433,7 @@ impl engine::Machine for Kb11 {
     }
 
     fn lines(&mut self) -> &mut Dz11 {
-        &mut self.machine.bus.multiplexer
+        self.machine.bus.lines()
     }
 
     fn command(e: &mut Engine, command: Cmd) -> Reply {

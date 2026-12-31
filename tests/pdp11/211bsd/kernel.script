@@ -37,7 +37,7 @@ expect "\r\nok:" --steps 100000000
 cty send "mv Makefile M; sed -f /tmp/s M > Makefile; make > /tmp/out 2>&1; echo status $?\r"
 expect "\r\nstatus 0\r\nok:" --steps 20000000000
 cty send "size unix netnix; make install\r"
-expect "\r\n56192   6550    38056   100798  189be   unix" --steps 1000000000
+expect "\r\n56256   6550    38056   100862  189fe   unix" --steps 1000000000
 expect "overlays: 8128,7552,7488,7296,8192,7808,5440,6656,3200\r\n" --steps 100000000
 expect "63424   2788    37988   104200  19708   netnix\r\n" --steps 1000000000
 expect "\r\nok:" --steps 1000000000

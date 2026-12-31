@@ -15,8 +15,7 @@ pub const DESIGN: Design = Design {
     size: map::HP_SIZE,
 };
 
-/// A word has 2 bytes, the low byte first. An access to the mapping takes the same time for
-/// 2 and for 8 bytes.
+/// A word has 2 bytes, the low byte first.
 pub struct Mapped {
     pub map: Mapping,
     /// The lock of the PL, on the board.
@@ -33,45 +32,12 @@ impl Region for Mapped {
     }
 
     fn load(&self, address: usize, data: &mut [u8]) {
-        let (first, rest) = data.split_at_mut(to_8(address).min(data.len()));
-        let mut at = address;
-        for two in first.as_chunks_mut::<2>().0 {
-            *two = self.map.read16(at).to_le_bytes();
-            at += 2;
-        }
-        let (many, last) = rest.as_chunks_mut::<8>();
-        for eight in many {
-            *eight = self.map.read64(at).to_le_bytes();
-            at += 8;
-        }
-        for two in last.as_chunks_mut::<2>().0 {
-            *two = self.map.read16(at).to_le_bytes();
-            at += 2;
-        }
+        self.map.read_bytes(address, data);
     }
 
     fn store(&mut self, address: usize, data: &[u8]) {
-        let (first, rest) = data.split_at(to_8(address).min(data.len()));
-        let mut at = address;
-        for two in first.as_chunks::<2>().0 {
-            self.map.write16(at, u16::from_le_bytes(*two));
-            at += 2;
-        }
-        let (many, last) = rest.as_chunks::<8>();
-        for eight in many {
-            self.map.write64(at, u64::from_le_bytes(*eight));
-            at += 8;
-        }
-        for two in last.as_chunks::<2>().0 {
-            self.map.write16(at, u16::from_le_bytes(*two));
-            at += 2;
-        }
+        self.map.write_bytes(address, data);
     }
-}
-
-/// The bytes up to the next multiple of 8.
-fn to_8(address: usize) -> usize {
-    address.wrapping_neg() % 8
 }
 
 #[cfg(test)]

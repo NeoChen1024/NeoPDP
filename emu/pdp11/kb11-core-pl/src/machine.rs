@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use kb11_core_soft::{Bus, IO_PAGE};
 use kb11_machine::devregs::QUIET;
-use kb11_machine::{Observed, Observer, State, Time, Unibus};
+use kb11_machine::{Changed, Observed, Observer, State, Time, Unibus};
 use plio::Regs;
 use plio::mmio::barrier;
 use plio::place::{self, Place};
@@ -54,7 +54,7 @@ const CLOCKS: u64 = 1 << 20;
 const LONGEST: Time = 0xFFFF;
 /// The pause between two looks for a loop that only waits. A look does up to 512 instructions
 /// on the PS, which can take 1 ms, and the core does about 60 000 in this time.
-const LOOK_PAUSE: Time = 1 << 22;
+const LOOK_PAUSE: Time = 1 << 24;
 
 /// Bits of a word of CELLS.
 const CELL_READ: u32 = 1 << 16;
@@ -507,11 +507,11 @@ impl Machine {
 
     /// The lines of the memory and the registers of the devices that changed.
     fn push_devices(&mut self) {
+        let (cells, regs) = (&mut self.cells, &mut self.regs);
         for (line, count) in self.m.bus.memory.take_lines() {
             let v = line << map::forget::LINE.lsb | count << map::forget::LINES.lsb;
-            self.write(map::FORGET, v);
+            regs.write32(map::FORGET.offset, v);
         }
-        let (cells, regs) = (&mut self.cells, &mut self.regs);
         self.m.bus.changed_cells(|n, cell| {
             // Without `plain`, the word after a write is not that of the write. So a read waits for
             // the PS, until the word is here again.
@@ -553,13 +553,14 @@ impl Machine {
                 self.write_mmr0(word);
                 continue;
             }
-            write(&mut self.m.bus, address, word, map::posted::BYTES.get(v));
-            // A word with both marks is already right in the logic.
-            if let Some(n) = QUIET.iter().position(|q| q.0 == address)
+            let bytes = map::posted::BYTES.get(v);
+            write(&mut self.m.bus, address, word, bytes);
+            // The logic did the write in its copy too, if a read does not wait.
+            if let Some(n) = Changed::entry(address)
                 && self.cells[n] & CELL_READ != 0
-                && let Some(word) = self.m.bus.cell(n).word
             {
-                self.cells[n] = self.cells[n] & !0xFFFF | u32::from(word);
+                let mask = [0, 0xFF, 0xFF00, 0xFFFF][bytes as usize & 3];
+                self.cells[n] = self.cells[n] & !mask | u32::from(word) & mask;
             }
         }
     }

@@ -235,27 +235,35 @@ The PS/PL boundary follows NeoKS10 ([`../pdp10/core.md`](../pdp10/core.md), "PS 
 
 **Co-simulation tests.** `make cosim-pl-pdp11` runs random programs with DMA, interrupts, and `WAIT` on both the Verilator PL model and `kb11-core-soft`, verifying registers, MMU state, and memory repeatedly. `make rt11-boot-pl`, `make unix-boot-pl`, and `make bsd-boot-pl` run complete OS sessions on both cores and assert identical console output, disk images, and final state.
 
-**The speed on the board.** **[measured]** 2026-12-30, 100 MHz PL core, `--pace fast`, full scripts from `tests/pdp11/`. Final state matches `kb11-core-soft` in every run. Rates include PS overhead:
+**The speed on the board.** **[measured]** 2026-12-31, 100 MHz PL core, `--pace fast`, full scripts from `tests/pdp11/`, the median of three runs with the disk image on the SD card. Final state matches `kb11-core-soft` in every run. Rates include PS overhead:
 
 | Script | `kb11-core-soft` on board | PL core on board | Core IPC (excluding PS waits) |
 |---|---|---|---|
-| RT-11, `files` | 2.88 MIPS | 56.2 MIPS | 0.73 |
-| Unix V5, `session` | 2.43 MIPS | 72.0 MIPS | 1.01 |
-| Unix V5, `kernel` | 2.42 MIPS | 66.2 MIPS | 0.91 |
-| 2.11BSD, `tape` | 2.22 MIPS | 50.8 MIPS | 0.75 |
-| 2.11BSD, `session` | 2.23 MIPS | 45.8 MIPS | 0.82 |
+| RT-11, `files` | 2.88 MIPS | 61.0 MIPS | 0.75 |
+| Unix V5, `session` | 2.43 MIPS | 77.5 MIPS | 1.01 |
+| Unix V5, `kernel` | 2.42 MIPS | 72.1 MIPS | 0.91 |
+| 2.11BSD, `tape` | 2.22 MIPS | 47.4 MIPS | 0.75 |
+| 2.11BSD, `session` | 2.23 MIPS | 46.3 MIPS | 0.83 |
 
-Time breakdown of the 2.11BSD `session` (**[measured]** 2026-12-29, 9.0 s total on `system.dsk`):
+Time breakdown on the system of `make bsd-world` **[measured]** (2026-12-31, `--pace fast`). The build is `make unix` for the kernel. The file work is `tar`, `find`, `ls -lR` and `rm -r` on `/usr/src` and `/usr`:
 
-| Phase | Time | Count |
+| Phase | Kernel build | File work |
 |---|---|---|
-| Core executing | 5.1 s | 402 million instructions |
-| Blocking device-register accesses | 1.7 s | 539,000 (435,000 RH70 writes) |
-| Core stopped (device events, disk DMA, restarts) | 2.2 s | 105,000 stops |
+| Core executing | 33.7 s (3.13 billion instructions) | 5.8 s (452 million instructions) |
+| Blocking device-register accesses | 1.0 s (414,000) | 0.4 s (119,000) |
+| Core stopped (device events, disk DMA, restarts) | 1.7 s (278,000 stops) | 0.6 s (65,000 stops) |
 
-PS MMIO takes 0.15 µs per PL register read and 0.12 µs per write. A simple blocking access takes 2.2–2.8 µs, and an RH70 command takes 7–10 µs.
+The PS needs 0.23 µs for one poll of `STATUS`, and these mean times for each service in the file work **[measured]** (2026-12-31, global timer of the Cortex-A9):
 
-On `net.dsk`, where the patched `xp.c` driver omits rotational search and redundant register writes ([2.11BSD](architecture.md#211bsd)), the same session drops from 9.3–9.6 s (44–45 MIPS, stock driver without DZ11) to 7.7–8.1 s (51–54 MIPS) **[measured]** (2026-12-30, three runs each).
+| Service | Time |
+|---|---|
+| A simple register access | 1.2 µs |
+| An interrupt vector | 1.6 µs |
+| An RH70 command | 7 µs |
+| The end of a disk transfer, with the restart of the core | 15 µs |
+
+- One thread does this work. The core gets no answer faster from a second thread: the PS only polls while the core runs, and the data of a disk transfer is less than half of the time of its end.
+- With the patched `xp.c` driver ([2.11BSD](architecture.md#211bsd)), a transfer has two or three blocking accesses: the command, the vector, and `BAE` if the high address bits change.
 
 **Benchmarks.** [`benchmarks.md`](benchmarks.md) reports CoreMark, Dhrystone, Whetstone, and `mnist` with both `cc -O` and GCC 16. Under `cc -O`, `mnist` executes 80 `MUL`/`DIV`/`ASH` instructions per 1,000 instructions; with a single EIS unit, 41% of sampled cycles stalled in R waiting for it, motivating the second EIS unit.
 

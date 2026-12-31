@@ -43,11 +43,11 @@ impl Cell {
 
 /// The entries of [`QUIET`] whose cell can be another one, a bit for each.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Changed(u64);
+pub struct Changed(u32);
 
 impl Changed {
     const NONE: Self = Self(0);
-    const ALL: Self = Self(u64::MAX >> (64 - QUIET.len()));
+    const ALL: Self = Self(u32::MAX >> (32 - QUIET.len()));
 
     /// The entry with the register at `address`.
     const fn one(address: u32) -> Self {
@@ -79,6 +79,13 @@ impl Changed {
         self.0 |= other.0;
     }
 
+    /// The number of the entry with the register at `address`.
+    pub fn entry(address: u32) -> Option<usize> {
+        let block = (address.checked_sub(IO_PAGE)? / 64) as usize;
+        let mut entries = *Self::BLOCKS.get(block)?;
+        entries.find(|&n| QUIET[n].0 == address)
+    }
+
     pub fn has(self, n: usize) -> bool {
         self.0 >> n & 1 != 0
     }
@@ -90,7 +97,7 @@ impl Iterator for Changed {
     fn next(&mut self) -> Option<usize> {
         let n = self.0.trailing_zeros();
         self.0 &= self.0.wrapping_sub(1);
-        (n < 64).then_some(n as usize)
+        (n < 32).then_some(n as usize)
     }
 }
 
@@ -171,7 +178,9 @@ pub struct Unibus {
     /// The interface to an Ethernet, if the machine has one.
     pub ethernet: Option<Deuna>,
     /// The multiplexer for terminals.
-    pub multiplexer: Dz11,
+    multiplexer: Dz11,
+    /// The caller of [`Unibus::lines`] can have changed it since the last event.
+    lines_changed: bool,
     cache_control: u16,
     cache_maintenance: u16,
     /// The last access of the processor, for the front panel.
@@ -199,6 +208,7 @@ impl Unibus {
             tape: Tm11::default(),
             ethernet: None,
             multiplexer: Dz11::new(ONE_SECOND),
+            lines_changed: false,
             cache_control: 0,
             cache_maintenance: 0,
             last: Cycle::default(),
@@ -210,6 +220,12 @@ impl Unibus {
 
     pub fn last_cycle(&self) -> Cycle {
         self.last
+    }
+
+    /// The multiplexer, for the other end of its lines. The next event looks at what changed there.
+    pub fn lines(&mut self) -> &mut Dz11 {
+        self.lines_changed = true;
+        &mut self.multiplexer
     }
 
     /// Types characters on the console terminal.
@@ -266,9 +282,10 @@ impl Unibus {
         self.now
     }
 
-    /// Sets the time, which is not after [`Unibus::quiet`].
+    /// Sets the time, which is not after [`Unibus::quiet`]. It can stay the same after that: the first access of an
+    /// instruction can make an event due, and the same instruction then has another access.
     pub fn set_time(&mut self, now: Time) {
-        debug_assert!(now <= self.quiet_until());
+        debug_assert!(now <= self.quiet_until() || now == self.now);
         self.now = now;
     }
 
@@ -284,19 +301,34 @@ impl Unibus {
             .add(Changed::BLOCKS[(address - IO_PAGE) as usize / 64]);
     }
 
-    /// Before a write to the register at `address`: what it can change.
-    fn touch_for_write(&mut self, address: u32, bits: u16) {
+    /// Before a write to the register at `address`: what it can change. False if that is only the register, and
+    /// no event and no interrupt.
+    fn touch_for_write(&mut self, address: u32, bits: u16) -> bool {
         const CS1: Changed = Changed::one(rh11::CS1);
         const CS2: Changed = Changed::one(rh11::CS2);
         const DS: Changed = Changed::one(rh11::DS);
         const BAE: Changed = Changed::one(rh11::BAE);
+        const CS3: Changed = Changed::one(rh11::CS3);
         match address {
+            // The start of a transfer: also the errors, and if the drive takes a write.
+            rh11::CS1 if self.massbus.starts_transfer(bits) => {
+                const START: Changed = {
+                    let drive = Changed::one(rh11::DS).0
+                        | Changed::one(rh11::ER1).0
+                        | Changed::one(rh11::AS).0
+                        | Changed::one(rh11::DA).0
+                        | Changed::one(rh11::OF).0
+                        | Changed::one(rh11::DC).0;
+                    Changed(CS1.0 | CS2.0 | CS3.0 | BAE.0 | drive)
+                };
+                self.changed.add(START);
+            }
             // The bits A17 and A16, and TRE, which also clears the errors of the others.
             rh11::CS1 if self.massbus.no_command(bits) => {
                 self.changed.add(CS1);
                 self.changed.add(CS2);
                 self.changed.add(BAE);
-                self.changed.add(const { Changed::one(rh11::CS3) });
+                self.changed.add(CS3);
             }
             // MXF is an error, and sets TRE.
             rh11::CS2 if self.massbus.keeps_unit(bits) => {
@@ -312,8 +344,16 @@ impl Unibus {
                 self.changed.add(CS1);
                 self.changed.add(BAE);
             }
+            rh11::WC | rh11::BA | rh11::DA | rh11::OF | rh11::DC
+                if self.massbus.quiet(address - rh11::CS1).1 =>
+            {
+                let entry = Changed::entry(address).map_or(0, |n| 1 << n);
+                self.changed.add(Changed(entry));
+                return false;
+            }
             _ => self.touch(address),
         }
+        true
     }
 
     /// The cells of the devices that changed since the last call. Most of them are those of the RH70.
@@ -329,6 +369,22 @@ impl Unibus {
         }
         for n in Changed(changed.0 & !Changed::MASSBUS.0) {
             tell(n, self.cell(n));
+        }
+    }
+
+    /// After an event of the RH70: without an error, a transfer changes these registers.
+    fn touch_after_transfer(&mut self) {
+        const DONE: Changed = {
+            let not = Changed::one(rh11::ER1).0
+                | Changed::one(rh11::ER2).0
+                | Changed::one(rh11::ER3).0
+                | Changed::one(rh11::AS).0
+                | Changed::one(rh11::DT).0;
+            Changed(Changed::MASSBUS.0 & !not)
+        };
+        match self.massbus.special() {
+            true => self.touch(rh11::CS1),
+            false => self.changed.add(DONE),
         }
     }
 
@@ -388,32 +444,52 @@ impl Unibus {
 
     #[cold]
     fn events(&mut self) {
-        let ethernet = self.ethernet.as_ref().map_or(Time::MAX, Deuna::next);
-        for (next, register) in [
-            (self.console.next(), dl11::RCSR),
-            (self.clock.next(), kw11l::LKS),
-            (self.disk.next(), rk11::RKDS),
-            (self.massbus.next(), rh11::CS1),
-            (self.tape.next(), tm11::MTS),
-            (ethernet, deuna::PCSR0),
-        ] {
-            if next <= self.now {
-                self.touch(register);
+        let now = self.now;
+        if std::mem::take(&mut self.lines_changed) {
+            self.ask(Device::Multiplexer);
+        }
+        for device in Device::ALL {
+            if self.plan.next[device as usize] > now {
+                continue;
             }
+            match device {
+                Device::Console => {
+                    self.touch(dl11::RCSR);
+                    self.console.event(now);
+                }
+                Device::Serial => {
+                    if let Some(line) = &mut self.serial {
+                        line.event(now);
+                    }
+                }
+                Device::Clock => {
+                    self.touch(kw11l::LKS);
+                    self.clock.event(now);
+                }
+                Device::Disk => {
+                    self.touch(rk11::RKDS);
+                    self.disk.event(now, &mut self.memory);
+                }
+                Device::Massbus => {
+                    self.massbus.event(now, &mut self.memory);
+                    self.touch_after_transfer();
+                }
+                Device::Tape => {
+                    self.touch(tm11::MTS);
+                    self.tape.event(now, &mut self.memory);
+                }
+                Device::Ethernet => {
+                    self.touch(deuna::PCSR0);
+                    if let Some(d) = &mut self.ethernet {
+                        d.event(now, &mut UnibusMemory(&mut self.memory));
+                    }
+                }
+                Device::Multiplexer => self.multiplexer.event(now),
+            }
+            self.ask(device);
         }
-        self.console.event(self.now);
-        if let Some(line) = &mut self.serial {
-            line.event(self.now);
-        }
-        self.clock.event(self.now);
-        self.disk.event(self.now, &mut self.memory);
-        self.massbus.event(self.now, &mut self.memory);
-        self.tape.event(self.now, &mut self.memory);
-        if let Some(d) = &mut self.ethernet {
-            d.event(self.now, &mut UnibusMemory(&mut self.memory));
-        }
-        self.multiplexer.event(self.now);
-        self.plan();
+        self.add_up();
+        debug_assert!(self.plan_is_right());
     }
 
     /// Asks all devices for their next events and their interrupts.
@@ -428,10 +504,15 @@ impl Unibus {
     fn plan_one(&mut self, device: Device) {
         self.ask(device);
         self.add_up();
-        debug_assert!(Device::ALL.iter().all(|&d| self.plan_of(d) == {
+        debug_assert!(self.plan_is_right());
+    }
+
+    fn plan_is_right(&self) -> bool {
+        Device::ALL.iter().all(|&d| {
             let n = d as usize;
-            (self.plan.next[n], self.plan.level[n])
-        }));
+            let old = d == Device::Multiplexer && self.lines_changed;
+            old || self.plan_of(d) == (self.plan.next[n], self.plan.level[n])
+        })
     }
 
     /// Asks one device, after work that can change its interrupt. The next event of the machine stays as it
@@ -557,10 +638,6 @@ impl Unibus {
             memory::MAINTENANCE => self.cache_maintenance = merge(self.cache_maintenance) & !1,
             _ => return None,
         }
-        match Device::at(address) {
-            Some(device) => self.plan_one(device),
-            None => self.add_up(),
-        }
         Some(())
     }
 
@@ -584,8 +661,15 @@ impl Unibus {
     /// that is not in this process.
     fn write_unibus(&mut self, address: u32, word: u16, mask: u16) -> Option<()> {
         let answer = if address >= IO_PAGE {
-            self.touch_for_write(address, word & mask);
-            self.write_register(address, word, mask)
+            let plans = self.touch_for_write(address, word & mask);
+            let answer = self.write_register(address, word, mask);
+            match Device::at(address) {
+                _ if answer.is_none() => {}
+                Some(device) if plans => self.plan_one(device),
+                Some(_) => debug_assert!(self.plan_is_right()),
+                None => self.add_up(),
+            }
+            answer
         } else {
             let physical = self.physical(address);
             physical.and_then(|a| self.memory.write(a, word, mask))

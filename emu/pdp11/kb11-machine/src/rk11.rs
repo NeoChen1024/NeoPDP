@@ -116,7 +116,7 @@ impl Rk11 {
         data: &mut [u8; 2 * WORDS],
     ) -> io::Result<()> {
         let file = self.drives.get(n).and_then(|d| d.file.as_ref());
-        let file = file.ok_or(io::Error::other("no disk"))?;
+        let file = file.ok_or_else(|| io::Error::other("no disk"))?;
         match file.read_exact_at(data, block * BLOCK) {
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => data.fill(0),
             other => other?,
@@ -126,7 +126,7 @@ impl Rk11 {
 
     fn write_block(&self, n: usize, block: u64, data: &[u8; 2 * WORDS]) -> io::Result<()> {
         let file = self.drives[n].file.as_ref();
-        let file = file.ok_or(io::Error::other("no disk"))?;
+        let file = file.ok_or_else(|| io::Error::other("no disk"))?;
         file.write_all_at(data, block * BLOCK)
     }
 

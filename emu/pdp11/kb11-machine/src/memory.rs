@@ -111,10 +111,9 @@ impl Memory {
         self.words = Vec::new();
     }
 
-    /// The lines of the region that changed since the last call.
-    pub fn take_lines(&mut self) -> Vec<(u32, u32)> {
-        let lines = self.outside.as_mut().map(|o| &mut o.lines);
-        lines.map(std::mem::take).unwrap_or_default()
+    /// Takes the lines of the region that changed since the last call.
+    pub fn take_lines(&mut self) -> impl Iterator<Item = (u32, u32)> {
+        self.outside.iter_mut().flat_map(|o| o.lines.drain(..))
     }
 
     /// The word at a physical address of the memory.
@@ -426,7 +425,7 @@ mod tests {
             }
             let new = b.copy();
             assert_eq!(a.copy(), new);
-            let lines = b.take_lines();
+            let lines: Vec<_> = b.take_lines().collect();
             for (k, _) in old
                 .iter()
                 .zip(&new)

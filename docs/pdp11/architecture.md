@@ -102,7 +102,7 @@ The script also changes the sources of the kernel with the `sed` files in `tests
 
 | File | Source | Change |
 |---|---|---|
-| `xp.sed` | `pdpuba/xp.c` | One interrupt for each disk transfer in place of two, and three register writes fewer. On multi-drive systems, the stock driver first issues a rotational search, so that a mechanical disk can seek while another drive transfers. Disk transfers here have no rotational latency |
+| `xp.sed` | `pdpuba/xp.c` | One interrupt for each disk transfer in place of two, and seven register writes fewer. On multi-drive systems, the stock driver first issues a rotational search, so that a mechanical disk can seek while another drive transfers. Disk transfers here have no rotational latency. The driver writes the drive number and the high address bits only if they change |
 | `namei.sed` | `sys/ufs_namei.c` | A directory search maps its buffer once for each block, not once for each entry |
 | `copy.sed` | `pdp/mch_click.s` | The copy of physical memory moves its two pages after 8 KiB, not after 64 bytes. The pages still end with the last byte of the copy |
 

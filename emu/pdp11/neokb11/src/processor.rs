@@ -96,11 +96,11 @@ impl Processor {
         }
     }
 
-    /// The instructions between two looks at the requests: about 1 ms.
+    /// The instructions between two looks at the requests and the input: some milliseconds.
     pub fn batch(&self) -> u64 {
         match self {
             Self::Soft(_) => 1000,
-            Self::Pl(_) => 50_000,
+            Self::Pl(_) => 200_000,
         }
     }
 

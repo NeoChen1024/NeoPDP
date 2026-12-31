@@ -193,8 +193,8 @@ Board numbers are at 100 MHz on a PYNQ-Z2; PC reference numbers are `--cpu soft`
 
 ### NeoKB11
 
-* Real workloads on the board: 72 MIPS in a Unix V5 session (66 MIPS compiling its own kernel in 2 seconds), 56 MIPS on
-  RT-11 file work, and 86 MIPS compiling the 2.11BSD kernel (3.25 billion instructions in 38 seconds, vs. 69 seconds on
+* Real workloads on the board: 77 MIPS in a Unix V5 session (72 MIPS compiling its own kernel in 2 seconds), 61 MIPS on
+  RT-11 file work, and 86 MIPS compiling the 2.11BSD kernel (3.13 billion instructions in 36 seconds, vs. 70 seconds on
   the PC interpreter).
 * 2.11BSD benchmarks on the board (`cc -O` / patched GCC 16 `pdp11-aout`; full tables and reproduction via
   `make bench-pdp11` in [docs/pdp11/benchmarks.md](docs/pdp11/benchmarks.md)):

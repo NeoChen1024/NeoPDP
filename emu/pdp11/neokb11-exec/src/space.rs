@@ -224,10 +224,11 @@ impl Space {
         if sp >= self.stack {
             return false;
         }
+        // What it gives in addition stays in the page of SP.
         let new = (sp & !(BLOCK - 1))
             .saturating_sub(MORE)
-            .max(self.end.next_multiple_of(PAGE));
-        if new > sp {
+            .max(sp / PAGE * PAGE);
+        if self.end.next_multiple_of(PAGE) > new / PAGE * PAGE {
             return false;
         }
         self.stack = new;

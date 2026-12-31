@@ -208,6 +208,14 @@ impl Process {
         self.cpu.set_register(6, sp);
     }
 
+    /// Gives the processor the pages, after a change of the memory. The registers stay.
+    pub fn map(&mut self) {
+        let (sp, pc, ps) = (self.register(6), self.register(7), self.cpu.ps());
+        self.space.map(&mut self.cpu);
+        Space::go(&mut self.cpu, pc, ps);
+        self.cpu.set_register(6, sp);
+    }
+
     /// The frame of the function for a signal (`sendsig` in `/usr/src/sys/pdp/machdep.c`): the number, a code, the address
     /// of the context, and the context itself. Without a place for it on the stack, the process ends.
     fn call_handler(&mut self, n: usize, handler: u16, mask: u32) -> bool {

@@ -35,6 +35,9 @@ cat <<E
 here $PATH
 E
 
+# The children of csh have another overlay than csh when they start a program.
+csh -f -c "no-such-program |& cat; time echo a |& cat >/dev/null; echo end"
+
 csh -f -c "echo a; foreach i (1 2)
 echo \$i
 end"

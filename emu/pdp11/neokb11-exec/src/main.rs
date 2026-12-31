@@ -158,12 +158,15 @@ fn run(mut arguments: std::iter::Peekable<impl Iterator<Item = String>>) -> Resu
                 .unwrap_or_default(),
         );
     }
-    // Each run has its own /tmp, because two runs can have a process with the same number.
+    // Each run has its own directories for temporary files, because two runs can have a process with the same number.
     let temporary = std::env::temp_dir().join(format!("neokb11-exec-{}", std::process::id()));
     // A run that was killed can have left the directory of this number.
     let _ = std::fs::remove_dir_all(&temporary);
-    std::fs::create_dir(&temporary).map_err(|e| format!("{}: {e}", temporary.display()))?;
-    names.mount("/tmp", temporary.clone());
+    for (part, name) in [("tmp", "/tmp"), ("usr", "/usr/tmp"), ("var", "/var/tmp")] {
+        let host = temporary.join(part);
+        std::fs::create_dir_all(&host).map_err(|e| format!("{}: {e}", host.display()))?;
+        names.mount(name, host);
+    }
     let mut system = System::new(names);
     if detail || options.function.is_some() {
         system.detail = Some(Recorder::new(options, library));

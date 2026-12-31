@@ -491,14 +491,10 @@ impl System {
             60 => Done::Value(std::mem::replace(&mut self.processes[n].mask, a[0] & 0o777)),
             69 => {
                 let p = &mut self.processes[n];
-                let sp = p.register(6);
                 if !p.space.set_end(a[0].into()) {
                     return Done::Error(ENOMEM);
                 }
-                let (pc, ps) = (p.register(7), p.cpu.ps());
-                p.space.map(&mut p.cpu);
-                Space::go(&mut p.cpu, pc, ps);
-                p.cpu.set_register(6, sp);
+                p.map();
                 Done::Value(0)
             }
             81 => Done::Value(self.processes[n].group),
@@ -1046,7 +1042,11 @@ impl System {
                 .iter_mut()
                 .find(|p| p.id == parent && p.state == State::Lent)
             {
+                // The child can have a longer stack, or more data. Its overlay is not that of the parent.
+                let overlay = p.space.overlays.now;
                 p.space = space;
+                p.space.overlays.now = overlay;
+                p.map();
                 p.state = State::Runs;
             }
         }

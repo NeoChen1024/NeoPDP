@@ -50,6 +50,11 @@ same system with the functions of [`libc.md`](libc.md) and [`libfm.md`](libfm.md
   data ([`libc.md`](libc.md), "Size"):
   - Measure call counts, clock share, and peak `brk` across the 19 workloads and heap-heavy tools (`kb11cc`, `cpp`, `awk`,
     `diff`, `sort`, `yacc`, `nroff`). Check whether any `/usr/src` program relies on `realloc` after `free`.
+    **[measured]** 2026-12-31, the calls of ten programs in a model of `malloc` (`cpp` for two files, `awk`, `lex`, `make`,
+    `ctags`, `diff`, `sort`, `ls -lR`, and the front end of `kb11cc`): a call looks at 2 to 11 blocks. With first-fit or
+    best-fit from the first block, it looks at 5 to 650. The largest memory is then the same in most of them. It is 5 KiB
+    smaller in `ls -lR`, and 4 KiB larger in `diff` with best-fit. The use of the free block at the end saves 1 or 2 KiB in
+    `ls -lR`, `diff`, `lex` and `sort`. The part of the clocks, a smaller retry and a smaller heap are not measured.
   - Evaluate address-ordered best-fit with an exact-fit early exit, plus trailing free-block reuse, smaller-increment retry,
     and heap shrinking on `sbrk`.
   - Add `free(NULL)` safety, `realloc(NULL, n)`, and in-place or backward-sliding `realloc` that preserves data on failure.

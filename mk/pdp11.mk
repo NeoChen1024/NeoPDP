@@ -140,6 +140,16 @@ system-pdp11: $(OUT)/211bsd-fast-root.stamp neokb11 neokb11-exec ## All programs
 	$(NICE) $(PYTHON) tests/pdp11/system/system.py --out $(OUT)/system --neokb11 $(BIN)/neokb11 --exec $(BIN)/neokb11-exec \
 	    --disk $(BSD)/fast.dsk --root $(OUT)/211bsd-fast-root --kb11cc 3rdparty/kb11cc
 
+# kb11cc in 2.11BSD, and a kernel from it (docs/pdp11/exec.md, "The compiler and the kernel")
+.PHONY: native-pdp11
+NATIVE = $(BSD)/native.dsk
+$(NATIVE): tests/pdp11/211bsd/native.py $(wildcard 3rdparty/kb11cc/src/*) $(BSD)/fast.dsk | neokb11
+	$(NICE) $(PYTHON) tests/pdp11/211bsd/native.py --neokb11 $(BIN)/neokb11 --disk $(BSD)/fast.dsk --kb11cc 3rdparty/kb11cc --out $@
+native-pdp11: $(NATIVE) neokb11 ## kb11cc compiles itself and the kernel in 2.11BSD; then the network and the lines with it
+	$(NICE) $(PYTHON) tests/pdp11/211bsd/net.py $(BIN)/neokb11 $< $(OUT)/native-slip slip
+	$(NICE) $(PYTHON) tests/pdp11/211bsd/net.py $(BIN)/neokb11 $< $(OUT)/native-deuna deuna
+	$(NICE) $(PYTHON) tests/pdp11/211bsd/lines.py $(BIN)/neokb11 $< $(OUT)/native-lines
+
 # The faster mathematical functions for 2.11BSD (docs/pdp11/libfm.md)
 .PHONY: libfm-pdp11 libfm-clocks-pdp11
 LIBFM = $(OUT)/libfm

@@ -121,10 +121,25 @@ Then there are three checks:
 1. `new` has each program that `cc` has. The exceptions are six programs whose overlays are full.
 2. The scripts of `tests/pdp11/system/scripts` and `tests/pdp11/exec/commands` and the 19 workloads give the same output and
    the same files with the programs of `cc` and of `new`.
-3. `tools` has the same files as `cc`, byte for byte. The exceptions are files with a date, `tcsh` and `boggle`. For these two,
-   the compiler of 2.11BSD needs a little more memory than the programs of `new` leave.
+3. `tools` has the same files as `cc`, byte for byte. The exceptions are files with a date, and `boggle`: the second pass
+   of the compiler of 2.11BSD needs a little more memory for it than its program from `kb11cc` leaves.
 
 The script changes four lines of the sources. They are in its list `EDITS`.
+
+### The compiler and the kernel
+
+`make native-pdp11` runs `kb11cc` in 2.11BSD, on the emulator (`tests/pdp11/211bsd/native.py`):
+
+1. The compiler of 2.11BSD makes `kb11cc`. This one compiles its own sources, and the result does it again. The second and the
+   third compiler must be the same.
+2. The third compiler makes a kernel with `-trad -vol`. The disk `native.dsk` has both.
+3. With this kernel, the tests of the network (SLIP and DEUNA) and of the terminal lines must pass.
+
+The kernel needs three changes of its sources, which also apply to the kernel from `cc` (`tests/pdp11/211bsd/kernel/`):
+
+- `in_cksum` is a function in assembly. The original has a part in C that knows the registers of its variables.
+- `make CC=...` gives the compiler to all Makefiles of the kernel.
+- `layout.sed` moves some files to other overlays, because the code from `kb11cc` is 2 % larger.
 
 ### Other tests
 

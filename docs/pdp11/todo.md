@@ -92,8 +92,8 @@ has third-party programs in `/usr/src/new` and `/usr/src/local`.
 
 [kb11cc](https://github.com/NeoChen1024/kb11cc) (`3rdparty/kb11cc`) is an optimizing C compiler for 2.11BSD that also runs on
 2.11BSD. Its `docs/design.md` has the plan, the stages, the measurements and the known limits. It compiles all programs of
-2.11BSD, and `make system-pdp11` ([`exec.md`](exec.md), "The complete system") compares them with those of `cc`. The next
-stage is the kernel, and the compiler that compiles itself on a PDP-11.
+2.11BSD, and `make system-pdp11` ([`exec.md`](exec.md), "The complete system") compares them with those of `cc`. In 2.11BSD, it
+compiles itself and the kernel (`make native-pdp11`). It does not yet take the place of `cc` in the system.
 
 Proposed toolchain work after stages 3 and 4:
 

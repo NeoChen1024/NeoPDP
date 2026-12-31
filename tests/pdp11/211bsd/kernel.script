@@ -1,8 +1,7 @@
 # Gives the new 2.11BSD of install.script a network and terminal lines (make bsd-install): a kernel
 # with the DEUNA, SLIP and the DZ11, and the addresses of the NAT. The kernel is EXAMPLE of the distribution with
-# the devices of the machine. In the Makefile that `config` writes, the base and the
-# overlay 3 are too big for these devices, so some files go to the overlays 8 and 9. The
-# sizes of the new kernel are those of the same steps on SIMH.
+# the devices of the machine. kernel/layout.sed changes the overlays in the Makefile that `config`
+# writes. The sizes of the new kernel are those of the same steps on SIMH.
 disk 0 attach new.dsk
 tape 0 mount kernel.tap
 boot disk 0
@@ -28,18 +27,12 @@ cty send "echo '/^NRAM/s/0/2048/' >> /tmp/s\r"
 expect "\r\nok:" --steps 100000000
 cty send "sed -f /tmp/s EXAMPLE > NEOKB11; ./config NEOKB11; cd ../NEOKB11\r"
 expect "\r\nok:" --steps 1000000000
-cty send "echo 's/ sys_process.o//' > /tmp/s; echo '/^OV8=/s/=/= sys_process.o/' >> /tmp/s\r"
-expect "\r\nok:" --steps 100000000
-cty send "echo 's/rk.o rl.o rx.o si.o //' >> /tmp/s; echo 's/tm.o ts.o //' >> /tmp/s\r"
-expect "\r\nok:" --steps 100000000
-cty send "echo '/^OV9=/s/=/= rk.o rl.o rx.o si.o tm.o ts.o /' >> /tmp/s\r"
-expect "\r\nok:" --steps 100000000
-cty send "mv Makefile M; sed -f /tmp/s M > Makefile; make > /tmp/out 2>&1; echo status $?\r"
+cty send "mv Makefile M; sed -f ../conf/layout.sed M > Makefile; make > /tmp/out 2>&1; echo status $?\r"
 expect "\r\nstatus 0\r\nok:" --steps 20000000000
 cty send "size unix netnix; make install\r"
-expect "\r\n56256   6550    38056   100862  189fe   unix" --steps 1000000000
-expect "overlays: 8128,7552,7488,7296,8192,7808,5440,6656,3200\r\n" --steps 100000000
-expect "63424   2788    37988   104200  19708   netnix\r\n" --steps 1000000000
+expect "\r\n55040   6550    38056   99646   1853e   unix" --steps 1000000000
+expect "overlays: 7680,7552,7488,7296,6400,7808,5888,6656,6272\r\n" --steps 100000000
+expect "63360   2788    37988   104136  196c8   netnix\r\n" --steps 1000000000
 expect "\r\nok:" --steps 1000000000
 # The DZ11 has the first floating vectors, and those of the second DL11 follow.
 cty send "echo 's/^#.*160100 310/dz ? 160100 300/' > /tmp/s; echo 's/^#.*176500 300/cn 1 176500 310/' >> /tmp/s\r"

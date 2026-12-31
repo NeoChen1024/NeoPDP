@@ -55,9 +55,9 @@ FULL = {
     "usr.bin/uucp/uucico",
 }
 
-# Files with a date, and files for which `cc` or `cpp` needs a little more free memory (the same list of limits).
+# Files with a date, and a program for which `cc` needs a little more free memory ("Known limits" of kb11cc).
 DATES = re.compile(r"usr\.lib/lib[FIU]77/|usr\.sbin/named/named/version\.c|ucb/pascal/pi/(Version|pi$)")
-LIMITS = re.compile(r"bin/tcsh/|games/boggle/boggle$")
+LIMITS = re.compile(r"games/boggle/boggle$")
 
 # The programs of /usr/src with another name in the system.
 INSTALLED = {

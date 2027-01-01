@@ -1,183 +1,50 @@
-# NeoKB11: proposed work
+# NeoKB11: TODO
 
-This document lists work that is proposed and not started. The order is a proposal too. When an item is done, its
-result goes into the document of that part, and the item leaves this list.
+Open ideas to try next. Remove an item when it is completed (document the result
+in the relevant doc) or rejected.
 
-## HPC 2.11BSD
+## 2.11BSD & Ports
 
-The goal is a 2.11BSD that uses the core in the PL as well as possible. The guest changes, not the core.
+- **Ports repository & `iperf1nh`:** Create a separate repository for third-party
+  2.11BSD ports (design decision, 2027-01-01), starting with `iperf1nh` (a small
+  `iperf3`-like throughput and latency tool) to benchmark DEUNA.
+- **Kernel hot paths:** Profile and optimize `fmove` and overlay switching
+  (`ovhndlr`) without weakening any MMU/PDR checks.
+- **`libc`:** Evaluate optimizing `offtime` (13% of `ls -lR`), and decide
+  whether `malloc` needs smaller-than-1 KiB `sbrk` retries or heap shrinking.
+- **`libtmpmem`:** Build a portable C89 paged-memory library only when a
+  toolchain pass or port actually hits the 64 KiB data limit.
 
-[`kb11-mca`](mca.md) gives the clocks of a function on this core. The parts below are of the clocks of the user mode, as the mean of
-19 workloads with the same weight **[measured]** (2026-12-30, `make perf-exec-pdp11`, with the functions of [`libc.md`](libc.md)).
+## DEUNA network performance
 
-### 1. `libc`
+- **Baseline measurements (`iperf1nh`):** Measure small-packet RTT, one-way TCP
+  TX/RX (4 KiB vs 8 KiB socket buffers), and one-way UDP on both
+  `kb11-core-soft` and the PL core.
+- **`engine` loop (`run.rs`, `processor.rs`):** Wake early from `Engine::wait()`
+  when a network frame makes the machine non-idle; exit `step_idle()` early when
+  `deuna.output` becomes non-empty, and reduce PL `batch()` (200k instructions)
+  receive latency during active transfers.
+- **`deuna.rs`:** Batch RX frame delivery into all free descriptors per event
+  (`receive_all()`), avoid the 1 ms backoff when the RX ring fills, evaluate
+  synchronous `PDMD` (like UDA50 `IP`), and switch `crc()` to a 256-entry table.
+- **`nat.rs` (`smoltcp`):** Test disabling delayed ACKs (`set_ack_delay(None)`).
 
-- `offtime` calculates a date with divisions of `long`. It has 0.9 % of the clocks, and 13 % in `ls -lR`.
-- `memcpy` and `bcopy` have 1.0 % of the clocks, and 9 % in `tar`. `strlen` has 0.7 %, and 4 % in `sort`. They are short, so the
-  possible gain is small.
-- `malloc` uses circular next-fit with a 2-byte header and does not merge a trailing free block into an `sbrk` growth. It
-  also aligns each `sbrk` growth to 1024 bytes without a smaller retry, and never shrinks the heap with a negative `sbrk`.
-  Its `realloc` frees the block first, so a failed growth loses the data, and `free(NULL)` is unsafe. Programs near 64 KiB,
-  for example `cpp` or `kb11cc`, can fail because of this. Proposed directions, keeping the 2-byte header and low static
-  data ([`libc.md`](libc.md), "Size"):
-  - Measure call counts, clock share, and peak `brk` across the 19 workloads and heap-heavy tools (`kb11cc`, `cpp`, `awk`,
-    `diff`, `sort`, `yacc`, `nroff`). Check whether any `/usr/src` program relies on `realloc` after `free`.
-    **[measured]** 2026-12-31, the calls of ten programs in a model of `malloc` (`cpp` for two files, `awk`, `lex`, `make`,
-    `ctags`, `diff`, `sort`, `ls -lR`, and the front end of `kb11cc`): a call looks at 2 to 11 blocks. With first-fit or
-    best-fit from the first block, it looks at 5 to 650. The largest memory is then the same in most of them. It is 5 KiB
-    smaller in `ls -lR`, and 4 KiB larger in `diff` with best-fit. The use of the free block at the end saves 1 or 2 KiB in
-    `ls -lR`, `diff`, `lex` and `sort`. The part of the clocks, a smaller retry and a smaller heap are not measured.
-  - Evaluate address-ordered best-fit with an exact-fit early exit, plus trailing free-block reuse, smaller-increment retry,
-    and heap shrinking on `sbrk`.
-  - Add `free(NULL)` safety, `realloc(NULL, n)`, and in-place or backward-sliding `realloc` that preserves data on failure.
+## Debugger (`kdb`)
 
-### 2. The kernel
+- **Integrate with `neokb11-exec`:** Reuse `kb11-debug` for backtraces,
+  breakpoints/watchpoints, and syscall stops.
+- **Richer tracing:** Record registers and memory accesses in the software
+  trace, and support stopping the PL core trace ring on an event.
+- **Other guests:** Add text symbol tables (`nm`-like) and stack `bt scan` for
+  RT-11, XXDP+, bare assembly, and KS10/ITS (moving shared symbol handling to
+  `emu/common/`).
+- **Enhanced `kdb`:** Track optimized (`-O`) variables across address ranges,
+  unwind supervisor-mode (networking) stack frames in `bt PID`, and consider a
+  TUI or Debug Adapter Protocol front end.
 
-**[measured]** 2026-12-31, `kernel.py --samples 96` with the system of `make bsd-install`: the kernel has 33 % of the clocks as
-the mean of the 19 workloads with the same weight. It has less than 15 % for `awk` and `sed`, and more than 70 % for `find`,
-`tar` and `yacc`. The functions with the most clocks:
+## PL core
 
-| Function | Mean part of all clocks | Largest part | Cause |
-|---|---|---|---|
-| `fmove` | 3.8 % | `tar` 10 % | The copy between the kernel and a program |
-| `namei` | 3.5 % | `find` 27 %, `ls -lR` 18 % | The work for each entry of a directory, with offsets of 32 bits |
-| `copy` | 2.8 % | `yacc` 19 % | The copy of the memory of a process |
-| `ovhndlr` | 1.8 % | `sh` 8 % | A call between overlays writes the two registers of the page, and the return does this again |
-| `getblk` | 1.5 % | `find` 3 % | |
-| `sureg` | 0.9 % | `tar` 4 % | The registers of the memory management for a process |
-
-A write to a PAR or PDR costs 6 to 9 clocks **[measured]** (2026-12-30, a loop on the Verilator model). `fmove` and the calls between
-overlays are the next candidates.
-
-A constant PDR for all overlays makes `sh` 2 % faster. This change is not used: the hardware then does not stop code that runs
-past the end of an overlay. A change for speed must keep each check of the hardware and of the kernel.
-
-### 3. Ports
-
-The ports go into a repository of their own (design decision, 2027-01-01). Proposed contents: a list of sources with their hashes, a
-patch for each program, and a script that builds and installs it. 2.11BSD already has third-party programs in `/usr/src/new` and
-`/usr/src/local`. A proposed first port is `iperf1nh`, a small `iperf3`-like tool that measures network throughput and latency on
-2.11BSD.
-
-### 4. Temporary paged memory (`libtmpmem`)
-
-Large programs or ports can exceed the 64 KiB data space of a toolchain pass (`kld`, `klto`, `kcpp`, or `kas`) or user
-program. `src/tmpmem.c` of kb11cc pages a pool of strings to a temporary file. `klto` and `kld` keep their names in it. Rather
-than using the 2.11BSD-only `libvmf`, a proposed portable C89 library (`libtmpmem`) extends this to other tables and programs:
-
-- **Append-only blob pool (`tm_blob`).** The pool of `tmpmem.c` can also store macro bodies, inline IR, and debug strings.
-- **Fixed-size paged array (`tm_vec`).** Stores symbol and relocation tables with elements aligned inside a page so no entry
-  crosses a boundary. Separate read (`tm_ro`) and write (`tm_mut`) calls mark dirty pages automatically, with a small tag
-  cache for fast hits.
-- **Portability and safety.** The library unlinks its backing file on open so crashes leave no temporary files. On a host
-  computer, a large cache avoids swapping, while a 1-page stress mode with AddressSanitizer catches stale pointers.
-- **Scope.** Targets large symbol tables, string pools, macro stores, and ports. Hot arrays in `k2` and `k4` keep plain
-  memory and statement-level splitting (`piece.c`).
-
-### Open questions
-
-- Which ports come after the first one.
-
-## A debugger
-
-[`debugger.md`](debugger.md) describes the debugger `kdb`. These parts are proposed for it.
-
-### 1. `neokb11-exec`
-
-`kb11-debug` has no part of an emulator, so `neokb11-exec` can use it too: `bt` at an error of a program, the same commands and
-stops, and a stop at a system call.
-
-### 2. A longer trace
-
-- The software processor can keep more for each instruction, for example the registers and the references.
-- The core in the PL can stop the ring at an event, so that it has what came before an error of a program.
-
-### 3. Other systems
-
-The debugger can also be for RT-11, XXDP+, programs without a system, and later ITS on the KS10:
-
-- **A table of names as text:** a line has an octal address, with a space before it if it is necessary, and a name. The output
-  of `nm` is similar. RT-11, XXDP+ and ITS have other formats for their maps and listings. Before a parser, look at a real
-  file of each one: a small converter outside of the emulator can be sufficient.
-- **`bt scan`:** a search on the stack for words that are the address behind a `JSR` in the instructions of the mode. It is for
-  assembly, which has no chain of R5. A word can look like a return address and be none, so the output says that it is a
-  guess. For the KS10, `PUSHJ` has the part of `JSR`.
-- **A common part for both machines:** the table of the names can move to `emu/common/` when the KS10 uses it. An address of
-  the KS10 has 18 bits, and it has other spaces.
-
-The structures of a system, for example the processes of 2.11BSD or the monitor of RT-11, are for `kdb` or for a front end of
-their own, and stay out of the emulator.
-
-### 4. `kdb` on the host and in 2.11BSD
-
-- **Variables with the optimizer:** the table has them only for `-O0`. With `-O`, a variable can be in a register, in the frame or
-  nowhere, and this changes in the function. The table then needs the ranges of the addresses for each place.
-- **The calls from the supervisor mode:** `bt PID` ends where the part for the network calls the kernel. The next calls are on
-  the stack of that mode.
-- **Another display:** windows, or an adapter for the Debug Adapter Protocol. A stub for GDB does not fit well: 2.11BSD has separate I and D
-  spaces and overlays, and the KS10 has words of 36 bits.
-
-## The core
-
-- **A longer ring for the stores.** With 8 places in place of 16, five of seven small C programs are 4 % to 17 % slower
-  **[measured]** (2026-12-30, Verilator). The effect and the size of 32 places are not known.
-- **The programs of `tests/pdp11/core-seeds.txt`.** A change of the timing can make a program useless: that for `MUL`
-  did not find its error any more after the second integer unit. The other ones need a check with their old errors.
-
-## Network performance
-
-The echo server over the DEUNA reaches 217 KB/s to 244 KB/s in each direction (`--pace normal`,
-[`architecture.md`](architecture.md#the-network)). Code inspection shows bottlenecks in the emulator loop, the DEUNA model,
-the NAT, and the TCP defaults of 2.11BSD. This section lists proposed changes to measure with `iperf1nh` before adoption.
-
-### 1. The emulator loop
-
-- **Wake early from `Engine::wait()`.** In `emu/common/engine/src/run.rs`, `wait()` handles a frame from the NAT channel,
-  but stays in the loop until the next 1 ms tick. If a request makes the machine non-idle, `wait()` can return at once.
-- **Reduce batch latency on the PL core.** `Processor::batch()` runs 200,000 instructions in
-  `emu/pdp11/neokb11/src/processor.rs` before `Engine::serve()` calls `distribute()` for outgoing frames and reads incoming
-  frames from the channel. At 50 MIPS to 85 MIPS on the board, 200,000 instructions take 2.4 ms to 4.0 ms **[estimate]**
-  (from [`core.md`](core.md#the-core-and-the-ps)). If `step_idle()` stops when `deuna.output` becomes non-empty, as for
-  console output, the send delay disappears. Polling the request channel more often during active transfers reduces the
-  receive delay.
-
-### 2. The DEUNA model
-
-- **Deliver bursts in `deuna.rs`.** `receive_next()` moves one frame into the receive ring every 0.1 ms. `derecv()` in
-  `if_de.c` already drains all ready descriptors in one interrupt. Filling available descriptors in one event reduces core
-  stops and interrupts.
-- **Avoid the 1 ms stall when the receive ring is full.** If no receive descriptor is free, `receive_next()` waits 1.0 ms
-  (`10 * step()`), and a `PDMD` command does not retry reception. Retrying when `PDMD` arrives or using a shorter backoff
-  avoids long pauses under load.
-- **Evaluate synchronous `PDMD` and table CRC-32.** `PDMD` currently schedules transmission 0.1 ms later, adding a core
-  stop per burst. If `if_de.c` tolerates immediate `TXI`, running `send_all()` inside the `PCSR0` write removes that stop,
-  as the UDA50 does on `IP`. Replacing the bit-by-bit CRC-32 loop in `crc()` with a 256-entry table reduces PS CPU work
-  per received frame.
-
-### 3. The NAT and 2.11BSD
-
-- **Disable delayed ACK in `smoltcp`.** `Stack::socket()` in `emu/common/engine/src/nat.rs` disables Nagle
-  (`set_nagle_enabled(false)`) but leaves `ack_delay` at the default of `smoltcp`. Testing `set_ack_delay(None)` shows
-  whether delayed ACKs limit small-window flows.
-- **Account for 2.11BSD TCP limits.** 2.11BSD defaults to 4 KiB send and receive buffers (`tcp_sendspace` and
-  `tcp_recvspace` in `tcp_usrreq.c`). Its supervisor pool holds 170 mbufs of 128 bytes and 12 clusters of 1,024 bytes
-  (`mbuf.h`). In `tcp_input.c`, local destinations use an MSS of 1,024 bytes (`MCLBYTES`), while non-local destinations
-  drop to 512 bytes (`TCP_MSS`). Raising socket buffers to 8 KiB in `iperf1nh` tests the window limit without exhausting
-  mbufs.
-
-### Measurement plan (`iperf1nh`)
-
-Measure four cases before and after each change on both `kb11-core-soft` and the PL core:
-
-- **Small-packet round-trip latency:** isolates `wait()`, `batch()`, and `smoltcp` overhead.
-- **One-way TCP send and receive:** separates `send_all()` from `receive_next()` and host-to-guest buffering.
-- **TCP window size (4 KiB and 8 KiB):** checks whether throughput is window-limited.
-- **One-way UDP:** bypasses TCP windows and delayed ACKs to find the raw packet rate of `if_de.c` and `deuna.rs`.
-
-### Open questions
-
-- Whether `iperf1nh` implements a minimal `iperf3`-compatible control protocol or a custom binary protocol with a host
-  peer.
-- Whether synchronous `PDMD` in `deuna.rs` works safely with `if_de.c` and all DEUNA unit tests.
-- Whether the PL core needs a smaller `batch()` during network traffic, or if early exit on outgoing frames and early wake
-  from `wait()` are sufficient.
+- **Store ring sizing:** Evaluate a 32-entry store ring against the current
+  16-entry ring (LUTs, 100 MHz timing, IPC).
+- **Seed regression audit:** Re-verify `tests/pdp11/core-seeds.txt` against
+  their original bugs under current pipeline timing.

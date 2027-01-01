@@ -40,7 +40,8 @@ def main():
     files, real, own = out / "files", out / "2.11bsd", out / "exec"
     text = (HERE / "commands").read_text()
     scripts = [p for p in text.split("\n\n") if any(not line.startswith("#") for line in p.strip().splitlines())]
-    run = ["PATH=/bin:/usr/bin:/usr/ucb; export PATH"]
+    # with the same variables, the stack of a program has the same addresses
+    run = ["PATH=/bin:/usr/bin:/usr/ucb; HOME=/; export PATH HOME"]
     run += [f"sh {n}.sh >{n}.out 2>{n}.err </dev/null; echo {n}: $? >>log" for n in range(len(scripts))]
     for d in files, own:
         shutil.rmtree(d, ignore_errors=True)

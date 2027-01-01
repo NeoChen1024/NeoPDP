@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Builds libfm.a with the assembler of 2.11BSD (neokb11-exec), and compares its results with those of 60 digits, for `make libfm-pdp11`.
 
-Usage: libfm.py [--out DIR] [--exec PROGRAM] [--root DIR] [--count N] [--seed S]
+Usage: libfm.py [--out DIR] [--exec PROGRAM] [--root DIR] [--sources DIR] [--count N] [--seed S]
        libfm.py [--out DIR] --clocks LIBRARY KB11-MCA [OPTION...]
 
-The same arguments go to libfm.a and to libm.a of the system. It is an error if the worst result of libfm.a is worse
+The functions of libfm.a are those of libm.a in 2.11BSD for NeoKB11, and --sources is /usr/src of this system. --root is the system of
+the distribution. The same arguments go to libfm.a and to libm.a of the distribution. It is an error if the worst result of libfm.a is worse
 than that of libm.a, or more than LIMIT units of the last bit away. The library and its tape stay in DIR.
 
 With --clocks, kb11-mca gives the clocks of a call on the core for random arguments, for both libraries. LIBRARY has
@@ -284,7 +285,8 @@ def main():
     p = argparse.ArgumentParser(usage=__doc__)
     p.add_argument("--out", type=Path, default=Path("build/libfm"))
     p.add_argument("--exec", type=Path, default=Path("emu/target/release/neokb11-exec"))
-    p.add_argument("--root", type=Path, default=Path("build/211bsd-root"))
+    p.add_argument("--root", type=Path, default=Path("build/211bsd-original-root"))
+    p.add_argument("--sources", type=Path, default=Path("build/211bsd-root/usr/src"))
     p.add_argument("--count", type=int, default=500)
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--clocks", nargs=argparse.REMAINDER)
@@ -293,7 +295,8 @@ def main():
         return clocks(a)
     out, wrong = a.out.resolve(), []
 
-    source = "".join(f.read_text() for f in HERE.glob("*.s"))
+    sources = sorted((a.sources / "usr.lib/libom").glob("*.s"))
+    source = "".join(f.read_text("latin1") for f in sources)
     lines = subprocess.run([sys.executable, HERE / "constants.py"], check=True, capture_output=True, text=True).stdout
     for line in lines.splitlines():
         if not line.startswith("/") and line not in source:
@@ -302,7 +305,7 @@ def main():
     files = out / "files"
     shutil.rmtree(files, ignore_errors=True)
     files.mkdir(parents=True)
-    for f in [*HERE.glob("*.s"), HERE / "Makefile"]:
+    for f in [*sources, HERE / "Makefile"]:
         shutil.copy(f, files)
     with tarfile.open(fileobj=(archive := io.BytesIO()), mode="w", format=tarfile.USTAR_FORMAT) as t:
         t.add(files, "libfm", filter=lambda i: i.replace(uid=0, gid=0, uname="root", gname="wheel", deep=False))

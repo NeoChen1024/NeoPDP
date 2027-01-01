@@ -121,3 +121,36 @@ ar cr x.a prog.o p2.o; ar t x.a; ranlib x.a; ar t x.a; rm x.a
 yacc y.y; cc -O -o y y.tab.c && echo "2+3*4" | ./y
 
 lex l.l; cc -O -o l lex.yy.c -ll && echo "ab 12 c" | ./l
+
+# A debugger: breakpoints, steps, changes, and the end of a program. This adb does not go on after a signal.
+cc -o traced traced.c; adb traced <<'E'
+add:b
+:r one
+$c
+count/d
+<r0=o
+:s
+:s
+:s
+:c
+$c
+count/w 50
+count/d
+add:d
+:c
+count/d
+half/F
+:r two >out
+add+4:b
+:r three
+<r5=o
+$q
+E
+cat out
+
+cc -o traced traced.c; cc -o tracer tracer.c; for i in p i k e; do echo $i; ./tracer $i traced $i; done
+
+# Each instruction alone
+cc -o traced traced.c; cc -o tracer tracer.c; ./tracer s traced s; ./tracer s /bin/echo a b
+
+cc -o waits waits.c; ./waits

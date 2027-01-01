@@ -1,7 +1,9 @@
 # NeoKB11: `libfm`
 
-`tests/pdp11/libfm/` has the functions of `libm.a` of 2.11BSD, written in assembly for the FP11 of the core in the PL. They
-are faster, and their errors are smaller. Thus they replace those of the system (a design decision of 2026-12-30).
+`libfm` is the functions of `libm.a` of 2.11BSD, written in assembly for the FP11 of the core in the PL. They are faster, and their
+errors are smaller. Thus they replace those of the distribution (a design decision of 2026-12-30). The sources are only in
+[2.11BSD for NeoKB11](https://github.com/NeoChen1024/2.11BSD), in `usr/src/usr.lib/libom`. Their design, their measurements and
+their tests are here.
 
 The functions are `sqrt`, `floor`, `ceil`, `exp`, `log`, `log10`, `sin`, `cos`, `tan`, `atan`, `atan2`, `asin`, `acos`,
 `sinh`, `cosh`, `tanh`, `pow`, `hypot` and `cabs`. The other functions of `libm.a` (`gamma`, `erf`, `erfc` and the Bessel
@@ -9,9 +11,9 @@ functions) stay those of the system.
 
 ## Use
 
-[2.11BSD for NeoKB11](https://github.com/NeoChen1024/2.11BSD) has them in `libm.a` and in all its programs.
+2.11BSD for NeoKB11 has them in `libm.a` and in all its programs.
 
-If a system must keep its `libm.a`, the functions can be a second library, `libfm.a`. `make libfm-pdp11` builds it in
+If another system must keep its `libm.a`, the functions can be a second library, `libfm.a`. `make libfm-pdp11` builds it in
 [`neokb11-exec`](exec.md), tests it, and writes `build/libfm/libfm.tap`. This tape installs it:
 
 ```
@@ -81,12 +83,13 @@ terms of a polynomial.
 - **`pow`.** `exp` makes the error of its argument up to 88 times larger. `pow` thus calculates the logarithm in two parts,
   with 24 bits in the first one.
 
-`constants.py` calculates all constants: the tables, and the polynomials with the exchange algorithm of Remez. It uses 60
+`tests/pdp11/libfm/constants.py` calculates all constants: the tables, and the polynomials with the exchange algorithm of Remez. It uses 60
 digits and has no input from another library.
 
 ## Test
 
-`libfm.py` gives the same random arguments to `libfm.a` and to `libm.a` of 2.11BSD. It calculates the exact results with 60
+`make libfm-pdp11` takes the sources of the installed system, or those in `BSD_SOURCES` ([`libc.md`](libc.md), "Test").
+`tests/pdp11/libfm/libfm.py` gives the same random arguments to `libfm.a` and to `libm.a` of the distribution. It calculates the exact results with 60
 digits, from the `decimal` module of Python and its own series. The test fails in these cases:
 
 - The largest error of `libfm.a` is larger than 3 units of the last bit, or larger than that of `libm.a`.

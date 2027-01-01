@@ -25,6 +25,8 @@ pub const SIGSEGV: usize = 11;
 pub const SIGPIPE: usize = 13;
 pub const SIGALRM: usize = 14;
 pub const SIGCHLD: usize = 20;
+/// The bit T of a PS.
+pub const TRACE: u16 = 0o20;
 /// The flag of `sigaction` for a system call that goes on after the signal.
 const RESTART: u16 = 2;
 /// SIGURG, SIGCONT, SIGCHLD, SIGIO, SIGWINCH and SIGINFO have no effect without a handler. The signals that stop a
@@ -42,6 +44,8 @@ pub enum State {
     Sleeps(Instant),
     /// A child of `vfork` has the memory.
     Lent,
+    /// This signal came to a traced process, and its parent decides what comes next.
+    Stopped(u16),
     /// The end. The parent did not get the status yet.
     Ended(u16),
 }
@@ -59,6 +63,17 @@ pub struct Descriptor {
     pub file: usize,
     /// `exec` closes it.
     pub closes: bool,
+}
+
+/// What `ptrace` needs while the process is stopped.
+#[derive(Clone, Copy, Default)]
+pub struct Traced {
+    /// `wait` told the parent about this stop.
+    pub told: bool,
+    /// What the process did when the signal came.
+    pub before: Option<State>,
+    /// The parent gave it this signal, which thus does not stop it again.
+    pub given: Option<usize>,
 }
 
 #[derive(Clone)]
@@ -91,6 +106,8 @@ pub struct Process {
     /// The bytes that a write to a pipe gave already, before it had to wait.
     pub given: u16,
     pub instructions: u64,
+    /// Its parent traces it with `ptrace`.
+    pub traced: Option<Traced>,
     /// The time of the host that it used, and that of its children that ended.
     pub time: Duration,
     pub children: Duration,
@@ -121,6 +138,7 @@ impl Process {
             again_call: false,
             given: 0,
             instructions: 0,
+            traced: None,
             time: Duration::ZERO,
             children: Duration::ZERO,
         }
@@ -132,7 +150,9 @@ impl Process {
 
     /// The signal comes to the process.
     pub fn signal(&mut self, n: usize) {
-        if (1..SIGNALS).contains(&n) && self.effect(n) != Effect::Nothing {
+        // A parent sees also those without an effect.
+        let counts = self.traced.is_some() || self.effect(n.min(SIGNALS - 1)) != Effect::Nothing;
+        if (1..SIGNALS).contains(&n) && counts {
             self.pending |= 1 << (n - 1);
         }
     }
@@ -144,7 +164,7 @@ impl Process {
             State::Waits | State::Suspended(_) | State::Sleeps(_) => {
                 self.pending & !self.blocked != 0
             }
-            State::Lent | State::Ended(_) => false,
+            State::Lent | State::Stopped(_) | State::Ended(_) => false,
         }
     }
 
@@ -160,8 +180,23 @@ impl Process {
     /// Does the signals that wait, before the program goes on. The result is the signal that ends the process.
     pub fn deliver(&mut self) -> Option<usize> {
         while let ready @ 1.. = self.pending & !self.blocked {
-            let n = ready.trailing_zeros() as usize + 1;
+            // The signal that the parent of a traced process gave it comes before the others.
+            let given = self.traced.as_mut().and_then(|t| t.given.take());
+            let given = given.filter(|n| ready >> (n - 1) & 1 != 0);
+            let n = given.unwrap_or(ready.trailing_zeros() as usize + 1);
             self.pending &= !(1 << (n - 1));
+            // As `SVFORK` in the kernel: a process with the memory of its parent does not stop, because the parent waits for it.
+            if let Some(traced) = &mut self.traced
+                && given.is_none()
+                && !self.borrows
+            {
+                *traced = Traced {
+                    before: Some(self.state),
+                    ..Traced::default()
+                };
+                self.state = State::Stopped(n as u16);
+                return None;
+            }
             match self.effect(n) {
                 Effect::Nothing => {}
                 Effect::Ends => return Some(n),
@@ -245,7 +280,8 @@ impl Process {
         }
         self.blocked |= self.actions[n].mask | 1 << (n - 1);
         self.cpu.set_register(0, handler);
-        let ps = self.cpu.ps();
+        // No step of a debugger goes on in the handler, but it does after its end.
+        let ps = self.cpu.ps() & !TRACE;
         Space::go(&mut self.cpu, self.trampoline, ps);
         self.cpu.set_register(6, frame);
         true

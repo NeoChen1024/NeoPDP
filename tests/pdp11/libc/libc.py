@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Tests the functions of this directory for the C library of 2.11BSD, for `make libc-pdp11`.
+"""Tests the functions that 2.11BSD for NeoKB11 has in its C library, for `make libc-pdp11` (docs/pdp11/libc.md).
 
-Usage: libc.py --out DIR --exec PROGRAM --root DIR [--count N] [--seed S]
+Usage: libc.py --out DIR --exec PROGRAM --root DIR --sources DIR [--count N] [--seed S]
 
-neokb11-exec builds two programs: one with these functions, and one with those of the system. Both get the same random
+--root is the system of the distribution, and --sources is /usr/src of 2.11BSD for NeoKB11. neokb11-exec builds two programs: one
+with the functions of these sources, and one with those of the distribution. Both get the same random
 formats, numbers and lines. The expected results come from the C library of this computer and from Python. It is an error if
 a result of the new functions is another one. The differences of the old ones are only counted.
 
@@ -22,13 +23,14 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 OBJECTS = "vfprintf digits sput fputc putc fgets ldiv lrem aldiv alrem uldiv ulrem ftoul lassign"
+IN_C = "vfprintf fgets"
 OLD = "vfprintf fputc putc fgets ldiv lrem aldiv alrem uldiv ulrem"
 # The bytes of code and of data that all functions together can have more than the old ones. All programs with overlays link
 # with this code.
 MORE = 154, 8
 BUILD = f"""
-for i in *.s; do as -o `basename $i .s`.o $i || exit 1; done
-for i in vfprintf fgets; do cc -O -I/usr/src/lib/libc/stdio -c $i.c || exit 1; done
+for i in *.s; do /lib/cpp -P $i | as -o `basename $i .s`.o || exit 1; done
+for i in {IN_C}; do cc -O -I/usr/src/lib/libc/stdio -c $i.c || exit 1; done
 o=; for i in {OBJECTS}; do o="$o $i.o"; done
 for i in formats divide lines; do cc -O -o $i.new $i.c $o || exit 1; cc -O -o $i.old $i.c || exit 1; done
 """
@@ -147,12 +149,17 @@ def main():
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--exec", type=Path, required=True)
     p.add_argument("--root", type=Path, required=True)
+    p.add_argument("--sources", type=Path, required=True)
     p.add_argument("--count", type=int, default=20000)
     p.add_argument("--seed", type=int, default=1)
     a = p.parse_args()
     out, r, wrong = a.out.resolve(), random.Random(a.seed), 0
     shutil.rmtree(out, ignore_errors=True)
     shutil.copytree(HERE, out, ignore=shutil.ignore_patterns("*.py", "__pycache__"))
+    library = a.sources / "lib/libc"
+    for name in OBJECTS.split():
+        shutil.copy(library / (f"stdio/{name}.c" if name in IN_C.split() else f"pdp/crt/{name}.s"), out)
+    shutil.copy(library / "pdp/crt/DEFS.h", out)
     command = [a.exec.resolve(), "--root", a.root.resolve(), "--work", out]
 
     def execute(*program, data=b""):

@@ -9,10 +9,13 @@ use crate::types::Types;
 const VERSION: u16 = 1;
 /// The bits of a line. Those above them are the number of a file of the function.
 const BITS: u32 = 14;
-/// The codes: a new address and line, the end of a function, and the name of a file. From SHORT on, a step of both.
+/// The codes: a new address and line, the end of a function, the name of a file, and one or two words of the arguments of the
+/// next function that come in R0 and R1. From SHORT on, a step of both.
 const PLACE: u8 = 1;
 const END: u8 = 2;
 const FILE: u8 = 3;
+const REGISTER: u8 = 5;
+const REGISTERS: u8 = 6;
 const SHORT: u8 = 16;
 
 /// The first instruction of each line by its overlay and address: the number of the file and the line, or None for code
@@ -21,6 +24,8 @@ const SHORT: u8 = 16;
 pub struct Lines {
     files: Vec<String>,
     lines: BTreeMap<(u16, u16), Option<(usize, u16)>>,
+    /// The words of the arguments that come in registers, by the start of each function.
+    registers: BTreeMap<(u16, u16), u16>,
 }
 
 /// Reads bytes from the start of a slice.
@@ -68,12 +73,9 @@ impl Lines {
             return Err("it belongs to another program".into());
         }
         let (mut all, mut types) = (Self::default(), Types::default());
-        let mut objects = 0;
         while !r.0.is_empty() {
-            objects += usize::from(r.0.starts_with(b"klin"));
             all.part(&mut r, &mut types).ok_or_else(broken)?;
         }
-        types.together = objects < types.with_functions();
         Ok((all, types))
     }
 
@@ -96,6 +98,7 @@ impl Lines {
         // The lines of a function come before its files. Without files, they are those of the function before.
         let (mut function, mut files, mut new) = (Vec::new(), Vec::new(), Vec::new());
         let mut ended = false;
+        let mut registers = 0;
         loop {
             let code = part.bytes(1).map_or(0, |b| b[0]);
             if code == FILE {
@@ -105,6 +108,10 @@ impl Lines {
             if ended || part.0.is_empty() {
                 if !new.is_empty() {
                     files = std::mem::take(&mut new);
+                }
+                if let Some(&(address, _)) = function.first() {
+                    let start = (overlay, base.wrapping_add(address));
+                    self.registers.insert(start, std::mem::take(&mut registers));
                 }
                 for (address, line) in function.drain(..) {
                     let file = files.get(usize::from(line >> BITS));
@@ -118,11 +125,20 @@ impl Lines {
             }
             match code {
                 PLACE => (address, line) = (part.word()?, part.word()?),
-                END => (address, line, ended) = (part.word()?, 0, true),
+                END => {
+                    (address, line, ended) = (part.word()?, 0, true);
+                    // What follows can be a function without lines.
+                    let end = (overlay, base.wrapping_add(address));
+                    self.registers.entry(end).or_insert(0);
+                }
                 SHORT.. => {
                     let step = u16::from(code - SHORT);
                     address = address.wrapping_add(2 * (step / 10));
                     line = line.wrapping_add(step % 10).wrapping_sub(3);
+                }
+                REGISTER | REGISTERS => {
+                    registers = u16::from(code - REGISTER + 1);
+                    continue;
                 }
                 _ if part.0.is_empty() => return Some(()),
                 _ => continue,
@@ -152,6 +168,12 @@ impl Lines {
             .range((overlay, 0)..=(overlay, address))
             .next_back()?;
         line.map(|(file, line)| (self.files[file].as_str(), line))
+    }
+
+    /// The words of the arguments that the function at this address got in R0 and R1 (`kb11cc -lto`).
+    pub fn in_registers(&self, overlay: u16, address: u16) -> u16 {
+        let before = self.registers.range((overlay, 0)..=(overlay, address));
+        before.last().map_or(0, |(_, &n)| n)
     }
 
     /// The first instruction of a line, or of the next one with code: its overlay and address. The name can be without the
@@ -208,8 +230,8 @@ mod tests {
             b"../x.c\0",
             &[FILE],
             b"x.y\0",
-            // g has the same files
-            &[SHORT + 8, END, 0o34, 0, 0],
+            // g has the same files, and two arguments in registers
+            &[REGISTERS, SHORT + 8, END, 0o34, 0, 0],
         ]
         .concat();
         t.extend(b"klin\0\0");
@@ -242,6 +264,9 @@ mod tests {
             assert_eq!(l.at(0, address), line, "{address:o}");
         }
         assert_eq!(l.at(1, 0o100), None);
+        let registers = [0o100, 0o106, 0o126, 0o130, 0o132, 0o134];
+        let registers = registers.map(|a| l.in_registers(0, a));
+        assert_eq!(registers, [0, 0, 0, 2, 2, 0]);
         for (name, line, place) in [
             ("x.h", 1, Some((0, 0o100))),
             ("x.c", 3, Some((0, 0o106))),
@@ -275,7 +300,7 @@ mod tests {
         );
         // No byte of a file can cause a panic.
         for n in 16..good.len() {
-            for byte in [0, 1, 2, 3, 0o377] {
+            for byte in [0, 1, 2, 3, 4, 5, 6, 0o377] {
                 let mut other = good.clone();
                 other[n] = byte;
                 let _ = Lines::read(&other, &program());

@@ -103,11 +103,10 @@ Its preprocessor, `kcpp`, takes the place of `/lib/cpp`, and its assembler, `kas
 ### 5. Temporary paged memory (`libtmpmem`)
 
 Large programs or ports can exceed the 64 KiB data space of a toolchain pass (`kld`, `klto`, `kcpp`, or `kas`) or user
-program. Rather than using the 2.11BSD-only `libvmf`, a proposed portable C89 library (`libtmpmem`) pages large tables to a
-temporary file. On 2.11BSD, this file uses the 1 MiB `/tmp` RAM disk (or `TMPDIR` as fallback):
+program. `src/tmpmem.c` of kb11cc pages a pool of strings to a temporary file. `klto` and `kld` keep their names in it. Rather
+than using the 2.11BSD-only `libvmf`, a proposed portable C89 library (`libtmpmem`) extends this to other tables and programs:
 
-- **Append-only blob pool (`tm_blob`).** Stores string pools, macro bodies, inline IR, and debug strings. Full pages flush
-  sequentially and become read-only, avoiding dirty tracking and writeback.
+- **Append-only blob pool (`tm_blob`).** The pool of `tmpmem.c` can also store macro bodies, inline IR, and debug strings.
 - **Fixed-size paged array (`tm_vec`).** Stores symbol and relocation tables with elements aligned inside a page so no entry
   crosses a boundary. Separate read (`tm_ro`) and write (`tm_mut`) calls mark dirty pages automatically, with a small tag
   cache for fast hits.
@@ -118,6 +117,8 @@ temporary file. On 2.11BSD, this file uses the 1 MiB `/tmp` RAM disk (or `TMPDIR
 
 ### Open questions
 
+- If the kernel is built with `-lto`. A trial has 0.8 % fewer clocks for the 19 workloads, and it needs more steps in the build
+  ([`docs/linker.md`](https://github.com/NeoChen1024/kb11cc/blob/master/docs/linker.md), "The kernel").
 - Where the ports are: in this repository, or in that of 2.11BSD.
 - Which ports are first.
 
@@ -168,10 +169,9 @@ their own, and stay out of the emulator.
 
 ### 4. `kdb` in 2.11BSD
 
-2.11BSD itself has only `adb`. A `kdb` that runs in 2.11BSD can take its place: with `ptrace` for a program, and with `/dev/kmem`
-for the kernel. It can use the same file `PROGRAM.kdbg` as `kdb` on the host ([`debugger.md`](debugger.md)), and read it with
-`lseek` when it needs a part, because the tables of the kernel do not fit into 64 KiB with the program. The commands and the number
-of the steps are open.
+kb11cc has a `kdb` that runs in 2.11BSD
+([`docs/kdb.md`](https://github.com/NeoChen1024/kb11cc/blob/master/docs/kdb.md)). It debugs a program with `ptrace`, and reads the
+same file `PROGRAM.kdbg` as `kdb` on the host ([`debugger.md`](debugger.md)). `kdb -k` shows the running kernel.
 
 These parts are proposed for both:
 
@@ -187,3 +187,64 @@ These parts are proposed for both:
   **[measured]** (2026-12-30, Verilator). The effect and the size of 32 places are not known.
 - **The programs of `tests/pdp11/core-seeds.txt`.** A change of the timing can make a program useless: that for `MUL`
   did not find its error any more after the second integer unit. The other ones need a check with their old errors.
+
+## Memory above 4 MiB
+
+The PDP-11/70 addresses 4 MiB with 22 bits, leaving 3,840 KiB of RAM below the 256 KiB Unibus space. The reserved DDR
+region of the PL interface has 16 MiB ([`regmap.md`](regmap.md)), so 12.25 MiB stay unused. This section proposes two
+complementary extensions: larger MMU clicks for guest RAM, and a PS memory device outside the PL region.
+
+### 1. Larger MMU clicks
+
+An unused bit of `MMR3` (bits 15 to 6, or bit 3) selects a wider click size without changing the 16-bit `PAR`
+registers. If this bit is clear, the core and the emulator keep 64-byte clicks for unmodified systems and DEC
+diagnostics. `PDR` length checks keep their 64-byte granularity, so page bounds work as before.
+
+The proposal considers two click sizes:
+
+- **512-byte clicks (`PAR << 9`, 25 bits, primary proposal).** This gives 32 MiB of physical address space and
+  matches the 512-byte disk sector size. It keeps headroom if a future board interface widens the reserved DDR region.
+  Inside the current 16 MiB PL region, guest RAM caps at 15.75 MiB (16,128 KiB) below the 256 KiB Unibus space.
+  Because `0x1F000000` is aligned to 16 MiB, accesses below 16 MiB concatenate `base[31:24]` with the physical address
+  without an adder.
+- **256-byte clicks (`PAR << 8`, 24 bits, timing fallback).** If 25-bit addresses miss 100 MHz timing in the PL core,
+  256-byte clicks cover the 16 MiB PL region directly.
+
+Impact on the hardware and on 2.11BSD:
+
+- **Caches and branch tables.** Both caches have 1024 sets (`kb11_fetch.sv`, `kb11_dcache.sv`). Valid plus tag bits
+  grow from 8 to 10 (24-bit) or 11 (25-bit), fitting in the same 1024x18 RAMB18 blocks. In `kb11_fetch.sv`, `goal_t`
+  grows from 32 bits to 34 or 35 bits and still fits in one 1024x36 RAMB36 for `indirect`. If the speculative BTB
+  `tag` stays 9 bits, `target_t` grows from 49 to 52 bits at 25 bits. This adds no BRAM and avoids widening the tag
+  comparator.
+- **Store queue.** Address translation still leaves bits 5:0 unchanged, so the X-stage pre-compare in
+  [`core.md`](core.md) keeps working.
+- **PS/PL registers.** `WATCH0` and `WATCH1` grow from 23 bits to 25 or 26 bits, fitting in 32 bits. `memory_top` in
+  `STATE` slot 10 holds 16-bit units of 64 bytes today and must scale or widen for memory above 4 MiB. `FORGET` uses
+  30 bits today: 17 line bits and 13 count bits. 24-bit addresses fit in 32 bits (19 line bits and 13 count bits).
+  25-bit addresses need 20 line bits, so shrinking `LINES` to 12 bits (4,095 lines per write) keeps `FORGET` in 32
+  bits.
+- **DMA.** `RH70` `BAE` (`017776750`) and the high words of the Unibus map already have 10 unused upper bits.
+  Unmasking them covers up to 32-bit physical addresses without new device registers.
+- **2.11BSD.** Kernel click numbers (`memaddr`, `coremap`, `p_addr`) stay 16 bits wide. An optional system call can
+  map one 8 KiB user D-space page (for example page 7) as a bank window into extended RAM. Programs near the 64 KiB
+  limit (`kld`, `klto`, `kcpp`, `kdb`, or ports) can use this window for large tables.
+
+### 2. A PS memory device
+
+A memory device on the PS allocates backing storage from Linux RAM (`3rdparty/PYNQ-Z2/docs/pl-interface.md`), outside
+the 16 MiB DDR region of the PL. The guest transfers blocks by DMA into guest RAM, in the same way as an `RH70` disk.
+This adds no logic to the PL core and does not affect 100 MHz timing.
+
+In 2.11BSD, this device can host `/tmp` (currently a 1 MiB RAM disk in guest RAM) and optional swap or scratch space.
+Moving `/tmp` off guest RAM frees main memory and scales temporary storage to tens of MiB for `-lto`, `libtmpmem`,
+and ports.
+
+### Open questions
+
+- Which `MMR3` bit enables extended clicks, and whether 25-bit addresses close 100 MHz timing (`-2` setup, `-1` hold)
+  in `kb11_core.sv` and `kb11_fetch.sv`.
+- If the design uses 25-bit clicks, whether `FORGET` shrinks `LINES` from 13 to 12 bits or splits into two registers.
+- Whether guest RAM reserves the top 256 KiB Unibus space (15.75 MiB RAM) or only the 8 KiB I/O page (16,376 KiB
+  RAM).
+- Whether the PS memory device exposes a block interface (like a disk) or also a register window for small accesses.

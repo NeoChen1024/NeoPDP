@@ -81,6 +81,7 @@ impl Kdb {
                 names: &self.names,
                 view,
                 place,
+                registers: None,
                 arguments: None,
                 frame: None,
             };

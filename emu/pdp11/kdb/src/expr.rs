@@ -41,7 +41,9 @@ pub struct Scope<'a> {
     pub names: &'a Names,
     pub view: &'a View<'a>,
     pub place: Place,
-    /// The address of the first argument, and R5 of the function, if they are known.
+    /// R0 and R1, if the function did not start yet: with `kb11cc -lto`, its first arguments can be there.
+    pub registers: Option<[u16; 2]>,
+    /// The address of the first argument on the stack, and R5 of the function, if they are known.
     pub arguments: Option<u16>,
     pub frame: Option<u16>,
 }
@@ -165,16 +167,32 @@ impl<'a> Scope<'a> {
         }
     }
 
-    fn values(&self, of: &[Variable], from: Option<u16>) -> Vec<(String, Value)> {
+    /// None in place of a value: it was in a register, which can have something else now. `registers` is the number of the
+    /// words that came in registers, before those on the stack.
+    fn values(
+        &self,
+        of: &[Variable],
+        from: Option<u16>,
+        registers: u16,
+    ) -> Vec<(String, Option<Value>)> {
         let values = of.iter().filter_map(|v| {
-            let address = from?.wrapping_add_signed(v.place);
-            let value = Value {
+            let from = from?;
+            let at = if (0..2 * registers as i16).contains(&v.place) {
+                let word = self.registers.map(|r| r[v.place as usize / 2]);
+                word.map(|w| Err(Number::Integer(cut(&v.kind, w.into()))))
+            } else {
+                let address = from
+                    .wrapping_add_signed(v.place)
+                    .wrapping_sub(2 * registers);
+                Some(Ok((Space::D(self.mode()), address.into())))
+            };
+            let value = at.map(|at| Value {
                 kind: v.kind.clone(),
                 mode: self.mode(),
                 context: self.function(),
-                at: Ok((Space::D(self.mode()), address.into())),
+                at,
                 bits: None,
-            };
+            });
             Some((v.name.clone(), value))
         });
         values.collect()
@@ -185,28 +203,18 @@ impl<'a> Scope<'a> {
     }
 
     /// The names and the values of the arguments of this function.
-    pub fn arguments_of_function(&self) -> Vec<(String, Value)> {
-        self.description()
-            .map_or(Vec::new(), |f| self.values(&f.arguments, self.arguments))
-    }
-
-    /// With `kb11cc -lto`, the first arguments can be in registers. The caller then puts fewer words on the stack, but their number
-    /// is not always known, so this is only for such programs.
-    pub fn in_registers(&self, words: usize) -> bool {
-        let types = self.types(self.mode());
-        let size = self.description().and_then(|f| {
-            let last = f.arguments.last()?;
-            let size = types?.size(self.function()?, &last.kind)?;
-            Some((last.place as usize + size as usize).div_ceil(2))
-        });
-        types.is_some_and(|t| t.together) && size.is_some_and(|n| n > words)
+    pub fn arguments_of_function(&self) -> Vec<(String, Option<Value>)> {
+        let registers = self.names.in_registers(self.place);
+        self.description().map_or(Vec::new(), |f| {
+            self.values(&f.arguments, self.arguments, registers)
+        })
     }
 
     /// The arguments, and the variables of this function.
-    pub fn variables(&self) -> Vec<(String, Value)> {
+    pub fn variables(&self) -> Vec<(String, Option<Value>)> {
         let mut found = self.arguments_of_function();
         if let Some(f) = self.description() {
-            found.extend(self.values(&f.variables, self.frame));
+            found.extend(self.values(&f.variables, self.frame, 0));
         }
         found
     }
@@ -215,7 +223,9 @@ impl<'a> Scope<'a> {
         // The variable of an inner block comes first in the table.
         let mut own = self.variables().into_iter();
         if let Some((_, value)) = own.find(|v| v.0 == name) {
-            return Ok(value);
+            return value.ok_or_else(|| {
+                format!("{name} came in a register, which can have something else now")
+            });
         }
         let modes = [self.mode()].into_iter().chain(Mode::ALL);
         for mode in modes {

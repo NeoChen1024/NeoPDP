@@ -1,0 +1,4 @@
+bt
+p p->next->n
+frame 1
+p sum

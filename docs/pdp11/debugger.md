@@ -117,8 +117,8 @@ p/x nbuf * 2
 The table has the variables of a function only with `kb11cc -O0`. With the optimizer, only the arguments are there. `p` reads
 them from the stack, so it does not see a new value that is only in a register.
 
-`bt` shows the arguments with their names. After `kb11cc -lto`, the first ones can be in registers. If the caller put fewer words
-on the stack than the function has arguments, `bt` shows only these words.
+`bt` shows the arguments with their names. After `kb11cc -lto`, the first ones can come in R0 and R1. Only the first instruction of
+the function still has them there. After it, `bt` shows `?` for them, and `p` refuses their names.
 
 ## The processes and the buffers of 2.11BSD
 
@@ -131,6 +131,9 @@ These commands need a kernel with types:
 - `buf` shows the buffers of the disks.
 
 The places of all members come from the types. Only the numbers of the states and of the flags are in `kdb` (`bsd.rs`).
+
+kb11cc has another `kdb`, which runs in 2.11BSD and reads the same tables
+([`docs/kdb.md`](https://github.com/NeoChen1024/kb11cc/blob/master/docs/kdb.md)).
 
 ## Addresses
 

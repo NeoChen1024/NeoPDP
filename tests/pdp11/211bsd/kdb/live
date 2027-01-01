@@ -1,0 +1,17 @@
+b second if n == 2
+b hand
+run
+bt
+f
+p n
+p k
+n
+c
+n
+bt
+p got
+c
+p got
+bt
+p p->next->n
+c

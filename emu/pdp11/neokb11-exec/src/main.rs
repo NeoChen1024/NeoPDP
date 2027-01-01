@@ -10,6 +10,7 @@ mod process;
 mod space;
 mod system;
 mod terminal;
+mod trace;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

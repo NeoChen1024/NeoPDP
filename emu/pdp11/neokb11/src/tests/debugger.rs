@@ -464,12 +464,27 @@ fn types_of_c_on(choice: Choice) {
         text(kdb, "frame 1");
         text(kdb, "si");
         assert_eq!(text(kdb, "p n"), "7");
-        // Fewer objects with lines than with functions: `kb11cc -lto` could put arguments into registers. The caller does not
-        // remove two words from the stack, so nobody knows what is there.
-        table.drain(lines);
+        // `kb11cc -lto` puts the first argument of `add` into R0: the lines of `main`, its file, and the number for `add`.
+        let codes =
+            b"\0\0\0\0\x01\0\x02\x01\0\x02\x20\x02\x03a.c\0\x05\x01\x20\x02\x03\0\x02\x40\x02\0\0";
+        let mut part = b"klin\0\0".to_vec();
+        part.extend((codes.len() as u16).to_le_bytes());
+        part.extend(codes);
+        table.splice(lines, part);
         std::fs::write(dir.join("program.kdbg"), &table).unwrap();
         text(kdb, &format!("sym load {}", dir.join("program").display()));
-        assert_eq!(first_line(kdb, "bt"), "#0  001050  _add+10()");
+        assert_eq!(
+            first_line(kdb, "bt"),
+            "#0  001050  _add+10(n=?, at=07)  a.c:3"
+        );
+        let refused = kdb.command("p n").unwrap_err();
+        assert!(refused.contains("came in a register"), "{refused}");
+        // Only the first instruction of the function still has it there. main: MOV #1500,SP; MOV #5,R0; JSR PC,@#1040; HALT
+        text(kdb, "mem deposit 1000 12706 1500 12700 5 4737 1040 0");
+        text(kdb, "break clear");
+        text(kdb, "b 1040");
+        assert_eq!(start(kdb), "breakpoint 1: _add");
+        assert_eq!(text(kdb, "p n"), "5");
     });
 }
 

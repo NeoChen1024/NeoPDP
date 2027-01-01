@@ -62,6 +62,27 @@ impl Names {
         lines.at(place.overlay, place.address as u16)
     }
 
+    /// The words of the arguments that the function at a place got in R0 and R1.
+    pub fn in_registers(&self, place: Place) -> u16 {
+        let Space::I(mode) = place.space else {
+            return 0;
+        };
+        let lines = self.of(mode).and_then(|s| s.lines.as_ref());
+        lines.map_or(0, |l| l.in_registers(place.overlay, place.address as u16))
+    }
+
+    /// The place is the first instruction of a function.
+    pub fn starts(&self, place: Place) -> bool {
+        let Space::I(mode) = place.space else {
+            return false;
+        };
+        let address = place.address as u16;
+        let function = self
+            .of(mode)
+            .and_then(|s| s.function(place.overlay, address));
+        function.is_some_and(|((_, start), _)| start == address)
+    }
+
     pub fn clear(&mut self) {
         *self = Self::default();
     }

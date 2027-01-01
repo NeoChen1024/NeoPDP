@@ -48,9 +48,11 @@ instructions. Then the next one runs. The number of the first process is 2.
 - The numbers of files, processes and errors are those of 2.11BSD, not of the host.
 - A directory gives its files in the order of their names.
 - `select` gives all files as ready.
+- `ptrace` has all requests of 2.11BSD. Of the user structure, it has the registers, those of the floating point and the overlay.
+  A program that is traced stops at each signal and after `exec`.
 - If a program needs a system call that does not exist here, the call returns `EINVAL`, and a message has its number.
 
-These parts of 2.11BSD do not exist: the network, `ptrace`, core files, the signals that stop a process, the timers for the
+These parts of 2.11BSD do not exist: the network, core files, the signals that stop a process, the timers for the
 time of the processor, and the files of `/dev` other than `null` and `tty`.
 
 ## The clocks on the core
@@ -137,9 +139,11 @@ Then there are three checks:
 1. The compiler of 2.11BSD makes `kb11cc`. This one compiles its own sources, and the result does it again. The second and the
    third compiler must be the same.
 2. The third compiler makes a kernel with `-trad -vol -g`, with `kas` and `kld`. The disk `native.dsk` has both.
-3. With this kernel, the tests of the network (SLIP and DEUNA) and of the terminal lines must pass.
-4. `ps` of [`kdb`](debugger.md) must show the same processes as `ps` of 2.11BSD, and `bt` all their calls in the kernel
-   (`tests/pdp11/211bsd/debugger.py`).
+3. The `kdb` of the third compiler runs the program of `tests/pdp11/211bsd/kdb/`, which has overlays and a signal, and reads its
+   core file.
+4. With this kernel, the tests of the network (SLIP and DEUNA) and of the terminal lines must pass.
+5. `ps` of [`kdb`](debugger.md) must show the same processes as `ps` of 2.11BSD, and `bt` all their calls in the kernel
+   (`tests/pdp11/211bsd/debugger.py`). `kdb -k` in 2.11BSD must show the same.
 
 The kernel of the distribution cannot come from `kb11cc`: a part of `in_cksum` in C knows the registers of its variables. In the
 sources of [2.11BSD for NeoKB11](https://github.com/NeoChen1024/2.11BSD), this function is in assembly, `make CC=...` gives the
@@ -151,7 +155,8 @@ compiler to all Makefiles of the kernel, and the overlays have room for the code
 place of `/bin/cc`, `kcpp` in the place of `/lib/cpp`, `kas` in the place of `/bin/as`, and `kld` in the place of `/bin/ld`. The old
 programs stay there with the end `.orig`. The Makefiles of `/usr/src` do not install the old programs again.
 
-Then the system builds and installs its libraries and programs with `-lto`, which is in the environment variable `KB11CC`.
+Then the system builds and installs its libraries and programs. With the name `cc`, `kb11cc` optimizes each complete program
+(`-lto`), so the Makefiles do not change. `cc -nlto` is without this.
 With this system, the scripts of `make exec-pdp11` must give the same in 2.11BSD and in `neokb11-exec`, and the tests of the
 network and the terminal lines must pass. `make system-pdp11` compares programs from `kb11cc` with those from `cc`.
 

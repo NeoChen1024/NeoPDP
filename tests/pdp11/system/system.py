@@ -225,10 +225,11 @@ def complete(old, new, full):
 
 
 def plain(data):
-    """Without what depends on the libraries: the contents of a linked program, a line of `size`, and the times of `pi` and `px`."""
+    """Without what depends on the libraries: the contents of a linked program, a line of `size`, the times of `pi` and `px`, and the
+    number of the instructions that `tracer` counts."""
     if len(data) >= 16 and struct.unpack("<H", data[:2])[0] in MAGIC and data[14:16] == b"\x01\x00":
         return b"a program"
-    data = re.sub(rb"in [0-9.]+ seconds cpu|(?<=Version 1.2 )\(.*\)", b"", data)
+    data = re.sub(rb"in [0-9.]+ seconds cpu|(?<= after )\d+(?= steps)|(?<=Version 1.2 )\(.*\)", b"", data)
     return re.sub(rb"^(\d+\t){4}[0-9a-f]+", b"the size", data, flags=re.M)
 
 

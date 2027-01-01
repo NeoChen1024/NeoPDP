@@ -18,7 +18,7 @@ use kb11_debug::{Call, Names, Place};
 
 pub use cmd::TABLE;
 use cmd::{Cmd, Command};
-use expr::{Format, Scope};
+use expr::{Format, Scope, Value};
 use link::{Link, Moment};
 use source::Source;
 
@@ -443,7 +443,7 @@ impl Kdb {
                 "#{n:<2} {:06o}  {}({}){}{}",
                 place.address,
                 names.text(place),
-                self.arguments(view, call),
+                self.arguments(view, call, n),
                 overlay_text(place.overlay),
                 self.line_of_call(call)
                     .map_or(String::new(), |l| format!("  {l}"))
@@ -461,16 +461,20 @@ impl Kdb {
         text
     }
 
-    /// What the names in the function of a call are.
-    fn scope<'a>(&'a self, view: &'a View<'a>, call: &Call) -> Scope<'a> {
+    /// What the names in the function of call `n` are.
+    fn scope<'a>(&'a self, view: &'a View<'a>, call: &Call, n: usize) -> Scope<'a> {
         let address = call.place.address.saturating_sub(call.waits.into());
+        let place = Place {
+            address,
+            ..call.place
+        };
+        // An interrupt can stop another function at its start, but the registers are those of the first one.
+        let starts = n == 0 && !call.waits && self.names.starts(place);
         Scope {
             names: &self.names,
             view,
-            place: Place {
-                address,
-                ..call.place
-            },
+            place,
+            registers: starts.then(|| [0, 1].map(|n| view.cpu.registers()[n])),
             arguments: call.after,
             frame: call.frame,
         }
@@ -478,15 +482,16 @@ impl Kdb {
 
     /// The arguments of a call. With the types of the program, they have names. Without them, their number comes from the code
     /// around the call.
-    fn arguments(&self, view: &View, call: &Call) -> String {
-        let scope = self.scope(view, call);
+    fn arguments(&self, view: &View, call: &Call, n: usize) -> String {
+        let scope = self.scope(view, call, n);
         let known = scope.function().is_some() && call.after.is_some() && !call.missing;
-        if !known || scope.in_registers(call.arguments.len()) {
+        if !known {
             let numbers = call.arguments.iter().map(|a| format!("{a:o}"));
             return numbers.collect::<Vec<_>>().join(", ");
         }
         let arguments = scope.arguments_of_function().into_iter();
-        let arguments = arguments.map(|(name, value)| format!("{name}={}", value.short(&scope)));
+        let short = |v: Option<Value>| v.map_or("?".into(), |v| v.short(&scope));
+        let arguments = arguments.map(|(name, value)| format!("{name}={}", short(value)));
         arguments.collect::<Vec<_>>().join(", ")
     }
 
@@ -520,7 +525,7 @@ impl Kdb {
             };
             let calls = self.names.calls(view);
             let call = calls.get(n).ok_or("there is no such call any more")?;
-            let scope = self.scope(view, call);
+            let scope = self.scope(view, call, n);
             if !text.is_empty() {
                 return Ok(scope.eval(text)?.text(&scope, format));
             }
@@ -529,7 +534,9 @@ impl Kdb {
                 return Err("the variables of this function are not known".into());
             }
             let lines = variables.iter();
-            let lines = lines.map(|(name, v)| format!("{name} = {}\n", v.text(&scope, format)));
+            let text =
+                |v: &Option<Value>| v.as_ref().map_or("?".into(), |v| v.text(&scope, format));
+            let lines = lines.map(|(name, v)| format!("{name} = {}\n", text(v)));
             Ok(lines.collect())
         })?
     }

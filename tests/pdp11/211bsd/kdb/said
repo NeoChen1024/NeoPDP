@@ -1,0 +1,51 @@
+breakpoint 1: _second+4  overlay 2  two.c:5 if n == 2
+breakpoint 2: _hand+4  main.c:7
+breakpoint 1
+_second+4  overlay 2  two.c:5
+     5	{
+>0  #  _second+4(n=2, p=0)  overlay 2  two.c:5
+#1  #  _first+#(n=4)  overlay 1  one.c:6
+#2  #  _main+#()  main.c:14
+#3  #  start+#()
+_first+#  overlay 1  one.c:6
+     6			n += second(k, 0);
+r0 = 000003 (3)
+4
+2
+_first+#  overlay 1  one.c:5
+     5		for (k = 0; k < 3; k++)
+interrupt
+_kill+2
+breakpoint 2
+_hand+4  main.c:7
+     7	{
+>0  #  _hand+4(s=2)  main.c:7
+#1  #  sigtramp+2()
+#2  #  _kill+2(#, #, #)
+#3  #  _main+#()  main.c:15
+#4  #  start+#()
+0
+bus error
+_second+#  overlay 2  two.c:7
+     7			return *(int *)1;
+2
+>0  #  _second+#(n=12, p=06 <_node>)  overlay 2  two.c:7
+#1  #  _main+#()  main.c:16
+#2  #  start+#()
+7
+the program ended: bus error
+_second+#  overlay 2  two.c:7
+     7			return *(int *)1;
+>0  #  _second+#(n=12, p=06 <_node>)  overlay 2  two.c:7
+#1  #  _main+#()  main.c:16
+#2  #  start+#()
+7
+#1 _main+#  main.c:16
+7
+_main+#  plain.c:7
+     7		return *(int *)1;
+>0  #  _main+#()  plain.c:7
+#1  #  start+#()
+{1, 2, 3, 0, 10, 0 <35 times>}
+5
+#: # # # # #

@@ -71,8 +71,6 @@ pub struct Context {
 #[derive(Clone, Debug, Default)]
 pub struct Types {
     objects: Vec<Object>,
-    /// `kb11cc -lto` put the functions of the objects together: the first arguments of a function can be in registers.
-    pub together: bool,
     /// The first object with a structure or a variable of each name.
     structures: HashMap<String, usize>,
     variables: HashMap<String, usize>,
@@ -224,11 +222,6 @@ impl Types {
 
     pub fn is_empty(&self) -> bool {
         self.objects.is_empty()
-    }
-
-    pub(crate) fn with_functions(&self) -> usize {
-        let objects = self.objects.iter();
-        objects.filter(|o| !o.functions.is_empty()).count()
     }
 
     /// The number of the structures and of the functions.

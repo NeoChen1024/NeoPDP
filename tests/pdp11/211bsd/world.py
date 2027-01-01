@@ -3,8 +3,8 @@
 
 Usage: world.py --neokb11 PROGRAM --disk DISK --out NEW-DISK
 
-DISK is that of native.py. compiler.sh makes kb11cc the compiler of the system, and everything is built with -lto. The logs go
-to a directory next to NEW-DISK.
+DISK is that of native.py. compiler.sh makes kb11cc the compiler of the system. Its name is then `cc`, so each `cc -O` optimizes
+complete programs (-lto). The logs go to a directory next to NEW-DISK.
 """
 
 import argparse
@@ -38,7 +38,7 @@ def main():
     shutil.copy(Path(__file__).with_name("compiler.sh"), files)
     lines = [
         "sh compiler.sh",
-        "cd /usr/src; KB11CC=-lto; export KB11CC",
+        "cd /usr/src",
         "(make clean) >/usr/clean.log 2>&1",
         "make -k build >/usr/build.log 2>&1",
         "make -k installsrc >/usr/install.log 2>&1",

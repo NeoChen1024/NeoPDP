@@ -1,8 +1,11 @@
 # NeoKB11: faster functions for the C library of 2.11BSD
 
-`tests/pdp11/libc/` has new functions for `libc.a` of 2.11BSD, in C and in assembly. They replace those of the system (a
-design decision of 2026-12-30). `make perf-exec-pdp11` ([`exec.md`](exec.md)) gives the functions that need the most clocks
-in common programs, and so the order of this work.
+[2.11BSD for NeoKB11](https://github.com/NeoChen1024/2.11BSD) has faster functions in its `libc.a`, in C and in assembly. They
+replace those of the distribution (a design decision of 2026-12-30). `make perf-exec-pdp11` ([`exec.md`](exec.md)) gives the
+functions that need the most clocks in common programs, and so the order of this work.
+
+The sources are only in that repository: `usr/src/lib/libc/stdio` has the files in C, and `usr/src/lib/libc/pdp/crt` those in
+assembly. Their design, their measurements and their tests are here.
 
 ## The functions
 
@@ -84,8 +87,8 @@ file is before the files that it needs. The Makefile of the library puts `vfprin
 
 ## The kernel
 
-The library of the kernel, `libkern.a`, comes from the same sources. The kernel cannot use floating point, and the files of
-the distribution have other code for it. So `libkern.a` keeps the old divisions.
+The library of the kernel, `libkern.a`, comes from the same sources. The kernel cannot use floating point, so the files have the
+divisions of the distribution for it (`#ifdef KERNEL`).
 
 ## Differences
 
@@ -99,18 +102,19 @@ the distribution have other code for it. So `libkern.a` keeps the old divisions.
 
 ## Installation
 
-[2.11BSD for NeoKB11](https://github.com/NeoChen1024/2.11BSD) has these functions and those of [`libfm`](libfm.md) in its
-sources (`usr/src/lib/libc` and `usr/src/usr.lib/libom`). All its programs are built with them, because a program of 2.11BSD
-contains its copy of the functions. `make bsd-install` installs this system.
+All programs of 2.11BSD for NeoKB11 are built with these functions and those of [`libfm`](libfm.md), because a program of
+2.11BSD contains its copy of the functions. `make bsd-install` installs this system.
 
 `make exec-pdp11` ([`exec.md`](exec.md)) compares the output of its programs with that of the programs of the distribution.
 
 ## Test
 
-`make libc-pdp11` builds the functions with the compiler of 2.11BSD in `neokb11-exec`, and gives them random input:
+`make libc-pdp11` takes the sources of the installed system, or those in another `/usr/src`, for example
+`make libc-pdp11 BSD_SOURCES=../2.11BSD/usr/src`. `tests/pdp11/libc/libc.py` builds the functions with the compiler of the
+distribution in `neokb11-exec`, and gives them random input:
 
 - 20,000 formats for `printf`. The C library of the host gives the expected text.
 - 20,000 pairs of numbers for the divisions. Python gives the expected results.
 - Lines of different lengths for `fgets` and `fputc`.
 
-The same input goes to the functions of the system, and the test counts their differences.
+The same input goes to the functions of the distribution, and the test counts their differences.

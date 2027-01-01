@@ -28,7 +28,7 @@ const FIRST: u16 = 2;
 const CLICKS: u16 = 1024;
 
 /// How a system call ends.
-enum Done {
+pub(crate) enum Done {
     Value(u16),
     /// R0 and R1.
     Two(u16, u16),
@@ -51,7 +51,7 @@ impl From<Result<u16, u16>> for Done {
 pub struct System {
     names: Names,
     files: Files,
-    processes: Vec<Process>,
+    pub(crate) processes: Vec<Process>,
     last: u16,
     /// The number of a file of the host for the program, which has 16 bits for it.
     numbers: HashMap<(u64, u64), u16>,
@@ -226,6 +226,10 @@ impl System {
                 self.end(n, signal as u16);
                 return;
             }
+            if matches!(self.processes[n].state, State::Stopped(_)) {
+                self.tell_parent(n);
+                return;
+            }
             let p = &mut self.processes[n];
             let start = Instant::now();
             let done = match &mut self.detail {
@@ -284,7 +288,14 @@ impl System {
             0o244 => SIGFPE,
             _ => SIGSEGV,
         };
-        if p.actions[signal].handler <= 1 || p.blocked & 1 << (signal - 1) != 0 {
+        if trap.vector == 0o14 {
+            // The next instruction has no trap.
+            Space::go(&mut p.cpu, trap.pc, trap.ps & !TRACE);
+            p.cpu.set_register(6, sp);
+        }
+        if p.traced.is_some() {
+            p.signal(signal);
+        } else if p.actions[signal].handler <= 1 || p.blocked & 1 << (signal - 1) != 0 {
             eprintln!(
                 "neokb11-exec: {}: signal {signal} at {:06o}",
                 p.name, trap.pc
@@ -416,6 +427,7 @@ impl System {
                 Done::Moved
             }
             35 | 112 => Done::Value(0),
+            26 => self.ptrace(n, a),
             37 | 146 => self.kill(n, a[0], a[1], number == 146).into(),
             33 => done(
                 self.find(n, a[0], true)
@@ -1012,6 +1024,7 @@ impl System {
             alarm: None,
             pending: 0,
             instructions: 0,
+            traced: None,
             time: Duration::ZERO,
             children: Duration::ZERO,
             ..self.processes[n].clone()
@@ -1052,23 +1065,37 @@ impl System {
         }
     }
 
-    fn end(&mut self, n: usize, status: u16) {
+    /// Something happened to a process for which its parent can wait.
+    fn tell_parent(&mut self, n: usize) {
+        let parent = self.processes[n].parent;
+        if let Some(p) = self.processes.iter_mut().find(|p| p.id == parent) {
+            p.signal(SIGCHLD);
+        }
+        self.wake();
+    }
+
+    pub(crate) fn end(&mut self, n: usize, status: u16) {
         self.give_back(n);
         for k in 0..DESCRIPTORS as u16 {
             let _ = self.close(n, k);
         }
-        let (id, parent) = (self.processes[n].id, self.processes[n].parent);
+        let id = self.processes[n].id;
         self.processes[n].state = State::Ended(status);
         self.processes[n].alarm = None;
-        for p in &mut self.processes {
+        let mut alone = Vec::new();
+        for (k, p) in self.processes.iter_mut().enumerate() {
             if p.parent == id {
                 p.parent = 1;
-            }
-            if p.id == parent {
-                p.signal(SIGCHLD);
+                if p.traced.take().is_some() && !matches!(p.state, State::Ended(_)) {
+                    alone.push(k);
+                }
             }
         }
-        self.wake();
+        // Nobody can let a traced process go on any more.
+        for k in alone {
+            self.end(k, SIGKILL as u16);
+        }
+        self.tell_parent(n);
     }
 
     fn wait(&mut self, n: usize, which: u16, status: u16, options: u16, usage: u16) -> Done {
@@ -1089,6 +1116,24 @@ impl System {
             .processes
             .iter()
             .position(|p| of(p) && matches!(p.state, State::Ended(_)));
+        let stopped = self.processes.iter().position(|p| {
+            of(p) && matches!(p.state, State::Stopped(_)) && p.traced.is_some_and(|t| !t.told)
+        });
+        if ended.is_none()
+            && let Some(k) = stopped
+            && let State::Stopped(signal) = self.processes[k].state
+        {
+            if let Some(traced) = &mut self.processes[k].traced {
+                traced.told = true;
+            }
+            let word = signal << 8 | 0o177;
+            if status != 0
+                && let Err(e) = self.give(n, status, &word.to_le_bytes())
+            {
+                return Done::Error(e);
+            }
+            return Done::Value(self.processes[k].id);
+        }
         let Some(k) = ended else {
             return if options & 1 != 0 {
                 Done::Value(0)
@@ -1295,6 +1340,9 @@ impl System {
             if action.handler > 1 {
                 *action = Action::default();
             }
+        }
+        if p.traced.is_some() {
+            p.signal(SIGTRAP);
         }
         Done::Moved
     }

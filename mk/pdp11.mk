@@ -123,10 +123,13 @@ perf-kernel-pdp11: $(KERNEL_DISK) $(TB_KB11_MCA) neokb11 kb11-mca ## The clocks 
 	$(NICE) $(PYTHON) tests/pdp11/exec/kernel.py --out $(OUT)/perf-kernel --neokb11 $(BIN)/neokb11 \
 	    --kernel $(BIN)/kb11-kernel --testbench $(TB_KB11_MCA) --disk $(KERNEL_DISK) --jobs $(KERNEL_JOBS) $(WORKLOADS)
 
-# Faster functions for the C library of 2.11BSD (docs/pdp11/libc.md)
+# The faster functions in the libraries of 2.11BSD for NeoKB11 (docs/pdp11/libc.md, docs/pdp11/libfm.md). BSD_SOURCES is the /usr/src that
+# has them, and can be that of a working tree of this system.
+BSD_SOURCES ?= $(BSD_ROOT)/usr/src
+library = --exec $(BIN)/neokb11-exec --root $(BSD_OLD_ROOT) --sources $(BSD_SOURCES)
 .PHONY: libc-pdp11
-libc-pdp11: $(BSD_OLD_ROOT).stamp neokb11-exec ## Faster functions for libc of 2.11BSD: random tests, also of those of the system
-	$(NICE) $(PYTHON) tests/pdp11/libc/libc.py --out $(OUT)/libc --exec $(BIN)/neokb11-exec --root $(BSD_OLD_ROOT)
+libc-pdp11: $(BSD_OLD_ROOT).stamp $(BSD_ROOT).stamp neokb11-exec ## The faster functions in libc of 2.11BSD: random tests, also of those of the distribution
+	$(NICE) $(PYTHON) tests/pdp11/libc/libc.py --out $(OUT)/libc $(library)
 
 # The complete 2.11BSD from kb11cc, against that from the compiler of the system (docs/pdp11/exec.md, "The complete system")
 .PHONY: system-pdp11
@@ -162,11 +165,10 @@ bsd-cc: $(CC_ROOT).stamp neokb11 neokb11-exec ## 2.11BSD with kb11cc in the plac
 	$(NICE) $(PYTHON) tests/pdp11/211bsd/net.py $(BIN)/neokb11 $(CC_DISK) $(OUT)/cc-deuna deuna
 	$(NICE) $(PYTHON) tests/pdp11/211bsd/lines.py $(BIN)/neokb11 $(CC_DISK) $(OUT)/cc-lines
 
-# The faster mathematical functions for 2.11BSD (docs/pdp11/libfm.md)
 .PHONY: libfm-pdp11 libfm-clocks-pdp11
 LIBFM = $(OUT)/libfm
-libfm-pdp11: $(BSD_OLD_ROOT).stamp neokb11-exec ## A faster libm for 2.11BSD: its tape, and its errors against those of libm
-	$(NICE) $(PYTHON) tests/pdp11/libfm/libfm.py --out $(LIBFM) --exec $(BIN)/neokb11-exec --root $(BSD_OLD_ROOT)
+libfm-pdp11: $(BSD_OLD_ROOT).stamp $(BSD_ROOT).stamp neokb11-exec ## The faster libm of 2.11BSD: its tape for another system, and its errors against those of libm
+	$(NICE) $(PYTHON) tests/pdp11/libfm/libfm.py --out $(LIBFM) $(library)
 libfm-clocks-pdp11: libfm-pdp11 $(TB_KB11_MCA) kb11-mca bench-disk-pdp11 ## The clocks of these functions on the core
 	$(NICE) $(PYTHON) tests/pdp11/libfm/libfm.py --out $(LIBFM) --clocks $(BENCH)/library $(MCA_PDP11)
 

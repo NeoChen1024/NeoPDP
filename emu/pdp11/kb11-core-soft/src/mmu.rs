@@ -119,10 +119,30 @@ fn first_pages(mmr3: u16) -> [[u8; 16]; 6] {
     first
 }
 
+/// A bit for each page whose registers can have changed since the last call of `take_changed`. This is not state of the
+/// machine: two processors with other marks are equal, and a copy starts with all marks.
+#[derive(Debug)]
+struct Changed(u64);
+
+impl Clone for Changed {
+    fn clone(&self) -> Self {
+        Self(!0)
+    }
+}
+
+impl PartialEq for Changed {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Changed {}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Mmu {
     /// Page address and page descriptor: 8 pages for each space of each mode.
     pages: [(u16, u16); 64],
+    changed: Changed,
     mmr0: u16,
     mmr1: u16,
     mmr2: u16,
@@ -152,6 +172,7 @@ impl Mmu {
     pub(crate) fn new() -> Self {
         Self {
             pages: [(0, 0); 64],
+            changed: Changed(!0),
             mmr0: 0,
             mmr1: 0,
             mmr2: 0,
@@ -228,8 +249,14 @@ impl Mmu {
         &self.pages
     }
 
+    /// Takes the marks of the pages that can have changed.
+    pub(crate) fn take_changed(&mut self) -> u64 {
+        std::mem::take(&mut self.changed.0)
+    }
+
     pub(crate) fn set_page(&mut self, page: usize, value: (u16, u16)) {
         self.pages[page] = value;
+        self.changed.0 |= 1 << page;
         self.windows.close(page);
     }
 
@@ -387,6 +414,7 @@ impl Mmu {
         if !self.frozen() {
             self.last = page;
         }
+        self.changed.0 |= 1 << page;
         let descriptor = &mut self.pages[page].1;
         if write {
             *descriptor |= PDR_W;
@@ -460,11 +488,13 @@ impl Mmu {
             Some(Register::Address(page)) => {
                 let (base, descriptor) = self.pages[page];
                 self.pages[page] = (merge(base), descriptor & PDR_WRITE);
+                self.changed.0 |= 1 << page;
                 self.windows.close(page);
             }
             Some(Register::Descriptor(page)) => {
                 let descriptor = &mut self.pages[page].1;
                 *descriptor = merge(*descriptor) & PDR_WRITE;
+                self.changed.0 |= 1 << page;
                 self.windows.close(page);
             }
             None => return false,
@@ -584,6 +614,7 @@ mod tests {
         let mut random = Random(0x9e37_79b9_7f4a_7c15);
         let (mut mmu, mut other) = (Mmu::new(), Mmu::new());
         let mut hits = 0;
+        let mut pages = mmu.pages;
         for n in 0..2_000_000 {
             match random.below(200) {
                 0..5 => {
@@ -599,6 +630,11 @@ mod tests {
                 6 if random.below(200) == 0 => {
                     mmu.init();
                     other.init();
+                }
+                7 if random.below(200) == 0 => {
+                    let (page, value) = (random.below(64) as usize, (random.word(), FULL));
+                    mmu.set_page(page, value);
+                    other.set_page(page, value);
                 }
                 _ => {
                     let address = random.word();
@@ -625,6 +661,15 @@ mod tests {
                 }
             }
             assert_eq!(mmu, other, "after step {n}");
+            let marks = mmu.take_changed();
+            for (page, old) in pages.iter_mut().enumerate() {
+                let new = mmu.pages[page];
+                assert!(
+                    new == *old || marks >> page & 1 != 0,
+                    "page {page} changed without a mark in step {n}"
+                );
+                *old = new;
+            }
             assert_eq!(mmu.first, first_pages(mmu.mmr3), "after step {n}");
         }
         assert!(hits > 50_000, "only {hits} references had a window");

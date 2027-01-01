@@ -239,6 +239,11 @@ impl RegWindow {
         [u32::from_ne_bytes(a), u32::from_ne_bytes(b)]
     }
 
+    /// Eight registers from byte offset `off` on, a multiple of 32, as [`Self::read_two`].
+    pub fn read_burst(&self, off: usize) -> [u32; 8] {
+        self.map.read_burst(off)
+    }
+
     /// Write the register at byte offset `off`.
     pub fn write(&self, off: usize, value: u32) {
         self.map.write32(off, value)

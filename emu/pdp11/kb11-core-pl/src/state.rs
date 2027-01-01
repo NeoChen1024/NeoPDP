@@ -4,13 +4,17 @@ use kb11_core_soft::{CoreState, Cpu, Mapping};
 
 use crate::machine::NOT_PLAIN;
 
-/// The words 0 to 10: the registers, the PS and the PC, the relocation, the limits.
-pub type Registers = [u32; 11];
+/// The words 0 to 15: the registers, the PS and the PC, the relocation, the limits, and two sets of pages.
+pub type Registers = [u32; 16];
 /// The PS and the PC.
 pub const PS_AND_PC: usize = 8;
+/// The words that the core does not give: [`MMR`] to `LIMITS`, and one without a use.
+pub const ONLY_WRITTEN: std::ops::Range<usize> = MMR..12;
 pub const MMR: usize = 9;
 const LIMITS: usize = 10;
+/// The pages whose registers the program wrote, until the PS writes a 0.
 pub const NEW_PAGES: usize = 12;
+/// The pages with the bit W.
 pub const WRITTEN: usize = 14;
 /// The halves of the accumulators, the low one first, then the FPS.
 pub const FLOATING: usize = 16;

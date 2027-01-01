@@ -338,6 +338,11 @@ impl Cpu {
         self.mmu.pages()
     }
 
+    /// A bit for each page that can have other registers than at the last call.
+    pub fn take_changed_pages(&mut self) -> u64 {
+        self.mmu.take_changed()
+    }
+
     pub fn set_page(&mut self, page: usize, value: (u16, u16)) {
         self.mmu.set_page(page, value);
     }

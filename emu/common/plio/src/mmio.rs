@@ -72,6 +72,30 @@ impl Mapping {
         self.len == 0
     }
 
+    /// Read eight 32-bit words from byte offset `off` on, in the order of their addresses. On the board, this is one
+    /// instruction, so the bus moves them in bursts. Panics if they are not inside the mapping or `off` is not a multiple
+    /// of 32.
+    pub fn read_burst(&self, off: usize) -> [u32; 8] {
+        self.check(off, 32);
+        let mut w = [0; 8];
+        #[cfg(target_arch = "arm")]
+        // SAFETY: check() keeps the words inside the mapping and aligned. LDM only reads them.
+        unsafe {
+            std::arch::asm!(
+                "ldmia {p}, {{r0-r5, r8, r10}}",
+                p = in(reg) self.ptr.as_ptr().add(off),
+                out("r0") w[0], out("r1") w[1], out("r2") w[2], out("r3") w[3],
+                out("r4") w[4], out("r5") w[5], out("r8") w[6], out("r10") w[7],
+                options(nostack, preserves_flags, readonly)
+            );
+        }
+        #[cfg(not(target_arch = "arm"))]
+        for (k, w) in w.iter_mut().enumerate() {
+            *w = self.read32(off + 4 * k);
+        }
+        w
+    }
+
     fn check(&self, off: usize, size: usize) {
         assert!(
             off.is_multiple_of(size) && off.checked_add(size).is_some_and(|end| end <= self.len),
@@ -281,6 +305,21 @@ mod tests {
         drop(m);
         let data = std::fs::read(&path).unwrap();
         assert_eq!(&data[4096..4100], &0x1234_5678u32.to_ne_bytes());
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_burst_has_the_order_of_the_addresses() {
+        let (f, path) = temp_file("burst", 4096);
+        let m = Mapping::new(&f, 0, 4096).unwrap();
+        for k in 0..1024 {
+            m.write32(4 * k, 0x0101_0000 + k as u32);
+        }
+        for off in [0, 32, 4064] {
+            let first = 0x0101_0000 + off as u32 / 4;
+            assert_eq!(m.read_burst(off), std::array::from_fn(|k| first + k as u32));
+        }
+        drop(m);
         std::fs::remove_file(path).unwrap();
     }
 

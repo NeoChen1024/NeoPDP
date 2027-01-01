@@ -57,21 +57,23 @@ impl Regs for board::RegWindow {
     fn write32(&mut self, off: usize, value: u32) {
         self.write(off, value)
     }
-    /// Two registers with one access are nearly as fast as one.
+    /// Two registers with one access are nearly as fast as one, and eight in a burst as two.
     fn read_many(&mut self, off: usize, out: &mut [u32]) {
-        let first = usize::from(!off.is_multiple_of(8)).min(out.len());
-        let (one, rest) = out.split_at_mut(first);
-        let (pairs, last) = rest.as_chunks_mut::<2>();
-        if let [o] = one {
-            *o = self.read(off);
-        }
-        let mut at = off + 4 * first;
-        for two in pairs {
-            *two = self.read_two(at);
-            at += 8;
-        }
-        if let [o] = last {
-            *o = self.read(at);
+        let mut at = off;
+        let mut rest = out;
+        while !rest.is_empty() {
+            let n = match rest.len() {
+                8.. if at.is_multiple_of(32) => 8,
+                2.. if at.is_multiple_of(8) => 2,
+                _ => 1,
+            };
+            let (now, later) = rest.split_at_mut(n);
+            match n {
+                8 => now.copy_from_slice(&self.read_burst(at)),
+                2 => now.copy_from_slice(&self.read_two(at)),
+                _ => now[0] = self.read(at),
+            }
+            (rest, at) = (later, at + 4 * n);
         }
     }
 }

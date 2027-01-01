@@ -18,7 +18,9 @@ use plio::place::{self, Place};
 
 use crate::place::{DESIGN, Mapped};
 use crate::regmap::core as map;
-use crate::state::{self, FIXED, FLOATING, NEW_PAGES, PAGES, PDR_W, PS_AND_PC, Page, WRITTEN};
+use crate::state::{
+    self, FIXED, FLOATING, NEW_PAGES, ONLY_WRITTEN, PAGES, PDR_W, PS_AND_PC, Page, WRITTEN,
+};
 
 /// An error of the core or of its model. The state of the machine is not complete.
 pub type Fault = String;
@@ -84,11 +86,13 @@ pub struct Panel {
 pub struct Machine {
     m: kb11_machine::Machine,
     regs: Box<dyn Regs + Send>,
-    /// The state that the core has, as far as the PS knows: the registers, the floating point, and
-    /// the pages with their bit W.
+    /// The state that the core has, as far as the PS knows: the registers, the floating point, and the pages with their
+    /// bit W.
     registers: state::Registers,
     floating: state::Floating,
     pages: [Page; 64],
+    /// The bits W of `pages`, as in the words [`WRITTEN`].
+    written: u64,
     /// The core has the state of the processor, and `m` an old one. Most instructions that the
     /// PS does need no floating point, so this part of the state stays longer in the core.
     away: bool,
@@ -287,6 +291,7 @@ impl Machine {
             registers: [!0; _],
             floating: [!0; _],
             pages: [(!0, !0); _],
+            written: !0,
             away: false,
             floating_away: false,
             status: 0,
@@ -342,11 +347,6 @@ impl Machine {
         let at = map::STATE.offset + 4 * first;
         self.regs.read_many(at, &mut words);
         words
-    }
-
-    fn read_two(&mut self, first: usize) -> u64 {
-        let w: [u32; 2] = self.read_state(first);
-        u64::from(w[1]) << 32 | u64::from(w[0])
     }
 
     fn write_state(&mut self, n: usize, word: u32) {
@@ -466,48 +466,48 @@ impl Machine {
         if !std::mem::take(&mut self.away) {
             return;
         }
-        let new: [u32; PS_AND_PC + 1] = self.read_state(0);
-        self.registers[..new.len()].copy_from_slice(&new);
+        let mut state: state::Registers = self.read_state(0);
+        state[ONLY_WRITTEN].copy_from_slice(&self.registers[ONLY_WRITTEN]);
+        self.registers = state;
+        let two = |n: usize| u64::from(state[n + 1]) << 32 | u64::from(state[n]);
         let hold = map::status::SPL.get(self.status) != 0;
-        state::put_registers(&mut self.m.cpu, &self.registers, hold);
+        state::put_registers(&mut self.m.cpu, &state, hold);
         // The program changed registers of pages, or the bit W of others.
-        let mut pages = 0;
-        if map::status::PAGES.get(self.status) != 0 {
-            pages = self.read_two(NEW_PAGES);
-            self.write_state(NEW_PAGES, 0);
-        }
-        while pages != 0 {
-            let n = pages.trailing_zeros() as usize;
-            pages &= pages - 1;
+        for n in ones(two(NEW_PAGES)) {
             let [word] = self.read_state(PAGES + n);
-            self.pages[n] = state::halves(word);
+            self.set_page(n, state::halves(word));
             self.m.cpu.set_page(n, self.pages[n]);
         }
-        let written = self.read_two(WRITTEN);
-        let mut other = (written ^ written_of(&self.pages)) & !(0xFFFF << FIXED.start);
-        while other != 0 {
-            let n = other.trailing_zeros() as usize;
-            other &= other - 1;
-            self.pages[n].1 ^= PDR_W;
+        // The core also changes the bits of `FIXED`, and the processor has no place for them.
+        let fixed = 0xFFFF << FIXED.start;
+        self.written = self.written & !fixed | two(WRITTEN) & fixed;
+        for n in ones(two(WRITTEN) ^ self.written) {
+            let (address, descriptor) = self.pages[n];
+            self.set_page(n, (address, descriptor ^ PDR_W));
             self.m.cpu.set_page(n, self.pages[n]);
         }
+    }
+
+    /// Notes the registers of a page that the core has.
+    fn set_page(&mut self, n: usize, page: Page) {
+        self.pages[n] = page;
+        self.written = self.written & !(1 << n) | u64::from(page.1 & PDR_W != 0) << n;
     }
 
     /// Gives the core what changed since its last stop.
     fn push(&mut self) {
         if !self.away {
-            let new = state::registers(&self.m.cpu, self.m.bus.memory.bytes());
+            self.push_pages();
+            let mut new = state::registers(&self.m.cpu, self.m.bus.memory.bytes());
+            new[WRITTEN] = self.written as u32;
+            new[WRITTEN + 1] = (self.written >> 32) as u32;
             for (n, &word) in new.iter().enumerate() {
-                // The write of the PC also tells the core that the last instruction was not
-                // SPL.
+                // The write of the PC also tells the core that the last instruction was not SPL.
                 if word != self.registers[n] || n == PS_AND_PC {
                     self.write_state(n, word);
                 }
             }
             self.registers = new;
-            if *self.m.cpu.pages() != self.pages {
-                self.push_pages();
-            }
         }
         if !self.floating_away {
             let new = state::floating(&self.m.cpu);
@@ -522,16 +522,13 @@ impl Machine {
     }
 
     fn push_pages(&mut self) {
-        let new = *self.m.cpu.pages();
-        for n in (0..64).filter(|n| !FIXED.contains(n)) {
-            if new[n].0 != self.pages[n].0 || (new[n].1 ^ self.pages[n].1) & !PDR_W != 0 {
-                self.write_state(PAGES + n, state::two(new[n].0, new[n].1));
+        for n in ones(self.m.cpu.take_changed_pages()) {
+            let (new, old) = (self.m.cpu.pages()[n], self.pages[n]);
+            if !FIXED.contains(&n) && (new.0 != old.0 || (new.1 ^ old.1) & !PDR_W != 0) {
+                self.write_state(PAGES + n, state::two(new.0, new.1));
             }
+            self.set_page(n, new);
         }
-        self.pages = new;
-        let written = written_of(&new);
-        self.write_state(WRITTEN, written as u32);
-        self.write_state(WRITTEN + 1, (written >> 32) as u32);
     }
 
     /// The lines of the memory and the registers of the devices that changed.
@@ -985,10 +982,13 @@ fn forgets(line: u32, count: u32) -> impl Iterator<Item = u32> {
     })
 }
 
-/// The pages with the bit W.
-fn written_of(pages: &[Page; 64]) -> u64 {
-    let bits = pages.iter().enumerate();
-    bits.fold(0, |all, (n, p)| all | u64::from(p.1 & PDR_W != 0) << n)
+/// The numbers of the bits that are on.
+fn ones(mut bits: u64) -> impl Iterator<Item = usize> {
+    std::iter::from_fn(move || {
+        let n = bits.trailing_zeros() as usize;
+        bits &= bits.wrapping_sub(1);
+        (n < 64).then_some(n)
+    })
 }
 
 /// A write of some bytes of a register.

@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 
+use engine::program::MAX_PER_MS;
 use engine::{Kind, Pace, Stamped};
 use ks10_machine::imp::Address;
 use ks10_machine::time::Increment;
@@ -15,10 +16,6 @@ use crate::cmd::Space;
 use crate::cpu::{self, Cpu};
 use crate::debug::{BUILT_IN, microcode_note};
 use crate::ks10::{self, Engine, Input};
-
-/// The highest rate: instructions for each millisecond of virtual time
-/// (1000 MIPS).
-pub const MAX_PER_MS: u64 = 1_000_000;
 
 /// An input that only the KS10 has, as the record file has it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

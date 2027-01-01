@@ -50,7 +50,7 @@ The `Machine` trait groups its methods into six areas:
 
 ## The pace
 
-Interactive runs (with a terminal or control socket) default to `--pace normal`. Scripted runs and replays default to `--pace fast`. A machine without wall-clock pacing rejects `--pace normal`. Under `--pace realtime`, if the machine falls more than 100 ms behind the wall clock (for example, after host sleep), it skips catching up.
+Interactive runs (with a terminal or control socket) default to `--pace normal`. Scripted runs and replays default to `--pace fast`. `--mips N` sets the instruction rate of the guest clock for the paces that derive it from the instruction count ([`../pdp10/emulator.md`](../pdp10/emulator.md), [`../pdp11/architecture.md`](../pdp11/architecture.md#time)). A machine without wall-clock pacing rejects `--pace normal`. Under `--pace realtime`, if the machine falls more than 100 ms behind the wall clock (for example, after host sleep), it skips catching up.
 
 ## The network
 

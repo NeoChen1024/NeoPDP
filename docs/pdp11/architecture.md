@@ -8,7 +8,7 @@ NeoKB11 is the PDP-11/70 machine in NeoPDP. `neokb11` runs RT-11 and Unix V5 fro
 - **No proprietary images in git.** RT-11, Unix V5, and XXDP+ images remain local and are passed via Make variables (missing images report `SKIPPED`, not a pass). 2.11BSD installs from its public tape pinned in `third-party.lock`.
 - **No cache or parity model in software.** `kb11-core-soft` models no 11/70 cache: error and Hit/Miss registers read 0, while control and maintenance registers retain written bits (`EKBA` writes the control register before its first test).
 - **Skip unused hardware quirks.** KB11 microcode side effects that no guest software depends on are omitted; code comments and unit tests record each case.
-- **Fixed 1 µs instruction time.** Every instruction takes 1 µs in software time; under `--pace normal`, only the 60 Hz line clock tracks host wall time ([Time](#time)).
+- **Fixed 1 µs instruction time.** Every instruction takes 1 µs of device time. Only the 60 Hz line clock can run at another rate: that of the host under `--pace normal`, or that of `--mips` ([Time](#time)).
 - **Display-only front panel.** Console commands change switch positions ([`front-panel.md`](../common/front-panel.md)).
 - **No hardware workarounds for legacy mechanical-disk drivers.** The `xp` driver of 2.11BSD searches for a sector before each transfer, which has no use on a disk that does not turn. The PL has no hardware for this. Instead, the system is on a UDA50, whose unmodified `ra` driver gives one command for each transfer.
 
@@ -146,8 +146,10 @@ The 2.11BSD boot loader always requires a disk on unit 0 even when booting from 
 | `--pace` | Execution speed | 60 Hz line clock | Deterministic across runs |
 |---|---|---|---|
 | `normal` (default with terminal or socket) | Uncapped (host speed) | Host wall clock | No |
-| `realtime` | 1 MIPS (throttled to wall clock) | Instruction count | Yes |
-| `fast` (default with `--script` or `--replay`) | Uncapped (host speed) | Instruction count (faster than real time) | Yes |
+| `realtime` | `--mips` (default 1 MIPS, throttled to wall clock) | Instruction count | Yes |
+| `fast` (default with `--script` or `--replay`) | Uncapped (host speed) | Instruction count | Yes |
+
+`--mips N` (0.001 to 1000, default 1) gives the line clock N million instructions per second under `fast` and `realtime`; the devices keep their 1 µs per instruction. At the default rate, a host that executes 40 MIPS runs the guest clock 40 times too fast under `--pace fast`, so a half-hour build advances the date of 2.11BSD by 20 hours. Files then carry dates from the future, and `make` skips targets that it must rebuild. With a rate above the host speed, the guest clock stays behind real time. `guest.py` uses `--mips 100` for this reason. The recording stores the rate, so `--replay` rejects the option.
 
 Under `--pace normal`, only the line clock tracks host wall time; all other devices still count instructions. Device drivers therefore see a consistent instruction budget per character and per disk transfer, while terminal throughput exceeds 9600 bps wall-clock speed. After a host pause, missed ticks are delivered one at a time. No clock ticks accrue while the processor is halted.
 

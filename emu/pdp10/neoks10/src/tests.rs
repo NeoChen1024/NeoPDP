@@ -11,6 +11,7 @@ use ks10_machine::time::Increment;
 use pdp10::W36;
 use serde_json::json;
 
+use engine::program::MAX_PER_MS;
 use engine::script::Script;
 use engine::{
     Call, HOLD_HIGH, HOLD_LOW, Kind, Options, Out, Pace, Reply, ScriptRun, instructions_in,
@@ -18,7 +19,7 @@ use engine::{
 };
 
 use crate::cmd::{Cmd, Space, TABLE};
-use crate::input::{MAX_PER_MS, Own};
+use crate::input::Own;
 use crate::ks10::{Engine, Input, Ks10, Net, Request};
 use crate::{chaos, cpu};
 

@@ -263,6 +263,16 @@ impl Machine {
         self.wake();
     }
 
+    /// The instructions in a millisecond of the line clock, before the first instruction.
+    pub fn set_rate(&mut self, per_ms: u64) {
+        self.bus.clock.per_ms = per_ms;
+        self.wake();
+    }
+
+    pub fn rate(&self) -> u64 {
+        self.bus.clock.per_ms
+    }
+
     /// One tick of the line clock. False if the program has not served the last one: then
     /// this tick has no effect.
     pub fn line_tick(&mut self) -> bool {

@@ -11,6 +11,9 @@ from pathlib import Path
 
 RECORD = 10240  # of a tape
 TIME = 1577836800  # of the files on a tape: 2020-01-01
+# The rate of the clock of 2.11BSD. It is above the speed of neokb11, so no file gets a date in the future, which `make` takes as
+# complete (docs/pdp11/architecture.md, "Time").
+MIPS = "100"
 # The commands to the console of the emulator, up to the first prompt.
 LOGIN = """disk 0 attach {disk}
 {tape}boot disk 0
@@ -77,7 +80,7 @@ def run(neokb11, disk, work, lines, files=None, results=None, keep=None, limit=N
         script += "tape 0 mount new.tap --create\n"
     end = 'cty send "cd /; sync; sync; halt\\r"\nexpect "halting" --steps 9000000000\nquit\n'
     (work / "script").write_text(LOGIN.format(disk="system.dsk", tape=tape) + script + commands(lines) + end)
-    command = [neokb11, "--no-control", "--script", "script"]
+    command = [neokb11, "--no-control", "--mips", MIPS, "--script", "script"]
     try:
         r = subprocess.run(command, cwd=work, stdin=subprocess.DEVNULL, capture_output=True, timeout=limit)
     except subprocess.TimeoutExpired as e:

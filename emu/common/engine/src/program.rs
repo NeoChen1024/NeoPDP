@@ -21,7 +21,12 @@ pub struct RunOptions {
     pub script: Option<PathBuf>,
     pub stats: bool,
     pub no_idle: bool,
+    /// `--mips`, as instructions for each millisecond of virtual time.
+    pub per_ms: Option<u64>,
 }
+
+/// The highest rate: instructions for each millisecond of virtual time (1000 MIPS).
+pub const MAX_PER_MS: u64 = 1_000_000;
 
 impl RunOptions {
     /// Take the option `name`, if it is one of these. `value` gives the next argument.
@@ -43,6 +48,7 @@ impl RunOptions {
             "--no-control" => self.no_control = true,
             "--stats" => self.stats = true,
             "--no-idle" => self.no_idle = true,
+            "--mips" => self.per_ms = Some(per_ms(&value().unwrap_or_default())?),
             "--pace" => {
                 self.pace = Some(match value().as_deref() {
                     Some("normal") => Pace::Normal,
@@ -63,6 +69,9 @@ impl RunOptions {
         }
         if self.replay.is_some() && self.script.is_some() {
             return Err("--script and --replay together are not possible".into());
+        }
+        if self.replay.is_some() && self.per_ms.is_some() {
+            return Err("--mips with --replay is not possible: the record has the rate".into());
         }
         Ok(())
     }
@@ -97,6 +106,31 @@ impl RunOptions {
         }
         Ok(Pace::Normal)
     }
+}
+
+/// `--mips N`: N instructions for each µs, with at most 3 decimals, as
+/// instructions for each millisecond.
+fn per_ms(s: &str) -> Result<u64, String> {
+    let bad = || format!("--mips \"{s}\": a number of 0.001 to 1000 with at most 3 decimals");
+    let (int, frac) = s.split_once('.').unwrap_or((s, ""));
+    let digits = |t: &str| t.bytes().all(|b| b.is_ascii_digit());
+    if int.is_empty() && frac.is_empty() || !digits(int) || !digits(frac) || frac.len() > 3 {
+        return Err(bad());
+    }
+    let int: u64 = if int.is_empty() {
+        0
+    } else {
+        int.parse().map_err(|_| bad())?
+    };
+    let frac: u64 = format!("{frac:0<3}").parse().map_err(|_| bad())?;
+    let n = int
+        .checked_mul(1000)
+        .and_then(|n| n.checked_add(frac))
+        .ok_or_else(bad)?;
+    if !(1..=MAX_PER_MS).contains(&n) {
+        return Err(bad());
+    }
+    Ok(n)
 }
 
 /// How a run meets the user.
@@ -206,6 +240,7 @@ mod tests {
             &["--pace", "slow"],
             &["--record", "a", "--replay", "b"],
             &["--script", "a", "--replay", "b"],
+            &["--mips", "30", "--replay", "b"],
         ] {
             assert!(options(bad).is_err(), "{bad:?}");
         }
@@ -216,6 +251,31 @@ mod tests {
         assert_eq!(pace(&["--replay", "a"]), Ok(Pace::Fast));
         assert_eq!(pace(&["--pace", "realtime"]), Ok(Pace::Realtime));
         assert!(pace(&["--record", "a"]).is_err());
+    }
+
+    // --mips gives instructions for each µs with at most 3 decimals; the
+    // engine takes them for each ms.
+    #[test]
+    fn mips_are_read_as_instructions_for_each_millisecond() {
+        assert_eq!(per_ms("30"), Ok(30_000));
+        assert_eq!(per_ms("0.3"), Ok(300));
+        assert_eq!(per_ms(".25"), Ok(250));
+        assert_eq!(per_ms("1.5"), Ok(1500));
+        assert_eq!(per_ms("0.001"), Ok(1));
+        assert_eq!(per_ms("1000"), Ok(1_000_000));
+        for bad in [
+            "",
+            ".",
+            "0",
+            "0.0001",
+            "1000.001",
+            "-1",
+            "1e3",
+            "3,5",
+            "99999999999999999999",
+        ] {
+            assert!(per_ms(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

@@ -9,10 +9,11 @@ use engine::command::Table;
 use engine::config::Interface;
 use engine::ethernet::Action;
 use engine::nat::{self, Nat, Network};
+use engine::program::MAX_PER_MS;
 use engine::terminal::ESCAPE;
 use engine::{Dz11, Kind, Reply, Work};
 use front_panel::{Layout, MAX_LAMPS};
-use kb11_machine::{Cycle, DiskType, INSTRUCTION, LINE, MEMORY_MAX, MscpType, State};
+use kb11_machine::{Cycle, DiskType, LINE, MEMORY_MAX, MscpType, State};
 use kb11_panel::table::{ETHERNET, LAMPS, LAYOUT, LINES, SLIP};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -46,6 +47,8 @@ const LINE_QUEUE: usize = 32 * 1024;
 pub enum Own {
     /// The size of the memory in KiB, before the other inputs.
     Memory { kib: usize },
+    /// The instructions in a millisecond of the line clock (`--mips`), before the first instruction.
+    Rate { per_ms: u64 },
     /// Start the system on a disk or a tape.
     Boot {
         /// A record of an earlier program has no device: it is a disk.
@@ -273,7 +276,8 @@ impl engine::Machine for Kb11 {
     }
 
     fn virtual_ns(&self) -> u64 {
-        self.machine.time() * INSTRUCTION.as_nanos() as u64
+        let ns = u128::from(self.machine.time()) * 1_000_000 / u128::from(self.machine.rate());
+        u64::try_from(ns).unwrap_or(u64::MAX)
     }
 
     fn step(&mut self) -> Result<(), String> {
@@ -538,13 +542,26 @@ impl engine::Machine for Kb11 {
                     let most = MEMORY_MAX / 1024;
                     return Err(format!("memory of {kib} KiB: 8 to {most} expected"));
                 }
+                let rate = e.m.machine.rate();
                 // Only one program can have the PL, so the old machine goes away first.
                 e.m.machine = Processor::new(&Choice::default(), kb11_machine::MEMORY)?;
                 e.m.machine = Processor::new(&e.m.choice, kib * 1024)?;
+                e.m.machine.set_rate(rate);
                 if e.m.clock.is_some() {
                     e.m.machine.set_outside_clock();
                 }
                 Ok(format!("{kib} KiB of memory"))
+            }
+            Own::Rate { per_ms } => {
+                if e.m.machine.time() != 0 {
+                    return Err("the rate is set before the first instruction".into());
+                }
+                if !(1..=MAX_PER_MS).contains(&per_ms) {
+                    let text = format!("rate {per_ms}: 1 to {MAX_PER_MS} instructions in a ms");
+                    return Err(text);
+                }
+                e.m.machine.set_rate(per_ms);
+                Ok(format!("{per_ms} instructions in a ms"))
             }
             Own::Boot { device, unit } => {
                 e.m.debugger.stops.forget_run();

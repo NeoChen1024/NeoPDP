@@ -16,7 +16,7 @@ use std::sync::mpsc::channel;
 
 use engine::program::{self, Front, RunOptions};
 use engine::script::Script;
-use engine::{Kind, Options, control};
+use engine::{Kind, Options, Pace, control};
 
 use cmd::TABLE;
 use config::Config;
@@ -43,9 +43,12 @@ which ends with the program.
                     PL of the PYNQ-Z2. A record is good for both
   --pl-model FILE   the Verilator model of the core in place of the board
   --pace PACE       normal: as fast as possible, and the line clock follows the
-                    clock of the host; realtime: a million instructions a second;
-                    fast: as fast as possible, with a clock that is too fast.
+                    clock of the host; realtime: the instructions of --mips a second;
+                    fast: as fast as possible, and the clock counts instructions.
                     The default is normal, or fast with --script or --replay
+  --mips N          a second of the line clock has N million instructions, 0.001 to
+                    1000 (default 1); not with --pace normal. With a low N, the
+                    clock of --pace fast is ahead of real time
   --no-idle         do each instruction of a loop that only waits
   --script FILE     run the commands of a file; then the system starts only with
                     the command `boot disk`, or with [boot] in CONFIG
@@ -127,11 +130,17 @@ fn run(a: RunArgs) -> Result<i32, String> {
         kind: a.cpu.or(cfg.machine.cpu).unwrap_or_default(),
         model: a.pl_model,
     };
+    if a.run.per_ms.is_some() && options.pace == Pace::Normal {
+        return Err("--mips needs --pace fast or realtime: with normal, the line clock follows the clock of the host".into());
+    }
     let mut e = Engine::new(Kb11::new(choice)?, options)?;
     // The configuration is an input too: a replay has it in its record.
     if !e.replaying() {
         if let Some(kib) = a.memory.or(cfg.machine.memory_kib) {
             e.own_input(Own::Memory { kib })?;
+        }
+        if let Some(per_ms) = a.run.per_ms {
+            e.own_input(Own::Rate { per_ms })?;
         }
         if cfg.slip.is_some() {
             e.own_input(Own::SerialLine)?;

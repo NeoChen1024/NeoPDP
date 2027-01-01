@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use kb11_machine::State;
 
 use engine::script::Script;
-use engine::{Options, Pace, Reply, Request, sha256_file};
+use engine::{Machine, Options, Pace, Reply, Request, sha256_file};
 
 use crate::cmd::TABLE;
 use crate::kb11::{Datagram, Engine, Input, Kb11, Own};
@@ -41,6 +41,88 @@ fn engine_on(choice: Choice, record: Option<PathBuf>, replay: Option<PathBuf>) -
         replay,
     };
     Engine::new(Kb11::new(choice).unwrap(), options).unwrap()
+}
+
+// `--mips`: the line clock has 60 ticks for each second of its instructions. By hand, for 1060000 instructions: one tick for
+// each 16667 of them at 1 MIPS, and for each 500000 at 30 MIPS.
+#[test]
+fn the_rate_of_the_clock() {
+    the_rate_on(Choice::default());
+}
+
+#[test]
+fn the_rate_of_the_clock_in_the_pl() {
+    if let Some(choice) = model() {
+        the_rate_on(choice);
+    }
+}
+
+fn the_rate_on(choice: Choice) {
+    for (rate, ticks, ms) in [
+        (None, 63, 1060),
+        (Some(1_000), 63, 1060),
+        (Some(30_000), 2, 35),
+    ] {
+        // WAIT and BR .-2, or BR .
+        for wait in ["1 776", "777"] {
+            let mut e = engine_on(choice.clone(), None, None);
+            if let Some(per_ms) = rate {
+                e.own_input(Own::Rate { per_ms }).unwrap();
+            }
+            // The rate stays if the size of the memory changes.
+            e.own_input(Own::Memory { kib: 256 }).unwrap();
+            for line in [
+                // MOV #1000,SP; MOV #100,@#LKS
+                &format!("mem deposit 1000 12706 1000 12737 100 177546 {wait}"),
+                // INC R4; RTI
+                "mem deposit 700 5204 2",
+                "mem deposit 100 700 340",
+                "cpu start 1000",
+            ] {
+                assert!(cmd(&mut e, line).ok);
+            }
+            let script = "expect x --steps 1060000\n";
+            e.set_script(Script::parse(&TABLE, "t", script).unwrap(), true);
+            serve(&mut e);
+            let name = format!("{rate:?}, {wait}");
+            assert_eq!(e.m.machine.cpu.registers()[4], ticks, "{name}");
+            assert_eq!(e.m.virtual_ns() / 1_000_000, ms, "{name}");
+            let late = e.own_input(Own::Rate { per_ms: 2_000 });
+            assert!(late.is_err(), "{name}");
+        }
+    }
+    let mut e = engine_on(choice, None, None);
+    for per_ms in [0, 1_000_001] {
+        assert!(e.own_input(Own::Rate { per_ms }).is_err(), "{per_ms}");
+    }
+}
+
+// A replay has the rate of its record.
+#[test]
+fn the_rate_is_in_the_record() {
+    let dir = test_dir("rate");
+    let path = dir.join("run.rec");
+    let mut e = engine(Some(path.clone()), None);
+    e.own_input(Own::Rate { per_ms: 30_000 }).unwrap();
+    // MOV #1000,SP; MOV #100,@#LKS; BR .; the handler INC R4; RTI
+    load(
+        &mut e,
+        &[
+            "mem deposit 1000 12706 1000 12737 100 177546 777",
+            "mem deposit 700 5204 2",
+            "mem deposit 100 700 340",
+            "cpu start 1000",
+        ],
+    );
+    let script = "expect x --steps 1060000\n";
+    e.set_script(Script::parse(&TABLE, "t", script).unwrap(), true);
+    serve(&mut e);
+    assert!(cmd(&mut e, "quit").ok);
+    let mut e = engine(None, Some(path));
+    serve(&mut e);
+    assert_eq!(e.m.machine.rate(), 30_000);
+    assert_eq!(e.m.machine.cpu.registers()[4], 2);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 // With `--pace normal`, the program gets 60 ticks for each second of the host. The ticks of

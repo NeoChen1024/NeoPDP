@@ -5,11 +5,12 @@ use crate::devregs::kw11l::{VECTOR, lks};
 
 /// The frequency of the line, in Hz.
 pub const LINE: u64 = 60;
-/// The units of the time in one second.
-const SECOND: u64 = 1_000_000;
+/// The instructions in a millisecond, if nothing else is set: one for each µs, as for the devices.
+const PER_MS: u64 = 1_000;
 
-#[derive(Default)]
 pub struct Kw11l {
+    /// The instructions in a millisecond of this clock. All other devices keep their time of 1 µs for an instruction.
+    pub(crate) per_ms: u64,
     /// The ticks so far. Tick `n` comes at `n` / LINE seconds.
     ticks: u64,
     /// The ticks come from outside (`Machine::line_tick`).
@@ -19,12 +20,25 @@ pub struct Kw11l {
     request: bool,
 }
 
+impl Default for Kw11l {
+    fn default() -> Self {
+        Kw11l {
+            per_ms: PER_MS,
+            ticks: 0,
+            outside: false,
+            monitor: false,
+            enable: false,
+            request: false,
+        }
+    }
+}
+
 impl Kw11l {
     pub(crate) fn next(&self) -> Time {
         if self.outside {
             return Time::MAX;
         }
-        (self.ticks + 1) * SECOND / LINE
+        (self.ticks + 1) * self.per_ms * 1000 / LINE
     }
 
     pub(crate) fn event(&mut self, now: Time) {

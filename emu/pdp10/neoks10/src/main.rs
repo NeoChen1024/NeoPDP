@@ -106,8 +106,6 @@ struct RunArgs {
     run: RunOptions,
     /// `--cpu`.
     cpu: Option<cpu::Kind>,
-    /// `--mips`, as instructions for each millisecond of virtual time.
-    per_ms: Option<u64>,
     /// `--ucycle-ns`.
     ucycle: Option<Increment>,
     checkpoint: Option<PathBuf>,
@@ -134,7 +132,6 @@ fn run_args(args: &[String]) -> Result<RunArgs, String> {
                 .ok_or_else(|| format!("{name} needs a file"))
         };
         match a.as_str() {
-            "--mips" => r.per_ms = Some(per_ms(it.next().map_or("", String::as_str))?),
             "--ucycle-ns" => {
                 let t = it.next().map_or("", String::as_str);
                 r.ucycle = Some(Increment::parse(t).map_err(|e| format!("--ucycle-ns {e}"))?);
@@ -157,9 +154,6 @@ fn run_args(args: &[String]) -> Result<RunArgs, String> {
     }
     r.run.check()?;
     let replay = r.run.replay.is_some();
-    if r.per_ms.is_some() && replay {
-        return Err("--mips with --replay is not possible: the record has the rate".into());
-    }
     if r.ucycle.is_some() && replay {
         return Err("--ucycle-ns with --replay is not possible: the record has it".into());
     }
@@ -169,31 +163,6 @@ fn run_args(args: &[String]) -> Result<RunArgs, String> {
         );
     }
     Ok(r)
-}
-
-/// `--mips N`: N instructions for each µs, with at most 3 decimals, as
-/// instructions for each millisecond.
-fn per_ms(s: &str) -> Result<u64, String> {
-    let bad = || format!("--mips \"{s}\": a number of 0.001 to 1000 with at most 3 decimals");
-    let (int, frac) = s.split_once('.').unwrap_or((s, ""));
-    let digits = |t: &str| t.bytes().all(|b| b.is_ascii_digit());
-    if int.is_empty() && frac.is_empty() || !digits(int) || !digits(frac) || frac.len() > 3 {
-        return Err(bad());
-    }
-    let int: u64 = if int.is_empty() {
-        0
-    } else {
-        int.parse().map_err(|_| bad())?
-    };
-    let frac: u64 = format!("{frac:0<3}").parse().map_err(|_| bad())?;
-    let n = int
-        .checked_mul(1000)
-        .and_then(|n| n.checked_add(frac))
-        .ok_or_else(bad)?;
-    if !(1..=input::MAX_PER_MS).contains(&n) {
-        return Err(bad());
-    }
-    Ok(n)
 }
 
 /// The time setting of the processor `kind`: the rate of the software
@@ -251,9 +220,9 @@ fn run(args: &[String]) -> Result<i32, String> {
     if !e.replaying() {
         let kind = a.cpu.or(cfg.machine.cpu).unwrap_or_default();
         e.own_input(Own::Cpu(kind))?;
-        let time = time_input(kind, a.per_ms, a.ucycle, &cfg.machine)?;
+        let time = time_input(kind, a.run.per_ms, a.ucycle, &cfg.machine)?;
         if a.checkpoint.is_some()
-            && (a.per_ms.or(cfg.machine.instructions_per_ms).is_some()
+            && (a.run.per_ms.or(cfg.machine.instructions_per_ms).is_some()
                 || a.ucycle.is_some()
                 || cfg.machine.ucycle_ns.is_some()
                 || !cfg.disk.is_empty()
@@ -352,31 +321,6 @@ fn run(args: &[String]) -> Result<i32, String> {
 #[cfg(test)]
 mod options {
     use super::*;
-
-    // --mips gives instructions for each µs with at most 3 decimals; the
-    // engine takes them for each ms.
-    #[test]
-    fn mips_are_read_as_instructions_for_each_millisecond() {
-        assert_eq!(per_ms("30"), Ok(30_000));
-        assert_eq!(per_ms("0.3"), Ok(300));
-        assert_eq!(per_ms(".25"), Ok(250));
-        assert_eq!(per_ms("1.5"), Ok(1500));
-        assert_eq!(per_ms("0.001"), Ok(1));
-        assert_eq!(per_ms("1000"), Ok(1_000_000));
-        for bad in [
-            "",
-            ".",
-            "0",
-            "0.0001",
-            "1000.001",
-            "-1",
-            "1e3",
-            "3,5",
-            "99999999999999999999",
-        ] {
-            assert!(per_ms(bad).is_err(), "{bad:?}");
-        }
-    }
 
     // The time setting belongs to its processor: --mips to the software
     // processor, --ucycle-ns to the model, and the model always has one

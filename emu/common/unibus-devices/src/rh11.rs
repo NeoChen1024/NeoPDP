@@ -198,10 +198,10 @@ pub struct Drive {
 }
 
 impl Drive {
-    fn new(kind: DriveType, file: File, read_only: bool) -> Self {
+    fn new(kind: DriveType, file: Option<File>, read_only: bool) -> Self {
         Self {
             kind,
-            file: Some(file),
+            file,
             read_only,
             function: 0,
             done_at: None,
@@ -354,7 +354,22 @@ impl Rh11 {
     }
 
     pub fn attach(&mut self, unit: usize, kind: DriveType, file: File, read_only: bool) {
-        self.drives[unit] = Some(Drive::new(kind, file, read_only));
+        self.drives[unit] = Some(Drive::new(kind, Some(file), read_only));
+    }
+
+    /// Puts drives without a disk before the last one with a disk, and removes the others. Such a drive answers, but it
+    /// is offline.
+    pub fn line_up(&mut self) {
+        let disk = |d: &Option<Drive>| d.as_ref().is_some_and(|d| d.file.is_some());
+        let end = self.drives.iter().rposition(disk).map_or(0, |n| n + 1);
+        for (n, drive) in self.drives.iter_mut().enumerate() {
+            if n >= end {
+                *drive = None;
+            } else if drive.is_none() {
+                *drive = Some(Drive::new(DriveType::Rp06, None, false));
+            }
+        }
+        self.update();
     }
 
     /// Takes the drive away.

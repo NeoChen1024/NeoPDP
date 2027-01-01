@@ -61,6 +61,8 @@ The UDA50 sits at address `17772150`, priority level 5, as in 2.11BSD `/etc/dtab
 - If the unit 3 has no image, `neokb11` puts an empty RD53 there at each start. Its contents are in the memory of the host, and only the blocks that the guest writes use memory. The disk ends with the program. `disk 3 detach` removes it.
 - A disk has no bad blocks and no replacement table, and the controller sends no error log messages. `emu/common/unibus-devices/src/uda50.rs` lists all differences.
 
+If a disk is on a drive of the RH70, the drives with lower numbers exist too, but they are offline. The `xp` driver of 2.11BSD needs this: it finds no drive if drive 0 does not exist. So an RP06 on unit 1 is `/dev/xp1`, also if unit 0 is an RA92.
+
 The TM11 sits at address `17772520`, vector `224`, priority level 5 **[manual]** (Peripherals Handbook, page 4-513). Because the TS11 occupies the same address and vector, the machine cannot include both. Tapes have no physical end-of-tape limit (`EOT` always reads 0); reading past the last record signals a bad-tape error.
 
 The DZ11 provides 8 serial lines at address `17760100` with vectors `300` and `304`, matching the first DZ11 when no other floating-space device precedes it **[manual]** (DZ11 User's Guide, EK-DZ110-UG-002, 3.1.1). Configuring `[dz11]` or running `dz line N listen` accepts Telnet connections; disconnected lines drop carrier. Because simulated time advances at 1 µs per instruction, 8 lines receiving concurrently at 9600 bps leave only 130 instructions per character, causing 2.11BSD to drop bytes and print `silo overflow`.

@@ -122,7 +122,7 @@ impl Machine {
     /// Starts the system on the disk of a unit.
     pub fn boot_disk(&mut self, unit: usize) -> Result<(), String> {
         let massbus = self.bus.massbus.drives.get(unit);
-        if massbus.is_some_and(Option::is_some) {
+        if massbus.is_some_and(|d| d.as_ref().is_some_and(|d| d.file.is_some())) {
             self.boot_massbus(unit)
         } else if self.bus.mscp.has(unit) {
             let block = self.bus.mscp.boot_block(unit);
@@ -227,6 +227,7 @@ impl Machine {
             DiskType::Rk05 => self.bus.disk.attach(unit, file, protect),
             DiskType::Massbus(kind) => {
                 self.bus.massbus.attach(unit, kind, file, protect);
+                self.bus.massbus.line_up();
                 Ok(())
             }
             DiskType::Mscp(kind) => {
@@ -239,6 +240,7 @@ impl Machine {
     pub fn detach_disk(&mut self, unit: usize) {
         self.bus.disk.detach(unit);
         self.bus.massbus.detach(unit);
+        self.bus.massbus.line_up();
         self.bus.mscp.detach(unit);
     }
 

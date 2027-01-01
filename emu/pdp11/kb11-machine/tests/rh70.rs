@@ -147,6 +147,35 @@ fn the_type_of_a_disk() {
     assert_eq!((ready(&mut m), kind(&mut m)), (Some(0), Some(0o20022)));
 }
 
+// The driver `xp` of 2.11BSD selects the drive 0 before each look for another one. If it does not exist, the error stays and
+// the driver finds no drive. So a drive without a disk exists before one with a disk: it is present (bit 8 of RMDS), and the medium
+// is not online (bit 12).
+#[test]
+fn a_drive_without_a_disk() {
+    const DS: u32 = 0o17_776_712;
+    let mut m = Machine::new(MEMORY);
+    let kind = Some(DiskType::Massbus(DriveType::Rp07));
+    let look = |m: &mut Machine, unit: u16| {
+        put(m, &[(CS2, 0o40), (CS2, unit)]);
+        let status = m.bus.read(DS).unwrap() & 0o10400;
+        (status, m.bus.read(CS2).unwrap() & 0o10000)
+    };
+    m.attach_disk(2, image("second", 4, None), false, kind)
+        .unwrap();
+    assert_eq!(look(&mut m, 0), (0o400, 0));
+    assert_eq!(look(&mut m, 1), (0o400, 0));
+    assert_eq!(look(&mut m, 2), (0o10400, 0));
+    assert_eq!(look(&mut m, 3).1, 0o10000, "no such drive");
+    assert!(m.boot_disk(1).is_err());
+    // An RA92 as the unit 1 does not change the RH70.
+    let mscp = Some(DiskType::Mscp(kb11_machine::MscpType::Ra92));
+    m.attach_disk(1, image("other", 4, None), false, mscp)
+        .unwrap();
+    assert_eq!(look(&mut m, 1), (0o400, 0));
+    m.detach_disk(2);
+    assert_eq!(look(&mut m, 0).1, 0o10000);
+}
+
 // The RESET instruction is an INIT on the bus: the commands stop (PH, page 4-388).
 #[test]
 fn a_reset() {

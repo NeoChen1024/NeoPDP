@@ -5,7 +5,7 @@ mod debugger;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 use kb11_machine::State;
@@ -190,7 +190,7 @@ fn cmd(e: &mut Engine, line: &str) -> Reply {
 
 /// Run to the end of a replay, or until the processor stops.
 fn serve(e: &mut Engine) {
-    let (tx, rx) = channel::<Request<Kb11>>();
+    let (tx, rx) = engine::requests::<Kb11>();
     drop(tx);
     e.serve(&rx);
     // The state can still be in the core in the PL. Each command also does this.
@@ -352,7 +352,7 @@ fn an_echo_on_a_terminal_line() {
     let dir = test_dir("dz");
     let record = dir.join("run.rec");
     let mut e = engine(Some(record.clone()), None);
-    let (tx, rx) = channel::<Request<Kb11>>();
+    let (tx, rx) = engine::requests::<Kb11>();
     e.requests = Some(tx.clone());
     e.dz_listen(2, "127.0.0.1:0").unwrap();
     let address = e.lines.address(2).unwrap();
@@ -376,7 +376,7 @@ fn an_echo_on_a_terminal_line() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-fn quit(tx: &Sender<Request<Kb11>>) {
+fn quit(tx: &engine::Requests<Kb11>) {
     let (reply, _) = channel();
     tx.send(Request::Command {
         call: TABLE.parse("quit").unwrap().unwrap(),
@@ -468,7 +468,7 @@ fn echo(kind: u8, from: u8, to: u8) -> Vec<u8> {
 fn the_network() {
     let mut e = engine(None, None);
     assert_eq!(cmd(&mut e, "slip show").text, "slip: not connected\n");
-    let (tx, rx) = channel();
+    let (tx, rx) = engine::requests();
     let interface = engine::config::Interface {
         address: None,
         forward: [("127.0.0.1:0".into(), 23)].into(),
@@ -514,7 +514,7 @@ fn the_ethernet() {
     let record = dir.join("run.rec");
     let mut e = engine(Some(record.clone()), None);
     assert_eq!(cmd(&mut e, "deuna show").text, "deuna: not connected\n");
-    let (tx, rx) = channel();
+    let (tx, rx) = engine::requests();
     let interface = engine::config::Interface {
         address: None,
         forward: Default::default(),
@@ -562,7 +562,9 @@ fn the_ethernet() {
             .unwrap()
             .output
             .push(frame);
-        e.distribute();
+        e.m.machine.bus.send_frames();
+        // The answer comes from the gateway, or from the NAT.
+        e.request(rx.recv_timeout(Duration::from_secs(5)).unwrap());
         step(e);
     };
     let bytes = |e: &Engine, address: usize, count: usize| -> Vec<u8> {
@@ -577,9 +579,6 @@ fn the_ethernet() {
         [&[0, 2], &gateway[..], &[10, 0, 2, 2]].concat()
     );
     output(&mut e, &gateway, [8, 0], &echo(8, 15, 2));
-    let answer = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-    e.request(answer);
-    step(&mut e);
     let frame = bytes(&e, 0o2300, 44);
     assert_eq!(frame[..14], [&station[..], &gateway, &[8, 0]].concat());
     assert_eq!(frame[14 + 12..], echo(0, 2, 15)[12..]);

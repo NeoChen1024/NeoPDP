@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::fs::File;
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::Sender;
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use engine::command::Table;
@@ -26,7 +26,7 @@ use crate::{chaos, checkpoint, image};
 pub type Engine = engine::Engine<Ks10>;
 pub type Input = engine::Input<Own>;
 pub type Request = engine::Request<Ks10>;
-pub type Requests = Sender<Request>;
+pub type Requests = engine::Requests<Ks10>;
 
 /// Ctrl-\\: the 8080 program leaves user mode with it and gives its prompt
 /// `KS10>` **[its]** (hcore.m80, `USER`, `CNBCK`). The high-level console
@@ -107,8 +107,8 @@ impl engine::Machine for Ks10 {
     const ESCAPES: &'static [u8] = &[ESCAPE, CONSOLE_ESCAPE];
     const QUIET: u64 = QUIET;
 
-    fn batch(&self) -> u64 {
-        10_000
+    fn batch(&self) -> Option<u64> {
+        Some(10_000)
     }
 
     fn count(&self) -> u64 {
@@ -123,7 +123,7 @@ impl engine::Machine for Ks10 {
         self.cpu.step()
     }
 
-    fn step_idle(&mut self, limit: u64) -> Result<u64, String> {
+    fn step_idle(&mut self, limit: u64, _: &AtomicBool) -> Result<u64, String> {
         self.cpu.step_idle(limit)
     }
 

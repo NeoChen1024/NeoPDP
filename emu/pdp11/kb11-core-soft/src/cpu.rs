@@ -213,12 +213,16 @@ impl Cpu {
     /// If a trap waits that the last instruction caused, or if the instructions are not to
     /// go on: then the next step is more than one instruction.
     pub fn waits(&self) -> bool {
+        self.pirq != 0 || self.waits_for_trap()
+    }
+
+    /// [`Cpu::waits`] without the program interrupt requests.
+    fn waits_for_trap(&self) -> bool {
         self.hold
             || self.mmu.trap
             || self.yellow
             || self.fpp.trap
             || self.trace
-            || self.pirq != 0
             || self.state != State::Run
     }
 
@@ -237,6 +241,16 @@ impl Cpu {
     /// The Program Interrupt Request register.
     pub fn program_requests(&self) -> u16 {
         self.pirq
+    }
+
+    /// The highest level of these requests, or 0.
+    pub fn program_level(&self) -> u8 {
+        (self.pirq >> 5 & 7) as u8
+    }
+
+    /// The highest level at which a device or the program requests an interrupt, or 0.
+    pub fn request(&self, bus: &impl Bus) -> u8 {
+        bus.request().max(self.program_level())
     }
 
     pub fn mapping(&self) -> Mapping {
@@ -295,7 +309,7 @@ impl Cpu {
     /// If the core can go on from here (docs/pdp11/core.md, "What is built"): no trap waits,
     /// and the PS and the memory management have no mode that it does not know.
     pub fn core_can(&self) -> bool {
-        !self.waits() && self.ps & PS_T == 0 && self.mode() != 2 && !self.mmu.maintenance()
+        !self.waits_for_trap() && self.ps & PS_T == 0 && self.mode() != 2 && !self.mmu.maintenance()
     }
 
     /// The state that the core changes, without the pages.
@@ -685,7 +699,7 @@ impl Cpu {
     /// The next step starts with a trap or an interrupt, if no device changes before it.
     pub fn trap_waits(&self, bus: &impl Bus) -> bool {
         let priority = (self.ps >> 5 & 7) as u8;
-        let level = bus.request().max((self.pirq >> 5 & 7) as u8);
+        let level = self.request(bus);
         !self.hold
             && (self.mmu.trap || self.yellow || self.fpp.trap || self.trace || level > priority)
     }
@@ -715,7 +729,7 @@ impl Cpu {
                 return false;
             }
             let priority = (self.ps >> 5 & 7) as u8;
-            let program = (self.pirq >> 5 & 7) as u8;
+            let program = self.program_level();
             let device = bus.request();
             let vector = if std::mem::take(&mut self.mmu.trap) {
                 VECTOR_MEMORY

@@ -4,8 +4,9 @@
 //! processor and the pages are in the core. After a stop, the PS reads them only if it needs
 //! them: [`Machine::sync`]. The devices and the time are always complete.
 
-use std::ops::{Deref, DerefMut};
+use std::ops::{Deref, DerefMut, RangeInclusive};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use kb11_core_soft::{Bus, IO_PAGE};
@@ -36,8 +37,12 @@ pub struct Counts {
     pub posted: u64,
     /// The instructions that the logic does not have.
     pub alone: u64,
+    /// The runs that [`Machine::step_idle`] ended early.
+    pub stopped: u64,
 }
 
+/// For a run that no other thread ends.
+static NEVER: AtomicBool = AtomicBool::new(false);
 const RESET: u16 = 5;
 /// MMR0. The core does the plain writes itself, and tells them later.
 const MMR0: u32 = 0o17_777_572;
@@ -50,11 +55,13 @@ const PATIENCE: Duration = Duration::from_secs(2);
 /// The most clocks of one command to a model, and the clocks without an instruction after
 /// which a model does not work.
 const CLOCKS: u64 = 1 << 20;
-/// The most instructions of one start: the core counts them in 16 bits.
-const LONGEST: Time = 0xFFFF;
-/// The pause between two looks for a loop that only waits. A look does up to 512 instructions
+/// The most instructions of one start: the registers have this number of bits for them.
+const LONGEST: Time = map::limit::INSTRUCTIONS.mask() as Time;
+/// The most idle time of one step, if no device has an event: the time of a WAIT has no other end.
+const REST: Time = 200_000;
+/// The pauses between two looks for a loop that only waits. A look does up to 512 instructions
 /// on the PS, which can take 1 ms, and the core does about 60 000 in this time.
-const LOOK_PAUSE: Time = 1 << 24;
+const LOOK_PAUSES: RangeInclusive<Time> = 1 << 16..=1 << 24;
 
 /// Bits of a word of CELLS.
 const CELL_READ: u32 = 1 << 16;
@@ -100,8 +107,17 @@ pub struct Machine {
     pub counts: Counts,
     clocks_at_start: (u64, u64),
     marks: Marks,
+    /// For a test with a model: the next run gets a STOP after this number of clocks.
+    pub stop_after: Option<u64>,
+    /// The core got a STOP in this run.
+    stopping: bool,
     /// The thread that runs the core polls it all the time. It takes a CPU of the board that Linux keeps free.
     takes_cpu: bool,
+}
+
+/// The number of instructions since the start of the core, from STATUS and DATA.
+fn done(status: u32, data: u32) -> u32 {
+    map::status::DONE_HIGH.get(status) << map::data::DONE.width | map::data::DONE.get(data)
 }
 
 /// The places at which the core stops for a debugger. The PS then does the instruction, and decides if the program stops
@@ -264,7 +280,7 @@ impl Machine {
             map: p.memory,
             _lock: p.lock,
         }));
-        m.set_look_pause(LOOK_PAUSE);
+        m.set_look_pauses(LOOK_PAUSES);
         let mut m = Machine {
             m,
             regs,
@@ -283,6 +299,8 @@ impl Machine {
             counts: Counts::default(),
             clocks_at_start: (0, 0),
             marks: Marks::default(),
+            stop_after: None,
+            stopping: false,
             takes_cpu: false,
         };
         for (register, word) in Marks::default().words() {
@@ -337,7 +355,7 @@ impl Machine {
 
     /// Waits until the core stops or has an access. Returns STATUS and DATA: the board reads them with one
     /// access.
-    fn wait(&mut self) -> R<(u32, u32)> {
+    fn wait(&mut self, waiting: &AtomicBool) -> R<(u32, u32)> {
         const {
             assert!(
                 map::DATA.offset == map::STATUS.offset + 4 && map::STATUS.offset.is_multiple_of(8)
@@ -348,7 +366,8 @@ impl Machine {
         let mut since = None;
         let mut polls = 0_u32;
         loop {
-            let model = self.regs.clock_until_stop(CLOCKS);
+            let clocks = self.stop_after.unwrap_or(CLOCKS);
+            let model = self.regs.clock_until_stop(clocks);
             let (s, data) = match model {
                 Some(s) => (s, None),
                 None => {
@@ -365,6 +384,11 @@ impl Machine {
             }
             if let Some(f) = self.regs.fault() {
                 return Err(f);
+            }
+            let test = model.is_some() && self.stop_after.take().is_some();
+            if !self.stopping && (test || waiting.load(Ordering::Relaxed)) {
+                self.write(map::CTRL, map::ctrl::STOP.mask());
+                self.stopping = true;
             }
             polls = polls.wrapping_add(1);
             if model.is_none() && !polls.is_multiple_of(4096) {
@@ -586,28 +610,45 @@ impl Machine {
     ///
     /// The machine is complete after it only for the devices, the time and the memory.
     /// [`Machine::sync`] completes it.
-    pub fn step_idle(&mut self, until: Time) -> R<(State, Time)> {
+    ///
+    /// It also ends if another thread sets `waiting`: the core stops after its next instruction.
+    pub fn step_idle(&mut self, until: Time, waiting: &AtomicBool) -> R<(State, Time)> {
         if std::mem::take(&mut self.takes_cpu) {
             // Without it the program only has less time if the board has other work.
             let _ = plio::mmio::take_isolated_cpu();
         }
         let printed = self.m.bus.console.output.len();
         let mut waited = 0;
-        while self.m.time() < until && self.m.bus.console.output.len() == printed {
+        while self.m.time() < until
+            && self.m.bus.console.output.len() == printed
+            && !waiting.load(Ordering::Relaxed)
+        {
             if self.m.look_is_due(until) {
                 self.sync();
             }
             if !self.away && (!self.m.cpu.core_can() || self.m.look_is_due(until)) {
                 self.sync_floating();
-                let (state, time) = self.m.step_idle(until);
                 self.counts.alone += 1;
+                // The core can go on after the first instruction that leaves it the rest.
+                if self.m.cpu.state() == State::Run && !self.m.cpu.core_can() {
+                    if self.m.step(until) == State::Halt {
+                        return Ok((State::Halt, waited));
+                    }
+                    continue;
+                }
+                let (state, time) = self.m.step_idle(until.min(self.m.time() + REST));
                 waited += time;
-                if state == State::Halt {
+                // Only an input or a tick goes on with a program that waits.
+                if state == State::Halt || self.m.idle() {
                     return Ok((state, waited));
                 }
                 continue;
             }
-            self.run(until)?;
+            // Up to the next look for a loop. If that one only waits for an event, up to the event.
+            let (now, look) = (self.m.time(), self.m.next_look());
+            let event = self.m.bus.quiet().max(now).saturating_add(1);
+            let end = if look > now { look } else { event };
+            self.run(until.min(end), waiting)?;
             if self.state() == State::Halt {
                 break;
             }
@@ -632,7 +673,7 @@ impl Machine {
             self.sync_floating();
             return Ok(self.m.step(until));
         }
-        self.run(until)?;
+        self.run(until, &NEVER)?;
         Ok(self.state())
     }
 
@@ -668,7 +709,7 @@ impl Machine {
             self.counts.alone += 1;
             return Ok(self.m.step_observed(until, split, observer));
         }
-        let Some((begun, vector)) = self.go(until)? else {
+        let Some((begun, vector)) = self.go(until, &NEVER)? else {
             return Ok(Some(self.state()));
         };
         self.sync_floating();
@@ -710,8 +751,8 @@ impl Machine {
 
     /// Runs the core up to the next event of a device, but not after the time `until`. If it
     /// stops for the PS, the PS does that instruction too.
-    fn run(&mut self, until: Time) -> R<()> {
-        let Some((begun, vector)) = self.go(until)? else {
+    fn run(&mut self, until: Time, waiting: &AtomicBool) -> R<()> {
+        let Some((begun, vector)) = self.go(until, waiting)? else {
             return Ok(());
         };
         // If the PS does the interrupt, the next instruction is another one.
@@ -741,7 +782,7 @@ impl Machine {
 
     /// Runs the core. `Some` says that the next instruction is for the PS, with true if the time of it began, and the
     /// interrupt before it.
-    fn go(&mut self, until: Time) -> R<Option<(bool, Option<Vector>)>> {
+    fn go(&mut self, until: Time, waiting: &AtomicBool) -> R<Option<(bool, Option<Vector>)>> {
         let start = self.m.time();
         self.answers.clear();
         // The events of the next instruction come before it.
@@ -753,14 +794,15 @@ impl Machine {
         let end = until.min(self.m.bus.quiet()).min(start + LONGEST);
         let mut limit = (end.max(start + 1) - start) as u32;
         barrier();
-        let level = u32::from(self.m.bus.request()) << map::ctrl::LEVEL.lsb;
+        let level = u32::from(self.m.cpu.request(&self.m.bus)) << map::ctrl::LEVEL.lsb;
         let most = limit << map::ctrl::LIMIT.lsb;
         self.write(map::CTRL, map::ctrl::RUN.mask() | level | most);
         self.panel[0] &= !map::panel::HOLD.mask();
         self.counts.starts += 1;
+        self.stopping = false;
         let mut vector = None;
         let (s, data) = loop {
-            let (s, data) = self.wait()?;
+            let (s, data) = self.wait(waiting)?;
             barrier();
             if map::status::STATE.get(s) != map::status::state::ACCESS {
                 break (s, data);
@@ -769,7 +811,7 @@ impl Machine {
         };
         self.status = s;
         (self.away, self.floating_away) = (true, true);
-        let done = map::data::DONE.get(data);
+        let done = done(s, data);
         if let Some(f) = self.regs.fault() {
             return Err(f);
         }
@@ -784,9 +826,11 @@ impl Machine {
             .bus
             .set_time(start + Time::from(done) + Time::from(begun));
         if map::status::STATE.get(s) == map::status::state::LIMIT {
-            return match done == limit {
-                true => Ok(None),
-                false => Err(format!("a stop after {done} of {limit} instructions")),
+            let early = done < limit;
+            self.counts.stopped += u64::from(early);
+            return match early && !(self.stopping && done != 0) {
+                false => Ok(None),
+                true => Err(format!("a stop after {done} of {limit} instructions")),
             };
         }
         self.sync_processor();
@@ -819,7 +863,7 @@ impl Machine {
     ) {
         use map::status as st;
         self.counts.accesses += 1;
-        let done = map::data::DONE.get(data);
+        let done = done(s, data);
         let now = start + Time::from(done) + 1;
         self.m.bus.set_time(now);
         self.take_posted(s);
@@ -832,9 +876,14 @@ impl Machine {
         let answer = match st::KIND.get(s) {
             st::kind::VECTOR => {
                 let level = self.m.bus.request();
-                let v = self.m.bus.acknowledge(level);
-                *vector = Some((done, v));
-                Some(v)
+                // The program takes its own request away, and until then the interrupt can come again before each
+                // instruction. `kb11-core-soft` has a limit for that, so it does this interrupt. The core can have done
+                // one of a device just before it.
+                *vector = None;
+                if level > self.m.cpu.program_level() {
+                    *vector = Some((done, self.m.bus.acknowledge(level)));
+                }
+                vector.map(|v| v.1)
             }
             st::kind::WRITE => {
                 let word = map::data::WORD.get(data) as u16;
@@ -871,7 +920,7 @@ impl Machine {
             self.write(map::LIMIT, new);
         }
         barrier();
-        let level = u32::from(self.m.bus.request()) << map::reply::LEVEL.lsb;
+        let level = u32::from(self.m.cpu.request(&self.m.bus)) << map::reply::LEVEL.lsb;
         self.write(
             map::REPLY,
             match answer {

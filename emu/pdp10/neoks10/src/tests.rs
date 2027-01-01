@@ -94,7 +94,7 @@ fn record_and_replay() {
     assert_ne!(w32, W36::ZERO, "the 8080 gave a key");
     drop(a);
     let mut b = engine(options(None, Some(rec))).unwrap();
-    let (tx, rx) = std::sync::mpsc::channel::<Request>();
+    let (tx, rx) = engine::requests::<Ks10>();
     drop(tx);
     b.serve(&rx);
     assert_eq!(b.m.soft().count, count);
@@ -637,7 +637,7 @@ fn a_run_from_a_checkpoint_replays() {
     assert!(text.contains("\"path\":\"a.ckpt\""), "{text}");
     assert!(text.contains(&sha256_file(&dir.join("a.ckpt")).unwrap()));
     let mut c = engine(options(None, Some(rec))).unwrap();
-    let (tx, rx) = std::sync::mpsc::channel::<Request>();
+    let (tx, rx) = engine::requests::<Ks10>();
     drop(tx);
     c.serve(&rx);
     assert_eq!((c.m.count(), state_hash(&c)), (count, hash));
@@ -649,7 +649,7 @@ fn a_run_from_a_checkpoint_replays() {
     )
     .unwrap();
     let mut d = engine(options(None, Some(lost))).unwrap();
-    let (tx, rx) = std::sync::mpsc::channel::<Request>();
+    let (tx, rx) = engine::requests::<Ks10>();
     drop(tx);
     d.serve(&rx);
     assert_eq!(d.exit, 1);
@@ -836,7 +836,7 @@ fn replay_checks_the_image() {
     assert!(text.contains(&sha256_file(&tape).unwrap()), "{text}");
     let replay = || {
         let mut b = engine(options(None, Some(rec.clone()))).unwrap();
-        let (tx, rx) = std::sync::mpsc::channel::<Request>();
+        let (tx, rx) = engine::requests::<Ks10>();
         drop(tx);
         b.serve(&rx);
         (b.exit, b.images[1][0].is_some())
@@ -872,7 +872,7 @@ fn the_processor_and_the_rate_are_in_the_record() {
     a.input(Input::Quit).unwrap();
     drop(a);
     let mut b = engine(options(None, Some(rec.clone()))).unwrap();
-    let (tx, rx) = std::sync::mpsc::channel::<Request>();
+    let (tx, rx) = engine::requests::<Ks10>();
     drop(tx);
     b.serve(&rx);
     assert_eq!(
@@ -980,7 +980,7 @@ fn a_record_of_the_model_replays_at_its_ucycle_ns() {
         let second = text.lines().nth(1).unwrap_or_default();
         assert!(second.contains("ucycle_ns"), "{t}: {text}");
         let mut b = engine(options(None, Some(rec))).unwrap();
-        let (tx, rx) = std::sync::mpsc::channel::<Request>();
+        let (tx, rx) = engine::requests::<Ks10>();
         drop(tx);
         b.serve(&rx);
         let (q, _, _, _) = b.m.machine_state().unwrap();
@@ -1143,7 +1143,7 @@ fn the_control_ram_loads_from_a_file_and_replays() {
     );
 
     let mut b = engine(options(None, Some(dir.join("run.rec")))).unwrap();
-    let (tx, rx) = std::sync::mpsc::channel::<Request>();
+    let (tx, rx) = engine::requests::<Ks10>();
     drop(tx);
     b.serve(&rx);
     assert_eq!(b.exit, 0);
@@ -1193,7 +1193,7 @@ fn cmd(e: &mut Engine, line: &str) -> Reply {
 /// expects another stop sets a stop count as a limit, so that a stop
 /// that does not come fails the test and does not hang it.
 fn run_to_stop(e: &mut Engine) {
-    let (tx, rx) = std::sync::mpsc::channel::<Request>();
+    let (tx, rx) = engine::requests::<Ks10>();
     drop(tx);
     e.serve(&rx);
 }
@@ -1391,7 +1391,7 @@ fn dz_connection() {
     std::fs::create_dir_all(&dir).unwrap();
     let rec = dir.join("run.rec");
     let mut e = engine(options(Some(rec.clone()), None)).unwrap();
-    let (tx, rx) = std::sync::mpsc::channel::<Request>();
+    let (tx, rx) = engine::requests::<Ks10>();
     e.requests = Some(tx.clone());
     e.dz_listen(3, "127.0.0.1:0").unwrap();
     let addr = e.lines.address(3).unwrap();
@@ -1542,7 +1542,7 @@ fn chaosnet_message_and_answer() {
         e.own_input(Own::Deposit { space, addr, word }).unwrap();
     }
     let hosts = BTreeMap::from([(0o177003, host.local_addr().unwrap().to_string())]);
-    let (tx, rx) = std::sync::mpsc::channel();
+    let (tx, rx) = engine::requests();
     e.m.chaos_open(Some("127.0.0.1:0"), &hosts, false, tx)
         .unwrap();
     e.own_input(Own::Start {
@@ -1577,7 +1577,7 @@ fn chaosnet_message_and_answer() {
     assert_eq!(want.1, 0o4321);
     drop(e);
     let mut b = engine(options(None, Some(rec))).unwrap();
-    let (tx, rx) = std::sync::mpsc::channel::<Request>();
+    let (tx, rx) = engine::requests::<Ks10>();
     drop(tx);
     b.serve(&rx);
     assert_eq!(end(&mut b), want);
@@ -1630,7 +1630,7 @@ fn a_datagram_replays() {
     assert_eq!(want.1, 0x4501_0203 << 4);
     drop(e);
     let mut b = engine(options(None, Some(rec))).unwrap();
-    let (tx, rx) = std::sync::mpsc::channel::<Request>();
+    let (tx, rx) = engine::requests::<Ks10>();
     drop(tx);
     b.serve(&rx);
     assert_eq!(end(&mut b), want);

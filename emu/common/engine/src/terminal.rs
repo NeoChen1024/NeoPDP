@@ -9,7 +9,7 @@
 
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 
 use crossterm::event::{Event, KeyEvent, KeyEventKind};
@@ -20,7 +20,7 @@ use reedline::{
 };
 
 use crate::command::{Table, Units};
-use crate::{Call, Command, Machine, Out, Reply, Request};
+use crate::{Call, Command, Machine, Out, Reply, Request, Requests};
 
 /// Ctrl-], an escape character of all machines (docs/pdp10/emulator.md, design
 /// decision 3).
@@ -86,7 +86,7 @@ pub fn prompt(name: &str) -> DefaultPrompt {
 }
 
 /// Ask the engine and wait for the reply.
-fn ask<M: Machine>(tx: &Sender<Request<M>>, call: Call<M::Command>) -> Reply {
+fn ask<M: Machine>(tx: &Requests<M>, call: Call<M::Command>) -> Reply {
     let (rtx, rrx) = channel();
     if tx
         .send(Request::Command {
@@ -103,7 +103,7 @@ fn ask<M: Machine>(tx: &Sender<Request<M>>, call: Call<M::Command>) -> Reply {
         .unwrap_or_else(|_| Reply::err("no reply"))
 }
 
-fn units<M: Machine>(tx: &Sender<Request<M>>) -> Units {
+fn units<M: Machine>(tx: &Requests<M>) -> Units {
     let (utx, urx) = channel();
     let _ = tx.send(Request::Units(utx));
     urx.recv().unwrap_or_default()
@@ -204,7 +204,7 @@ fn say(t: &str) {
 /// The terminal loop. Returns when the operator quits or the machine
 /// thread ends. One reader: crossterm reads the keys in both modes, so
 /// that no key waits in a buffer of the other mode.
-pub(crate) fn run<M: Machine>(tx: Sender<Request<M>>, ended: &AtomicBool) {
+pub(crate) fn run<M: Machine>(tx: Requests<M>, ended: &AtomicBool) {
     // Raw mode before the first CTY output, so that the terminal does not
     // change its line ends.
     if crossterm::terminal::enable_raw_mode().is_err() {
@@ -259,7 +259,7 @@ pub(crate) fn run<M: Machine>(tx: Sender<Request<M>>, ended: &AtomicBool) {
 /// is in raw mode also while a command runs, so that Ctrl-C and Ctrl-\
 /// (SIGQUIT) do not stop the program.
 fn command_mode<M: Machine>(
-    tx: &Sender<Request<M>>,
+    tx: &Requests<M>,
     ed: &mut Reedline,
     prompt: &DefaultPrompt,
     shared: &Mutex<Units>,

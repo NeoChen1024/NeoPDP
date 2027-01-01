@@ -183,6 +183,10 @@ pub struct Unibus {
     pub tape: Tm11,
     /// The interface to an Ethernet, if the machine has one.
     pub ethernet: Option<Deuna>,
+    /// Takes each frame of the DEUNA at once, while the processor still waits for the device.
+    pub network: Option<Box<dyn FnMut(Vec<u8>) + Send>>,
+    /// The frames that the DEUNA sent, for the front panel.
+    pub frames_sent: u32,
     /// The multiplexer for terminals.
     multiplexer: Dz11,
     /// The caller of [`Unibus::lines`] can have changed it since the last event.
@@ -214,6 +218,8 @@ impl Unibus {
             mscp: Uda50::new(ONE_SECOND),
             tape: Tm11::default(),
             ethernet: None,
+            network: None,
+            frames_sent: 0,
             multiplexer: Dz11::new(ONE_SECOND),
             lines_changed: false,
             cache_control: 0,
@@ -429,6 +435,17 @@ impl Unibus {
         self.next = self.now;
     }
 
+    /// Gives the frames of the DEUNA to the network. Without one, they are lost.
+    pub fn send_frames(&mut self) {
+        let Some(d) = &mut self.ethernet else { return };
+        for frame in d.output.drain(..) {
+            self.frames_sent = self.frames_sent.wrapping_add(1);
+            if let Some(send) = &mut self.network {
+                send(frame);
+            }
+        }
+    }
+
     /// A tick of the line clock from outside.
     pub(crate) fn line_tick(&mut self) {
         self.clock.tick();
@@ -494,6 +511,7 @@ impl Unibus {
                     if let Some(d) = &mut self.ethernet {
                         d.event(now, &mut UnibusMemory(&mut self.memory));
                     }
+                    self.send_frames();
                 }
                 Device::Multiplexer => self.multiplexer.event(now),
             }

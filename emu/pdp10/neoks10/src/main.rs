@@ -15,7 +15,6 @@ mod panel;
 mod tests;
 
 use std::path::PathBuf;
-use std::sync::mpsc::channel;
 
 use config::{Config, MachineCfg};
 use engine::program::{self, Front, RunOptions};
@@ -284,7 +283,7 @@ fn run(args: &[String]) -> Result<i32, String> {
     if let Some(p) = &a.run.script {
         e.set_script(Script::load(&cmd::TABLE, p)?, true);
     }
-    let requests = channel();
+    let requests = engine::requests();
     // The DZ11 listeners, the Chaosnet and the IMP send their requests through this channel.
     if a.run.takes_requests(connections) && !e.replaying() {
         let tx = &requests.0;

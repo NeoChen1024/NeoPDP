@@ -67,6 +67,8 @@ pub enum Event {
     Store(Store),
     /// The core waits for [`Bench::answer`].
     Request(Request),
+    /// The core got the input of [`Bench::stop_at`].
+    Stop,
     /// The clocks, and if the last instruction was SPL.
     End(Cause, u64, bool),
 }
@@ -269,6 +271,11 @@ impl Bench {
         self.input.flush().map_err(text)
     }
 
+    /// The next run gets the input `stop` in this clock, if it is that long.
+    pub fn stop_at(&mut self, clock: u64) -> R<()> {
+        self.send(format_args!("x {clock:x}\n"))
+    }
+
     pub fn answer(&mut self, word: u16, error: bool, level: u8) -> R<()> {
         self.send(format_args!("a {word:x} {:x} {level:x}\n", u8::from(error)))?;
         self.input.flush().map_err(text)
@@ -288,6 +295,7 @@ impl Bench {
         let kind = words.next().unwrap_or("");
         let mut next = || number(words.next());
         Ok(match kind {
+            "x" => Event::Stop,
             "r" => {
                 let count = next()? as u8;
                 let interrupt = next()? != 0;

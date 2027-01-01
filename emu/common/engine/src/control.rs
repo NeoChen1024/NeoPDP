@@ -9,13 +9,13 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Sender, channel, sync_channel};
+use std::sync::mpsc::{channel, sync_channel};
 
 use reedline::Signal;
 use serde_json::Value;
 
 use crate::command::{UNITS, Units, quote};
-use crate::{Call, Command, Machine, Reply, Request, relative, terminal};
+use crate::{Call, Command, Machine, Reply, Request, Requests, relative, terminal};
 
 /// The name of the socket in the directory of a run: `neoks10.sock`.
 pub fn socket_name<M: Machine>() -> String {
@@ -46,7 +46,7 @@ fn short(path: &Path) -> PathBuf {
 
 /// Listen on `path`. A socket file of a program that has ended is
 /// removed; a socket that answers is an error.
-pub fn listen<M: Machine>(path: &Path, tx: Sender<Request<M>>) -> Result<(), String> {
+pub fn listen<M: Machine>(path: &Path, tx: Requests<M>) -> Result<(), String> {
     let p = short(path);
     if let Ok(md) = std::fs::symlink_metadata(&p) {
         if !md.file_type().is_socket() {
@@ -80,7 +80,7 @@ pub fn remove(path: &Path) {
 
 /// The machine waits for a connection. The end of the connection ends this too.
 struct Hold<'a, M: Machine> {
-    tx: &'a Sender<Request<M>>,
+    tx: &'a Requests<M>,
     on: bool,
 }
 
@@ -103,7 +103,7 @@ impl<M: Machine> Drop for Hold<'_, M> {
     }
 }
 
-fn serve<M: Machine>(s: UnixStream, tx: Sender<Request<M>>) {
+fn serve<M: Machine>(s: UnixStream, tx: Requests<M>) {
     let Ok(mut w) = s.try_clone() else { return };
     let mut from = 0usize;
     let mut hold = Hold { tx: &tx, on: false };
@@ -152,7 +152,7 @@ fn serve<M: Machine>(s: UnixStream, tx: Sender<Request<M>>) {
 /// The connection of a front panel (docs/common/front-panel.md, "The frames"): the
 /// reply gives the signals, then each line is one frame, with two
 /// hexadecimal digits for the share of time of each lamp.
-fn panel<M: Machine>(mut w: UnixStream, tx: &Sender<Request<M>>) {
+fn panel<M: Machine>(mut w: UnixStream, tx: &Requests<M>) {
     let (ftx, frames) = sync_channel(4);
     let (rtx, filtered) = channel();
     let sent = tx.send(Request::Panel(ftx, rtx)).is_ok();

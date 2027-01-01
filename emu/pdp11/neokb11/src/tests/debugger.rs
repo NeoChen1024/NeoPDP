@@ -34,7 +34,7 @@ fn debug(name: &str, choice: Choice, lines: &[&str], f: impl FnOnce(&mut Kdb, &P
     let dir = test_dir(&format!("{name}-{:?}", choice.kind));
     std::fs::write(dir.join("program"), program_file()).unwrap();
     let socket = dir.join("sock");
-    let (tx, rx) = channel();
+    let (tx, rx) = engine::requests();
     control::listen::<Kb11>(&socket, tx).unwrap();
     let machine = std::thread::spawn(move || engine_on(choice, None, None).serve(&rx));
     let mut kdb = Kdb::connect(&socket, None).unwrap();

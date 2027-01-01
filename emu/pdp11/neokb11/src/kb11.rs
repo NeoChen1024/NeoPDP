@@ -2,7 +2,8 @@
 
 use std::fs::File;
 use std::path::Path;
-use std::sync::mpsc::Sender;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use engine::command::Table;
@@ -11,7 +12,7 @@ use engine::ethernet::Action;
 use engine::nat::{self, Nat, Network};
 use engine::program::MAX_PER_MS;
 use engine::terminal::ESCAPE;
-use engine::{Dz11, Kind, Reply, Work};
+use engine::{Dz11, Kind, Reply, Requests, Work};
 use front_panel::{Layout, MAX_LAMPS};
 use kb11_machine::{Cycle, DiskType, LINE, MEMORY_MAX, MscpType, State};
 use kb11_panel::table::{ETHERNET, LAMPS, LAYOUT, LINES, SLIP};
@@ -36,8 +37,12 @@ const ETHERNET_MTU: usize = 1500;
 pub enum Datagram {
     Slip(Vec<u8>),
     Ethernet(Vec<u8>),
+    /// A complete frame for the DEUNA: an answer of the gateway itself.
+    Frame(Vec<u8>),
 }
 
+/// The most instructions of a step with the stops of a debugger.
+const DEBUG_STEP: u64 = 100_000;
 /// The characters that can wait at the second DL11. More datagrams are lost.
 const LINE_QUEUE: usize = 32 * 1024;
 
@@ -113,7 +118,7 @@ pub struct Kb11 {
     /// The network on the second DL11.
     slip: Option<Slip>,
     /// The network of the DEUNA.
-    ethernet: Option<(Network, Nat)>,
+    ethernet: Option<(Network, Arc<Nat>)>,
 }
 
 /// The ticks of the line since the processor started.
@@ -155,7 +160,7 @@ impl Kb11 {
     pub fn slip_open(
         &mut self,
         interface: &Interface,
-        requests: Sender<Request>,
+        requests: Requests<Kb11>,
     ) -> Result<String, String> {
         let network = interface.network("slip", slip::ADDRESS, slip::MTU)?;
         let give = move |d| requests.send(Request::Machine(Datagram::Slip(d))).is_ok();
@@ -178,39 +183,26 @@ impl Kb11 {
     pub fn ethernet_open(
         &mut self,
         interface: &Interface,
-        requests: Sender<Request>,
+        requests: Requests<Kb11>,
     ) -> Result<String, String> {
         let network = Self::ethernet_network(interface)?;
+        let answers = requests.clone();
         let give = move |d| {
-            requests
-                .send(Request::Machine(Datagram::Ethernet(d)))
-                .is_ok()
+            let datagram = Datagram::Ethernet(d);
+            requests.send(Request::Machine(datagram)).is_ok()
         };
         let nat = Nat::open(network, &interface.forwards(), give)?;
         let t = nat.describe(&network);
-        self.ethernet = Some((network, nat));
-        Ok(t)
-    }
-
-    /// The frames of the DEUNA go to the gateway. The result is its answers.
-    fn ethernet_output(&mut self) -> Vec<Vec<u8>> {
-        let Some(deuna) = &mut self.machine.bus.ethernet else {
-            return Vec::new();
-        };
-        let frames = std::mem::take(&mut deuna.output);
-        let Some((network, nat)) = &self.ethernet else {
-            return Vec::new();
-        };
-        let mut answers = Vec::new();
-        for frame in frames {
-            self.panel.note(ETHERNET, 1);
-            match network.arrives(&frame) {
-                Action::Send(datagram) => nat.send(datagram),
-                Action::Answer(frame) => answers.push(frame),
-                Action::Nothing => {}
+        let nat = Arc::new(nat);
+        self.ethernet = Some((network, nat.clone()));
+        self.machine.bus.network = Some(Box::new(move |frame| match network.arrives(&frame) {
+            Action::Send(datagram) => nat.send(datagram),
+            Action::Answer(frame) => {
+                let _ = answers.send(Request::Machine(Datagram::Frame(frame)));
             }
-        }
-        answers
+            Action::Nothing => {}
+        }));
+        Ok(t)
     }
 
     /// As after a stop of the host for the time `d`.
@@ -266,7 +258,7 @@ impl engine::Machine for Kb11 {
     const ESCAPES: &'static [u8] = &[ESCAPE];
     const QUIET: u64 = 200_000;
 
-    fn batch(&self) -> u64 {
+    fn batch(&self) -> Option<u64> {
         self.machine.batch()
     }
 
@@ -295,10 +287,11 @@ impl engine::Machine for Kb11 {
     }
 
     #[inline]
-    fn step_idle(&mut self, limit: u64) -> Result<u64, String> {
+    fn step_idle(&mut self, limit: u64, waiting: &AtomicBool) -> Result<u64, String> {
         if self.debugger.stops.on() {
             let (start, waited) = (self.machine.time(), self.machine.cpu.state() == State::Wait);
-            let state = self.step_with_stops(limit)?;
+            // The stops of a debugger do not look at `waiting`, so each step is short.
+            let state = self.step_with_stops(limit.min(start + DEBUG_STEP))?;
             let idle = if waited {
                 self.machine.time() - start
             } else {
@@ -306,7 +299,7 @@ impl engine::Machine for Kb11 {
             };
             return self.stop(state).map(|()| idle);
         }
-        let (state, idle) = self.machine.step_idle(limit)?;
+        let (state, idle) = self.machine.step_idle(limit, waiting)?;
         self.stop(state).map(|()| idle)
     }
 
@@ -337,6 +330,13 @@ impl engine::Machine for Kb11 {
 
     fn wake(&mut self) {
         self.machine.wake();
+    }
+
+    fn wake_for(&mut self, input: &Input) {
+        match input {
+            Input::Machine(Own::Frame(_) | Own::Slip(_)) => self.machine.look_after_event(),
+            _ => self.wake(),
+        }
     }
 
     fn output(&self) -> &[u8] {
@@ -662,6 +662,7 @@ impl engine::Machine for Kb11 {
                 };
                 Own::Frame(network.frame(deuna.address(), &d))
             }
+            Datagram::Frame(frame) => Own::Frame(frame),
         };
         let _ = e.own_input(input);
     }
@@ -673,9 +674,6 @@ impl engine::Machine for Kb11 {
                 e.m.panel.note(SLIP, 1);
                 s.nat.send(d);
             }
-        }
-        for frame in e.m.ethernet_output() {
-            let _ = e.own_input(Own::Frame(frame));
         }
     }
 

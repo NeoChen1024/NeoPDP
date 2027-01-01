@@ -43,6 +43,7 @@ module kb11_core
     output logic [31:0] get_data,
     input  logic        run,
     input  logic [31:0] limit,       // the number of instructions. An interrupt is not one
+    input  logic        stop,        // the next instruction is the last one. It stays up to the stop
     input  break_t      breaks[BREAKS],
     input  watch_t      watches[WATCHES],
     output logic        stopped,
@@ -1911,7 +1912,10 @@ module kb11_core
   assign s_at = safe[4:0];
   assign s_at1 = s_at + 5'd1;
   assign safe_here = safe != tail;
-  assign at_limit = safe == safe_end && safe_count == limit;
+  // `stop` can come at any time, also in the middle of an interrupt whose device has given its vector. So
+  // it counts only at the end of an instruction, where `limit` also does.
+  logic stop_here;
+  assign at_limit = safe == safe_end && (safe_count == limit || stop_here);
   // The software does a return to a program with the T bit, or to the mode that does not exist.
   logic wrong_return;
   assign wrong_return = return_of[s_at] && !wait_load[s_at] &&
@@ -1937,7 +1941,7 @@ module kb11_core
   assign safe_go[0] = state == S_RUN && !fence && !at_limit && complete[0] && !wrong_return &&
       !(register_of[s_at] && !reg_checked);
   assign safe_go[1] = safe_go[0] && complete[1] && !register_of[s_at] && !register_of[s_at1] && !trap_of[s_at1] && !return_of[s_at1] &&
-      !safe_new && !(last_of[s_at] && (safe_code || safe_wrong || safe_count + 32'd1 == limit));
+      !safe_new && !(last_of[s_at] && (safe_code || safe_wrong || safe_count + 32'd1 == limit || stop));
 
   // Two places end in each clock, but only one branch. After a last place, there is no part of an
   // instruction, so that the state in the record is that after an instruction.
@@ -2045,6 +2049,7 @@ module kb11_core
       if (last_of[s_at]) begin
         safe_end <= safe + 6'd1;
         safe_count <= safe_count + 32'(!k_interrupt);
+        stop_here <= stop && !k_interrupt;
         {code_seen, new_seen} <= '0;
         if (safe_code) {fence, fence_code} <= '1;
         if (safe_new) {fence, fence_go} <= '1;
@@ -2059,6 +2064,7 @@ module kb11_core
       if (last_of[s_at1]) begin
         safe_end <= safe + 6'd2;
         safe_count <= safe_count + 32'(!k_interrupt) + 32'(last_of[s_at]);
+        stop_here <= stop && !k_interrupt;
         code_seen <= 1'b0;
         if (code) {fence, fence_code} <= '1;
         if (wrong_valid && wrong_num == safe + 6'd1) fence <= 1'b1;
@@ -2126,6 +2132,7 @@ module kb11_core
           stopped <= 1'b0;
           cause <= STOP_NONE;
           safe_count <= '0;
+          stop_here <= 1'b0;
           count <= '0;
         end
       end

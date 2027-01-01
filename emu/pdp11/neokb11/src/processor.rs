@@ -3,6 +3,7 @@
 
 use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 
 use kb11_core_pl::Marks;
 use kb11_machine::{Machine, State, Time};
@@ -63,12 +64,16 @@ impl Processor {
     }
 
     #[inline]
-    pub fn step_idle(&mut self, until: Time) -> Result<(State, Time), String> {
+    pub fn step_idle(
+        &mut self,
+        until: Time,
+        waiting: &AtomicBool,
+    ) -> Result<(State, Time), String> {
         match self {
             Self::Soft(m) => Ok(m.step_idle(until)),
             Self::Pl(m) => {
                 m.set_marks(Marks::default());
-                m.step_idle(until)
+                m.step_idle(until, waiting)
             }
         }
     }
@@ -96,11 +101,11 @@ impl Processor {
         }
     }
 
-    /// The instructions between two looks at the requests and the input: some milliseconds.
-    pub fn batch(&self) -> u64 {
+    /// As `engine::Machine::batch`. The engine can stop the core in the PL at any time.
+    pub fn batch(&self) -> Option<u64> {
         match self {
-            Self::Soft(_) => 1000,
-            Self::Pl(_) => 200_000,
+            Self::Soft(_) => Some(1000),
+            Self::Pl(_) => None,
         }
     }
 

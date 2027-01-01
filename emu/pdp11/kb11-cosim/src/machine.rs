@@ -331,7 +331,9 @@ impl<'a, B: Words> Machine<'a, B> {
 
     /// If the core can go on from here. The rest is work of the PS.
     pub fn core_can(&self) -> bool {
-        self.cpu.core_can()
+        // `kb11-core-soft` does an interrupt of a device and one of the program in one step, and the core does not. The test
+        // of the driver (kb11-core-pl) has these.
+        self.cpu.core_can() && self.cpu.program_level() == 0
     }
 
     /// The descriptor of page `n`, in the order of the core.

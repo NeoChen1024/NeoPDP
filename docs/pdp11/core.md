@@ -150,10 +150,10 @@ The comparisons did not change the clock: the setup slack stayed within 0.1 ns (
 
 **Real-code samples.** `make perf-core-pdp11` runs Verilator samples of the Unix V5 and 2.11BSD workloads with lockstep comparison, reporting IPC and stop causes. On full board sessions with warm caches (see "The speed on the board" below), the core reaches 0.91 IPC on Unix V5 kernel build and 0.82 IPC on the 2.11BSD session (excluding PS waits), or 95% and 89% of the simplified performance model (`0.963` / `0.922`). Cold-cache Verilator samples run lower (`0.817` / `0.748`, **[measured]** 2026-12-29), with remaining loss versus the idealized model coming from branch mispredictions and load replays (16 / 14 mispredictions, 7 / 6 late R-stage redirects, and 73 / 37 load replays per 1,000 instructions).
 
-**The clock.** **[measured]** 2027-01-01, Vivado 2025.2.1 (`make synth-pdp11`, complete core with FP11-C FPU and HDMI front panel at 100 MHz):
+**The clock.** **[measured]** 2027-01-02, Vivado 2025.2.1 (`make synth-pdp11`, complete core with FP11-C FPU and HDMI front panel at 100 MHz):
 
-- Utilization: 33,203 LUTs (621 for the HDMI front panel), 14,599 registers, 45 RAMB36, 19 RAMB18, and 8 DSP blocks.
-- Setup slack at 10 ns: `+0.016 ns` for speed grade `-1`, `+1.734 ns` for speed grade `-2`; hold timing passes for `-1`.
+- Utilization: 33,962 LUTs (621 for the HDMI front panel), 14,683 registers, 45 RAMB36, 19 RAMB18, and 8 DSP blocks.
+- Setup slack at 10 ns: `0.000 ns` for speed grade `-1`, `+1.705 ns` for speed grade `-2`; hold timing passes for `-1`.
 
 **The speed grade.** The PYNQ-Z2 carries a `-1` part. Design decision (2026-12-29): Vivado optimizes for `-1`, hold timing must pass for `-1`, and setup signoff uses `-2`. This preserves timing headroom for microarchitecture features while still keeping paths close to `-1` limits. `build.sh` reports both slacks.
 
@@ -214,12 +214,14 @@ Measured execution latencies in `kb11_fpu.sv` (from dispatch to result, counted 
 The PS/PL boundary follows NeoKS10 ([`../pdp10/core.md`](../pdp10/core.md), "PS integration"). `kb11-machine` runs all devices and timing, `kb11-core-soft` handles fallback instructions, and `kb11-core-pl` drives the hardware (selected via `neokb11 --cpu pl`, or `--pl-model FILE` for Verilator). [`regmap.md`](regmap.md) defines the register interface.
 
 - **Time.** Instruction count drives device timing, identical to `kb11-core-soft`. The PS programs an instruction limit up to the next scheduled device event, handles the event when the core stops, and resumes the core. Both CPUs therefore fire device events at identical instructions and share compatible recordings.
+- **Stop from outside.** `LIMIT` is only for events whose instruction is known in advance: a device event or the next probe for an idle loop. It has 24 bits, so a run without such an event can have 16,777,215 instructions. Events that no count can predict (a network frame, a key, a console command, a look at the wall clock) end a run with `CTRL.STOP`. The core then stops after the next instruction that completes, on the same path as the instruction limit, so an interrupt in progress is never cut between its vector and its handler. The thread that sends a request to the engine sets a flag, and the PS reads that flag while it polls `STATUS`. Records stay exact, because the input is stamped with the instruction count at which the core stopped.
+- **Interrupt level.** The PS gives the core the highest level that a device or `PIRQ` requests, with each start and each reply. The core compares it with its own priority, so it also runs while a request of `PIRQ` waits. It asks for the vector when it takes the interrupt. `kb11-core-soft` does the interrupt of `PIRQ` itself: the program takes this request away, and until then the interrupt can come again before each instruction.
 - **Register requests.** Uncached I/O register accesses stall for the PS, which returns the value plus the updated interrupt level and tightens the instruction limit if the access schedules an earlier event.
 - **Unhandled CPU registers.** Registers absent from PL hardware (such as `MMR3`) return an error response, stopping the core before the instruction so `kb11-core-soft` executes it (replaying any earlier read response from that same instruction).
 - **State sync.** The PS reads GPRs and MMU registers only when `kb11-core-soft` needs to step an instruction or the operator inspects state; normal limit stops require no state transfer. FPU accumulators and `FPS` are synced only when an instruction can touch them.
 - **The memory** starts at the base of the reserved DDR region, stored as 16-bit words (2 bytes each). After any DMA transfer or PS memory write, the PS sends line addresses for the core to invalidate from both caches.
 - **Minor difference.** With MMU relocation off, `MMR0` bits 6:1 do not retain the page number of the last translated access as they do in `kb11-core-soft`.
-- **Idle loop fast-forward.** The PS probes for spin loops using the same method as `kb11-core-soft` ([`architecture.md`](architecture.md), "Time"), with longer intervals between probes.
+- **Idle loop fast-forward.** The PS probes for spin loops using the same method as `kb11-core-soft` ([`architecture.md`](architecture.md), "Time"), with longer intervals between probes: one probe takes the PS about 1 ms, in which the core does nothing. The interval starts at 65,536 instructions and doubles while the program works. A clock tick or a network frame does not reset it.
 
 **The registers of the devices.** `unibus_cells.sv` holds a shadow word and two permission bits for every I/O-page address. In [`perf-model.md`](perf-model.md), waiting for the PS on every device access (at the KS10 core's 3.0 µs / 300-cycle round-trip) would cut 2.11BSD from 0.95 to 0.49 IPC and Unix V5 from 0.97 to 0.78 IPC **[estimate]**. Shadow cells eliminate PS round-trips for common status reads and buffered writes:
 

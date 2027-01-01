@@ -59,6 +59,7 @@ impl Panel {
         let mut transfers = m.bus.disk.transfers.iter().copied();
         self.work.count(table::RK11, 0, all(&mut transfers));
         self.work.count(table::TAPE, 0, m.bus.tape.functions);
+        self.work.count(table::ETHERNET, 1, m.bus.frames_sent);
         if m.bus.tape.rewinding() {
             self.note(table::TAPE, 1);
         }

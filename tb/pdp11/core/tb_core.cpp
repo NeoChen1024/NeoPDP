@@ -29,6 +29,8 @@
 //   t K           the answer is one line with the state K
 //   b K WORD      write the register BREAKk (spec/pdp11/regmap.toml)
 //   c K WORD      write the register WATCHk
+//   x CLOCK       the next run gets the input `stop` in this clock. Then there is a line "x" before the lines of
+//                 the instructions that end after it
 //   q             end
 #include <array>
 #include <cstdint>
@@ -55,6 +57,7 @@ public:
         // The model starts with random inputs.
         top_->run = top_->set_valid = top_->forget = top_->reg_done = 0;
         top_->request = 0;
+        top_->stop = 0;
         for (int k = 0; k < 4; k++) top_->breaks[k] = 0;
         for (int k = 0; k < 2; k++) top_->watches[k] = 0;
         asked_ = -1;
@@ -103,9 +106,15 @@ public:
         top_->run = 0;
         uint64_t clocks = 1;
         while (!top_->stopped && clocks < max) {
+            if (clocks == stop_at_) {
+                top_->stop = 1;
+                printf("x\n");
+            }
             clock();
             clocks++;
         }
+        top_->stop = 0;
+        stop_at_ = 0;
         clock();
         records_ = false;
         if (top_->stopped) {
@@ -129,6 +138,7 @@ public:
             case 'g': run(a, b, c, d); break;
             case 'b': top_->breaks[a & 3] = b; break;
             case 'c': top_->watches[a & 1] = b; break;
+            case 'x': stop_at_ = a; break;
             case 't':
                 printf("%x\n", get(a));
                 fflush(stdout);
@@ -255,6 +265,7 @@ private:
     Floating floating_{};
     int asked_ = -1;  // the clocks to the answer; -1: no access; -2: the commands for it
     uint32_t level_ = 0;
+    uint64_t stop_at_ = 0;  // 0: no `stop`
 };
 
 }  // namespace

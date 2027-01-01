@@ -201,7 +201,7 @@ impl<M: Machine> Engine<M> {
 
     pub(crate) fn apply(&mut self, i: Input<M::Input>) -> Result<String, String> {
         // An input can change the state of the devices or of the console.
-        self.m.wake();
+        self.m.wake_for(&i);
         self.m.before(&i);
         let line_of = |n: usize| {
             (n < UNITS)

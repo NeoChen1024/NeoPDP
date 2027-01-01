@@ -12,7 +12,6 @@ mod stops;
 mod tests;
 
 use std::path::PathBuf;
-use std::sync::mpsc::channel;
 
 use engine::program::{self, Front, RunOptions};
 use engine::script::Script;
@@ -182,7 +181,7 @@ fn run(a: RunArgs) -> Result<i32, String> {
     if let Some(p) = &a.run.script {
         e.set_script(Script::load(&TABLE, p)?, true);
     }
-    let requests = channel();
+    let requests = engine::requests();
     if a.run.takes_requests(connections) && !e.replaying() {
         e.requests = Some(requests.0.clone());
         if let Some(d) = &cfg.dz11 {

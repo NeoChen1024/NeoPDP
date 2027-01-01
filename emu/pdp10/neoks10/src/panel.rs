@@ -196,7 +196,7 @@ mod tests {
     use super::*;
     use crate::cmd::Space;
     use crate::input::Own;
-    use crate::ks10::{Input, Ks10, Request};
+    use crate::ks10::{Input, Ks10};
 
     fn engine(kind: cpu::Kind, program: &[(u32, u64)]) -> Engine {
         let options = Options {
@@ -270,7 +270,7 @@ mod tests {
     fn a_halt_instruction_lights_stop_prog() {
         let mut e = engine(cpu::Kind::Soft, &PROGRAM);
         let _rx = connect(&mut e);
-        let (tx, requests) = std::sync::mpsc::channel::<Request>();
+        let (tx, requests) = engine::requests();
         drop(tx);
         // Returns at the halt: no sender is left.
         e.serve(&requests);

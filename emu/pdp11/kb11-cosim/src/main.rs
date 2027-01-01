@@ -6,7 +6,8 @@
 //! Usage: `kb11-cosim TESTBENCH [SEED [PROGRAMS [INSTRUCTIONS [FIRST]]]]`, with the programs
 //! FIRST to PROGRAMS - 1, which have floating point if SEED is 100 to 199 or has an `f` at its end,
 //! and the work of a system if it is 200 to 299. Those of 300 to 399 also write into their own
-//! instructions (`Mix::numbers`), and those of 400 to 499 have stops for a debugger, or
+//! instructions (`Mix::numbers`), those of 400 to 499 have stops for a debugger, and those of 500 to 599
+//! have stops from outside at any clock, or
 //! `kb11-cosim TESTBENCH real SCRIPT DIRECTORY [PART PARTS]` for the instructions of a
 //! workload (`real.rs`), or `kb11-cosim TESTBENCH diag IMAGE NAME END [LIMIT]` for a DEC
 //! diagnostic, up to the message END or for LIMIT instructions (`diag.rs`).
@@ -31,6 +32,8 @@ const LATE: std::ops::Range<u64> = 250..300;
 const NUMBERS: std::ops::Range<u64> = 300..400;
 /// Programs with floating point or with the work of a system, and the marks of a debugger.
 const MARKS: std::ops::Range<u64> = 400..500;
+/// The same programs, with a stop from outside in the middle of a run.
+const STOPS: std::ops::Range<u64> = 500..600;
 
 fn one_program(
     bench: &mut Bench,
@@ -41,6 +44,8 @@ fn one_program(
 ) -> R<()> {
     let mut rng = Random::new(seed);
     let marks = MARKS.contains(&(seed / 1_000_000));
+    let stops = STOPS.contains(&(seed / 1_000_000));
+    let both = marks || stops;
     let mix = Mix {
         other: rng.one_in(2),
         code: rng.one_in(4),
@@ -48,8 +53,8 @@ fn one_program(
         registers: rng.one_in(2),
         stores: seed.is_multiple_of(2),
         // Without a number of `rng`, so that the programs of the other seeds stay the same.
-        floating: floating || FLOATING.contains(&(seed / 1_000_000)) || marks && seed & 2 == 0,
-        system: marks && seed & 2 != 0 || SYSTEM.iter().any(|s| s.contains(&(seed / 1_000_000))),
+        floating: floating || FLOATING.contains(&(seed / 1_000_000)) || both && seed & 2 == 0,
+        system: both && seed & 2 != 0 || SYSTEM.iter().any(|s| s.contains(&(seed / 1_000_000))),
         late: LATE.contains(&(seed / 1_000_000)),
         numbers: NUMBERS.contains(&(seed / 1_000_000)),
     };
@@ -109,6 +114,9 @@ fn one_program(
             used.resize(16, 0);
         }
         bench.sync(m.memory.bus.words(), &[])?;
+        if stops && rng.one_in(2) {
+            bench.stop_at(1 + rng.below(400))?;
+        }
         compare(bench, &mut m, limit, times, counts, &mut last)?;
     }
     Ok(())
@@ -173,8 +181,8 @@ fn run(args: &[String]) -> R<()> {
             .map_err(|e| format!("program {seed}: {e}"))?;
     }
     println!(
-        "seed {seed}: {programs} programs, {} instructions of the core in {} clocks, {} by kb11-core-soft, {} of these for a debugger",
-        counts.instructions, counts.clocks, counts.stops, counts.marks
+        "seed {seed}: {programs} programs, {} instructions of the core in {} clocks, {} by kb11-core-soft, {} of these for a debugger, {} stops from outside",
+        counts.instructions, counts.clocks, counts.stops, counts.marks, counts.early
     );
     Ok(())
 }

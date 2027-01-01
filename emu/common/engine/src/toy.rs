@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use front_panel::Layout;
@@ -10,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use unibus_devices::dz11::Dz11;
 
 use crate::command::{self, Space, Spec, Table, Tok::*, octal};
-use crate::{Command, Engine, Input, Kind, Machine, Options, Pace, Reply, Request};
+use crate::{Call, Command, Engine, Input, Kind, Machine, Options, Pace, Reply, Request, Requests};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Cmd {
@@ -104,6 +105,8 @@ pub struct Toy {
     last: u64,
     /// The texts from the host with their counts.
     pub typed: Vec<(u64, Vec<u8>)>,
+    /// At this count, another part of the program sends a key and `quit`.
+    asks: Option<(u64, Requests<Toy>)>,
     dz: Dz11,
 }
 
@@ -116,6 +119,7 @@ impl Toy {
             output: Vec::new(),
             last: 0,
             typed: Vec::new(),
+            asks: None,
             dz: Dz11::new(1000),
         }
     }
@@ -147,8 +151,8 @@ impl Machine for Toy {
     const ESCAPES: &'static [u8] = &[0o35];
     const QUIET: u64 = 500;
 
-    fn batch(&self) -> u64 {
-        1000
+    fn batch(&self) -> Option<u64> {
+        Some(1000)
     }
 
     fn count(&self) -> u64 {
@@ -168,10 +172,19 @@ impl Machine for Toy {
             self.last = self.count;
             self.prints.pop_front();
         }
+        if let Some((_, requests)) = self.asks.take_if(|a| a.0 == self.count) {
+            let _ = requests.send(Request::Keys(b"k".to_vec()));
+            let (reply, _) = std::sync::mpsc::channel();
+            let _ = requests.send(Request::Command {
+                call: Call::QUIT,
+                from: 0,
+                reply,
+            });
+        }
         Ok(())
     }
 
-    fn step_idle(&mut self, _limit: u64) -> Result<u64, String> {
+    fn step_idle(&mut self, _limit: u64, _: &AtomicBool) -> Result<u64, String> {
         self.step().map(|()| 0)
     }
 
@@ -259,9 +272,9 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::Stamped;
     use crate::control::absolutize;
     use crate::script::Script;
-    use crate::{Call, Stamped};
 
     fn call(line: &str) -> Call<Cmd> {
         TABLE.parse(line).unwrap().unwrap()
@@ -273,9 +286,21 @@ mod tests {
 
     /// Run until the processor stops or a `quit` comes.
     fn serve(e: &mut Engine<Toy>) {
-        let (tx, rx) = channel::<Request<Toy>>();
+        let (tx, rx) = crate::requests::<Toy>();
         drop(tx);
         e.serve(&rx);
+    }
+
+    // The batch has 1000 steps. A request in the middle of it does not wait for its end.
+    #[test]
+    fn a_request_ends_the_batch() {
+        let mut e = engine(&[], None, None);
+        let (tx, rx) = crate::requests::<Toy>();
+        e.m.asks = Some((300, tx));
+        e.start_running();
+        e.serve(&rx);
+        assert_eq!(e.m.typed, [(300, b"k".to_vec())]);
+        assert_eq!(e.m.count, 300);
     }
 
     #[test]

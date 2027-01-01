@@ -9,18 +9,18 @@ the start of the register window on M_AXI_GP0.
 
 The core of the PDP-11 with its memory bridge (docs/pdp11/core.md). The PS gives it the state and a limit, does the accesses to the devices that have an effect, and does the instructions that the logic does not have.
 
-- ID: 0x4B423131. Version: 9.
+- ID: 0x4B423131. Version: 10.
 - Window: 0x100000 bytes.
 - HP memory: 0x1F000000, 0x1000000 bytes. The reserved region of the board interface: docs/pl-interface.md of https://github.com/NeoChen1024/PYNQ-Z2, tag pl-interface-v1. A word of the guest memory has 2 bytes, the low byte first.
 
 | Offset | Name | Access | Reset | Description |
 |---|---|---|---|---|
 | 0x000 | ID | ro | 0x4B423131 | Constant. Identifies the design. Read it before any other register. |
-| 0x004 | VERSION | ro | 0x00000009 | Version of this register map. |
+| 0x004 | VERSION | ro | 0x0000000A | Version of this register map. |
 | 0x008 | BUILD | ro | 0x00000000 | The first 32 bits of the git commit of the build. The Vivado script sets it. |
 | 0x00C | CAPS | ro | 0x00000000 | The sizes of this bitstream. |
 | 0x010 | CTRL | wo | 0x00000000 | Commands. |
-| 0x014 | LIMIT | rw | 0x00000000 | The core stops when DATA.DONE has this value. Write it only while STATE is not RUNS, and not below DATA.DONE. |
+| 0x014 | LIMIT | rw | 0x00000000 | The core stops when the number of instructions (STATUS.DONE_HIGH and DATA.DONE) has this value. Write it only while STATE is not RUNS, and not below that number. |
 | 0x018 | STATUS | ro | 0x00000000 | The state of the core, with the access that waits. KIND, BYTES and ADDRESS have a meaning only if STATE is ACCESS. |
 | 0x01C | DATA | ro | 0x00000000 | What the PS needs with STATUS. |
 | 0x024 | REPLY | wo | 0x00000000 | The answer to the access that waits. |
@@ -63,20 +63,21 @@ The core of the PDP-11 with its memory bridge (docs/pdp11/core.md). The PS gives
 |---|---|---|---|
 | 0 | RUN | wo | Start at the PC. The start waits for the end of a FORGET. Only while the core is stopped. |
 | 1 | RESET | wo | Stop at once, for a core that does not stop. The state and the memory can be those in the middle of an instruction. The caches are empty after it. |
-| 6:4 | LEVEL | wo | With RUN: the highest level at which a device requests an interrupt, or 0. |
-| 31:16 | LIMIT | wo | With RUN: the register LIMIT. |
+| 2 | STOP | wo | Stop after the next instruction that ends, as if LIMIT were its number. The PS can write it at any time of a run. An interrupt that the core takes at that moment is not an instruction: it comes to its end, and the first instruction of its handler too. A core that has stopped ignores it. |
+| 6:4 | LEVEL | wo | With RUN: the highest level at which a device or the register PIRQ requests an interrupt, or 0. |
+| 31:8 | LIMIT | wo | With RUN: the register LIMIT. |
 
 ### LIMIT
 
 | Bits | Name | Access | Description |
 |---|---|---|---|
-| 15:0 | INSTRUCTIONS | rw | The number. |
+| 23:0 | INSTRUCTIONS | rw | The number. |
 
 ### STATUS
 
 | Bits | Name | Access | Description |
 |---|---|---|---|
-| 2:0 | STATE | ro | RUNS: also before the first clock of a run. ACCESS: an access to a register waits for REPLY. The others are the reasons of a stop: the PS does the instruction at the PC, the PS does the trap of an interrupt whose vector the core has, or DATA.DONE is LIMIT. The core has stopped only when all its stores are in the memory. Values: RUNS = 0, ACCESS = 1, INSTRUCTION = 2, INTERRUPT = 3, LIMIT = 4. |
+| 2:0 | STATE | ro | RUNS: also before the first clock of a run. ACCESS: an access to a register waits for REPLY. The others are the reasons of a stop: the PS does the instruction at the PC, the PS does the trap of an interrupt whose vector the core has, or the number of instructions is LIMIT, or the PS wrote STOP. The core has stopped only when all its stores are in the memory. Values: RUNS = 0, ACCESS = 1, INSTRUCTION = 2, INTERRUPT = 3, LIMIT = 4. |
 | 4:3 | KIND | ro | The access. VECTOR: the core takes an interrupt, and needs its vector. Values: READ = 0, WRITE = 1, VECTOR = 2. |
 | 6:5 | BYTES | ro | The bytes of a write: bit 0 is the low byte. |
 | 19:7 | ADDRESS | ro | The address in the I/O page. Bit 0 is always 0. |
@@ -84,20 +85,21 @@ The core of the PDP-11 with its memory bridge (docs/pdp11/core.md). The PS gives
 | 21 | PAGES | ro | After a stop: the program wrote registers of pages. The words 12 and 13 of STATE tell which ones, until the PS writes word 12. |
 | 22 | POSTED | ro | POSTED has a write. |
 | 23 | BUS_ERROR | ro | 1: the memory port gave an error. It stays until the reset of the PL. |
+| 31:24 | DONE_HIGH | ro | The bits 23:16 of the number of instructions since RUN. DATA.DONE has the others. |
 
 ### DATA
 
 | Bits | Name | Access | Description |
 |---|---|---|---|
 | 15:0 | WORD | ro | The word of a write that waits. |
-| 31:16 | DONE | ro | The number of instructions since RUN. An interrupt is not one. |
+| 31:16 | DONE | ro | The low bits of the number of instructions since RUN. An interrupt is not one. STATUS.DONE_HIGH has the high bits. |
 
 ### REPLY
 
 | Bits | Name | Access | Description |
 |---|---|---|---|
 | 15:0 | WORD | wo | The word of a read, or the vector. |
-| 16 | ERROR | wo | Nothing answers, or the PS must do the instruction: the core stops before it. |
+| 16 | ERROR | wo | Nothing answers, or the PS must do the instruction: the core stops before it. For a vector: the PS does the interrupt, for example that of PIRQ. |
 | 22:20 | LEVEL | wo | As CTRL.LEVEL, after the access. |
 
 ### POSTED

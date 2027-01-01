@@ -52,6 +52,7 @@ module kb11_regs #(
     input  logic [31:0]       get_data,
     output logic              run,
     output logic [31:0]       limit,
+    output logic              stop,
     output kb11_pkg::break_t  breaks[kb11_pkg::BREAKS],
     output kb11_pkg::watch_t  watches[kb11_pkg::WATCHES],
     input  logic              stopped,
@@ -205,9 +206,10 @@ module kb11_regs #(
       case (32'(wa))
         CTRL_OFFSET: begin
           if (s_wdata[CTRL_RESET_LSB]) rst_core <= 1'b1;
-          if (do_run) {limit, request} <= {16'd0, s_wdata[CTRL_LIMIT_LSB+:16], s_wdata[CTRL_LEVEL_LSB+:3]};
+          if (s_wdata[CTRL_STOP_LSB] && !halted) stop <= 1'b1;
+          if (do_run) {limit, request} <= {8'd0, s_wdata[CTRL_LIMIT_LSB+:24], s_wdata[CTRL_LEVEL_LSB+:3]};
         end
-        LIMIT_OFFSET: if (halted || waits) limit <= 32'(s_wdata[15:0]);
+        LIMIT_OFFSET: if (halted || waits) limit <= 32'(s_wdata[23:0]);
         REPLY_OFFSET:
         if (waits) begin
           reply_done <= 1'b1;
@@ -242,6 +244,8 @@ module kb11_regs #(
         default: ;
       endcase
     if (do_run) hold <= 1'b0;
+    // A STOP that came too late is not for the next run.
+    if (halted) stop <= 1'b0;
     irq <= irq_en && code != STATUS_STATE_RUNS;
     if (rst) begin
       ws <= W_ADDR;
@@ -302,7 +306,7 @@ module kb11_regs #(
       CAPS_OFFSET: own = 32'(CLK_MHZ) << CAPS_CLK_MHZ_LSB | 32'(LINES_LOG2) << CAPS_LINES_LOG2_LSB;
       STATUS_OFFSET:
       own = {
-        8'd0, bus_error, posted, changed, after_spl, reg_at[12:1], 1'b0, reg_bytes, reg_vector ? STATUS_KIND_VECTOR : {1'b0, reg_write}, code
+        count[23:16], bus_error, posted, changed, after_spl, reg_at[12:1], 1'b0, reg_bytes, reg_vector ? STATUS_KIND_VECTOR : {1'b0, reg_write}, code
       };
       LIMIT_OFFSET: own = limit;
       DATA_OFFSET: own = {count[15:0], reg_data};

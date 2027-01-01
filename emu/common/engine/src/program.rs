@@ -4,10 +4,11 @@ use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
-use crate::{Call, Engine, Machine, Pace, Request, control, terminal};
+use crate::requests::Mark;
+use crate::{Call, Engine, Inbox, Machine, Pace, Request, Requests, control, terminal};
 
 /// The options of a run that all machines have.
 #[derive(Default)]
@@ -147,7 +148,7 @@ pub struct Front {
 /// already have. Returns the exit status.
 pub fn run<M: Machine>(
     mut e: Engine<M>,
-    requests: (Sender<Request<M>>, Receiver<Request<M>>),
+    requests: (Requests<M>, Inbox<M>),
     front: Front,
 ) -> Result<i32, String> {
     let (tx, rx) = requests;
@@ -158,6 +159,9 @@ pub fn run<M: Machine>(
     // script), so that the terminal leaves raw mode and returns.
     let ended = Arc::new(AtomicBool::new(false));
     let flag = ended.clone();
+    if e.m.batch().is_none() {
+        looks(rx.mark(), ended.clone());
+    }
     let machine = std::thread::spawn(move || {
         let start = Instant::now();
         e.serve(&rx);
@@ -204,6 +208,24 @@ pub fn run<M: Machine>(
         }
     }
     Ok(exit)
+}
+
+/// The time between two looks of the engine at the wall clock and the lamps, if its machine has no batch: the time of a
+/// tick of a 60 Hz line, and of a picture of the front panel.
+const LOOK: Duration = Duration::from_nanos(1_000_000_000 / 60);
+
+/// Asks for these looks until the end of the run.
+fn looks(mark: Mark, ended: Arc<AtomicBool>) {
+    std::thread::spawn(move || {
+        let mut next = Instant::now();
+        while !ended.load(Ordering::Relaxed) {
+            // Not from now on: with fewer looks than ticks, the clock of the guest loses time. After a stop of the host,
+            // the looks of that time do not come.
+            next = (next + LOOK).max(Instant::now());
+            std::thread::sleep(next.saturating_duration_since(Instant::now()));
+            mark.set();
+        }
+    });
 }
 
 /// The statistics of a run: the instructions that the processor

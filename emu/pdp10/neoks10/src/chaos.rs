@@ -212,7 +212,6 @@ impl Net {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::mpsc::channel;
 
     // The header and the order of the bytes: KLH10 (dpchaos) and SIMH
     // (ks10_ch11.c) send the same.
@@ -254,7 +253,7 @@ mod tests {
         assert_eq!(time_answer(&ask[..9], 0), None);
         // Without a socket, the time server is the only host. A host of the
         // table answers for itself.
-        let (tx, _rx) = channel();
+        let (tx, _rx) = engine::requests();
         let none = BTreeMap::new();
         let mut net = open(None, &none, true, tx.clone()).unwrap();
         assert!(net.send(&ask).is_some());
@@ -273,7 +272,7 @@ mod tests {
 
     #[test]
     fn send_and_receive() {
-        let (tx, rx) = channel();
+        let (tx, rx) = engine::requests();
         let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
         peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let other = UdpSocket::bind("127.0.0.1:0").unwrap();

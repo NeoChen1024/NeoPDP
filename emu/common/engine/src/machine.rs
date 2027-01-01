@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use std::fmt::Debug;
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use front_panel::Layout;
@@ -48,8 +49,9 @@ pub trait Machine: Sized + Send + 'static {
 
     // ---- Time ----------------------------------------------------------------------
 
-    /// The instructions between two looks at the requests.
-    fn batch(&self) -> u64;
+    /// The instructions between two looks at the requests, the wall clock and the lamps. `None`: the engine can end
+    /// [`Machine::step_idle`] at any time, and does so for each look.
+    fn batch(&self) -> Option<u64>;
 
     /// The count that a record stamps its inputs with: the instructions, and the idle time
     /// in the same units.
@@ -62,11 +64,17 @@ pub trait Machine: Sized + Send + 'static {
     fn step(&mut self) -> Result<(), String>;
 
     /// [`Machine::step`], or the idle time at once, but not after the count `limit`.
-    /// Returns the count of the idle time.
-    fn step_idle(&mut self, limit: u64) -> Result<u64, String>;
+    /// Returns the count of the idle time. With `waiting`, a request waits for the engine: a machine whose step has
+    /// many instructions ends it soon.
+    fn step_idle(&mut self, limit: u64, waiting: &AtomicBool) -> Result<u64, String>;
 
     /// The state of the machine changed, or will change, from outside of a step.
     fn wake(&mut self) {}
+
+    /// [`Machine::wake`] for an input that comes now. A machine can do less for an input that changes only one device.
+    fn wake_for(&mut self, _: &Input<Self::Input>) {
+        self.wake();
+    }
 
     /// Take the clock from the host (`--pace normal`), or from the instructions.
     fn set_wall_clock(&mut self, on: bool) -> Result<(), String> {

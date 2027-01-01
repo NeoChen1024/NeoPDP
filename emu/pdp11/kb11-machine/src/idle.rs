@@ -5,6 +5,8 @@
 //! each next pass does the same until a device has an event. [`Machine::step_idle`] thus
 //! does the passes at once. The state after it is that of the single steps.
 
+use std::ops::RangeInclusive;
+
 use kb11_core_soft::{Bus, IO_PAGE, State};
 
 use crate::devregs::{dl11, kw11l};
@@ -14,13 +16,13 @@ use crate::{Machine, Time, Unibus};
 /// **[measured]** (2026-12-27, single steps).
 const LOOP: Time = 512;
 /// The times between two looks for a loop, while there is none: the look costs time.
-const PAUSE: std::ops::RangeInclusive<Time> = 4 * LOOP..=512 * LOOP;
+const PAUSE: RangeInclusive<Time> = 4 * LOOP..=512 * LOOP;
 
 /// The state of the look for a loop.
 #[derive(Default)]
 pub(crate) struct Idle {
-    /// The longest pause, if it is not that of [`PAUSE`].
-    longest: Option<Time>,
+    /// The pauses, if they are not those of [`PAUSE`].
+    pauses: Option<RangeInclusive<Time>>,
     /// The time of the next look.
     next: Time,
     pause: Time,
@@ -99,24 +101,24 @@ impl Bus for Watch<'_> {
 }
 
 impl Machine {
-    /// Sets the longest pause between two looks, for a processor that is much faster than a
-    /// look.
-    pub fn set_look_pause(&mut self, longest: Time) {
-        self.idle.longest = Some(longest);
+    /// Sets the shortest and the longest pause between two looks, for a processor that is much faster than a look.
+    pub fn set_look_pauses(&mut self, pauses: RangeInclusive<Time>) {
+        self.idle.pauses = Some(pauses);
     }
 
     /// Forgets the last look: something changed from outside of the program.
     pub(crate) fn look_soon(&mut self) {
         self.idle = Idle {
-            longest: self.idle.longest,
+            pauses: self.idle.pauses.take(),
             ..Idle::default()
         };
     }
 
-    /// After a tick of a clock from outside, 60 times in each second. The program can leave its WAIT or
-    /// its loop. If it was not in a loop at the last look, it works, and the pauses stay long: with a look
-    /// after each tick, the core in the PL stands still for a quarter of the time.
-    pub(crate) fn look_after_tick(&mut self) {
+    /// After an event from outside that changes only a device: a tick of the clock, 60 times in each second, or a datagram.
+    /// The program can leave its WAIT or its loop. If it was not in a loop at the last look, it works, and the pauses stay
+    /// long. Without that, the core in the PL stands still for a quarter of the time with the ticks alone, and for about 1 ms
+    /// after each datagram.
+    pub fn look_after_event(&mut self) {
         self.idle.waits = false;
         if self.idle.found {
             self.look_soon();
@@ -128,6 +130,11 @@ impl Machine {
     pub fn look_is_due(&self, until: Time) -> bool {
         let now = self.time();
         now >= self.idle.next && self.bus.quiet_until().min(until) >= now + LOOP
+    }
+
+    /// The time of the next look for a loop, or a time in the past.
+    pub fn next_look(&self) -> Time {
+        self.idle.next
     }
 
     /// As [`Machine::step`], or many instructions: one look for a loop, and its passes at
@@ -188,8 +195,8 @@ impl Machine {
             self.idle.found = true;
             return (state, skipped);
         }
-        let longest = self.idle.longest.unwrap_or(*PAUSE.end());
-        let pause = (2 * self.idle.pause).clamp(*PAUSE.start(), longest);
+        let pauses = self.idle.pauses.as_ref().unwrap_or(&PAUSE);
+        let pause = (2 * self.idle.pause).clamp(*pauses.start(), *pauses.end());
         self.look_soon();
         self.idle.next = self.time() + pause;
         self.idle.pause = pause;

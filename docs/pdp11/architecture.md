@@ -85,6 +85,25 @@ The DEUNA sits at address `17774510` and vector `120` **[manual]** (DEUNA User's
 |---|---|---|
 | Echo server throughput per direction, `--pace normal` **[measured]** (2026-12-27) | 24 KB/s to 30 KB/s | 217 KB/s to 244 KB/s |
 
+`iperf1nh` from [2.11BSD-Ports](https://github.com/NeoChen1024/2.11BSD-Ports) (commit `87658c8`) in 2.11BSD over the DEUNA, to a server on the same host with its default socket buffers, one run of 3 s each **[measured]** (2027-01-02, with the kernel change for program interrupts below):
+
+| `iperf1nh` over `[deuna]` | PL core, 100 MHz, on the PYNQ-Z2 | `kb11-core-soft`, Ryzen 7 5700X3D |
+|---|---|---|
+| Round trip, 64 bytes | 0.61 ms | 0.22 ms |
+| Round trip with a busy program in 2.11BSD | 0.56 ms | 0.28 ms |
+| TCP from 2.11BSD, 4 KiB socket buffer | 3.99 MB/s | 6.10 MB/s |
+| TCP to 2.11BSD, 4 KiB socket buffer | 4.05 MB/s | 4.97 MB/s |
+| TCP from 2.11BSD, 8 KiB socket buffer | 4.01 MB/s | 6.25 MB/s |
+| TCP to 2.11BSD, 8 KiB socket buffer | 4.11 MB/s | 5.28 MB/s |
+| UDP from 2.11BSD, 1 KiB datagrams | 6.74 MB/s, 3% lost | 6.53 MB/s, none lost |
+
+These results depend on four rules:
+
+- The 2.11BSD kernel handles a received packet at the end of its interrupt (`net_trap.s`). If the interrupt came in a critical section, a program interrupt (`PIRQ`, level 1) does the work when the priority is 0 again. The original kernel waits for the next tick of the 60 Hz clock, which limits TCP with 4 KiB buffers to 250 KB/s.
+- A datagram ends the sleep of an idle machine at once, and stops a working PL core after its next instruction ([`core.md`](core.md), "The core and the PS"). An outgoing frame goes to the NAT while the guest still waits for the device, without a return to the engine loop.
+- An arriving datagram does not restart the search for an idle loop unless the guest was in one. That search interprets instructions on the PS while the PL core stands still, and cost about 1 ms per packet.
+- The PL core runs while a program interrupt waits for its priority. 2.11BSD executes about 12,700 instructions in such a section **[measured]** (2027-01-02, mean of 1,767 sections), which the PS would interpret otherwise.
+
 **SLIP.** Configuring `[slip]` attaches the second DL11 to the engine's user-mode NAT ([`engine.md`](../common/engine.md), "The network"). Frames carry IP datagrams up to 1006 bytes using SLIP framing (RFC 1055). Guest-time baud pacing (9600 bps) limits throughput. Configure the interface in 2.11BSD with:
 
 ```

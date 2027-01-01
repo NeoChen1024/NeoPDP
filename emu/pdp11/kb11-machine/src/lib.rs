@@ -280,7 +280,7 @@ impl Machine {
             return false;
         }
         self.bus.line_tick();
-        self.look_after_tick();
+        self.look_after_event();
         true
     }
 

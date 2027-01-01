@@ -61,16 +61,20 @@ const BUFFER: u16 = 0o10000;
 
 struct Test {
     m: Machine,
+    /// The frames on the cable.
+    cable: std::sync::mpsc::Receiver<Vec<u8>>,
 }
 
 impl Test {
     fn new() -> Self {
         let mut m = Machine::new(MEMORY);
         m.bus.add_ethernet(ADDRESS);
+        let (cable, frames) = std::sync::mpsc::channel();
+        m.bus.network = Some(Box::new(move |frame| cable.send(frame).unwrap()));
         // WAIT; BR to it, at priority 7: the time goes on, and no interrupt comes.
         m.bus.memory.words_mut()[..2].copy_from_slice(&[0o000001, 0o000776]);
         m.cpu.start(0, 0o340);
-        let mut t = Self { m };
+        let mut t = Self { m, cable: frames };
         t.wait(10);
         t.put(PCSR0, 0o177400);
         t.put(PCSR2, PCB);
@@ -160,7 +164,7 @@ impl Test {
     }
 
     fn output(&mut self) -> Vec<Vec<u8>> {
-        std::mem::take(&mut self.m.bus.ethernet.as_mut().unwrap().output)
+        self.cable.try_iter().collect()
     }
 
     /// A frame from the network. Returns the interrupt bits after it.

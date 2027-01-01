@@ -19,6 +19,8 @@ pub struct Counts {
     pub stops: u64,
     /// Those of them for a debugger.
     pub marks: u64,
+    /// The runs that the input `stop` ended before the limit.
+    pub early: u64,
     /// If it is there, it gets the place of each instruction: the PS, the PC, and the physical address of the page. `None`
     /// is an interrupt.
     pub places: Option<Vec<Option<(u16, u16, u32)>>>,
@@ -98,6 +100,10 @@ pub enum Stop {
     Alone(Option<u16>),
 }
 
+/// The instructions that can end after the input `stop`: the 32 places of the window, two places and a record behind it,
+/// and the next instruction.
+const AFTER_STOP: u64 = 36;
+
 /// Runs the core for `limit` instructions, or to a stop, and compares. `last` has the last
 /// instructions, for a message.
 pub fn compare<B: Words>(
@@ -119,8 +125,10 @@ pub fn compare<B: Words>(
     // and the number of the stores before it.
     let mut ahead: Option<(Option<u16>, usize)> = None;
     let mut before = state(m);
+    let mut stop_at = None;
     let (cause, clocks, spl) = loop {
         match bench.event()? {
+            Event::Stop => stop_at = Some(n),
             Event::Store(store) => stores.push(store),
             Event::Request(request) => {
                 if ahead.is_none() {
@@ -305,8 +313,20 @@ pub fn compare<B: Words>(
             }
         }
     }
+    if let Some(at) = stop_at
+        && n > at + AFTER_STOP
+    {
+        return Err(format!(
+            "{} instructions ended after the input `stop`; {}",
+            n - at,
+            context(m, last)
+        ));
+    }
+    counts.early += u64::from(stop_at.is_some() && cause == Cause::Limit && n < u64::from(limit));
     let word = match (cause, ahead) {
-        (Cause::Limit, _) if n != u64::from(limit) || ahead.is_some() => {
+        (Cause::Limit, _)
+            if n != u64::from(limit) && (stop_at.is_none() || n == 0) || ahead.is_some() =>
+        {
             return Err(format!(
                 "a stop at the limit after {n} of {limit} instructions; {}",
                 context(m, last)

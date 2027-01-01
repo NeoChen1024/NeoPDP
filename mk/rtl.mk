@@ -118,6 +118,8 @@ cosim-pdp11: $(TB_KB11) $(TB_KB11_SMALL) kb11-cosim ## Random programs on the co
 	    $(NICE) $(BIN)/kb11-cosim $(TB_KB11_SMALL) 35$$s & pids="$$pids $$!"; \
 	    $(NICE) $(BIN)/kb11-cosim $(TB_KB11) 40$$s & pids="$$pids $$!"; \
 	    $(NICE) $(BIN)/kb11-cosim $(TB_KB11_SMALL) 41$$s & pids="$$pids $$!"; \
+	    $(NICE) $(BIN)/kb11-cosim $(TB_KB11) 50$$s & pids="$$pids $$!"; \
+	    $(NICE) $(BIN)/kb11-cosim $(TB_KB11_SMALL) 51$$s & pids="$$pids $$!"; \
 	done; \
 	$(NICE) tests/pdp11/core-seeds.sh $(BIN)/kb11-cosim $(TB_KB11) $(TB_KB11_SMALL) & pids="$$pids $$!"; \
 	fail=0; for p in $$pids; do wait $$p || fail=1; done; exit $$fail

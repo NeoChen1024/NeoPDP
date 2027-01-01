@@ -12,7 +12,7 @@ The core of the PDP-11 with its memory bridge (docs/pdp11/core.md). The PS gives
 state and a limit, does the accesses to the devices that have an effect, and does the \
 instructions that the logic does not have."""
 id = 0x4B42_3131       # "KB11"
-version = 9
+version = 10
 window_bytes = 0x10_0000
 
 [block.hp]
@@ -34,7 +34,7 @@ description = "Constant. Identifies the design. Read it before any other registe
 name = "VERSION"
 offset = 0x004
 access = "ro"
-reset = 9
+reset = 10
 description = "Version of this register map."
 
 [[block.register]]
@@ -83,15 +83,21 @@ width = 1
 description = "Stop at once, for a core that does not stop. The state and the memory can be those in the middle of an instruction. The caches are empty after it."
 
 [[block.register.field]]
+name = "STOP"
+lsb = 2
+width = 1
+description = "Stop after the next instruction that ends, as if LIMIT were its number. The PS can write it at any time of a run. An interrupt that the core takes at that moment is not an instruction: it comes to its end, and the first instruction of its handler too. A core that has stopped ignores it."
+
+[[block.register.field]]
 name = "LEVEL"
 lsb = 4
 width = 3
-description = "With RUN: the highest level at which a device requests an interrupt, or 0."
+description = "With RUN: the highest level at which a device or the register PIRQ requests an interrupt, or 0."
 
 [[block.register.field]]
 name = "LIMIT"
-lsb = 16
-width = 16
+lsb = 8
+width = 24
 description = "With RUN: the register LIMIT."
 
 [[block.register]]
@@ -99,12 +105,12 @@ name = "LIMIT"
 offset = 0x014
 access = "rw"
 reset = 0
-description = "The core stops when DATA.DONE has this value. Write it only while STATE is not RUNS, and not below DATA.DONE."
+description = "The core stops when the number of instructions (STATUS.DONE_HIGH and DATA.DONE) has this value. Write it only while STATE is not RUNS, and not below that number."
 
 [[block.register.field]]
 name = "INSTRUCTIONS"
 lsb = 0
-width = 16
+width = 24
 description = "The number."
 
 [[block.register]]
@@ -118,7 +124,7 @@ description = "The state of the core, with the access that waits. KIND, BYTES an
 name = "STATE"
 lsb = 0
 width = 3
-description = "RUNS: also before the first clock of a run. ACCESS: an access to a register waits for REPLY. The others are the reasons of a stop: the PS does the instruction at the PC, the PS does the trap of an interrupt whose vector the core has, or DATA.DONE is LIMIT. The core has stopped only when all its stores are in the memory."
+description = "RUNS: also before the first clock of a run. ACCESS: an access to a register waits for REPLY. The others are the reasons of a stop: the PS does the instruction at the PC, the PS does the trap of an interrupt whose vector the core has, or the number of instructions is LIMIT, or the PS wrote STOP. The core has stopped only when all its stores are in the memory."
 values = { RUNS = 0, ACCESS = 1, INSTRUCTION = 2, INTERRUPT = 3, LIMIT = 4 }
 
 [[block.register.field]]
@@ -164,6 +170,12 @@ lsb = 23
 width = 1
 description = "1: the memory port gave an error. It stays until the reset of the PL."
 
+[[block.register.field]]
+name = "DONE_HIGH"
+lsb = 24
+width = 8
+description = "The bits 23:16 of the number of instructions since RUN. DATA.DONE has the others."
+
 [[block.register]]
 name = "DATA"
 offset = 0x01C
@@ -181,7 +193,7 @@ description = "The word of a write that waits."
 name = "DONE"
 lsb = 16
 width = 16
-description = "The number of instructions since RUN. An interrupt is not one."
+description = "The low bits of the number of instructions since RUN. An interrupt is not one. STATUS.DONE_HIGH has the high bits."
 
 [[block.register]]
 name = "REPLY"
@@ -200,7 +212,7 @@ description = "The word of a read, or the vector."
 name = "ERROR"
 lsb = 16
 width = 1
-description = "Nothing answers, or the PS must do the instruction: the core stops before it."
+description = "Nothing answers, or the PS must do the instruction: the core stops before it. For a vector: the PS does the interrupt, for example that of PIRQ."
 
 [[block.register.field]]
 name = "LEVEL"

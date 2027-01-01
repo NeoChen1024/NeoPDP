@@ -10,7 +10,7 @@ pub mod core {
     /// Value of the ID register.
     pub const ID_VALUE: u32 = 0x4b42_3131;
     /// Version of the register map.
-    pub const VERSION_VALUE: u32 = 9;
+    pub const VERSION_VALUE: u32 = 10;
     /// Bus address of the HP memory. The reserved region of the board interface: docs/pl-interface.md of https://github.com/NeoChen1024/PYNQ-Z2, tag pl-interface-v1. A word of the guest memory has 2 bytes, the low byte first.
     pub const HP_BASE: u32 = 0x1f00_0000;
     /// Size of the HP memory in bytes.
@@ -25,7 +25,7 @@ pub mod core {
     /// Version of this register map. Access: ro.
     pub const VERSION: Reg = Reg {
         offset: 0x004,
-        reset: 0x0000_0009,
+        reset: 0x0000_000a,
     };
 
     /// The first 32 bits of the git commit of the build. The Vivado script sets it. Access: ro.
@@ -46,7 +46,7 @@ pub mod core {
         reset: 0x0000_0000,
     };
 
-    /// The core stops when DATA.DONE has this value. Write it only while STATE is not RUNS, and not below DATA.DONE. Access: rw.
+    /// The core stops when the number of instructions (STATUS.DONE_HIGH and DATA.DONE) has this value. Write it only while STATE is not RUNS, and not below that number. Access: rw.
     pub const LIMIT: Reg = Reg {
         offset: 0x014,
         reset: 0x0000_0000,
@@ -229,7 +229,13 @@ pub mod core {
             width: 1,
         };
 
-        /// With RUN: the highest level at which a device requests an interrupt, or 0. Access: wo.
+        /// Stop after the next instruction that ends, as if LIMIT were its number. The PS can write it at any time of a run. An interrupt that the core takes at that moment is not an instruction: it comes to its end, and the first instruction of its handler too. A core that has stopped ignores it. Access: wo.
+        pub const STOP: Field = Field {
+            lsb: 2,
+            width: 1,
+        };
+
+        /// With RUN: the highest level at which a device or the register PIRQ requests an interrupt, or 0. Access: wo.
         pub const LEVEL: Field = Field {
             lsb: 4,
             width: 3,
@@ -237,8 +243,8 @@ pub mod core {
 
         /// With RUN: the register LIMIT. Access: wo.
         pub const LIMIT: Field = Field {
-            lsb: 16,
-            width: 16,
+            lsb: 8,
+            width: 24,
         };
     }
 
@@ -249,7 +255,7 @@ pub mod core {
         /// The number. Access: rw.
         pub const INSTRUCTIONS: Field = Field {
             lsb: 0,
-            width: 16,
+            width: 24,
         };
     }
 
@@ -257,7 +263,7 @@ pub mod core {
     pub mod status {
         use super::Field;
 
-        /// RUNS: also before the first clock of a run. ACCESS: an access to a register waits for REPLY. The others are the reasons of a stop: the PS does the instruction at the PC, the PS does the trap of an interrupt whose vector the core has, or DATA.DONE is LIMIT. The core has stopped only when all its stores are in the memory. Access: ro.
+        /// RUNS: also before the first clock of a run. ACCESS: an access to a register waits for REPLY. The others are the reasons of a stop: the PS does the instruction at the PC, the PS does the trap of an interrupt whose vector the core has, or the number of instructions is LIMIT, or the PS wrote STOP. The core has stopped only when all its stores are in the memory. Access: ro.
         pub const STATE: Field = Field {
             lsb: 0,
             width: 3,
@@ -305,6 +311,12 @@ pub mod core {
             width: 1,
         };
 
+        /// The bits 23:16 of the number of instructions since RUN. DATA.DONE has the others. Access: ro.
+        pub const DONE_HIGH: Field = Field {
+            lsb: 24,
+            width: 8,
+        };
+
         /// Values of [`STATE`].
         pub mod state {
             pub const RUNS: u32 = 0;
@@ -332,7 +344,7 @@ pub mod core {
             width: 16,
         };
 
-        /// The number of instructions since RUN. An interrupt is not one. Access: ro.
+        /// The low bits of the number of instructions since RUN. An interrupt is not one. STATUS.DONE_HIGH has the high bits. Access: ro.
         pub const DONE: Field = Field {
             lsb: 16,
             width: 16,
@@ -349,7 +361,7 @@ pub mod core {
             width: 16,
         };
 
-        /// Nothing answers, or the PS must do the instruction: the core stops before it. Access: wo.
+        /// Nothing answers, or the PS must do the instruction: the core stops before it. For a vector: the PS does the interrupt, for example that of PIRQ. Access: wo.
         pub const ERROR: Field = Field {
             lsb: 16,
             width: 1,

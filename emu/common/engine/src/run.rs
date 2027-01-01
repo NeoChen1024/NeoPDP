@@ -11,7 +11,8 @@ use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
 use front_panel::Feed;
@@ -19,6 +20,7 @@ use serde_json::{Value, json};
 
 use crate::command::{UNITS, Units};
 use crate::input::{check_file, file};
+use crate::requests::{Inbox, Requests};
 use crate::scripts::{Expect, find};
 use crate::{
     Call, Command, EXPECT_STEPS, Input, Kind, Lines, Machine, Out, Reply, Request, ScriptRun,
@@ -54,6 +56,9 @@ pub type Images = [[Option<(PathBuf, bool)>; UNITS]; Kind::ALL.len()];
 /// catch up, for example after a sleep of the host.
 const LATE: Duration = Duration::from_millis(100);
 
+/// With `--pace realtime`, a machine without a batch waits for the wall clock after this number of instructions.
+const AHEAD: u64 = 10_000;
+
 pub struct Engine<M: Machine> {
     pub m: M,
     pub running: bool,
@@ -80,7 +85,7 @@ pub struct Engine<M: Machine> {
     pub ticks: u64,
     pub lines: Lines,
     /// A sender for the listeners, if the run takes requests.
-    pub requests: Option<Sender<Request<M>>>,
+    pub requests: Option<Requests<M>>,
     pub script: Option<ScriptRun<M::Command>>,
     /// The texts of `cty send --when-quiet` with their quiet times, in
     /// order (`answer_tick`). A `cty send` while texts wait comes after
@@ -516,7 +521,11 @@ impl<M: Machine> Engine<M> {
     /// The count at which a batch must stop.
     pub fn batch_end(&self) -> u64 {
         let count = self.m.count();
-        let mut end = count.saturating_add(self.m.batch());
+        let batch = match self.opts.pace {
+            Pace::Realtime => Some(self.m.batch().unwrap_or(AHEAD)),
+            _ => self.m.batch(),
+        };
+        let mut end = count.saturating_add(batch.unwrap_or(u64::MAX));
         if let Some(r) = &self.script {
             match (&r.wait, r.s.steps.front()) {
                 (Some((_, until, _)), _) => end = end.min(*until),
@@ -570,7 +579,7 @@ impl<M: Machine> Engine<M> {
 
     /// The next request. `None` if none waits; then `connected` is false if none can
     /// come.
-    fn next_request(&self, rx: &Receiver<Request<M>>, connected: &mut bool) -> Option<Request<M>> {
+    fn next_request(&self, rx: &Inbox<M>, connected: &mut bool) -> Option<Request<M>> {
         let closed = if self.running && self.holds == 0 || !*connected {
             match rx.try_recv() {
                 Ok(r) => return Some(r),
@@ -610,9 +619,10 @@ impl<M: Machine> Engine<M> {
     /// The main loop: requests, recorded inputs, instructions. Returns when
     /// a `quit` comes, when all senders are gone, or at the end of a replay
     /// with the processor stopped.
-    pub fn serve(&mut self, rx: &Receiver<Request<M>>) {
+    pub fn serve(&mut self, rx: &Inbox<M>) {
         let mut connected = true;
         while !self.quit {
+            rx.clear();
             while let Some(r) = self.next_request(rx, &mut connected) {
                 self.request(r);
                 if self.quit {
@@ -652,7 +662,7 @@ impl<M: Machine> Engine<M> {
                 continue;
             }
             let skipped = self.skipped;
-            self.batch();
+            self.batch(rx.waiting());
             self.distribute();
             self.check_expects();
             self.panel_tick(false);
@@ -664,8 +674,8 @@ impl<M: Machine> Engine<M> {
         }
     }
 
-    /// The instructions up to the next work of the engine.
-    fn batch(&mut self) {
+    /// The instructions up to the next work of the engine, or until a request waits.
+    fn batch(&mut self, waiting: &AtomicBool) {
         let mut end = self.batch_end();
         if self.opts.pace == Pace::Normal {
             // The batch ends at the next tick, so that a tick comes
@@ -692,18 +702,18 @@ impl<M: Machine> Engine<M> {
         if (self.opts.pace != Pace::Normal || self.m.rate().is_none())
             && self.feed.watched()
             && !self.m.own_lamps()
+            && let Some(batch) = self.m.batch()
         {
             // The sample after the batch is at a random place: a guest can have a loop
             // whose length divides the batch. The place does not change what the guest
             // does.
-            let batch = self.m.batch();
             end = end.min(self.m.count() + batch - self.feed.random(batch));
         }
         let watch = self.script.as_ref().is_some_and(|r| r.wait.is_some());
         while self.m.count() < end {
             let before = self.m.output().len();
             let r = if self.opts.idle {
-                self.m.step_idle(end).map(|n| self.skipped += n)
+                self.m.step_idle(end, waiting).map(|n| self.skipped += n)
             } else {
                 self.m.step()
             };
@@ -711,7 +721,14 @@ impl<M: Machine> Engine<M> {
                 self.note_stop(s);
                 break;
             }
+            // Without a batch, the machine has no other end when it only waits for the clock or for a request.
+            if self.m.batch().is_none() && self.m.idle() {
+                break;
+            }
             if watch && self.m.output().len() != before && self.script_match(before) {
+                break;
+            }
+            if waiting.load(Ordering::Relaxed) {
                 break;
             }
         }
@@ -747,7 +764,7 @@ impl<M: Machine> Engine<M> {
     }
 
     /// Wait for the wall clock. Requests come in during the wait.
-    fn wait(&mut self, due: Instant, rx: &Receiver<Request<M>>, connected: &mut bool) {
+    fn wait(&mut self, due: Instant, rx: &Inbox<M>, connected: &mut bool) {
         while self.running && !self.quit {
             let now = Instant::now();
             if due <= now {
@@ -758,7 +775,13 @@ impl<M: Machine> Engine<M> {
                 break;
             }
             match rx.recv_timeout(due - now) {
-                Ok(r) => self.request(r),
+                Ok(r) => {
+                    self.request(r);
+                    // A datagram or a character gives the guest work at once, and not at the next tick.
+                    if self.opts.pace == Pace::Normal && !self.m.idle() {
+                        break;
+                    }
+                }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => *connected = false,
             }

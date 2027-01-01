@@ -79,7 +79,7 @@ module kb11_pl
   logic [1:0] write_bytes, record;
   logic [15:0] record_ps, record_pc;
   view_t view;
-  logic hold;
+  logic hold, stop;
   logic [84:0] held;
   logic [24:0] devices;
   logic [22:0] mips;

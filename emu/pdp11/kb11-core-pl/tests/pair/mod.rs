@@ -5,6 +5,7 @@
 
 use std::ffi::OsString;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 
 use kb11_core_pl::Machine;
 use kb11_core_soft::Bus;
@@ -47,7 +48,7 @@ impl Pair {
     /// Runs both for at most `time`, and compares them.
     pub fn run(&mut self, time: u64) -> Result<State, String> {
         let end = self.pl.time() + time;
-        let (state, _) = self.pl.step_idle(end)?;
+        let (state, _) = self.pl.step_idle(end, &AtomicBool::new(false))?;
         while self.soft.time() < self.pl.time() && self.soft.cpu.state() != State::Halt {
             self.soft.step_idle(self.pl.time());
         }

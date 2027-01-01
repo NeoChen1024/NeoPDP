@@ -11,10 +11,10 @@ use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::channel;
 use std::time::Duration;
 
-use crate::{Machine, Request};
+use crate::{Machine, Request, Requests};
 
 /// Telnet commands (RFC 854) and options.
 const IAC: u8 = 255;
@@ -111,11 +111,7 @@ impl Drop for Listener {
 }
 
 /// Listen on `addr` for line `line`.
-pub fn listen<M: Machine>(
-    line: usize,
-    addr: &str,
-    tx: Sender<Request<M>>,
-) -> Result<Listener, String> {
+pub fn listen<M: Machine>(line: usize, addr: &str, tx: Requests<M>) -> Result<Listener, String> {
     let l = TcpListener::bind(addr).map_err(|e| format!("dz line {line}: {addr}: {e}"))?;
     let local = l.local_addr().map_err(|e| e.to_string())?;
     l.set_nonblocking(true).map_err(|e| e.to_string())?;
@@ -142,7 +138,7 @@ pub fn listen<M: Machine>(
     })
 }
 
-fn connection<M: Machine>(line: usize, mut s: TcpStream, peer: SocketAddr, tx: Sender<Request<M>>) {
+fn connection<M: Machine>(line: usize, mut s: TcpStream, peer: SocketAddr, tx: Requests<M>) {
     let _ = s.set_nonblocking(false);
     let _ = s.set_nodelay(true);
     let (otx, orx) = channel::<Vec<u8>>();
@@ -233,7 +229,7 @@ mod tests {
     // A new listener on the address of a listener that has just stopped.
     #[test]
     fn listen_again() {
-        let (tx, _rx) = channel();
+        let (tx, _rx) = crate::requests();
         let a = listen::<crate::toy::Toy>(0, "127.0.0.1:0", tx.clone()).unwrap();
         let addr = a.addr.to_string();
         drop(a);

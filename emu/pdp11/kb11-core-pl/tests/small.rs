@@ -8,6 +8,7 @@
 mod pair;
 
 use std::fs::File;
+use std::sync::atomic::AtomicBool;
 
 use kb11_core_pl::regmap::core as map;
 use kb11_core_pl::{DESIGN, Marks, Panel, Watch};
@@ -335,8 +336,10 @@ fn pair_of(model: &std::ffi::OsString, seed: u64) -> Result<(Pair, Random), Stri
     Ok((p, rng))
 }
 
-fn run(model: &std::ffi::OsString, seed: u64) -> Result<u64, String> {
+fn run(model: &std::ffi::OsString, seed: u64) -> Result<[u64; 2], String> {
     let (mut p, mut rng) = pair_of(model, seed)?;
+    // Not from `rng`, so that the programs stay the same.
+    let mut stops = Random(seed.wrapping_mul(0xD6E8_FEB8_6659_FD93) | 1);
     let grain = std::env::var("KB11_PL_GRAIN").ok();
     let grain = grain.map_or(u64::MAX, |n| n.parse().unwrap());
     for _ in 0..60 {
@@ -347,6 +350,7 @@ fn run(model: &std::ffi::OsString, seed: u64) -> Result<u64, String> {
         let mut state = State::Run;
         let end = p.soft.time() + time;
         while p.soft.time() < end && state != State::Halt {
+            p.pl.stop_after = (!stops.one_in(4)).then(|| stops.below(300));
             state = p.run(grain.min(end - p.soft.time()))?;
             p.compare_memory()?;
         }
@@ -362,7 +366,7 @@ fn run(model: &std::ffi::OsString, seed: u64) -> Result<u64, String> {
         }
     }
     println!("{seed}: {} instructions, {:?}", p.pl.time(), p.pl.counts);
-    Ok(p.pl.counts.posted)
+    Ok([p.pl.counts.posted, p.pl.counts.stopped])
 }
 
 /// What a debugger sees.
@@ -583,13 +587,15 @@ fn small() {
     flags_after_status(&model);
     other_code_at_a_branch(&model);
     numbers_that_count(&model);
+    a_long_run(&model);
+    a_request_that_comes_again(&model);
     jumps_to_a_sum(&model);
     panel_registers(&model);
     panel(&model);
-    let mut posted = 0;
+    let (mut posted, mut stopped) = (0, 0);
     for seed in seeds[0]..=seeds[1] {
         match run(&model, seed) {
-            Ok(n) => posted += n,
+            Ok([p, s]) => (posted, stopped) = (posted + p, stopped + s),
             Err(e) => panic!("program {seed}: {e}"),
         }
     }
@@ -598,6 +604,10 @@ fn small() {
     assert!(
         programs < 10 || posted > 50 * programs,
         "{posted} writes did not wait"
+    );
+    assert!(
+        programs < 10 || stopped > 5 * programs,
+        "only {stopped} stops from outside"
     );
 }
 
@@ -779,6 +789,64 @@ fn numbers_that_count(model: &std::ffi::OsString) {
     assert!(c.starts < 10, "{c:?}");
 }
 
+/// The vector of PIRQ does not raise the priority, so the interrupt comes again before the first instruction of its
+/// handler. A core that takes it alone never comes to the end of an instruction.
+fn a_request_that_comes_again(model: &std::ffi::OsString) {
+    let mut p = Pair::new(model, || {
+        let mut m = kb11_machine::Machine::new(0o1_000_000);
+        let words = m.bus.memory.words_mut();
+        // MOV #1000,@#PIRQ; BR to itself. The handler: CLR @#PIRQ; RTI.
+        words[usize::from(MAIN) / 2..][..4]
+            .copy_from_slice(&[0o012737, 0o1000, 0o177772, 0o000777]);
+        words[0o4000 / 2..][..3].copy_from_slice(&[0o005037, 0o177772, 0o000002]);
+        words[0o240 / 2..][..2].copy_from_slice(&[0o4000, 0]);
+        m
+    });
+    p.both(|m| {
+        m.start(MAIN);
+        m.cpu.set_register(6, 0o1776);
+    });
+    for _ in 0..40 {
+        if p.run(5).unwrap() == State::Halt {
+            break;
+        }
+    }
+    p.compare_memory().unwrap();
+}
+
+/// More instructions in one run than DATA.DONE can count, then an access to a register whose time both machines must
+/// have, and a stop from outside after more instructions than that.
+fn a_long_run(model: &std::ffi::OsString) {
+    const LOOP: u64 = 1 << 16;
+    // CLR R1; SOB R1,.; INC R2; SOB R1,.; MOV @#(the status of the RK11),R3; BR to the first SOB.
+    let code = [
+        0o005001,
+        0o077101,
+        0o005202,
+        0o077101,
+        0o013703,
+        io(rk11::RKDS),
+        0o000772,
+    ];
+    let mut p = Pair::new(model, || {
+        let mut m = kb11_machine::Machine::new(0o1_000_000);
+        m.bus.memory.words_mut()[usize::from(MAIN) / 2..][..code.len()].copy_from_slice(&code);
+        m
+    });
+    p.both(|m| {
+        // Its own line clock would have an event after each 16,667 instructions.
+        m.set_outside_clock();
+        m.start(MAIN);
+    });
+    // The pauses between the looks for a loop become longer than 65,536 instructions.
+    p.run(16 * LOOP).unwrap();
+    assert_eq!(p.pl.time(), 16 * LOOP);
+    assert!(p.pl.counts.starts <= 8, "{:?}", p.pl.counts);
+    p.pl.stop_after = Some(LOOP + LOOP / 2);
+    p.run(8 * LOOP).unwrap();
+    assert_eq!(p.pl.counts.stopped, 1, "{:?}", p.pl.counts);
+}
+
 /// ADD x,PC with a table of distances, as in RT-11.
 fn jumps_to_a_sum(model: &std::ffi::OsString) {
     // MOV R1,R2; BIC #177771,R2; ADD TABLE(R2),PC; four times INC R3 and SOB to the MOV; BR to itself.
@@ -907,7 +975,7 @@ fn panel(model: &std::ffi::OsString) {
             });
             // Without `kb11-core-soft`: on the board, its work takes longer than the lamps are on.
             while p.pl.time() < count {
-                p.pl.step_idle(count).unwrap();
+                p.pl.step_idle(count, &AtomicBool::new(false)).unwrap();
             }
             let mut lamps = [0; table::LAMPS];
             p.pl.brightness(&mut lamps);
@@ -1078,7 +1146,7 @@ fn panel(model: &std::ffi::OsString) {
     assert!(now[table::MSCP.first] >= l[table::MSCP.first]);
     let end = p.pl.time() + count;
     while p.pl.time() < end {
-        p.pl.step_idle(end).unwrap();
+        p.pl.step_idle(end, &AtomicBool::new(false)).unwrap();
     }
     let before = now;
     p.pl.brightness(&mut now);

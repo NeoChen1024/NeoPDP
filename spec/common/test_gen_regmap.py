@@ -58,6 +58,30 @@ description = "Mem."
 """
 
 
+# Names for the words of the memory, and for the bits of each word.
+WORDS = BASE + """
+[[block.memory.field]]
+name = "ON"
+lsb = 31
+width = 1
+description = "On."
+[[block.memory.word]]
+name = "FIRST"
+at = 0
+count = 8
+description = "First."
+[[block.memory.word]]
+name = "NEXT"
+at = 9
+description = "Next."
+[[block.memory.word.field]]
+name = "LOW"
+lsb = 0
+width = 16
+description = "Low."
+"""
+
+
 def change(old, new):
     assert old in BASE, old
     return BASE.replace(old, new, 1)
@@ -147,6 +171,14 @@ class Rejected(unittest.TestCase):
     def test_memory_misaligned(self):
         self.rejects(change("offset = 0x800", "offset = 0x400"), "multiple of the size")
 
+    def test_words(self):
+        # Two words at one place, after the end of the memory, two with one name, and a name that is a keyword.
+        for old, new in (("at = 9", "at = 7"), ("at = 9", "at = 512"), ('name = "NEXT"', 'name = "FIRST"'),
+                         ('name = "NEXT"', 'name = "LOOP"'), ("count = 8", "count = 0")):
+            self.assertIn(old, WORDS)
+            with self.assertRaises(g.RegmapError, msg=new):
+                g.load(WORDS.replace(old, new))
+
     def test_memory_width(self):
         self.rejects(change("width = 32", "width = 64"), "width must be 32")
 
@@ -187,6 +219,21 @@ description = "Collides."
 
 
 class Output(unittest.TestCase):
+    def test_words_of_a_memory(self):
+        blocks = g.load(WORDS)
+        sv, c, rust, md = (render(blocks, "pdp11") for render in (g.render_sv, g.render_c, g.render_rust, g.render_md))
+        for line in ("localparam [31:0] M_FIRST_AT = 32'd0;", "localparam [31:0] M_NEXT_AT = 32'd9;",
+                     "localparam [31:0] M_ON_MASK = 32'h80000000;", "localparam [31:0] M_NEXT_LOW_MASK = 32'h0000FFFF;"):
+            self.assertIn(line, sv)
+        for line in ("#define T_M_NEXT_AT 9u", "#define T_M_ON_LSB 31u", "#define T_M_NEXT_LOW_WIDTH 16u"):
+            self.assertIn(line, c)
+        # The names of the words are in a module of the memory, and the fields of a word in one of the word.
+        words = rust[rust.index("pub mod m {"):]
+        self.assertLess(words.index("pub const ON: Field"), words.index("pub const NEXT: usize = 9;"))
+        self.assertLess(words.index("pub mod next {"), words.index("pub const LOW: Field"))
+        self.assertIn("| 0 to 7 | FIRST | First. |", md)
+        self.assertIn("### M.NEXT", md)
+
     """Expected text is written by hand from BASE."""
 
     def setUp(self):

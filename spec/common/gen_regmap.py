@@ -167,37 +167,13 @@ def _validate_block(raw, seen_blocks):
     return block
 
 
-def _validate_register(r, where, window):
-    rw = f"{where} register {r.get('name', '?')}"
-    _check_keys(r, ("name", "offset", "access", "reset", "description", "field"), rw)
-    name = _req_str(r, "name", rw)
-    if not NAME_RE.match(name):
-        raise RegmapError(f"{rw}: name must match {NAME_RE.pattern}")
-    if name.lower() in RUST_KEYWORDS:
-        raise RegmapError(f"{rw}: {name.lower()} is a Rust keyword")
-    offset = _req_int(r, "offset", rw)
-    if offset < 0 or offset % REG_BYTES:
-        raise RegmapError(f"{rw}: offset must be a multiple of {REG_BYTES}")
-    if offset + REG_BYTES > window:
-        raise RegmapError(f"{rw}: offset is outside the window")
-    access = _req_str(r, "access", rw)
-    if access not in ACCESS:
-        raise RegmapError(f"{rw}: access must be one of {ACCESS}")
-    reset = _req_int(r, "reset", rw)
-    if not 0 <= reset < 1 << 32:
-        raise RegmapError(f"{rw}: reset does not fit 32 bits")
-    reg = {
-        "name": name,
-        "offset": offset,
-        "access": access,
-        "reset": reset,
-        "description": _text(_req_str(r, "description", rw)),
-        "fields": [],
-    }
+def _validate_fields(r, where, access):
+    """The fields of a register or of a word, and the bits that they use."""
+    fields = []
     used = 0
     fnames = set()
     for f in r.get("field", []):
-        fw = f"{rw} field {f.get('name', '?')}"
+        fw = f"{where} field {f.get('name', '?')}"
         _check_keys(f, ("name", "lsb", "width", "description", "access", "values"), fw)
         fname = _req_str(f, "name", fw)
         if not NAME_RE.match(fname):
@@ -234,15 +210,47 @@ def _validate_register(r, where, window):
             vnums.add(vnum)
             values.append((vname, vnum))
         values.sort(key=lambda v: v[1])
-        reg["fields"].append({
-            "name": fname,
-            "lsb": lsb,
-            "width": width,
-            "access": faccess,
-            "description": _text(_req_str(f, "description", fw)),
-            "values": values,
-        })
-    reg["fields"].sort(key=lambda f: f["lsb"])
+        fields.append(
+            {
+                "name": fname,
+                "lsb": lsb,
+                "width": width,
+                "access": faccess,
+                "description": _text(_req_str(f, "description", fw)),
+                "values": values,
+            }
+        )
+    fields.sort(key=lambda f: f["lsb"])
+    return fields, used
+
+
+def _validate_register(r, where, window):
+    rw = f"{where} register {r.get('name', '?')}"
+    _check_keys(r, ("name", "offset", "access", "reset", "description", "field"), rw)
+    name = _req_str(r, "name", rw)
+    if not NAME_RE.match(name):
+        raise RegmapError(f"{rw}: name must match {NAME_RE.pattern}")
+    if name.lower() in RUST_KEYWORDS:
+        raise RegmapError(f"{rw}: {name.lower()} is a Rust keyword")
+    offset = _req_int(r, "offset", rw)
+    if offset < 0 or offset % REG_BYTES:
+        raise RegmapError(f"{rw}: offset must be a multiple of {REG_BYTES}")
+    if offset + REG_BYTES > window:
+        raise RegmapError(f"{rw}: offset is outside the window")
+    access = _req_str(r, "access", rw)
+    if access not in ACCESS:
+        raise RegmapError(f"{rw}: access must be one of {ACCESS}")
+    reset = _req_int(r, "reset", rw)
+    if not 0 <= reset < 1 << 32:
+        raise RegmapError(f"{rw}: reset does not fit 32 bits")
+    reg = {
+        "name": name,
+        "offset": offset,
+        "access": access,
+        "reset": reset,
+        "description": _text(_req_str(r, "description", rw)),
+    }
+    reg["fields"], used = _validate_fields(r, rw, access)
     if reg["fields"] and reset & ~used:
         raise RegmapError(f"{rw}: reset has bits outside the fields")
     return reg
@@ -250,7 +258,7 @@ def _validate_register(r, where, window):
 
 def _validate_memory(m, where, window):
     mw = f"{where} memory {m.get('name', '?')}"
-    _check_keys(m, ("name", "offset", "depth", "width", "access", "description"), mw)
+    _check_keys(m, ("name", "offset", "depth", "width", "access", "description", "field", "word"), mw)
     name = _req_str(m, "name", mw)
     if not NAME_RE.match(name):
         raise RegmapError(f"{mw}: name must match {NAME_RE.pattern}")
@@ -269,6 +277,30 @@ def _validate_memory(m, where, window):
         raise RegmapError(f"{mw}: memory is outside the window")
     if access not in ACCESS:
         raise RegmapError(f"{mw}: access must be one of {ACCESS}")
+    words = []
+    names = set()
+    end = 0
+    for w in m.get("word", []):
+        ww = f"{mw} word {w.get('name', '?')}"
+        _check_keys(w, ("name", "at", "count", "description", "field"), ww)
+        wname = _req_str(w, "name", ww)
+        if not NAME_RE.match(wname) or wname.lower() in RUST_KEYWORDS or wname in names:
+            raise RegmapError(f"{ww}: name not valid or not unique")
+        names.add(wname)
+        at = _req_int(w, "at", ww)
+        count = _req_int(w, "count", ww) if "count" in w else 1
+        if at < end or count < 1 or at + count > depth:
+            raise RegmapError(f"{ww}: the words must be in order, apart, and inside the memory")
+        end = at + count
+        words.append(
+            {
+                "name": wname,
+                "at": at,
+                "count": count,
+                "description": _text(_req_str(w, "description", ww)),
+                "fields": _validate_fields(w, ww, access)[0],
+            }
+        )
     return {
         "name": name,
         "offset": offset,
@@ -277,7 +309,14 @@ def _validate_memory(m, where, window):
         "bytes": nbytes,
         "access": access,
         "description": _text(_req_str(m, "description", mw)),
+        "fields": _validate_fields(m, mw, access)[0],
+        "words": words,
     }
+
+
+def _field_groups(m):
+    """The names of the fields of a memory: those of each word, and those of one word of it."""
+    return [(m["name"], m["fields"])] + [(f"{m['name']}_{w['name']}", w["fields"]) for w in m["words"]]
 
 
 def _check_symbols(block, where):
@@ -289,21 +328,28 @@ def _check_symbols(block, where):
             raise RegmapError(f"{where}: generated name {sym} comes from {seen[sym]} and {origin}")
         seen[sym] = origin
 
+    def add_fields(prefix, fields):
+        for f in fields:
+            origin = f"{prefix}.{f['name']}"
+            for suffix in ("LSB", "WIDTH", "MASK"):
+                add(f"{prefix}_{f['name']}_{suffix}", origin)
+            for vname, _ in f["values"]:
+                add(f"{prefix}_{f['name']}_{vname}", f"{origin}={vname}")
+
     for sym in ("WINDOW_BYTES", "ID_VALUE", "VERSION_VALUE", "HP_BASE", "HP_SIZE", "HP_SIZE_LOG2"):
         add(sym, "the block")
     for r in block["registers"]:
         add(f"{r['name']}_OFFSET", r["name"])
         add(f"{r['name']}_RESET", r["name"])
         add(f"{r['name']}_MASK", r["name"])
-        for f in r["fields"]:
-            origin = f"{r['name']}.{f['name']}"
-            for suffix in ("LSB", "WIDTH", "MASK"):
-                add(f"{r['name']}_{f['name']}_{suffix}", origin)
-            for vname, _ in f["values"]:
-                add(f"{r['name']}_{f['name']}_{vname}", f"{origin}={vname}")
+        add_fields(r["name"], r["fields"])
     for m in block["memories"]:
         for suffix in ("OFFSET", "DEPTH", "WIDTH"):
             add(f"{m['name']}_{suffix}", m["name"])
+        for w in m["words"]:
+            add(f"{m['name']}_{w['name']}_AT", w["name"])
+        for prefix, fields in _field_groups(m):
+            add_fields(prefix, fields)
 
 
 def load(text):
@@ -327,6 +373,20 @@ def _header(machine):
 
 def _h32(v):
     return f"32'h{v:08X}"
+
+
+def _sv_fields(prefix, fields):
+    out = []
+    for f in fields:
+        p = f"{prefix}_{f['name']}"
+        mask = ((1 << f["width"]) - 1) << f["lsb"]
+        out.append(f"  localparam [31:0] {p}_LSB = 32'd{f['lsb']};")
+        out.append(f"  localparam [31:0] {p}_WIDTH = 32'd{f['width']};")
+        out.append(f"  localparam [31:0] {p}_MASK = {_h32(mask)};")
+        for vname, vnum in f["values"]:
+            w = f["width"]
+            out.append(f"  localparam [{w - 1}:0] {p}_{vname} = {w}'d{vnum};")
+    return out
 
 
 def render_sv(blocks, machine):
@@ -354,21 +414,18 @@ def render_sv(blocks, machine):
             out.append(f"  localparam [31:0] {r['name']}_OFFSET = {_h32(r['offset'])};")
             out.append(f"  localparam [31:0] {r['name']}_RESET = {_h32(r['reset'])};")
             out.append(f"  localparam [31:0] {r['name']}_MASK = {_h32(_reg_mask(r))};")
-            for f in r["fields"]:
-                p = f"{r['name']}_{f['name']}"
-                mask = ((1 << f["width"]) - 1) << f["lsb"]
-                out.append(f"  localparam [31:0] {p}_LSB = 32'd{f['lsb']};")
-                out.append(f"  localparam [31:0] {p}_WIDTH = 32'd{f['width']};")
-                out.append(f"  localparam [31:0] {p}_MASK = {_h32(mask)};")
-                for vname, vnum in f["values"]:
-                    w = f["width"]
-                    out.append(f"  localparam [{w - 1}:0] {p}_{vname} = {w}'d{vnum};")
+            out += _sv_fields(r["name"], r["fields"])
         for m in b["memories"]:
             out.append("")
             out.append(f"  // {m['name']} ({m['access']}): {m['description']}")
             out.append(f"  localparam [31:0] {m['name']}_OFFSET = {_h32(m['offset'])};")
             out.append(f"  localparam [31:0] {m['name']}_DEPTH = 32'd{m['depth']};")
             out.append(f"  localparam [31:0] {m['name']}_WIDTH = 32'd{m['width']};")
+            for w in m["words"]:
+                out.append(f"  // {m['name']}.{w['name']}, {w['count']} words: {w['description']}")
+                out.append(f"  localparam [31:0] {m['name']}_{w['name']}_AT = 32'd{w['at']};")
+            for prefix, fields in _field_groups(m):
+                out += _sv_fields(prefix, fields)
         out.append(f"endpackage : {b['name']}_regmap_pkg")
     return "\n".join(out) + "\n"
 
@@ -381,6 +438,19 @@ def _reg_mask(r):
     for f in r["fields"]:
         m |= ((1 << f["width"]) - 1) << f["lsb"]
     return m
+
+
+def _c_fields(prefix, fields):
+    out = []
+    for f in fields:
+        fq = f"{prefix}_{f['name']}"
+        mask = ((1 << f["width"]) - 1) << f["lsb"]
+        out.append(f"#define {fq}_LSB {f['lsb']}u")
+        out.append(f"#define {fq}_WIDTH {f['width']}u")
+        out.append(f"#define {fq}_MASK 0x{mask:08X}u")
+        for vname, vnum in f["values"]:
+            out.append(f"#define {fq}_{vname} {vnum}u")
+    return out
 
 
 def render_c(blocks, machine):
@@ -401,19 +471,15 @@ def render_c(blocks, machine):
             out.append(f"#define {q}_OFFSET 0x{r['offset']:03X}u")
             out.append(f"#define {q}_RESET 0x{r['reset']:08X}u")
             out.append(f"#define {q}_MASK 0x{_reg_mask(r):08X}u")
-            for f in r["fields"]:
-                fq = f"{q}_{f['name']}"
-                mask = ((1 << f["width"]) - 1) << f["lsb"]
-                out.append(f"#define {fq}_LSB {f['lsb']}u")
-                out.append(f"#define {fq}_WIDTH {f['width']}u")
-                out.append(f"#define {fq}_MASK 0x{mask:08X}u")
-                for vname, vnum in f["values"]:
-                    out.append(f"#define {fq}_{vname} {vnum}u")
+            out += _c_fields(q, r["fields"])
         for m in b["memories"]:
             q = f"{p}_{m['name']}"
             out.append(f"#define {q}_OFFSET 0x{m['offset']:04X}u")
             out.append(f"#define {q}_DEPTH {m['depth']}u")
             out.append(f"#define {q}_WIDTH {m['width']}u")
+            out += [f"#define {q}_{w['name']}_AT {w['at']}u" for w in m["words"]]
+            for prefix, fields in _field_groups(m):
+                out += _c_fields(f"{p}_{prefix}", fields)
     out.append("")
     out.append("#endif")
     return "\n".join(out) + "\n"
@@ -430,12 +496,33 @@ def _rs_doc(text, indent):
     return f"{indent}/// {text}"
 
 
+def _rs_fields(fields, indent):
+    out = []
+    for f in fields:
+        out.append("")
+        out.append(_rs_doc(f"{f['description']} Access: {f['access']}.", indent))
+        out.append(f"{indent}pub const {f['name']}: Field = Field {{")
+        out.append(f"{indent}    lsb: {f['lsb']},")
+        out.append(f"{indent}    width: {f['width']},")
+        out.append(f"{indent}}};")
+    for f in fields:
+        if not f["values"]:
+            continue
+        out.append("")
+        out.append(f"{indent}/// Values of [`{f['name']}`].")
+        out.append(f"{indent}pub mod {f['name'].lower()} {{")
+        for vname, vnum in f["values"]:
+            out.append(f"{indent}    pub const {vname}: u32 = {vnum};")
+        out.append(f"{indent}}}")
+    return out
+
+
 def render_rust(blocks, machine):
     out = [f"// {_header(machine)}",
            f"//! Offsets, fields and values of the PL registers, from `{source(machine)}`."]
     for b in blocks:
         used = []
-        if any(r["fields"] for r in b["registers"]):
+        if any(r["fields"] for r in b["registers"]) or any(f for m in b["memories"] for _, f in _field_groups(m)):
             used.append("Field")
         if b["memories"]:
             used.append("Mem")
@@ -478,22 +565,7 @@ def render_rust(blocks, machine):
             out.append(f"    /// Fields of [`{r['name']}`].")
             out.append(f"    pub mod {r['name'].lower()} {{")
             out.append("        use super::Field;")
-            for f in r["fields"]:
-                out.append("")
-                out.append(_rs_doc(f"{f['description']} Access: {f['access']}.", "        "))
-                out.append(f"        pub const {f['name']}: Field = Field {{")
-                out.append(f"            lsb: {f['lsb']},")
-                out.append(f"            width: {f['width']},")
-                out.append("        };")
-            for f in r["fields"]:
-                if not f["values"]:
-                    continue
-                out.append("")
-                out.append(f"        /// Values of [`{f['name']}`].")
-                out.append(f"        pub mod {f['name'].lower()} {{")
-                for vname, vnum in f["values"]:
-                    out.append(f"            pub const {vname}: u32 = {vnum};")
-                out.append("        }")
+            out += _rs_fields(r["fields"], "        ")
             out.append("    }")
         for m in b["memories"]:
             out.append("")
@@ -502,12 +574,47 @@ def render_rust(blocks, machine):
             out.append(f"        offset: {m['offset']:#06x},")
             out.append(f"        depth: {m['depth']},")
             out.append("    };")
+            if not m["words"] and not m["fields"]:
+                continue
+            out.append("")
+            out.append(f"    /// The words of [`{m['name']}`], and their fields.")
+            out.append(f"    pub mod {m['name'].lower()} {{")
+            if any(fields for _, fields in _field_groups(m)):
+                out.append("        use super::Field;")
+            out += _rs_fields(m["fields"], "        ")
+            for w in m["words"]:
+                out.append("")
+                out.append(_rs_doc(f"{w['description']} Words: {w['count']}.", "        "))
+                out.append(f"        pub const {w['name']}: usize = {w['at']};")
+            for w in m["words"]:
+                if w["fields"]:
+                    out.append("")
+                    out.append(f"        /// Fields of [`{w['name']}`].")
+                    out.append(f"        pub mod {w['name'].lower()} {{")
+                    out.append("            use super::Field;")
+                    out += _rs_fields(w["fields"], "            ")
+                    out.append("        }")
+            out.append("    }")
         out.append("}")
     return "\n".join(out) + "\n"
 
 
 def _md_cell(text):
     return text.replace("|", "\\|")
+
+
+def _md_fields(title, fields):
+    if not fields:
+        return []
+    out = ["", f"### {title}", "", "| Bits | Name | Access | Description |", "|---|---|---|---|"]
+    for f in fields:
+        hi = f["lsb"] + f["width"] - 1
+        bits = f"{hi}:{f['lsb']}" if f["width"] > 1 else f"{f['lsb']}"
+        desc = f["description"]
+        if f["values"]:
+            desc += " Values: " + ", ".join(f"{n} = {v}" for n, v in f["values"]) + "."
+        out.append(f"| {bits} | {f['name']} | {f['access']} | {_md_cell(desc)} |")
+    return out
 
 
 def render_md(blocks, machine):
@@ -538,20 +645,17 @@ def render_md(blocks, machine):
             out.append(f"| 0x{m['offset']:03X} | {m['name']} | {m['access']} | | "
                        f"{m['depth']} words of {m['width']} bits. {_md_cell(m['description'])} |")
         for r in b["registers"]:
-            if not r["fields"]:
-                continue
-            out.append("")
-            out.append(f"### {r['name']}")
-            out.append("")
-            out.append("| Bits | Name | Access | Description |")
-            out.append("|---|---|---|---|")
-            for f in r["fields"]:
-                hi = f["lsb"] + f["width"] - 1
-                bits = f"{hi}:{f['lsb']}" if f["width"] > 1 else f"{f['lsb']}"
-                desc = f["description"]
-                if f["values"]:
-                    desc += " Values: " + ", ".join(f"{n} = {v}" for n, v in f["values"]) + "."
-                out.append(f"| {bits} | {f['name']} | {f['access']} | {_md_cell(desc)} |")
+            out += _md_fields(r["name"], r["fields"])
+        for m in b["memories"]:
+            if m["words"]:
+                out += ["", f"### {m['name']}", "", "| Word | Name | Description |", "|---|---|---|"]
+            for w in m["words"]:
+                last = w["at"] + w["count"] - 1
+                words = f"{w['at']} to {last}" if w["count"] > 1 else f"{last}"
+                out.append(f"| {words} | {w['name']} | {_md_cell(w['description'])} |")
+            out += _md_fields(f"A word of {m['name']}", m["fields"])
+            for w in m["words"]:
+                out += _md_fields(f"{m['name']}.{w['name']}", w["fields"])
     return "\n".join(out) + "\n"
 
 

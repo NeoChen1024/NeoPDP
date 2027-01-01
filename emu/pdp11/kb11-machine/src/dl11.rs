@@ -103,6 +103,11 @@ impl Dl11 {
         self.clear_done();
     }
 
+    /// The word of a read of RBUF, without its effect.
+    pub(crate) fn peek_data(&self) -> u16 {
+        self.buffer.into()
+    }
+
     /// The status registers do not depend on the time: no character is on its way.
     pub(crate) fn is_quiet(&self) -> bool {
         !self.maintenance && self.input.is_empty()

@@ -76,7 +76,7 @@ COSIM_SEEDS = (1, 2, 3)
 KB11_SEEDS = (1, 101, 201, 301, 401, 501, 2, 102, 202, 351, 502, 3, 103, 203)
 KB11_RTL = [f"rtl/pdp11/core/kb11_{name}.sv" for name in ("pkg", "decode", "split", "alu", "queue", "eis", "fpu", "fetch", "dcache", "banks", "core")]
 KB11_PL_RTL = KB11_RTL + ["rtl/pdp11/gen/regmap_pkg.sv", "rtl/pdp11/gen/panel_pkg.sv", "rtl/common/unibus/unibus_cells.sv",
-                          "rtl/common/panel/panel_lamps.sv"] + [f"rtl/pdp11/core/kb11_{name}.sv" for name in ("panel", "mem", "regs", "pl")]
+                          "rtl/common/panel/panel_lamps.sv"] + [f"rtl/pdp11/core/kb11_{name}.sv" for name in ("panel", "mem", "link", "regs", "pl")]
 KB11_COSIM = ROOT / "emu/target/release/kb11-cosim"
 KB11_MCA = ROOT / "emu/target/release/kb11-mca"
 KB11_TOOLS = ROOT / "build/pdp11-gcc/bin"
@@ -261,6 +261,21 @@ def test_kb11_pl_mutant(source, text, workdir):
     return result if result != "survived" else driver_test("kb11-core-pl", "small", model | {"PL_RANDOM": "1"})
 
 
+def test_proof(source, sby, text, workdir):
+    """The proof of a module that has one. Only the unbounded part: it also fails if it cannot decide."""
+    tree = Path(workdir)
+    for rel in [source, "rtl/pdp11/gen/regmap_pkg.sv", sby, sby.replace(".sby", "_formal.sv")]:
+        (tree / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / rel, tree / rel)
+    (tree / source).write_text(text)
+    rc, _ = run(["nice", "-n", "19", "sby", "-f", "-d", "formal", Path(sby).name, "prove"], (tree / sby).parent, 600)
+    return "survived" if rc == 0 else "killed: proof"
+
+
+KB11_PL_ONLY = ("kb11_mem", "kb11_link", "kb11_regs", "kb11_panel")
+PROOFS = {"unibus_cells": "tb/common/unibus/unibus_cells.sby", "kb11_link": "tb/pdp11/core/kb11_link.sby"}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Mutation test of a module of rtl/.")
     ap.add_argument("--module", required=True)
@@ -285,8 +300,8 @@ def main(argv=None):
         tests = "emu/pdp10/ks10-core-pl/tests/small.rs; formal yes"
     elif part == "panel":
         tests = "emu/pdp10/ks10-panel/tests/pl.rs; formal no"
-    elif part == "unibus" or args.module in ("kb11_mem", "kb11_regs", "kb11_panel"):
-        tests = "emu/pdp11/kb11-core-pl/tests/small.rs; formal no"
+    elif part == "unibus" or args.module in KB11_PL_ONLY:
+        tests = f"emu/pdp11/kb11-core-pl/tests/small.rs; formal {'yes' if args.module in PROOFS else 'no'}"
     elif part == "kb11":
         clocks = "the clocks" if KB11_TOOLS.is_dir() else "the clocks SKIPPED (make gcc-pdp11)"
         tests = f"cosim seeds {KB11_SEEDS}, {clocks}, emu/pdp11/kb11-core-pl/tests/small.rs; formal no"
@@ -299,11 +314,16 @@ def main(argv=None):
         with tempfile.TemporaryDirectory(prefix="mutant-") as d:
             if args.module == "pdp10_panel":
                 return test_regs_mutant(mtext, d, "rtl/pdp10/core/pdp10_panel")
-            if part == "unibus" or args.module in ("kb11_mem", "kb11_regs", "kb11_panel"):
-                return test_kb11_pl_mutant(f"{parts[part]}/{args.module}.sv", mtext, d)
+            source = f"{parts[part]}/{args.module}.sv"
+            if args.module in PROOFS:
+                result = test_proof(source, PROOFS[args.module], mtext, d)
+                if result != "survived":
+                    return result
+            if part == "unibus" or args.module in KB11_PL_ONLY:
+                return test_kb11_pl_mutant(source, mtext, d)
             if part == "kb11":
                 result = test_kb11_mutant(args.module, mtext, d)
-                return result if result != "survived" else test_kb11_pl_mutant(f"{parts[part]}/{args.module}.sv", mtext, d)
+                return result if result != "survived" else test_kb11_pl_mutant(source, mtext, d)
             if part == "panel":
                 return test_panel_mutant(args.module, mtext, d)
             return test_core_mutant(args.module, mtext, d)

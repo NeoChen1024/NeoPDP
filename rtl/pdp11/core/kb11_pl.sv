@@ -58,13 +58,13 @@ module kb11_pl
 );
   logic rst_core, error;
   logic [31:0] base;
-  logic set_valid, run, stopped, after_spl, changed;
+  logic set_valid, run, stopped;
   logic [6:0] set_at, get_at;
   logic [31:0] set_data, get_data, limit, count;
   stop_e cause;
   break_t breaks[BREAKS];
   watch_t watches[WATCHES];
-  logic reg_valid, reg_write, reg_vector, reg_ask, reg_done, reg_error;
+  logic reg_valid, reg_write, reg_done, reg_error;
   logic [12:0] reg_at;
   logic [15:0] reg_data, reg_answer;
   logic [1:0] reg_bytes;
@@ -92,7 +92,6 @@ module kb11_pl
   kb11_mem mem (.*);
   kb11_core #(.SET_BITS(SET_BITS)) core (
       .reset(rst_core),
-      .record_interrupt(),
       .record_registers(),
       .record_fps(),
       .record_ac(),

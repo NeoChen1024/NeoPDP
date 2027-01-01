@@ -19,7 +19,7 @@ KB11_RTL = $(addprefix rtl/pdp11/core/, kb11_pkg.sv kb11_decode.sv kb11_split.sv
 # Its registers, its memory and the lamps, for the PS.
 KB11_PL_RTL = rtl/pdp11/gen/regmap_pkg.sv rtl/pdp11/gen/panel_pkg.sv rtl/common/unibus/unibus_cells.sv \
               rtl/common/panel/panel_lamps.sv \
-              $(addprefix rtl/pdp11/core/, kb11_panel.sv kb11_mem.sv kb11_regs.sv kb11_pl.sv)
+              $(addprefix rtl/pdp11/core/, kb11_panel.sv kb11_mem.sv kb11_link.sv kb11_regs.sv kb11_pl.sv)
 
 .PHONY: check-rtl
 check-rtl:
@@ -152,13 +152,13 @@ cosim-panel: $(TB_PANEL_PDP10) $(TB_PANEL_PDP11) ## The picture of the front pan
 # SymbiYosys tasks, each with a limit of 600 s (the timeout option of the .sby file).
 # A timeout is not a pass. All modules run; the exit status is 1 if a task of any
 # module did not pass.
-FORMAL_MODULES = pdp10_mem pdp10_regs
+FORMAL_MODULES = pdp10_mem pdp10_regs unibus_cells kb11_link
 .PHONY: formal
-formal: ## The proofs of tb/pdp10/core/<MODULE>.sby, or all
+formal: ## The proofs of the files <MODULE>.sby in tb/, or all
 	@mkdir -p $(OUT)/formal
 	@fail=0; for m in $(or $(MODULE),$(FORMAL_MODULES)); do \
 	    log=$(OUT)/formal/$$m.log; \
-	    (cd tb/pdp10/core && $(NICE) sby -f --prefix $(OUT)/formal/$$m $$m.sby) > $$log 2>&1; rc=$$?; \
+	    (cd $$(dirname tb/*/*/$$m.sby) && $(NICE) sby -f --prefix $(OUT)/formal/$$m $$m.sby) > $$log 2>&1; rc=$$?; \
 	    grep -E "DONE \(" $$log | sed "s/^/$$m: /"; \
 	    if [ $$rc -ne 0 ]; then echo "$$m: sby exit status $$rc, see $$log"; fail=1; fi; \
 	done; exit $$fail

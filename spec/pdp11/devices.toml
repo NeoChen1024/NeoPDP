@@ -10,7 +10,8 @@
 # the number of bits (default 1). Addresses, offsets and constants are octal.
 # A device with `common = true` has its registers in spec/common/unibus.toml.
 # "PH" is the PDP-11 Peripherals Handbook of 1976, "Handbook" the PDP-11/70
-# Processor Handbook of 1977-78. spec/common/unibus.toml describes `quiet` and `plain`.
+# Processor Handbook of 1977-78. spec/common/unibus.toml describes `quiet`, `plain` and
+# `early`.
 
 [[device]]
 name = "dl11"
@@ -18,10 +19,10 @@ title = "DL11: the console terminal"
 source = "PH, pages 4-136 to 4-141"
 base = 0o17777560
 registers = [
-  { name = "RCSR", offset = 0o0, title = "Receiver status", quiet = "r" },
-  { name = "RBUF", offset = 0o2, title = "Receiver data" },
-  { name = "XCSR", offset = 0o4, title = "Transmitter status", quiet = "r" },
-  { name = "XBUF", offset = 0o6, title = "Transmitter data" },
+  { name = "RCSR", offset = 0o0, title = "Receiver status", quiet = "r", early = "w" },
+  { name = "RBUF", offset = 0o2, title = "Receiver data", early = "rw" },
+  { name = "XCSR", offset = 0o4, title = "Transmitter status", quiet = "r", early = "w" },
+  { name = "XBUF", offset = 0o6, title = "Transmitter data", early = "w" },
 ]
 constants = [
   { name = "LEVEL", value = 0o4, title = "The level of the interrupt requests" },
@@ -54,8 +55,8 @@ title = "DL11: the second line"
 source = "PH, page 4-137"
 base = 0o17776500
 registers = [
-  { name = "RCSR", offset = 0o0, title = "Receiver status" },
-  { name = "XBUF", offset = 0o6, title = "Transmitter data, the last register" },
+  { name = "RCSR", offset = 0o0, title = "Receiver status", early = "w" },
+  { name = "XBUF", offset = 0o6, title = "Transmitter data, the last register", early = "w" },
 ]
 constants = [
   { name = "VECTOR_RECEIVE", value = 0o310, title = "The vector of the receiver" },
@@ -68,7 +69,7 @@ title = "KW11-L: the line clock"
 source = "PH, page 4-332"
 base = 0o17777546
 registers = [
-  { name = "LKS", offset = 0o0, title = "Clock status", quiet = "r" },
+  { name = "LKS", offset = 0o0, title = "Clock status", quiet = "r", early = "w" },
 ]
 constants = [
   { name = "LEVEL", value = 0o6, title = "The level of the interrupt request" },
@@ -90,7 +91,7 @@ base = 0o17777400
 registers = [
   { name = "RKDS", offset = 0o0, title = "Drive status (R)" },
   { name = "RKER", offset = 0o2, title = "Error (R)", quiet = "r" },
-  { name = "RKCS", offset = 0o4, title = "Control status", quiet = "r" },
+  { name = "RKCS", offset = 0o4, title = "Control status", quiet = "r", early = "w" },
   { name = "RKWC", offset = 0o6, title = "Word count, as the two's complement", quiet = "rw", plain = true },
   { name = "RKBA", offset = 0o10, title = "Bus address", quiet = "rw" },
   { name = "RKDA", offset = 0o12, title = "Disk address", quiet = "rw", plain = true },
@@ -193,7 +194,7 @@ source = "PH, pages 4-505 to 4-513"
 base = 0o17772520
 registers = [
   { name = "MTS", offset = 0o0, title = "Status (R)", quiet = "r" },
-  { name = "MTC", offset = 0o2, title = "Command", quiet = "r" },
+  { name = "MTC", offset = 0o2, title = "Command", quiet = "r", early = "w" },
   { name = "MTBRC", offset = 0o4, title = "Byte record counter, as the two's complement", quiet = "rw", plain = true },
   { name = "MTCMA", offset = 0o6, title = "Current memory address", quiet = "rw" },
   { name = "MTD", offset = 0o10, title = "Data buffer" },

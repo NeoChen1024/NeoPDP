@@ -7,9 +7,10 @@
 //!
 //! Not as the hardware:
 //!
-//! - A command takes no time: the read of IP does all commands in the ring, in their order, and gives
-//!   their end messages. So a program that looks into the response ring after this read needs no
-//!   interrupt.
+//! - A command takes no time: after a read of IP, the controller does all commands in the ring, in their
+//!   order, and gives their end messages before the next instruction. So a program that looks into the
+//!   response ring after this read needs no interrupt. The instruction with the read itself never sees
+//!   a change of the memory.
 //! - The interrupt for a response comes 20 ms later, and only if the program has not taken all
 //!   responses then. A program without other work does not see this time. If the controller needs a
 //!   place in the response ring, the interrupt comes at once.
@@ -451,16 +452,17 @@ impl Uda50 {
 
     // ---- The registers -------------------------------------------------------------------
 
-    /// A read of IP does the commands in the ring.
-    pub fn read(&mut self, offset: u32, now: u64, memory: &mut impl Memory) -> u16 {
-        if offset != IP {
-            return self.sa;
+    /// The word of a read, which [`Uda50::read`] also gives.
+    pub fn peek(&self, offset: u32) -> u16 {
+        if offset == IP { 0 } else { self.sa }
+    }
+
+    /// A read of IP tells the controller that commands are in the ring.
+    pub fn read(&mut self, offset: u32, now: u64) -> u16 {
+        if offset == IP && self.state == State::Runs {
+            self.work_at = Some(now + 1);
         }
-        if self.state == State::Runs {
-            let result = self.poll(now, memory);
-            self.check(result);
-        }
-        0
+        self.peek(offset)
     }
 
     pub fn write(&mut self, offset: u32, word: u16, now: u64) {

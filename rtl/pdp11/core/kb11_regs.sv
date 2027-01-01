@@ -58,15 +58,11 @@ module kb11_regs #(
     input  logic              stopped,
     input  kb11_pkg::stop_e   cause,
     input  logic [31:0]       count,
-    input  logic              after_spl,
-    input  logic              changed,
     input  logic              reg_valid,
     input  logic              reg_write,
-    input  logic              reg_vector,
     input  logic [12:0]       reg_at,
     input  logic [15:0]       reg_data,
     input  logic [ 1:0]       reg_bytes,
-    input  logic              reg_ask,
     output logic              reg_done,
     output logic              reg_error,
     output logic [15:0]       reg_answer,
@@ -91,58 +87,60 @@ module kb11_regs #(
 );
   localparam int TRACE_LOG2 = $clog2(TRACE_DEPTH);
 
-  // ------------------------------------------------- the state of the core
-  enum logic [1:0] {
-    HALTED,
-    STARTS,  // after RUN: the core can have work
-    RUNS
-  } state;
-  logic do_run, halted, asks, waits, forgets, reply_done;
-  assign halted = state == HALTED;
-  assign run = state == STARTS;
-  assign waits = state == RUNS && asks && !reply_done;
-  always_ff @(posedge clk) begin
-    if (do_run) state <= STARTS;
-    else if (state == STARTS && stopped) state <= RUNS;
-    else if (state == RUNS && stopped) state <= HALTED;
-    if (rst || rst_core) state <= HALTED;
-  end
+  // ------------------------------------------------- the start and the stop of the core
+  logic we, w_ready, halted, cell_stop;
+  logic [19:0] wa;
   logic [2:0] code;
-  always_comb begin
-    code = STATUS_STATE_RUNS;
-    if (waits) code = STATUS_STATE_ACCESS;
-    else if (halted)
-      case (cause)
-        kb11_pkg::STOP_INSTRUCTION: code = STATUS_STATE_INSTRUCTION;
-        kb11_pkg::STOP_INTERRUPT: code = STATUS_STATE_INTERRUPT;
-        default: code = STATUS_STATE_LIMIT;
-      endcase
-  end
+  kb11_link link (
+      .clk(clk),
+      .reset(rst),
+      .command(we && 32'(wa) == CMD_OFFSET),
+      .op(s_wdata[CMD_OP_LSB+:CMD_OP_WIDTH]),
+      .level(s_wdata[CMD_IRQ_LEVEL_LSB+:CMD_IRQ_LEVEL_WIDTH]),
+      .most(s_wdata[CMD_LIMIT_LSB+:CMD_LIMIT_WIDTH]),
+      .forgets(we && 32'(wa) == FORGET_OFFSET),
+      .line(s_wdata[FORGET_LINE_LSB+:FORGET_LINE_WIDTH]),
+      .lines(s_wdata[FORGET_LINES_LSB+:FORGET_LINES_WIDTH]),
+      .ready(w_ready),
+      .halted(halted),
+      .code(code),
+      .reset_core(rst_core),
+      .run(run),
+      .limit(limit),
+      .request(request),
+      .stop(stop),
+      .forget(forget),
+      .forget_at(forget_at),
+      .stopped(stopped),
+      .instruction(cause == kb11_pkg::STOP_INSTRUCTION),
+      .interrupt(cause == kb11_pkg::STOP_INTERRUPT),
+      .last(cell_stop)
+  );
   logic bus_error;
   always_ff @(posedge clk) bus_error <= !rst && (bus_error || error);
 
   // ------------------------------------------- the accesses to the devices
-  logic cell_set, cell_done, cell_asks, posted, posted_more, posted_next;
+  logic cell_set, posted, posted_more, posted_next;
   logic [11:0] cell_at, posted_at;
-  logic [17:0] cell_data;
-  logic [15:0] cell_word, posted_word, reply_word;
+  logic [19:0] cell_data;
+  logic [15:0] posted_word;
   logic [1:0] posted_bytes;
-  logic reply_error;
   unibus_cells cells (
       .clk(clk),
       .reset(rst || rst_core),
-      .valid(reg_valid && !reg_vector),
+      .halted(halted),
+      .valid(reg_valid),
       .write(reg_write),
       .at(reg_at[12:1]),
       .data(reg_data),
       .bytes(reg_bytes),
-      .ask(reg_ask),
-      .done(cell_done),
-      .word(cell_word),
-      .asks(cell_asks),
+      .done(reg_done),
+      .error(reg_error),
+      .word(reg_answer),
+      .stop(cell_stop),
       .set(cell_set),
       .set_at(cell_at),
-      .set_marks(cell_data[17:16]),
+      .set_marks(cell_data[19:16]),
       .set_word(cell_data[15:0]),
       .posted(posted),
       .posted_more(posted_more),
@@ -151,10 +149,6 @@ module kb11_regs #(
       .posted_bytes(posted_bytes),
       .posted_next(posted_next)
   );
-  assign asks = cell_asks || reg_valid && reg_vector;
-  assign reg_done = cell_done || reply_done;
-  assign reg_error = reply_done && reply_error;
-  assign reg_answer = reply_done ? reply_word : cell_word;
 
   // ----------------------------------------------------------------- writes
   enum logic [1:0] {
@@ -162,32 +156,20 @@ module kb11_regs #(
     W_DATA,
     W_RESP
   } ws;
-  logic [19:0] wa;
-  logic we, irq_en;
-  logic w_state, w_cells;
-  logic [12:0] lines;
+  logic irq_en, w_state, w_cells;
   assign s_awready = ws == W_ADDR;
-  assign s_wready = ws == W_DATA && !forgets;
+  assign s_wready = ws == W_DATA && w_ready;
   assign s_bvalid = ws == W_RESP;
   assign we = s_wready && s_wvalid;
   assign w_state = we && 32'(wa) >= STATE_OFFSET && 32'(wa) < STATE_OFFSET + 4 * STATE_DEPTH;
   assign w_cells = we && 32'(wa) >= CELLS_OFFSET && 32'(wa) < CELLS_OFFSET + 4 * CELLS_DEPTH;
-  assign do_run = we && 32'(wa) == CTRL_OFFSET && s_wdata[CTRL_RUN_LSB] && halted;
-  assign forgets = lines != '0;
-  assign forget = forgets;
   always_ff @(posedge clk) begin
-    reply_done <= 1'b0;
-    rst_core <= rst;
-    set_valid <= w_state && (state != RUNS || waits);
+    set_valid <= w_state && halted;
     set_at <= wa[8:2];
     set_data <= s_wdata;
-    cell_set <= w_cells;
+    cell_set <= w_cells && halted;
     cell_at <= wa[13:2];
-    cell_data <= s_wdata[17:0];
-    if (forgets) begin
-      forget_at <= forget_at + 17'd1;
-      lines <= lines - 13'd1;
-    end
+    cell_data <= s_wdata[19:0];
     unique case (ws)
       W_ADDR:
       if (s_awvalid) begin
@@ -204,24 +186,6 @@ module kb11_regs #(
     endcase
     if (we)
       case (32'(wa))
-        CTRL_OFFSET: begin
-          if (s_wdata[CTRL_RESET_LSB]) rst_core <= 1'b1;
-          if (s_wdata[CTRL_STOP_LSB] && !halted) stop <= 1'b1;
-          if (do_run) {limit, request} <= {8'd0, s_wdata[CTRL_LIMIT_LSB+:24], s_wdata[CTRL_LEVEL_LSB+:3]};
-        end
-        LIMIT_OFFSET: if (halted || waits) limit <= 32'(s_wdata[23:0]);
-        REPLY_OFFSET:
-        if (waits) begin
-          reply_done <= 1'b1;
-          reply_error <= s_wdata[REPLY_ERROR_LSB];
-          reply_word <= s_wdata[REPLY_WORD_LSB+:16];
-          request <= s_wdata[REPLY_LEVEL_LSB+:3];
-        end
-        FORGET_OFFSET:
-        if (halted || waits) begin
-          forget_at <= s_wdata[FORGET_LINE_LSB+:17];
-          lines <= s_wdata[FORGET_LINES_LSB+:13];
-        end
         GUEST_BASE_OFFSET: if (halted) base <= s_wdata;
         BREAK0_OFFSET: if (halted) breaks[0] <= s_wdata[15:0];
         BREAK1_OFFSET: if (halted) breaks[1] <= s_wdata[15:0];
@@ -243,14 +207,12 @@ module kb11_regs #(
         PANEL_MIPS_OFFSET: mips <= s_wdata[PANEL_MIPS_LAMPS_LSB+:23];
         default: ;
       endcase
-    if (do_run) hold <= 1'b0;
-    // A STOP that came too late is not for the next run.
-    if (halted) stop <= 1'b0;
+    if (run) hold <= 1'b0;
     irq <= irq_en && code != STATUS_STATE_RUNS;
     if (rst) begin
       ws <= W_ADDR;
-      {irq_en, irq, set_valid, cell_set, reply_done} <= '0;
-      {limit, base, lines, request} <= '0;
+      {irq_en, irq, set_valid, cell_set} <= '0;
+      base <= '0;
       for (int b = 0; b < kb11_pkg::BREAKS; b++) breaks[b] <= '0;
       for (int w = 0; w < kb11_pkg::WATCHES; w++) watches[w] <= '0;
       hold <= 1'b1;
@@ -259,8 +221,8 @@ module kb11_regs #(
   end
 
   // ------------------------------------------------- the counters, the trace
-  logic [63:0] clocks, wait_clocks;
-  logic [31:0] clocks_hi, wait_clocks_hi;
+  logic [63:0] clocks;
+  logic [31:0] clocks_hi;
   logic [TRACE_LOG2-1:0] pos;
   logic last_valid;
   logic [31:0] last;
@@ -268,8 +230,7 @@ module kb11_regs #(
   logic [31:0] trace_q;
   logic [19:0] ra;  // of a read
   always_ff @(posedge clk) begin
-    if (state == RUNS) clocks <= clocks + 64'd1;
-    if (waits) wait_clocks <= wait_clocks + 64'd1;
+    if (!halted && !run) clocks <= clocks + 64'd1;
     last_valid <= record != '0;
     last <= {record_ps, record_pc};
     if (last_valid) begin
@@ -277,7 +238,7 @@ module kb11_regs #(
       pos <= pos + 1'b1;
     end
     trace_q <= trace[ra[2+:TRACE_LOG2]];
-    if (rst) {clocks, wait_clocks, pos, last_valid} <= '0;
+    if (rst) {clocks, pos, last_valid} <= '0;
   end
 
   // ------------------------------------------------------------------ reads
@@ -305,19 +266,13 @@ module kb11_regs #(
       BUILD_OFFSET: own = BUILD;
       CAPS_OFFSET: own = 32'(CLK_MHZ) << CAPS_CLK_MHZ_LSB | 32'(LINES_LOG2) << CAPS_LINES_LOG2_LSB;
       STATUS_OFFSET:
-      own = {
-        count[23:16], bus_error, posted, changed, after_spl, reg_at[12:1], 1'b0, reg_bytes, reg_vector ? STATUS_KIND_VECTOR : {1'b0, reg_write}, code
-      };
-      LIMIT_OFFSET: own = limit;
-      DATA_OFFSET: own = {count[15:0], reg_data};
+      own = count << STATUS_DONE_LSB | 32'(bus_error) << STATUS_BUS_ERROR_LSB | 32'(posted) << STATUS_POSTED_LSB | 32'(code);
       POSTED_OFFSET: own = {posted, posted_more, posted_bytes, posted_at, posted_word};
       GUEST_BASE_OFFSET: own = base;
       IRQ_EN_OFFSET: own = 32'(irq_en);
       TRACE_POS_OFFSET: own = 32'(pos);
       CLOCKS_LO_OFFSET: own = clocks[31:0];
       CLOCKS_HI_OFFSET: own = clocks_hi;
-      WAIT_CLOCKS_LO_OFFSET: own = wait_clocks[31:0];
-      WAIT_CLOCKS_HI_OFFSET: own = wait_clocks_hi;
       BREAK0_OFFSET: own = 32'(breaks[0]);
       BREAK1_OFFSET: own = 32'(breaks[1]);
       BREAK2_OFFSET: own = 32'(breaks[2]);
@@ -347,7 +302,6 @@ module kb11_regs #(
       R_FETCH: begin
         s_rdata <= own;
         if (32'(ra) == CLOCKS_LO_OFFSET) clocks_hi <= clocks[63:32];
-        if (32'(ra) == WAIT_CLOCKS_LO_OFFSET) wait_clocks_hi <= wait_clocks[63:32];
         if (32'(ra) == POSTED_OFFSET) posted_next <= posted;
         rs <= r_state || r_trace || r_lamps ? R_WAIT : R_DATA;
       end

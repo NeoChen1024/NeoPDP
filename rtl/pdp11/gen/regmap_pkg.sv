@@ -2,11 +2,11 @@
 /* verilator lint_off DECLFILENAME */
 /* verilator lint_off UNUSEDPARAM */
 
-// The core of the PDP-11 with its memory bridge (docs/pdp11/core.md). The PS gives it the state and a limit, does the accesses to the devices that have an effect, and does the instructions that the logic does not have.
+// The core of the PDP-11 with its memory bridge (docs/pdp11/core.md). The PS gives it the state and a limit, does the work of the devices between two runs, and does the instructions that the logic does not have. An access never waits for the PS.
 package core_regmap_pkg;
   localparam [31:0] WINDOW_BYTES = 32'h00100000;
   localparam [31:0] ID_VALUE = 32'h4B423131;
-  localparam [31:0] VERSION_VALUE = 32'h0000000A;
+  localparam [31:0] VERSION_VALUE = 32'h0000000B;
   // The reserved region of the board interface: docs/pl-interface.md of https://github.com/NeoChen1024/PYNQ-Z2, tag pl-interface-v1. A word of the guest memory has 2 bytes, the low byte first.
   localparam [31:0] HP_BASE = 32'h1F000000;
   localparam [31:0] HP_SIZE = 32'h01000000;
@@ -19,7 +19,7 @@ package core_regmap_pkg;
 
   // VERSION (ro): Version of this register map.
   localparam [31:0] VERSION_OFFSET = 32'h00000004;
-  localparam [31:0] VERSION_RESET = 32'h0000000A;
+  localparam [31:0] VERSION_RESET = 32'h0000000B;
   localparam [31:0] VERSION_MASK = 32'hFFFFFFFF;
 
   // BUILD (ro): The first 32 bits of the git commit of the build. The Vivado script sets it.
@@ -38,101 +38,59 @@ package core_regmap_pkg;
   localparam [31:0] CAPS_LINES_LOG2_WIDTH = 32'd5;
   localparam [31:0] CAPS_LINES_LOG2_MASK = 32'h00001F00;
 
-  // CTRL (wo): Commands.
-  localparam [31:0] CTRL_OFFSET = 32'h00000010;
-  localparam [31:0] CTRL_RESET = 32'h00000000;
-  localparam [31:0] CTRL_MASK = 32'hFFFFFF77;
-  localparam [31:0] CTRL_RUN_LSB = 32'd0;
-  localparam [31:0] CTRL_RUN_WIDTH = 32'd1;
-  localparam [31:0] CTRL_RUN_MASK = 32'h00000001;
-  localparam [31:0] CTRL_RESET_LSB = 32'd1;
-  localparam [31:0] CTRL_RESET_WIDTH = 32'd1;
-  localparam [31:0] CTRL_RESET_MASK = 32'h00000002;
-  localparam [31:0] CTRL_STOP_LSB = 32'd2;
-  localparam [31:0] CTRL_STOP_WIDTH = 32'd1;
-  localparam [31:0] CTRL_STOP_MASK = 32'h00000004;
-  localparam [31:0] CTRL_LEVEL_LSB = 32'd4;
-  localparam [31:0] CTRL_LEVEL_WIDTH = 32'd3;
-  localparam [31:0] CTRL_LEVEL_MASK = 32'h00000070;
-  localparam [31:0] CTRL_LIMIT_LSB = 32'd8;
-  localparam [31:0] CTRL_LIMIT_WIDTH = 32'd24;
-  localparam [31:0] CTRL_LIMIT_MASK = 32'hFFFFFF00;
+  // GUEST_BASE (rw): The byte address of the guest memory, a multiple of 4 MiB. Only while the core is stopped.
+  localparam [31:0] GUEST_BASE_OFFSET = 32'h00000010;
+  localparam [31:0] GUEST_BASE_RESET = 32'h00000000;
+  localparam [31:0] GUEST_BASE_MASK = 32'hFFFFFFFF;
 
-  // LIMIT (rw): The core stops when the number of instructions (STATUS.DONE_HIGH and DATA.DONE) has this value. Write it only while STATE is not RUNS, and not below that number.
-  localparam [31:0] LIMIT_OFFSET = 32'h00000014;
-  localparam [31:0] LIMIT_RESET = 32'h00000000;
-  localparam [31:0] LIMIT_MASK = 32'h00FFFFFF;
-  localparam [31:0] LIMIT_INSTRUCTIONS_LSB = 32'd0;
-  localparam [31:0] LIMIT_INSTRUCTIONS_WIDTH = 32'd24;
-  localparam [31:0] LIMIT_INSTRUCTIONS_MASK = 32'h00FFFFFF;
+  // IRQ_EN (rw): The interrupt to the PS.
+  localparam [31:0] IRQ_EN_OFFSET = 32'h00000014;
+  localparam [31:0] IRQ_EN_RESET = 32'h00000000;
+  localparam [31:0] IRQ_EN_MASK = 32'h00000001;
+  localparam [31:0] IRQ_EN_STOPPED_LSB = 32'd0;
+  localparam [31:0] IRQ_EN_STOPPED_WIDTH = 32'd1;
+  localparam [31:0] IRQ_EN_STOPPED_MASK = 32'h00000001;
 
-  // STATUS (ro): The state of the core, with the access that waits. KIND, BYTES and ADDRESS have a meaning only if STATE is ACCESS.
-  localparam [31:0] STATUS_OFFSET = 32'h00000018;
+  // CMD (wo): A command for the core.
+  localparam [31:0] CMD_OFFSET = 32'h00000040;
+  localparam [31:0] CMD_RESET = 32'h00000000;
+  localparam [31:0] CMD_MASK = 32'hFFFFFFEF;
+  localparam [31:0] CMD_OP_LSB = 32'd0;
+  localparam [31:0] CMD_OP_WIDTH = 32'd4;
+  localparam [31:0] CMD_OP_MASK = 32'h0000000F;
+  localparam [3:0] CMD_OP_RUN = 4'd1;
+  localparam [3:0] CMD_OP_STOP = 4'd2;
+  localparam [3:0] CMD_OP_RESET = 4'd3;
+  localparam [31:0] CMD_IRQ_LEVEL_LSB = 32'd5;
+  localparam [31:0] CMD_IRQ_LEVEL_WIDTH = 32'd3;
+  localparam [31:0] CMD_IRQ_LEVEL_MASK = 32'h000000E0;
+  localparam [31:0] CMD_LIMIT_LSB = 32'd8;
+  localparam [31:0] CMD_LIMIT_WIDTH = 32'd24;
+  localparam [31:0] CMD_LIMIT_MASK = 32'hFFFFFF00;
+
+  // STATUS (ro): The state of the core. One read gives all that the PS needs to know after a run.
+  localparam [31:0] STATUS_OFFSET = 32'h00000044;
   localparam [31:0] STATUS_RESET = 32'h00000000;
-  localparam [31:0] STATUS_MASK = 32'hFFFFFFFF;
+  localparam [31:0] STATUS_MASK = 32'hFFFFFF1F;
   localparam [31:0] STATUS_STATE_LSB = 32'd0;
   localparam [31:0] STATUS_STATE_WIDTH = 32'd3;
   localparam [31:0] STATUS_STATE_MASK = 32'h00000007;
   localparam [2:0] STATUS_STATE_RUNS = 3'd0;
-  localparam [2:0] STATUS_STATE_ACCESS = 3'd1;
+  localparam [2:0] STATUS_STATE_END = 3'd1;
   localparam [2:0] STATUS_STATE_INSTRUCTION = 3'd2;
   localparam [2:0] STATUS_STATE_INTERRUPT = 3'd3;
-  localparam [2:0] STATUS_STATE_LIMIT = 3'd4;
-  localparam [31:0] STATUS_KIND_LSB = 32'd3;
-  localparam [31:0] STATUS_KIND_WIDTH = 32'd2;
-  localparam [31:0] STATUS_KIND_MASK = 32'h00000018;
-  localparam [1:0] STATUS_KIND_READ = 2'd0;
-  localparam [1:0] STATUS_KIND_WRITE = 2'd1;
-  localparam [1:0] STATUS_KIND_VECTOR = 2'd2;
-  localparam [31:0] STATUS_BYTES_LSB = 32'd5;
-  localparam [31:0] STATUS_BYTES_WIDTH = 32'd2;
-  localparam [31:0] STATUS_BYTES_MASK = 32'h00000060;
-  localparam [31:0] STATUS_ADDRESS_LSB = 32'd7;
-  localparam [31:0] STATUS_ADDRESS_WIDTH = 32'd13;
-  localparam [31:0] STATUS_ADDRESS_MASK = 32'h000FFF80;
-  localparam [31:0] STATUS_SPL_LSB = 32'd20;
-  localparam [31:0] STATUS_SPL_WIDTH = 32'd1;
-  localparam [31:0] STATUS_SPL_MASK = 32'h00100000;
-  localparam [31:0] STATUS_PAGES_LSB = 32'd21;
-  localparam [31:0] STATUS_PAGES_WIDTH = 32'd1;
-  localparam [31:0] STATUS_PAGES_MASK = 32'h00200000;
-  localparam [31:0] STATUS_POSTED_LSB = 32'd22;
+  localparam [31:0] STATUS_POSTED_LSB = 32'd3;
   localparam [31:0] STATUS_POSTED_WIDTH = 32'd1;
-  localparam [31:0] STATUS_POSTED_MASK = 32'h00400000;
-  localparam [31:0] STATUS_BUS_ERROR_LSB = 32'd23;
+  localparam [31:0] STATUS_POSTED_MASK = 32'h00000008;
+  localparam [31:0] STATUS_BUS_ERROR_LSB = 32'd4;
   localparam [31:0] STATUS_BUS_ERROR_WIDTH = 32'd1;
-  localparam [31:0] STATUS_BUS_ERROR_MASK = 32'h00800000;
-  localparam [31:0] STATUS_DONE_HIGH_LSB = 32'd24;
-  localparam [31:0] STATUS_DONE_HIGH_WIDTH = 32'd8;
-  localparam [31:0] STATUS_DONE_HIGH_MASK = 32'hFF000000;
+  localparam [31:0] STATUS_BUS_ERROR_MASK = 32'h00000010;
+  localparam [31:0] STATUS_DONE_LSB = 32'd8;
+  localparam [31:0] STATUS_DONE_WIDTH = 32'd24;
+  localparam [31:0] STATUS_DONE_MASK = 32'hFFFFFF00;
 
-  // DATA (ro): What the PS needs with STATUS.
-  localparam [31:0] DATA_OFFSET = 32'h0000001C;
-  localparam [31:0] DATA_RESET = 32'h00000000;
-  localparam [31:0] DATA_MASK = 32'hFFFFFFFF;
-  localparam [31:0] DATA_WORD_LSB = 32'd0;
-  localparam [31:0] DATA_WORD_WIDTH = 32'd16;
-  localparam [31:0] DATA_WORD_MASK = 32'h0000FFFF;
-  localparam [31:0] DATA_DONE_LSB = 32'd16;
-  localparam [31:0] DATA_DONE_WIDTH = 32'd16;
-  localparam [31:0] DATA_DONE_MASK = 32'hFFFF0000;
-
-  // REPLY (wo): The answer to the access that waits.
-  localparam [31:0] REPLY_OFFSET = 32'h00000024;
-  localparam [31:0] REPLY_RESET = 32'h00000000;
-  localparam [31:0] REPLY_MASK = 32'h0071FFFF;
-  localparam [31:0] REPLY_WORD_LSB = 32'd0;
-  localparam [31:0] REPLY_WORD_WIDTH = 32'd16;
-  localparam [31:0] REPLY_WORD_MASK = 32'h0000FFFF;
-  localparam [31:0] REPLY_ERROR_LSB = 32'd16;
-  localparam [31:0] REPLY_ERROR_WIDTH = 32'd1;
-  localparam [31:0] REPLY_ERROR_MASK = 32'h00010000;
-  localparam [31:0] REPLY_LEVEL_LSB = 32'd20;
-  localparam [31:0] REPLY_LEVEL_WIDTH = 32'd3;
-  localparam [31:0] REPLY_LEVEL_MASK = 32'h00700000;
-
-  // POSTED (ro): The oldest write to a register for which the core did not wait. A read takes it out. The writes are in the order of the program, before the access that waits.
-  localparam [31:0] POSTED_OFFSET = 32'h00000028;
+  // POSTED (ro): The oldest access to a register that the PS has not seen. A read takes it out. The accesses are in the order of the program. A read of the program is here only if READ_STOPS is its mark in CELLS. If STATUS.STATE is INSTRUCTION, such a read is part of that instruction, which did not end: the PS does the complete instruction and drops the entry.
+  localparam [31:0] POSTED_OFFSET = 32'h00000048;
   localparam [31:0] POSTED_RESET = 32'h00000000;
   localparam [31:0] POSTED_MASK = 32'hFFFFFFFF;
   localparam [31:0] POSTED_WORD_LSB = 32'd0;
@@ -151,8 +109,8 @@ package core_regmap_pkg;
   localparam [31:0] POSTED_VALID_WIDTH = 32'd1;
   localparam [31:0] POSTED_VALID_MASK = 32'h80000000;
 
-  // FORGET (wo): The PS changed lines of the memory, so they go out of the caches. Only while STATE is not RUNS. The answer to the write waits for the FORGET before it.
-  localparam [31:0] FORGET_OFFSET = 32'h0000002C;
+  // FORGET (wo): The PS changed lines of the memory, so they go out of the caches. Only while the core is stopped. The answer to the write waits for the FORGET before it.
+  localparam [31:0] FORGET_OFFSET = 32'h0000004C;
   localparam [31:0] FORGET_RESET = 32'h00000000;
   localparam [31:0] FORGET_MASK = 32'h3FFFFFFF;
   localparam [31:0] FORGET_LINE_LSB = 32'd0;
@@ -162,46 +120,23 @@ package core_regmap_pkg;
   localparam [31:0] FORGET_LINES_WIDTH = 32'd13;
   localparam [31:0] FORGET_LINES_MASK = 32'h3FFE0000;
 
-  // GUEST_BASE (rw): The byte address of the guest memory, a multiple of 4 MiB. Only while the core is stopped.
-  localparam [31:0] GUEST_BASE_OFFSET = 32'h00000030;
-  localparam [31:0] GUEST_BASE_RESET = 32'h00000000;
-  localparam [31:0] GUEST_BASE_MASK = 32'hFFFFFFFF;
-
-  // IRQ_EN (rw): The interrupt to the PS.
-  localparam [31:0] IRQ_EN_OFFSET = 32'h00000034;
-  localparam [31:0] IRQ_EN_RESET = 32'h00000000;
-  localparam [31:0] IRQ_EN_MASK = 32'h00000001;
-  localparam [31:0] IRQ_EN_STOPPED_LSB = 32'd0;
-  localparam [31:0] IRQ_EN_STOPPED_WIDTH = 32'd1;
-  localparam [31:0] IRQ_EN_STOPPED_MASK = 32'h00000001;
-
-  // TRACE_POS (ro): The place in TRACE of the next word.
-  localparam [31:0] TRACE_POS_OFFSET = 32'h00000038;
-  localparam [31:0] TRACE_POS_RESET = 32'h00000000;
-  localparam [31:0] TRACE_POS_MASK = 32'hFFFFFFFF;
-
   // CLOCKS_LO (ro): The clocks in which the core ran, bits 31:0. A read keeps CLOCKS_HI for the next read of it.
-  localparam [31:0] CLOCKS_LO_OFFSET = 32'h00000040;
+  localparam [31:0] CLOCKS_LO_OFFSET = 32'h00000080;
   localparam [31:0] CLOCKS_LO_RESET = 32'h00000000;
   localparam [31:0] CLOCKS_LO_MASK = 32'hFFFFFFFF;
 
   // CLOCKS_HI (ro): Bits 63:32 of the same number.
-  localparam [31:0] CLOCKS_HI_OFFSET = 32'h00000044;
+  localparam [31:0] CLOCKS_HI_OFFSET = 32'h00000084;
   localparam [31:0] CLOCKS_HI_RESET = 32'h00000000;
   localparam [31:0] CLOCKS_HI_MASK = 32'hFFFFFFFF;
 
-  // WAIT_CLOCKS_LO (ro): The part of CLOCKS in which an access waited for the PS, bits 31:0. A read keeps WAIT_CLOCKS_HI.
-  localparam [31:0] WAIT_CLOCKS_LO_OFFSET = 32'h00000048;
-  localparam [31:0] WAIT_CLOCKS_LO_RESET = 32'h00000000;
-  localparam [31:0] WAIT_CLOCKS_LO_MASK = 32'hFFFFFFFF;
+  // TRACE_POS (ro): The place in TRACE of the next word.
+  localparam [31:0] TRACE_POS_OFFSET = 32'h00000088;
+  localparam [31:0] TRACE_POS_RESET = 32'h00000000;
+  localparam [31:0] TRACE_POS_MASK = 32'hFFFFFFFF;
 
-  // WAIT_CLOCKS_HI (ro): Bits 63:32 of the same number.
-  localparam [31:0] WAIT_CLOCKS_HI_OFFSET = 32'h0000004C;
-  localparam [31:0] WAIT_CLOCKS_HI_RESET = 32'h00000000;
-  localparam [31:0] WAIT_CLOCKS_HI_MASK = 32'hFFFFFFFF;
-
-  // BREAK0 (rw): A place for a breakpoint. The core stops with INSTRUCTION before each instruction at this PC, in each mode and overlay: the PS decides if the program stops there. Write it only while STATE is not RUNS.
-  localparam [31:0] BREAK0_OFFSET = 32'h00000070;
+  // BREAK0 (rw): A place for a breakpoint. The core stops with INSTRUCTION before each instruction at this PC, in each mode and overlay: the PS decides if the program stops there. Write it only while the core is stopped.
+  localparam [31:0] BREAK0_OFFSET = 32'h000000C0;
   localparam [31:0] BREAK0_RESET = 32'h00000000;
   localparam [31:0] BREAK0_MASK = 32'h0000FFFF;
   localparam [31:0] BREAK0_ON_LSB = 32'd0;
@@ -211,23 +146,23 @@ package core_regmap_pkg;
   localparam [31:0] BREAK0_PC_WIDTH = 32'd15;
   localparam [31:0] BREAK0_PC_MASK = 32'h0000FFFE;
 
-  // BREAK1 (rw): A place for a breakpoint. The core stops with INSTRUCTION before each instruction at this PC, in each mode and overlay: the PS decides if the program stops there. Write it only while STATE is not RUNS.
-  localparam [31:0] BREAK1_OFFSET = 32'h00000074;
+  // BREAK1 (rw): A place for a breakpoint. The core stops with INSTRUCTION before each instruction at this PC, in each mode and overlay: the PS decides if the program stops there. Write it only while the core is stopped.
+  localparam [31:0] BREAK1_OFFSET = 32'h000000C4;
   localparam [31:0] BREAK1_RESET = 32'h00000000;
   localparam [31:0] BREAK1_MASK = 32'hFFFFFFFF;
 
-  // BREAK2 (rw): A place for a breakpoint. The core stops with INSTRUCTION before each instruction at this PC, in each mode and overlay: the PS decides if the program stops there. Write it only while STATE is not RUNS.
-  localparam [31:0] BREAK2_OFFSET = 32'h00000078;
+  // BREAK2 (rw): A place for a breakpoint. The core stops with INSTRUCTION before each instruction at this PC, in each mode and overlay: the PS decides if the program stops there. Write it only while the core is stopped.
+  localparam [31:0] BREAK2_OFFSET = 32'h000000C8;
   localparam [31:0] BREAK2_RESET = 32'h00000000;
   localparam [31:0] BREAK2_MASK = 32'hFFFFFFFF;
 
-  // BREAK3 (rw): A place for a breakpoint. The core stops with INSTRUCTION before each instruction at this PC, in each mode and overlay: the PS decides if the program stops there. Write it only while STATE is not RUNS.
-  localparam [31:0] BREAK3_OFFSET = 32'h0000007C;
+  // BREAK3 (rw): A place for a breakpoint. The core stops with INSTRUCTION before each instruction at this PC, in each mode and overlay: the PS decides if the program stops there. Write it only while the core is stopped.
+  localparam [31:0] BREAK3_OFFSET = 32'h000000CC;
   localparam [31:0] BREAK3_RESET = 32'h00000000;
   localparam [31:0] BREAK3_MASK = 32'hFFFFFFFF;
 
-  // WATCH0 (rw): A place for a watchpoint. The core stops with INSTRUCTION or INTERRUPT before the instruction or the interrupt with such a reference, and does not do the reference. The fetch of an instruction is not one. Write it only while STATE is not RUNS.
-  localparam [31:0] WATCH0_OFFSET = 32'h00000080;
+  // WATCH0 (rw): A place for a watchpoint. The core stops with INSTRUCTION before the instruction with such a reference, and does not do the reference. The fetch of an instruction is not one. Write it only while the core is stopped.
+  localparam [31:0] WATCH0_OFFSET = 32'h000000D0;
   localparam [31:0] WATCH0_RESET = 32'h00000000;
   localparam [31:0] WATCH0_MASK = 32'h007FFFFF;
   localparam [31:0] WATCH0_READ_LSB = 32'd0;
@@ -240,13 +175,13 @@ package core_regmap_pkg;
   localparam [31:0] WATCH0_WRITE_WIDTH = 32'd1;
   localparam [31:0] WATCH0_WRITE_MASK = 32'h00400000;
 
-  // WATCH1 (rw): A place for a watchpoint. The core stops with INSTRUCTION or INTERRUPT before the instruction or the interrupt with such a reference, and does not do the reference. The fetch of an instruction is not one. Write it only while STATE is not RUNS.
-  localparam [31:0] WATCH1_OFFSET = 32'h00000084;
+  // WATCH1 (rw): A place for a watchpoint. The core stops with INSTRUCTION before the instruction with such a reference, and does not do the reference. The fetch of an instruction is not one. Write it only while the core is stopped.
+  localparam [31:0] WATCH1_OFFSET = 32'h000000D4;
   localparam [31:0] WATCH1_RESET = 32'h00000000;
   localparam [31:0] WATCH1_MASK = 32'hFFFFFFFF;
 
   // PANEL (rw): The front panel (docs/common/front-panel.md). The core gives the lamps, or PANEL_HOLD does.
-  localparam [31:0] PANEL_OFFSET = 32'h00000050;
+  localparam [31:0] PANEL_OFFSET = 32'h00000100;
   localparam [31:0] PANEL_RESET = 32'h00000001;
   localparam [31:0] PANEL_MASK = 32'hFFFF0371;
   localparam [31:0] PANEL_HOLD_LSB = 32'd0;
@@ -263,17 +198,17 @@ package core_regmap_pkg;
   localparam [31:0] PANEL_DISPLAY_MASK = 32'hFFFF0000;
 
   // PANEL_HOLD_LO (rw): The lamps 0 to 31 of spec/pdp11/panel.toml while PANEL.HOLD is 1: bit n is lamp n.
-  localparam [31:0] PANEL_HOLD_LO_OFFSET = 32'h00000054;
+  localparam [31:0] PANEL_HOLD_LO_OFFSET = 32'h00000104;
   localparam [31:0] PANEL_HOLD_LO_RESET = 32'h00000000;
   localparam [31:0] PANEL_HOLD_LO_MASK = 32'hFFFFFFFF;
 
   // PANEL_HOLD_HI (rw): The lamps 32 to 63 in the same way.
-  localparam [31:0] PANEL_HOLD_HI_OFFSET = 32'h00000058;
+  localparam [31:0] PANEL_HOLD_HI_OFFSET = 32'h00000108;
   localparam [31:0] PANEL_HOLD_HI_RESET = 32'h00000000;
   localparam [31:0] PANEL_HOLD_HI_MASK = 32'hFFFFFFFF;
 
   // PANEL_HOLD_MORE (rw): The next lamps, from lamp 64, in the same way.
-  localparam [31:0] PANEL_HOLD_MORE_OFFSET = 32'h0000005C;
+  localparam [31:0] PANEL_HOLD_MORE_OFFSET = 32'h0000010C;
   localparam [31:0] PANEL_HOLD_MORE_RESET = 32'h00000000;
   localparam [31:0] PANEL_HOLD_MORE_MASK = 32'h001FFFFF;
   localparam [31:0] PANEL_HOLD_MORE_LAMPS_LSB = 32'd0;
@@ -281,7 +216,7 @@ package core_regmap_pkg;
   localparam [31:0] PANEL_HOLD_MORE_LAMPS_MASK = 32'h001FFFFF;
 
   // PANEL_DEVICES (rw): The lamps of the devices. In each field, the most significant bit is the left lamp of the signal in spec/pdp11/panel.toml.
-  localparam [31:0] PANEL_DEVICES_OFFSET = 32'h00000060;
+  localparam [31:0] PANEL_DEVICES_OFFSET = 32'h00000110;
   localparam [31:0] PANEL_DEVICES_RESET = 32'h00000000;
   localparam [31:0] PANEL_DEVICES_MASK = 32'h01FFFFFF;
   localparam [31:0] PANEL_DEVICES_ETHERNET_LSB = 32'd0;
@@ -307,17 +242,71 @@ package core_regmap_pkg;
   localparam [31:0] PANEL_DEVICES_MSCP_MASK = 32'h01FE0000;
 
   // PANEL_MIPS (rw): The number of the front panel.
-  localparam [31:0] PANEL_MIPS_OFFSET = 32'h00000064;
+  localparam [31:0] PANEL_MIPS_OFFSET = 32'h00000114;
   localparam [31:0] PANEL_MIPS_RESET = 32'h00000000;
   localparam [31:0] PANEL_MIPS_MASK = 32'h007FFFFF;
   localparam [31:0] PANEL_MIPS_LAMPS_LSB = 32'd0;
   localparam [31:0] PANEL_MIPS_LAMPS_WIDTH = 32'd23;
   localparam [31:0] PANEL_MIPS_LAMPS_MASK = 32'h007FFFFF;
 
-  // STATE (rw): The state of the core. The PS reads it only after a stop, and writes it only while STATUS.STATE is not RUNS. The numbers are those of the port `set_at` of rtl/pdp11/core/kb11_core.sv.
-  localparam [31:0] STATE_OFFSET = 32'h00000400;
+  // STATE (rw): The state of the core, only while it is stopped. A word without a name has no use.
+  localparam [31:0] STATE_OFFSET = 32'h00000200;
   localparam [31:0] STATE_DEPTH = 32'd128;
   localparam [31:0] STATE_WIDTH = 32'd32;
+  // STATE.REGISTERS, 8 words: R0 to R5 of set 0, then those of set 1, then the stack pointers of the modes 0 to 3. The register with the lower number is in the low half.
+  localparam [31:0] STATE_REGISTERS_AT = 32'd0;
+  // STATE.PS_AND_PC, 1 words: The PS and the PC.
+  localparam [31:0] STATE_PS_AND_PC_AT = 32'd8;
+  // STATE.MODES, 1 words: How the core computes addresses, and if an interrupt can come.
+  localparam [31:0] STATE_MODES_AT = 32'd9;
+  // STATE.LIMITS, 1 words: The ends of the memory and of the stack.
+  localparam [31:0] STATE_LIMITS_AT = 32'd10;
+  // STATE.NEW_PAGES, 2 words: The pages whose registers the program wrote, a bit for each. A write of the first word clears both.
+  localparam [31:0] STATE_NEW_PAGES_AT = 32'd12;
+  // STATE.WRITTEN, 2 words: The bit W of each page.
+  localparam [31:0] STATE_WRITTEN_AT = 32'd14;
+  // STATE.ACCUMULATORS, 12 words: The halves of AC0 to AC5, the low one first.
+  localparam [31:0] STATE_ACCUMULATORS_AT = 32'd16;
+  // STATE.FPS, 1 words: The status of the floating point.
+  localparam [31:0] STATE_FPS_AT = 32'd28;
+  // STATE.PAGES, 64 words: The registers of a page: 8 pages for the I space and 8 for the D space of each mode, in the order of the modes.
+  localparam [31:0] STATE_PAGES_AT = 32'd64;
+  localparam [31:0] STATE_PS_AND_PC_PS_LSB = 32'd0;
+  localparam [31:0] STATE_PS_AND_PC_PS_WIDTH = 32'd16;
+  localparam [31:0] STATE_PS_AND_PC_PS_MASK = 32'h0000FFFF;
+  localparam [31:0] STATE_PS_AND_PC_PC_LSB = 32'd16;
+  localparam [31:0] STATE_PS_AND_PC_PC_WIDTH = 32'd16;
+  localparam [31:0] STATE_PS_AND_PC_PC_MASK = 32'hFFFF0000;
+  localparam [31:0] STATE_MODES_SPACES_LSB = 32'd0;
+  localparam [31:0] STATE_MODES_SPACES_WIDTH = 32'd3;
+  localparam [31:0] STATE_MODES_SPACES_MASK = 32'h00000007;
+  localparam [31:0] STATE_MODES_RELOCATE_LSB = 32'd3;
+  localparam [31:0] STATE_MODES_RELOCATE_WIDTH = 32'd1;
+  localparam [31:0] STATE_MODES_RELOCATE_MASK = 32'h00000008;
+  localparam [31:0] STATE_MODES_WIDE_LSB = 32'd4;
+  localparam [31:0] STATE_MODES_WIDE_WIDTH = 32'd1;
+  localparam [31:0] STATE_MODES_WIDE_MASK = 32'h00000010;
+  localparam [31:0] STATE_MODES_PAGE_TRAPS_LSB = 32'd5;
+  localparam [31:0] STATE_MODES_PAGE_TRAPS_WIDTH = 32'd1;
+  localparam [31:0] STATE_MODES_PAGE_TRAPS_MASK = 32'h00000020;
+  localparam [31:0] STATE_MODES_MMR0_PLAIN_LSB = 32'd6;
+  localparam [31:0] STATE_MODES_MMR0_PLAIN_WIDTH = 32'd1;
+  localparam [31:0] STATE_MODES_MMR0_PLAIN_MASK = 32'h00000040;
+  localparam [31:0] STATE_MODES_AFTER_SPL_LSB = 32'd7;
+  localparam [31:0] STATE_MODES_AFTER_SPL_WIDTH = 32'd1;
+  localparam [31:0] STATE_MODES_AFTER_SPL_MASK = 32'h00000080;
+  localparam [31:0] STATE_LIMITS_MEMORY_TOP_LSB = 32'd0;
+  localparam [31:0] STATE_LIMITS_MEMORY_TOP_WIDTH = 32'd16;
+  localparam [31:0] STATE_LIMITS_MEMORY_TOP_MASK = 32'h0000FFFF;
+  localparam [31:0] STATE_LIMITS_STACK_LIMIT_LSB = 32'd16;
+  localparam [31:0] STATE_LIMITS_STACK_LIMIT_WIDTH = 32'd16;
+  localparam [31:0] STATE_LIMITS_STACK_LIMIT_MASK = 32'hFFFF0000;
+  localparam [31:0] STATE_PAGES_ADDRESS_LSB = 32'd0;
+  localparam [31:0] STATE_PAGES_ADDRESS_WIDTH = 32'd16;
+  localparam [31:0] STATE_PAGES_ADDRESS_MASK = 32'h0000FFFF;
+  localparam [31:0] STATE_PAGES_DESCRIPTOR_LSB = 32'd16;
+  localparam [31:0] STATE_PAGES_DESCRIPTOR_WIDTH = 32'd16;
+  localparam [31:0] STATE_PAGES_DESCRIPTOR_MASK = 32'hFFFF0000;
 
   // TRACE (ro): The last ends of instructions, in a ring: the PC in the bits 15:0, and the PS in the bits 31:16. One word is for one or two instructions.
   localparam [31:0] TRACE_OFFSET = 32'h00000800;
@@ -329,8 +318,23 @@ package core_regmap_pkg;
   localparam [31:0] PANEL_LAMPS_DEPTH = 32'd256;
   localparam [31:0] PANEL_LAMPS_WIDTH = 32'd32;
 
-  // CELLS (wo): The registers of the devices, for the accesses without an effect. Word n is for the address 2n of the I/O page. Bits 15:0 are the word. Bit 16: a read takes this word, and does not wait for the PS. Bit 17: a write goes to POSTED, and does not wait. If both bits are 1, a write also changes the word here. If they are 0, each access waits for the PS. Write it only while STATUS.STATE is not RUNS.
+  // CELLS (wo): The registers of the devices: word n is for the address 2n of the I/O page. The marks say what the core does with an access. Without a mark for it, the core stops before the instruction, and the PS does that. Write it only while the core is stopped. A reset of the PL does not clear it.
   localparam [31:0] CELLS_OFFSET = 32'h00004000;
   localparam [31:0] CELLS_DEPTH = 32'd4096;
   localparam [31:0] CELLS_WIDTH = 32'd32;
+  localparam [31:0] CELLS_WORD_LSB = 32'd0;
+  localparam [31:0] CELLS_WORD_WIDTH = 32'd16;
+  localparam [31:0] CELLS_WORD_MASK = 32'h0000FFFF;
+  localparam [31:0] CELLS_READ_LSB = 32'd16;
+  localparam [31:0] CELLS_READ_WIDTH = 32'd1;
+  localparam [31:0] CELLS_READ_MASK = 32'h00010000;
+  localparam [31:0] CELLS_POST_LSB = 32'd17;
+  localparam [31:0] CELLS_POST_WIDTH = 32'd1;
+  localparam [31:0] CELLS_POST_MASK = 32'h00020000;
+  localparam [31:0] CELLS_READ_STOPS_LSB = 32'd18;
+  localparam [31:0] CELLS_READ_STOPS_WIDTH = 32'd1;
+  localparam [31:0] CELLS_READ_STOPS_MASK = 32'h00040000;
+  localparam [31:0] CELLS_POST_STOPS_LSB = 32'd19;
+  localparam [31:0] CELLS_POST_STOPS_WIDTH = 32'd1;
+  localparam [31:0] CELLS_POST_STOPS_MASK = 32'h00080000;
 endpackage : core_regmap_pkg

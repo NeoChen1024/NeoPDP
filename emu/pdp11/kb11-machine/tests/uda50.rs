@@ -125,8 +125,11 @@ impl Test {
         t
     }
 
+    /// The instruction that reads a register. After a read of IP, the port works before the next one.
     fn get(&mut self, register: u32) -> u16 {
-        self.m.bus.read(register).unwrap()
+        let word = self.m.bus.read(register).unwrap();
+        self.m.bus.advance(1);
+        word
     }
 
     fn put(&mut self, register: u32, word: u16) {

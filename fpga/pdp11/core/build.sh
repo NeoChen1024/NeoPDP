@@ -34,7 +34,7 @@ fi
     "$root/rtl/pdp11/gen/panel_pkg.sv" "$root/rtl/pdp11/core/kb11_panel.sv" "$root/rtl/common/panel/panel_lamps.sv" \
     "$root/rtl/common/panel/panel_video.sv" "$root/rtl/common/panel/panel_tmds.sv" "$root/rtl/common/panel/panel_dvi.sv" \
     "$root/rtl/common/panel/panel_hdmi.sv" \
-    "$root/rtl/pdp11/core/kb11_regs.sv" "$root/rtl/pdp11/core/kb11_pl.sv" \
+    "$root/rtl/pdp11/core/kb11_link.sv" "$root/rtl/pdp11/core/kb11_regs.sv" "$root/rtl/pdp11/core/kb11_pl.sv" \
     "$root/rtl/pdp11/core/kb11_top.sv" \
     >build.out 2>&1 </dev/null || true
 if grep -q '^ERROR' build.log; then

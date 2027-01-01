@@ -11,21 +11,20 @@
 //                 the board, or random if SLOW is 1 or 2. With 2, the writes are very
 //                 slow, so that the stores fill all places of the core. LEVEL is that of the interrupts that
 //                 wait. The answer is one line for the instructions that ended in one clock:
-//                   r COUNT INTERRUPT PC PS REGISTER...   (16 registers)
+//                   r COUNT PC PS REGISTER...   (16 registers)
 //                 before it, if the state of the floating point changed:
 //                   f FPS AC...   (6 accumulators)
 //                 one for each write of the memory:
 //                   w ADDR WORD BYTES
-//                 and then "e CAUSE CLOCKS COUNT SPL": CAUSE is 1 for an instruction that
-//                 the PS does, 2 for the limit, 3 for an interrupt that the PS does, and 9 if
-//                 the core did not stop in MAX clocks. After 9, the core has a reset. SPL is 1
-//                 after the instruction SPL.
+//                 and then "e CAUSE CLOCKS COUNT MODES": CAUSE is 1 for an instruction that
+//                 the PS does, 2 after an instruction (the limit or `stop`), 3 for an interrupt that
+//                 the PS does, and 9 if the core did not stop in MAX clocks. After 9, the core has a
+//                 reset. MODES is that word of STATE (spec/pdp11/regmap.toml).
 //                 If the core needs a register, there is a line
 //                   d KIND ADDR WORD BYTES
-//                 KIND is 0 for a read, 1 for a write, and 2 for the vector of an interrupt.
-//                 Then the testbench does the commands m and s, up to
-//   a WORD ERROR LEVEL
-//                 the answer for the register, and the new level of the interrupts.
+//                 KIND is 0 for a read, 1 for a write. Then the testbench waits for
+//   a WORD ERROR STOP
+//                 the answer for the register. If STOP is 1, the core gets the input `stop` with it.
 //   t K           the answer is one line with the state K
 //   b K WORD      write the register BREAKk (spec/pdp11/regmap.toml)
 //   c K WORD      write the register WATCHk
@@ -95,7 +94,6 @@ public:
         top_->request = level;
         slow_ = slow == 1 || slow == 2;
         slow_writes_ = slow == 2;
-        slow_answers_ = slow == 3;
         forgotten_ = ~0u;
         records_ = true;
         floating_ = floating();
@@ -118,7 +116,7 @@ public:
         clock();
         records_ = false;
         if (top_->stopped) {
-            printf("e %x %llx %x %x\n", top_->cause, (unsigned long long)clocks, top_->count, top_->after_spl);
+            printf("e %x %llx %x %x\n", top_->cause, (unsigned long long)clocks, top_->count, get(9));
         } else {
             printf("e 9 %llx %x 0\n", (unsigned long long)clocks, top_->count);
             reset();
@@ -146,8 +144,8 @@ public:
             case 'a':
                 top_->reg_answer = a;
                 top_->reg_error = b;
-                level_ = c;
-                asked_ = slow_answers_ ? int(rng_() % 800) : wait(REGISTER_CLOCKS);
+                stops_ = c;
+                asked_ = wait(REGISTER_CLOCKS);
                 break;
             case 'q': return false;
             default: fprintf(stderr, "tb_core: not a command: %s", line); return false;
@@ -156,8 +154,8 @@ public:
     }
 
 private:
-    // The time of an access to a register that the core does not have.
-    static constexpr int REGISTER_CLOCKS = 10;
+    // The time of an access to a register that the core does not have: that of unibus_cells.sv.
+    static constexpr int REGISTER_CLOCKS = 2;
 
     struct Write {
         uint32_t address;
@@ -180,20 +178,17 @@ private:
 
     int wait(int board) { return slow_ ? int(rng_() % 40) : board; }
 
-    // The program that runs the testbench does the access. Meanwhile, the clock goes on for the
-    // commands.
+    // The program that runs the testbench does the access.
     void registers() {
         if (top_->reg_valid && asked_ == -1) {
             asked_ = -2;
-            forgotten_ = ~0u;
-            printf("d %x %x %x %x\n", top_->reg_vector ? 2 : top_->reg_write, top_->reg_at, top_->reg_data,
-                   top_->reg_bytes);
+            printf("d %x %x %x %x\n", top_->reg_write, top_->reg_at, top_->reg_data, top_->reg_bytes);
             fflush(stdout);
             // The program ends in the middle of a run if it found an error.
             while (asked_ == -2)
                 if (!command()) exit(1);
         }
-        if (asked_ == 0) top_->request = level_;
+        if (asked_ == 0 && stops_) top_->stop = 1;
         top_->reg_done = asked_ == 0;
         if (asked_ >= 0) asked_--;
     }
@@ -247,7 +242,7 @@ private:
                 for (int k = 0; k < 6; k++) printf(" %llx", (unsigned long long)f[2 * k + 2] << 32 | f[2 * k + 1]);
                 printf("\n");
             }
-            printf("r %x %x %x %x", top_->record, top_->record_interrupt, top_->record_pc, top_->record_ps);
+            printf("r %x %x %x", top_->record, top_->record_pc, top_->record_ps);
             for (int k = 0; k < 16; k++)
                 printf(" %x", uint16_t(top_->record_registers[k / 2] >> (16 * (k % 2))));
             printf("\n");
@@ -261,10 +256,10 @@ private:
     uint64_t now_ = 0, ready_ = 0, last_ = 0;
     uint32_t line_ = 0, forgotten_ = ~0u;
     int beat_ = 4;
-    bool slow_ = false, slow_writes_ = false, slow_answers_ = false, records_ = false;
+    bool slow_ = false, slow_writes_ = false, records_ = false;
     Floating floating_{};
     int asked_ = -1;  // the clocks to the answer; -1: no access; -2: the commands for it
-    uint32_t level_ = 0;
+    bool stops_ = false;
     uint64_t stop_at_ = 0;  // 0: no `stop`
 };
 

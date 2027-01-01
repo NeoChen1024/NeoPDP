@@ -429,7 +429,7 @@ package kb11_pkg;
     STOP_NONE,
     STOP_INSTRUCTION,  // the PS does the instruction at the PC
     STOP_LIMIT,
-    STOP_INTERRUPT     // the PS does the trap of an interrupt that it gave
+    STOP_INTERRUPT     // the PS does the interrupt that comes before this instruction
   } stop_e;
 
   // The places for a debugger (docs/pdp11/core.md, "The stops of a debugger"). The core stops before an

@@ -116,6 +116,12 @@ impl Field {
         self.max() << self.lsb
     }
 
+    /// The bits of the field for `value`, which must fit it.
+    pub const fn of(self, value: u32) -> u32 {
+        debug_assert!(value <= self.max());
+        (value & self.max()) << self.lsb
+    }
+
     /// The value of the field in a register value.
     pub const fn get(self, reg: u32) -> u32 {
         (reg >> self.lsb) & self.max()

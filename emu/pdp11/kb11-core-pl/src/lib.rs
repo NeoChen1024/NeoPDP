@@ -25,7 +25,7 @@ mod tests {
     fn generated_map() {
         assert_eq!(map::ID.reset, map::ID_VALUE);
         assert_eq!(map::ID_VALUE.to_be_bytes(), *b"KB11");
-        assert_eq!(map::status::ADDRESS.mask(), 0x000F_FF80);
+        assert_eq!(map::status::DONE.mask(), 0xFFFF_FF00);
         assert_eq!(map::CELLS.word_offset(4095), Some(0x7FFC));
         assert_eq!(map::HP_BASE % map::HP_SIZE, 0);
     }

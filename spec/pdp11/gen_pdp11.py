@@ -106,13 +106,18 @@ def render_devices(text: str, common: dict) -> str:
         raise SpecError(e) from e
     for dev in data["device"]:
         out += gen_unibus.render_device(dev, dev["base"])
-    quiet = [(dev, r) for dev in data["device"] for r in dev["registers"] if "quiet" in r]
+    marked = [(dev, r) for dev in data["device"] for r in dev["registers"] if "quiet" in r or "early" in r]
     bit = {True: "true", False: "false"}
-    out += ["/// The registers with accesses that have no effect: the address, a read has none, a write",
-            "/// has none, and a write sets all bits. `Unibus::cell` has the conditions.",
-            f"pub const QUIET: [(u32, bool, bool, bool); {len(quiet)}] = ["]
-    out += [f"    ({dev['name']}::{r['name']}, {bit['r' in r['quiet']]}, {bit['w' in r['quiet']]}, {bit[r.get('plain', False)]}),"
-            for dev, r in quiet]
+    names = {"quiet_read": ("quiet", "r"), "quiet_write": ("quiet", "w"), "early_read": ("early", "r"), "early_write": ("early", "w")}
+    out += ["/// What an access to a register needs from its device (`quiet`, `early` and `plain` in",
+            "/// spec/common/unibus.toml). `Unibus::cell` has the conditions of the devices.", "#[derive(Clone, Copy, Debug)]",
+            "pub struct Marks {", "    pub address: u32,"]
+    out += [f"    pub {n}: bool," for n in [*names, "plain"]]
+    out += ["}", "", f"pub const MARKS: [Marks; {len(marked)}] = ["]
+    for dev, r in marked:
+        out += ["    Marks {", f"        address: {dev['name']}::{r['name']},"]
+        out += [f"        {n}: {bit[letter in r.get(key, '')]}," for n, (key, letter) in names.items()]
+        out += [f"        plain: {bit[r.get('plain', False)]},", "    },"]
     return "\n".join(out + ["];", ""])
 
 

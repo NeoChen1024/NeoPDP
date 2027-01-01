@@ -20,16 +20,22 @@
 #   w   a write changes only this register
 # `plain`: a write sets all 16 bits, and a read gives them back. The device can take these
 # marks away for a time, for example while it is busy.
+# `early` names other accesses whose result is known before the device does them. Such a
+# processor also does not wait, but it stops after the instruction with the access, and the
+# device does its part then. A read with this mark must not change the memory, because the
+# same instruction can use the memory after it. Each write with `quiet` is also early.
+#   r   the device can tell the word before the read
+#   w   the write always succeeds
 
 [[device]]
 name = "dz11"
 title = "DZ11 asynchronous multiplexer (8 lines)"
 source = "UG, 3.2"
 registers = [
-  { name = "CSR", offset = 0o0, title = "Control and status" },
-  { name = "RBUF", offset = 0o2, title = "Receiver buffer (read); line parameters (write)" },
-  { name = "TCR", offset = 0o4, title = "Transmitter control, data terminal ready" },
-  { name = "MSR", offset = 0o6, title = "Modem status (read); transmitter data (write)" },
+  { name = "CSR", offset = 0o0, title = "Control and status", early = "w" },
+  { name = "RBUF", offset = 0o2, title = "Receiver buffer (read); line parameters (write)", early = "w" },
+  { name = "TCR", offset = 0o4, title = "Transmitter control, data terminal ready", early = "w" },
+  { name = "MSR", offset = 0o6, title = "Modem status (read); transmitter data (write)", early = "w" },
 ]
 
 [[device.fields]]
@@ -86,14 +92,14 @@ name = "rh11"
 title = "RH11 or RH70 Massbus controller with RP06 or RP07 disk drives"
 source = "PH, pages 4-387 to 4-402; RH70, chapters 3 and 4; RP05/06, chapter 2"
 registers = [
-  { name = "CS1", offset = 0o0, title = "Control and status 1", quiet = "r" },
+  { name = "CS1", offset = 0o0, title = "Control and status 1", quiet = "r", early = "w" },
   { name = "WC", offset = 0o2, title = "Word count", quiet = "rw", plain = true },
   { name = "BA", offset = 0o4, title = "Unibus address", quiet = "rw" },
   { name = "DA", offset = 0o6, title = "Desired address (track, sector)", quiet = "rw", plain = true },
-  { name = "CS2", offset = 0o10, title = "Control and status 2", quiet = "r" },
+  { name = "CS2", offset = 0o10, title = "Control and status 2", quiet = "r", early = "w" },
   { name = "DS", offset = 0o12, title = "Drive status", quiet = "r" },
   { name = "ER1", offset = 0o14, title = "Error 1", quiet = "r" },
-  { name = "AS", offset = 0o16, title = "Attention summary", quiet = "r" },
+  { name = "AS", offset = 0o16, title = "Attention summary", quiet = "r", early = "w" },
   { name = "LA", offset = 0o20, title = "Look ahead" },
   { name = "DB", offset = 0o22, title = "Data buffer" },
   { name = "MR", offset = 0o24, title = "Maintenance" },
@@ -106,8 +112,8 @@ registers = [
   { name = "ER3", offset = 0o42, title = "Error 3", quiet = "r" },
   { name = "EC1", offset = 0o44, title = "ECC position" },
   { name = "EC2", offset = 0o46, title = "ECC pattern" },
-  { name = "BAE", offset = 0o50, title = "RH70: bus address extension", quiet = "r" },
-  { name = "CS3", offset = 0o52, title = "RH70: control and status 3", quiet = "r" },
+  { name = "BAE", offset = 0o50, title = "RH70: bus address extension", quiet = "r", early = "w" },
+  { name = "CS3", offset = 0o52, title = "RH70: control and status 3", quiet = "r", early = "w" },
 ]
 
 [[device.fields]]
@@ -280,7 +286,7 @@ name = "deuna"
 title = "DEUNA Ethernet interface"
 source = "DEUNA, 4.3"
 registers = [
-  { name = "PCSR0", offset = 0o0, title = "Port control and status 0: interrupts and commands", quiet = "r" },
+  { name = "PCSR0", offset = 0o0, title = "Port control and status 0: interrupts and commands", quiet = "r", early = "w" },
   { name = "PCSR1", offset = 0o2, title = "Port control and status 1: the state (R)", quiet = "r" },
   { name = "PCSR2", offset = 0o4, title = "The address of the port control block, low bits", quiet = "rw" },
   { name = "PCSR3", offset = 0o6, title = "The address of the port control block, high bits", quiet = "rw" },
@@ -338,8 +344,8 @@ name = "uda50"
 title = "UDA50, the controller of the MSCP disks"
 source = "UP, 3.3"
 registers = [
-  { name = "IP", offset = 0o0, title = "Initialization (write), polling (read)" },
-  { name = "SA", offset = 0o2, title = "Status, address and purge", quiet = "r" },
+  { name = "IP", offset = 0o0, title = "Initialization (write), polling (read)", early = "rw" },
+  { name = "SA", offset = 0o2, title = "Status, address and purge", quiet = "r", early = "w" },
 ]
 
 # The word of a read, and those that the host writes in each step (UP, 9.2).

@@ -304,6 +304,25 @@ impl Cpu {
         }
     }
 
+    /// A write that an instruction did, as the core in the PL tells it. Bit 0 of `bytes` is the low byte.
+    pub fn write_io(
+        &mut self,
+        bus: &mut impl Bus,
+        address: u32,
+        word: u16,
+        bytes: u32,
+    ) -> Option<()> {
+        let mask = [0, 0o377, 0o177400, 0o177777][bytes as usize & 3];
+        if self.write_internal(bus, address, word & mask, mask) {
+            return Some(());
+        }
+        match bytes {
+            1 => bus.write_byte(address, word as u8),
+            2 => bus.write_byte(address + 1, (word >> 8) as u8),
+            _ => bus.write(address, word),
+        }
+    }
+
     // ---- The core in the PL ---------------------------------------------------------
 
     /// If the core can go on from here (docs/pdp11/core.md, "What is built"): no trap waits,

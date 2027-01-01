@@ -16,6 +16,10 @@
 #                                 values (optional table: NAME = value)
 #     [[block.memory]]    name, offset, depth (words), width (bits),
 #                         access, description
+#       [[block.memory.field]]  a field of each word, as the field of a register
+#       [[block.memory.word]]   name, at (the number of the word), description,
+#                               count (optional: words with this name)
+#         [[block.memory.word.field]]  as the field of a register
 #
 # All registers are 32 bits. Offsets are bytes from the start of the window.
 

@@ -8,7 +8,7 @@ The PDP-11/70 PL core is a custom 2-wide out-of-order processor with a hardware 
 - **Speculative load wakeup before D-cache hit confirmation.** Worth +11% (Unix V5) and +7% (2.11BSD) IPC in the model at no clock penalty; on a miss, dependent micro-ops replay from their issue queues.
 - **PS handles MMU aborts and rare instructions.** Stopping cleanly before a faulting or rare instruction keeps exact `MMR1`/`MMR2` and exception logic in `kb11-core-soft`.
 - **No load bypassing of unresolved stores.** RTL measurement showed at most 5.1% (Unix V5) and 4.1% (2.11BSD) cycle loss, not worth a second recovery mechanism.
-- **PL shadow memory for device registers (`unibus_cells.sv`).** Waiting for the PS on every device access halves 2.11BSD throughput. The module is machine-independent; adopting it in NeoKS10 remains an open future decision.
+- **No access waits for the PS (decision of 2027-01-02).** The core either completes an access from a shadow memory (`unibus_cells.sv`), or stops before the instruction. A stop costs more than an answer in the middle of an instruction: a build of the 2.11BSD kernel takes the same time within the spread, and sending UDP, the worst case found, is 12% slower **[measured]** (2027-01-02, `iperf1nh` to the gateway, 6.9 instead of 7.8 MB/s, means of six and two runs). In return, the PS never changes state under a running core, and the handshake is small enough for an unbounded proof.
 - **100 MHz clock with `-2` setup signoff.** Vivado optimizes for the board's `-1` part and closes hold timing for `-1`, while setup signoff targets `-2` ("The speed grade").
 
 ## Terms
@@ -58,7 +58,8 @@ An ALU consumer can execute 1 cycle after its producer. Branch misprediction pen
 | `kb11_eis.sv` | `MUL`, `DIV`, `ASH`, and `ASHC` unit (two instances) |
 | `kb11_fpu.sv` | FP11-C floating-point unit |
 | `kb11_mem.sv` | Cache line refill and store drain over the PS AXI HP port |
-| `kb11_regs.sv` | PS register interface and device-register bridge |
+| `kb11_link.sv` | The handshake of a run: start, limit, stop, and the reason of the stop |
+| `kb11_regs.sv` | PS register interface on AXI |
 | `kb11_panel.sv` | Front-panel lamp signals |
 | `rtl/common/unibus/unibus_cells.sv` | Shadow memory for device registers |
 | `kb11_pl.sv`, `kb11_top.sv` | Top-level integration (simulation and FPGA wrapper) |
@@ -99,7 +100,7 @@ A trap or return discards the second instruction. Rename (R) allocates tags for 
 
 **Traps and returns.** `EMT`, `TRAP`, `BPT`, and `IOT` fetch the vector pair, wait for it, and push PSW and PC. `RTI` and `RTT` pop PC and PSW. At retirement, the new PSW takes effect and the front end redirects to the new PC.
 
-**Interrupts.** When the pending interrupt level exceeds the PSW priority, K stops issuing new instructions. Once the pipeline drains, the core requests the vector from the PS and executes an `IOT`-like trap sequence. After `SPL`, hardware guarantees that exactly one subsequent instruction executes before taking an enabled interrupt.
+**Interrupts.** When the pending interrupt level exceeds the PSW priority, K stops issuing new instructions. Once the pipeline drains, the core stops, and the PS does the interrupt. After `SPL`, hardware guarantees that exactly one subsequent instruction executes before taking an enabled interrupt.
 
 **I/O page and processor registers.** An I/O-page access executes once it becomes the oldest in-flight operation. Loads wait in the load queue for their response; stores complete before retirement. Only stores that can affect younger instructions trigger a pipeline replay:
 
@@ -108,14 +109,13 @@ A trap or return discards the second instruction. Rename (R) allocates tags for 
 | PSW | Mode or register set changes, an interrupt becomes unmasked, or a younger instruction read an older flag |
 | PAR or PDR | Front end fetched from that page, or a younger store targets that page |
 | `MMR0` | Relocation turns on or off |
-| Any access handled by the PS | PS modified guest memory or core state, or raised the interrupt level |
 
 - `MFPI` and `MTPI` stall in K behind pending PSW stores because their address space depends on the previous mode (K checks statically; PC-relative stores conservatively count as potential PSW stores).
 - Loads and register-indirect stores wait for older PAR/PDR stores.
 - A store to the PSW whose address was not statically encoded in the instruction forces a full replay of younger instructions.
 - The PSW and all PAR/PDR registers live in PL hardware.
-- When `MMR0` has no abort or trap bits set, reads of `MMR0`, `MMR1`, and `MMR2` (`MMR2` returns the PC) are served directly in PL hardware, covering the common OS trap-entry path. Hardware also handles `MMR0` writes that only change bits 0 and 9, syncing the PS later.
-- All other I/O registers and interrupt vectors go to the PS over `reg_*`. The access starts when all older stores are in memory. While waiting, the PS may read and update guest RAM and update MMU registers. The UDA50 uses this: a read of its register `IP` does complete disk transfers. An error response causes the core to stop cleanly before the instruction.
+- When `MMR0` has no abort or trap bits set, reads of `MMR0`, `MMR1`, and `MMR2` (`MMR2` returns the PC) are served directly in PL hardware, covering the common OS trap-entry path. Hardware also does `MMR0` writes that leave no abort, trap or maintenance bit set. The PS reads the result from `STATE` at the next stop.
+- All other I/O registers go to `unibus_cells.sv` over `reg_*`, which answers after two clocks. The access starts when all older stores are in memory. An error response stops the core cleanly before the instruction.
 - Unlike a real KB11, `CLR` and `SXT` do not perform a dummy read of their operand before writing; no known program relies on that read on a device register.
 
 **Branch prediction.** The 2048-entry, 2-way BTB tracks up to two branches per 8-byte fetch block and selects the next address source: direct target, PC or R5 return stack (32 entries each, the depth of one distributed RAM; `JSR R5` and `JSR PC` do not nest in LIFO order, so they have separate stacks), or a 1024-entry indirect jump table. Both the 16 Ki 2-bit base counters and the indirect jump table hash in recent taken-branch history. Jumps targeting the top of the R5 return stack are recognized as returns (handling the C compiler's `csv` epilogue). A correctly predicted taken branch incurs zero bubbles (a 1-cycle bubble costs 6% to 10% IPC).
@@ -137,8 +137,8 @@ Two 2 Ki tagged predictor tables (TAGE-style) track longer histories of the last
 - The front end compares the address of each fetched block with the `BREAK` registers in stage B, and keeps one bit for each word in the instruction buffer. A comparison after the buffer is one of the longest paths, because the PC of the second instruction depends on the length of the first one.
 - If the first word of an instruction has this bit, K makes one empty ROB slot with `stop`, as for an instruction whose fetch had an error. The bits of its other words have no effect.
 - M compares the physical address of each load and store with the `WATCH` registers. A match marks the ROB slot as `bad` and changes neither the load data nor its wakeup, so the comparison is outside the critical path. An access to an I/O register does not start for a `bad` slot. An instruction fetch does not match.
-- If a device writes memory during a register access and a write watch is set, the PS ends the run after this instruction. The debugger then compares the watched word, as after a device event.
-- When the marked slot is the oldest one, the core stops before the instruction or the interrupt, and `kb11-core-soft` executes it. The driver then applies the mode, the overlay, the condition and the count ([`debugger.md`](debugger.md)). A candidate that is not a hit costs one stop of the core, and is not visible to the program.
+- A device writes memory only between two runs. If a write watch is set, the debugger compares the watched word after the next instruction.
+- When the marked slot is the oldest one, the core stops before the instruction, and `kb11-core-soft` executes it. The PS does each interrupt anyway. The driver then applies the mode, the overlay, the condition and the count ([`debugger.md`](debugger.md)). A candidate that is not a hit costs one stop of the core, and is not visible to the program.
 
 The comparisons did not change the clock: the setup slack stayed within 0.1 ns ("What is built").
 
@@ -152,8 +152,8 @@ The comparisons did not change the clock: the setup slack stayed within 0.1 ns (
 
 **The clock.** **[measured]** 2027-01-02, Vivado 2025.2.1 (`make synth-pdp11`, complete core with FP11-C FPU and HDMI front panel at 100 MHz):
 
-- Utilization: 33,962 LUTs (621 for the HDMI front panel), 14,683 registers, 45 RAMB36, 19 RAMB18, and 8 DSP blocks.
-- Setup slack at 10 ns: `0.000 ns` for speed grade `-1`, `+1.705 ns` for speed grade `-2`; hold timing passes for `-1`.
+- Utilization: 33,910 LUTs (621 for the HDMI front panel), 14,513 registers, 45 RAMB36, 20 RAMB18, and 8 DSP blocks.
+- Setup slack at 10 ns: `+0.004 ns` for speed grade `-1`, `+1.686 ns` for speed grade `-2`; hold timing passes for `-1`.
 
 **The speed grade.** The PYNQ-Z2 carries a `-1` part. Design decision (2026-12-29): Vivado optimizes for `-1`, hold timing must pass for `-1`, and setup signoff uses `-2`. This preserves timing headroom for microarchitecture features while still keeping paths close to `-1` limits. `build.sh` reports both slacks.
 
@@ -215,9 +215,10 @@ The PS/PL boundary follows NeoKS10 ([`../pdp10/core.md`](../pdp10/core.md), "PS 
 
 - **Time.** Instruction count drives device timing, identical to `kb11-core-soft`. The PS programs an instruction limit up to the next scheduled device event, handles the event when the core stops, and resumes the core. Both CPUs therefore fire device events at identical instructions and share compatible recordings.
 - **Stop from outside.** `LIMIT` is only for events whose instruction is known in advance: a device event or the next probe for an idle loop. It has 24 bits, so a run without such an event can have 16,777,215 instructions. Events that no count can predict (a network frame, a key, a console command, a look at the wall clock) end a run with `CTRL.STOP`. The core then stops after the next instruction that completes, on the same path as the instruction limit, so an interrupt in progress is never cut between its vector and its handler. The thread that sends a request to the engine sets a flag, and the PS reads that flag while it polls `STATUS`. Records stay exact, because the input is stamped with the instruction count at which the core stopped.
-- **Interrupt level.** The PS gives the core the highest level that a device or `PIRQ` requests, with each start and each reply. The core compares it with its own priority, so it also runs while a request of `PIRQ` waits. It asks for the vector when it takes the interrupt. `kb11-core-soft` does the interrupt of `PIRQ` itself: the program takes this request away, and until then the interrupt can come again before each instruction.
-- **Register requests.** Uncached I/O register accesses stall for the PS, which returns the value plus the updated interrupt level and tightens the instruction limit if the access schedules an earlier event.
-- **Unhandled CPU registers.** Registers absent from PL hardware (such as `MMR3`) return an error response, stopping the core before the instruction so `kb11-core-soft` executes it (replaying any earlier read response from that same instruction).
+- **Interrupt level.** The PS gives the core the highest level that a device or `PIRQ` requests, with each start. It stays the same for the run, because only work of the PS can change it. The core compares it with its own priority, which the program can lower in the middle of a run, and stops before the next instruction.
+- **Device registers.** An access either has its result in the shadow memory, or the core stops before the instruction and `kb11-core-soft` does all of it ("The registers of the devices").
+- **Unhandled CPU registers.** Registers absent from PL hardware (such as `MMR3`) have no entry in the shadow memory, so `kb11-core-soft` does these instructions too.
+- **Proofs.** `make formal` proves properties of `kb11_link.sv` and `unibus_cells.sv` without a bound: each start gives one run, no stop is lost or goes into the next run, the limit, the interrupt level and the memory do not change in a run, and the queue of the accesses loses nothing.
 - **State sync.** The PS reads GPRs and MMU registers only when `kb11-core-soft` needs to step an instruction or the operator inspects state; normal limit stops require no state transfer. FPU accumulators and `FPS` are synced only when an instruction can touch them.
   - The PS reads the first 16 words of `STATE` in two bursts, which takes 1.1 µs. It writes back only the words that changed, because writing all 16 in bursts takes about 2 µs **[measured]** (2027-01-02, global timer of the Cortex-A9).
   - `kb11-core-soft` marks the pages whose registers it can have changed, so the PS does not compare all 64 pages at each start.
@@ -225,18 +226,20 @@ The PS/PL boundary follows NeoKS10 ([`../pdp10/core.md`](../pdp10/core.md), "PS 
 - **Minor difference.** With MMU relocation off, `MMR0` bits 6:1 do not retain the page number of the last translated access as they do in `kb11-core-soft`.
 - **Idle loop fast-forward.** The PS probes for spin loops using the same method as `kb11-core-soft` ([`architecture.md`](architecture.md), "Time"), with longer intervals between probes: one probe takes the PS about 1 ms, in which the core does nothing. The interval starts at 65,536 instructions and doubles while the program works. A clock tick or a network frame does not reset it.
 
-**The registers of the devices.** `unibus_cells.sv` holds a shadow word and two permission bits for every I/O-page address. In [`perf-model.md`](perf-model.md), waiting for the PS on every device access (at the KS10 core's 3.0 µs / 300-cycle round-trip) would cut 2.11BSD from 0.95 to 0.49 IPC and Unix V5 from 0.97 to 0.78 IPC **[estimate]**. Shadow cells eliminate PS round-trips for common status reads and buffered writes:
+**The registers of the devices.** `unibus_cells.sv` holds a shadow word and four marks for every I/O-page address. In [`perf-model.md`](perf-model.md), waiting for the PS on every device access (at the KS10 core's 3.0 µs / 300-cycle round-trip) would cut 2.11BSD from 0.95 to 0.49 IPC and Unix V5 from 0.97 to 0.78 IPC **[estimate]**. The marks are separate for reads and writes:
 
-| Cell marks | Read behavior | Write behavior |
+| Mark | Read | Write |
 |---|---|---|
-| None | Wait for PS | Wait for PS |
-| Read | Return shadow word | Wait for PS |
-| Write | Wait for PS | Enqueue in 16-entry write queue |
-| Both | Return shadow word | Enqueue and update shadow word |
+| None | The core stops before the instruction | The core stops before the instruction |
+| `READ`, `POST` | Takes the shadow word | Goes into a 16-entry queue for the PS. With `READ`, it also changes the shadow word |
+| The same with `READ_STOPS`, `POST_STOPS` | Takes the shadow word and goes into the queue. The core stops after the instruction | Goes into the queue. The core stops after the instruction |
 
-- The RTL is device-agnostic. `quiet` attributes in `spec/pdp11/devices.toml` and `spec/common/unibus.toml` mark eligible registers, and `Unibus::cell` computes live permissions (for example, disk address writes are quiet only while the controller is ready).
-- The PS refreshes shadow words after every device event and blocking access, and drains the 16-entry write queue at the start of every stop or blocking access.
-- `kb11-machine`'s `cells` unit test verifies that every marked quiet access has no side effects beyond what the marks permit.
+- The RTL is device-agnostic. In `spec/pdp11/devices.toml` and `spec/common/unibus.toml`, `quiet` names the accesses without an effect, and `early` those with an effect whose result is known before the device acts: nearly all writes, and a few reads (`IP` of the UDA50 is always 0, `RBUF` of the DL11 has the character already). `Unibus::cell` computes the live marks; a write that is quiet only while a controller is ready gets `POST_STOPS` at other times.
+- A stop for a mark needs no state of the processor: the PS gives the device its access, lets it act, and starts the core again.
+- **Two registers in one instruction.** After a read with `READ_STOPS`, the shadow words can be old, because the device has not acted yet. So a later read of the same instruction gets an error, and the core stops before the instruction. The first read is then in the queue although its instruction did not end. The PS drops it, and `kb11-core-soft` does the complete instruction. A write is always the last access of its instruction, so nothing else is ever dropped.
+- A read with `early` must not change guest memory, since the same instruction can use that memory afterwards. This is why the UDA50 does its commands before the next instruction and not in the read of `IP`.
+- The PS refreshes the shadow words before each start, and drains the queue after each stop, at the time of the last instruction.
+- `kb11-machine`'s `cells` test checks the marks with random device work: a quiet access changes nothing else, the word of an early read is right, and a missing device has no marks.
 
 **Co-simulation tests.** `make cosim-pl-pdp11` runs random programs with DMA, interrupts, and `WAIT` on both the Verilator PL model and `kb11-core-soft`, verifying registers, MMU state, and memory repeatedly. `make rt11-boot-pl`, `make unix-boot-pl`, and `make bsd-boot-pl` run complete OS sessions on both cores and assert identical console output, disk images, and final state.
 
@@ -250,28 +253,21 @@ The PS/PL boundary follows NeoKS10 ([`../pdp10/core.md`](../pdp10/core.md), "PS 
 | 2.11BSD, `tape` | 2.22 MIPS | 47.4 MIPS | 0.75 |
 | 2.11BSD, `session` | 2.23 MIPS | 46.3 MIPS | 0.83 |
 
-Time breakdown on the system of `make bsd-install` **[measured]** (2026-12-31, `--pace fast`). The build is `make unix` for the kernel. The file work is `tar`, `find`, `ls -lR` and `rm -r` on `/usr/src` and `/usr`:
+Where the time of a build of the 2.11BSD kernel goes, with the disks on the UDA50 **[measured]** (2027-01-02, global timer of the Cortex-A9; 2.97 billion instructions, 33.3 s, `--mips 100`):
 
-| Phase | Kernel build | File work |
-|---|---|---|
-| Core executing | 33.7 s (3.13 billion instructions) | 5.8 s (452 million instructions) |
-| Blocking device-register accesses | 1.0 s (414,000) | 0.4 s (119,000) |
-| Core stopped (device events, disk DMA, restarts) | 1.7 s (278,000 stops) | 0.6 s (65,000 stops) |
+| Part | Number | Mean time | Total |
+|---|---|---|---|
+| The core runs, 0.958 IPC | | | 31.05 s |
+| A stop for a device, nearly all for a read of `IP` and the disk transfer after it | 70,400 | 28 µs | 1.98 s |
+| A stop at the limit: an event of a device, or a look for an idle loop | 33,900 | 7 µs | 0.23 s |
+| A stop for an instruction that the PS does | 6,200 | 16 µs | 0.10 s |
+| A stop for an interrupt | 2,660 | 13 µs | 0.03 s |
 
-The PS needs 0.23 µs for one poll of `STATUS`, and these mean times for each service in the file work **[measured]** (2026-12-31, global timer of the Cortex-A9):
-
-| Service | Time |
-|---|---|
-| A simple register access | 1.2 µs |
-| An interrupt vector | 1.6 µs |
-| An RH70 command | 7 µs |
-| The end of a disk transfer of the RH70, with the restart of the core | 15 µs |
-| An MSCP read, with its answer | 22 µs |
-| An MSCP write, with its answer | 30 to 37 µs |
+A stop costs about 2 µs without the work of the device. If the PS needs the state of the processor, reading and writing it costs another 4 to 7 µs.
 
 - **A CPU for this thread.** If Linux keeps a CPU of the board free (`isolcpus=1` in its command line), the thread that runs the core takes it. All other threads and programs stay on the other CPU. The driver of the PDP-10 core does the same. **[measured]** 2026-12-31, `211bsd/session` beside two busy programs: 7.9 s, as on an idle board. Without `isolcpus`, it takes 12.3 to 13.2 s.
-- One thread does this work. The core gets no answer faster from a second thread: the PS only polls while the core runs, and the data of a disk transfer is less than half of the time of its end.
-- A transfer of an MSCP disk has one blocking access: the read of `IP`, in which the PS does the command. The core does not stop, and nearly no interrupt follows: 6 in a build of the `GENERIC` kernel of 2.11BSD, with 45,300 transfers. The times of MSCP are from this build and another session, 2027-01-01. A block of its file systems has 1 KB.
+- One thread does this work. The core gets no faster service from a second thread: the PS only polls while the core runs, and the data of a disk transfer is less than half of the time of its end.
+- A transfer of an MSCP disk has one stop: after the read of `IP`, the PS does the command. Nearly no interrupt follows: 6 in a build of the `GENERIC` kernel of 2.11BSD, with 45,300 transfers **[measured]** (2027-01-01). A block of its file systems has 1 KB.
 - This build has 22,100 transfers of the system disk and 23,200 of `/tmp`, which is the disk in the memory of the PS. It takes 20.1 s **[measured]** (2027-01-01, the last two of three builds, `--pace normal`).
 
 **Benchmarks.** [`benchmarks.md`](benchmarks.md) reports CoreMark, Dhrystone, Whetstone, and `mnist` from `cc -O`, `kb11cc` and GCC 16. Under `cc -O`, `mnist` executes 80 `MUL`/`DIV`/`ASH` instructions per 1,000 instructions; with a single EIS unit, 41% of sampled cycles stalled in R waiting for it, motivating the second EIS unit.

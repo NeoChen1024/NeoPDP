@@ -114,17 +114,15 @@ impl Processor {
         let Self::Pl(m) = self else {
             return None;
         };
-        let (clocks, waits) = m.clocks();
+        let clocks = m.clocks();
         let c = m.counts;
-        let rate = |clocks: u64| c.logic as f64 / clocks.max(1) as f64;
         Some(format!(
-            "{} instructions in the logic, {:.3} for each clock, {:.3} without the waits for the PS; \
-             {} accesses that waited and {} that did not, {} instructions on the PS, {} starts",
+            "{} instructions in the logic, {:.3} for each clock; {} accesses to devices, {} stops for them, \
+             {} instructions on the PS, {} starts",
             c.logic,
-            rate(clocks),
-            rate(clocks - waits),
-            c.accesses,
+            c.logic as f64 / clocks.max(1) as f64,
             c.posted,
+            c.works,
             c.alone,
             c.starts,
         ))

@@ -1,29 +1,18 @@
 //! The state of the core in the words of the memory STATE of `spec/pdp11/regmap.toml`.
 
-use kb11_core_soft::{CoreState, Cpu, Mapping};
+use kb11_core_soft::{CoreState, Cpu};
 
 use crate::machine::NOT_PLAIN;
+use crate::regmap::core::state::{self as words, modes};
 
-/// The words 0 to 15: the registers, the PS and the PC, the relocation, the limits, and two sets of pages.
-pub type Registers = [u32; 16];
-/// The PS and the PC.
-pub const PS_AND_PC: usize = 8;
-/// The words that the core does not give: [`MMR`] to `LIMITS`, and one without a use.
-pub const ONLY_WRITTEN: std::ops::Range<usize> = MMR..12;
-pub const MMR: usize = 9;
-const LIMITS: usize = 10;
-/// The pages whose registers the program wrote, until the PS writes a 0.
-pub const NEW_PAGES: usize = 12;
-/// The pages with the bit W.
-pub const WRITTEN: usize = 14;
-/// The halves of the accumulators, the low one first, then the FPS.
-pub const FLOATING: usize = 16;
-pub type Floating = [u32; 13];
-pub const PAGES: usize = 64;
+/// The words 0 to 15: all but the floating point and the pages.
+pub type Registers = [u32; words::ACCUMULATORS];
+/// The accumulators and the FPS.
+pub type Floating = [u32; words::FPS + 1 - words::ACCUMULATORS];
 
 /// The page address and the page descriptor.
 pub type Page = (u16, u16);
-/// The bit W of a page descriptor. The core has it in the words [`WRITTEN`].
+/// The bit W of a page descriptor. The core has it in the words [`words::WRITTEN`].
 pub const PDR_W: u16 = 0o100;
 /// The pages of the mode that does not exist. The core uses them while there is no
 /// relocation.
@@ -44,18 +33,18 @@ pub fn registers(cpu: &Cpu, bytes: usize) -> Registers {
     for (w, r) in w.iter_mut().zip(s.registers.as_chunks::<2>().0) {
         *w = two(r[0], r[1]);
     }
-    w[PS_AND_PC] = two(s.ps, s.pc);
-    let mapping = cpu.mapping();
+    w[words::PS_AND_PC] = two(s.ps, s.pc);
     let mmr0 = cpu.page_status();
-    // Without an abort, a trap and the maintenance mode in MMR0, the core does the accesses to it.
-    w[MMR] = u32::from(mmr0 & NOT_PLAIN == 0) << 6
-        | u32::from(mmr0 >> 9 & 1) << 5
-        | u32::from(mapping == Mapping::Bits22) << 4
-        | u32::from(mapping != Mapping::Bits16) << 3
-        | u32::from(cpu.data_spaces());
+    let mmr3 = u32::from(cpu.management()[3]);
+    w[words::MODES] = modes::SPACES.of(mmr3 & 7)
+        | modes::RELOCATE.of(u32::from(mmr0 & 1))
+        | modes::WIDE.of(mmr3 >> 4 & 1)
+        | modes::PAGE_TRAPS.of(u32::from(mmr0 >> 9 & 1))
+        | modes::MMR0_PLAIN.of(u32::from(mmr0 & NOT_PLAIN == 0))
+        | modes::AFTER_SPL.of(s.hold.into());
     // The first address of the stack above the yellow zone (Handbook, page 5-4).
     let limit = cpu.stack_limit().saturating_add(0o400);
-    w[LIMITS] = two((bytes / 64) as u16, limit);
+    w[words::LIMITS] = two((bytes / 64) as u16, limit);
     w
 }
 
@@ -85,10 +74,17 @@ pub fn fixed_page(n: usize) -> u32 {
     }
 }
 
-/// Gives the processor the registers from the words 0 to 8. `hold`: the last instruction was
-/// SPL.
-pub fn put_registers(cpu: &mut Cpu, w: &Registers, hold: bool) {
-    let (ps, pc) = halves(w[PS_AND_PC]);
+/// What the core wrote into MMR0, if the word [`words::MODES`] changed from `old` to `new`.
+pub fn mmr0(old: u32, new: u32) -> Option<u16> {
+    let own = modes::RELOCATE.mask() | modes::PAGE_TRAPS.mask() | modes::MMR0_PLAIN.mask();
+    let word = modes::PAGE_TRAPS.get(new) << 9 | modes::RELOCATE.get(new);
+    ((old ^ new) & own != 0).then_some(word as u16)
+}
+
+/// Gives the processor its registers, the PS and the PC.
+pub fn put_registers(cpu: &mut Cpu, w: &Registers) {
+    let (ps, pc) = halves(w[words::PS_AND_PC]);
+    let hold = modes::AFTER_SPL.get(w[words::MODES]) != 0;
     let mut s = CoreState {
         ps,
         pc,

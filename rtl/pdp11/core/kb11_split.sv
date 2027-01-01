@@ -27,7 +27,6 @@ module kb11_split
     input  path_t       in_path[2],
     output logic        take,
     // The state of the machine.
-    input  logic [15:0] pc,
     input  status_t     status,
     input  flags_t      flags,
     input  logic        relocate,
@@ -40,14 +39,11 @@ module kb11_split
     input  logic        all_ended,   // each place is certain to end
     input  logic        wrong,       // a wrong branch waits for its end
     input  logic        ps_store,    // a store to the PS at a fixed address waits
-    // An interrupt: `interrupt_take` asks for its vector, and `interrupt` is there up to the new start.
+    // `interrupt_take`: an interrupt comes before the next instruction. The core stops, and the PS does it.
     input  logic [2:0]  request,
     input  logic        after_spl,
     input  logic        at_limit,
     output logic        interrupt_take,
-    output logic        interrupt,
-    input  logic        vector_valid,
-    input  logic [15:0] vector_word,
     // The places for R, which takes both with `fire`.
     output logic        idle,        // no instruction is here
     output logic [1:0]  valid,
@@ -69,7 +65,6 @@ module kb11_split
   // If an interrupt waits, no new instruction leaves this stage. When the core is empty, the
   // interrupt comes. After SPL, one more instruction comes first.
   logic k_waits, k_empty, interrupt_waits;
-  logic [15:0] vector;
   // The places of a floating point instruction depend on the FPS. So this instruction waits here for
   // one clock before its first place leaves (`k_fp`). This stage has its own copy of the modes. After
   // a new start and after LDFPS, it gets them again when no instruction before can change them.
@@ -109,8 +104,8 @@ module kb11_split
   logic [1:0] k_opens;  // the instruction is such an SPL
   always_comb for (int i = 0; i < 2; i++)
     k_opens[i] = !k_error[i] && k_word[i][0][15:3] == 13'o00023 && status.mode == 2'd0 && request > k_word[i][0][2:0];
-  assign k_waits = (interrupt_waits && !(k_empty && after_spl) || k_spl == SPL_STOP) && !interrupt && !k_begun;
-  assign interrupt_take = k_empty && !k_begun && !interrupt && !after_spl && !at_limit && request > status.level;
+  assign k_waits = (interrupt_waits && !(k_empty && after_spl) || k_spl == SPL_STOP) && !k_begun;
+  assign interrupt_take = k_empty && !k_begun && !after_spl && !at_limit && request > status.level;
   assign k_go = k_valid != '0 && r_ready && !k_waits && !k_fp[k_at] &&
       !(k_previous[k_at] && !k_begun && k_ps_ahead) && !(k_waits_ps[k_at] && !(
       valid == '0 && all_ended));
@@ -125,8 +120,7 @@ module kb11_split
       k_spl == SPL_NO;
   assign k_stop = k_go && k_last && k_ends[k_at];
   assign k_done = k_go && (k_at ? k_last : k_last && (!k_valid[1] || k_pair && k_one[1]));
-  // An instruction that comes together with an interrupt goes away: the front end starts again.
-  assign take = (k_valid == '0 || k_done) && !interrupt;
+  assign take = k_valid == '0 || k_done;
   for (genvar i = 0; i < 2; i++) begin : g_decode
     place_t place;
     logic no_next;
@@ -138,8 +132,6 @@ module kb11_split
         .flags(flags),
         .relocate(relocate),
         .spaces(spaces),
-        .interrupt(interrupt),
-        .vector_in(vector),
         .new_ps(new_ps),
         .need(k_need[i]),
         .fp_double(k_double),
@@ -221,21 +213,6 @@ module kb11_split
         k_one[1] <= is_last(k_after[1]);
       end
     end
-    if (interrupt_take) begin
-      interrupt <= 1'b1;
-      k_valid <= '0;
-    end
-    // An interrupt is IOT with another vector.
-    if (vector_valid) begin
-      k_valid <= 2'b01;
-      k_error <= '0;
-      k_word[0][0] <= 16'o4;
-      {k_fp, k_previous} <= '0;
-      k_need[0] <= FOR_TRAP;
-      k_one[0] <= 1'b0;
-      k_follow[0] <= pc;
-      vector <= vector_word;
-    end
     if (k_modes_old && fp_empty && valid == '0 && spare_valid == '0 && !wrong && !flush) begin
       {k_double, k_long} <= fp_modes;
       k_modes_old <= 1'b0;
@@ -266,7 +243,7 @@ module kb11_split
       spare_valid <= {k_go && k_pair, k_go};
     end
     if (r_ready) spare <= k_step;
-    if (go || !running || reset) {k_valid, k_begun, k_end, interrupt, valid, spare_valid} <= '0;
+    if (go || !running || reset) {k_valid, k_begun, k_end, valid, spare_valid} <= '0;
     if (reset) interrupt_waits <= 1'b0;
   end
 endmodule

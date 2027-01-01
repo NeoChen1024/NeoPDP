@@ -6,7 +6,9 @@ use unibus_devices::dz11::Dz11;
 use unibus_devices::rh11::{Model, Rh11, Words};
 use unibus_devices::uda50::Uda50;
 
-use crate::devregs::{QUIET, deuna, dl11, dl11_line, dz11, kw11l, memory, rh11, rk11, tm11, uda50};
+use crate::devregs::{
+    MARKS, Marks, deuna, dl11, dl11_line, dz11, kw11l, memory, rh11, rk11, tm11, uda50,
+};
 use crate::memory::UnibusMemory;
 use crate::{Dl11, INSTRUCTION, Kw11l, Memory, Rk11, Time, Tm11};
 
@@ -19,42 +21,48 @@ const ONE_SECOND: Time = 1_000_000_000 / INSTRUCTION.as_nanos() as Time;
 /// (docs/pdp11/core.md, "The registers of the devices").
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Cell {
-    /// The word of a read, if the read has no effect. It stays until something changes the
+    /// The word of a read, if the processor does not need the device for it. It stays until something changes the
     /// device ([`Unibus::take_changed`]).
     pub word: Option<u16>,
-    /// A write changes only this register, so the device can get it later.
+    /// The read has an effect, and the device must learn of it before the next instruction.
+    pub read_stops: bool,
+    /// The device can get a write later.
     pub posts: bool,
+    /// The same for a write as `read_stops`. Without it, a write changes only this register.
+    pub post_stops: bool,
     /// A write sets all bits, and a read gives them back.
     pub plain: bool,
 }
 
 impl Cell {
-    /// The cell of entry `n` of [`QUIET`]. `word` is that of a read without an effect, and `writes` tells
-    /// if a write has none on another register.
+    /// The cell of a register whose device is there. `word` is that of a read, if the device can tell it now, and
+    /// `writes` tells if a write has no effect on another register.
     #[inline]
-    fn of(n: usize, word: Option<u16>, writes: bool) -> Self {
-        let (_, read, write, plain) = QUIET[n];
+    fn of(marks: &Marks, word: Option<u16>, writes: bool) -> Self {
+        let quiet = marks.quiet_write && writes;
         Self {
-            word: word.filter(|_| read),
-            posts: write && writes,
-            plain: plain && write && writes,
+            word: word.filter(|_| marks.quiet_read || marks.early_read),
+            read_stops: marks.early_read,
+            posts: marks.quiet_write || marks.early_write,
+            post_stops: !quiet,
+            plain: marks.plain && quiet,
         }
     }
 }
 
-/// The entries of [`QUIET`] whose cell can be another one, a bit for each.
+/// The entries of [`MARKS`] whose cell can be another one, a bit for each.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Changed(u64);
 
 impl Changed {
     const NONE: Self = Self(0);
-    const ALL: Self = Self(u64::MAX >> (64 - QUIET.len()));
+    const ALL: Self = Self(u64::MAX >> (64 - MARKS.len()));
 
     /// The entry with the register at `address`.
     const fn one(address: u32) -> Self {
         let mut n = 0;
-        while n < QUIET.len() {
-            if QUIET[n].0 == address & !1 {
+        while n < MARKS.len() {
+            if MARKS[n].address == address & !1 {
                 return Self(1 << n);
             }
             n += 1;
@@ -69,8 +77,8 @@ impl Changed {
     const BLOCKS: [Self; 128] = {
         let mut blocks = [Self::NONE; 128];
         let mut n = 0;
-        while n < QUIET.len() {
-            blocks[(QUIET[n].0 - IO_PAGE) as usize / 64].0 |= 1 << n;
+        while n < MARKS.len() {
+            blocks[(MARKS[n].address - IO_PAGE) as usize / 64].0 |= 1 << n;
             n += 1;
         }
         blocks
@@ -84,7 +92,7 @@ impl Changed {
     pub fn entry(address: u32) -> Option<usize> {
         let block = (address.checked_sub(IO_PAGE)? / 64) as usize;
         let mut entries = *Self::BLOCKS.get(block)?;
-        entries.find(|&n| QUIET[n].0 == address)
+        entries.find(|&n| MARKS[n].address == address)
     }
 
     pub fn has(self, n: usize) -> bool {
@@ -251,6 +259,7 @@ impl Unibus {
     /// Puts the second DL11 into the machine.
     pub fn add_serial(&mut self) {
         self.serial = Some(Dl11::default());
+        self.touch(dl11_line::RCSR);
     }
 
     /// Puts a DEUNA with the address `address` into the machine.
@@ -376,8 +385,9 @@ impl Unibus {
         if massbus != Changed::NONE {
             let look = self.massbus.look(self.now);
             for n in massbus {
-                let (word, writes) = look(QUIET[n].0 - rh11::CS1);
-                tell(n, Cell::of(n, word, writes));
+                let marks = &MARKS[n];
+                let (word, writes) = look(marks.address - rh11::CS1);
+                tell(n, Cell::of(marks, word, writes));
             }
         }
         for n in Changed(changed.0 & !Changed::MASSBUS.0) {
@@ -401,24 +411,30 @@ impl Unibus {
         }
     }
 
-    /// What a processor can do with entry `n` of [`QUIET`] without the devices.
+    /// What a processor can do with entry `n` of [`MARKS`] without the devices.
     pub fn cell(&mut self, n: usize) -> Cell {
-        let (address, read, ..) = QUIET[n];
-        // The conditions of the devices, for a read and for a write.
-        let (reads, writes) = match address {
-            dl11::RCSR..=dl11::XBUF => (self.console.is_quiet(), false),
-            rk11::RKDS..=rk11::RKDB => (true, self.disk.is_ready()),
-            rh11::CS1..=rh11::CS3 => self.massbus.quiet(address - rh11::CS1),
-            deuna::PCSR0..=deuna::PCSR3 => [self.ethernet.is_some(); 2].into(),
-            _ => (true, true),
+        let marks = &MARKS[n];
+        let address = marks.address;
+        // The words that depend on the time only because of an event are not here: the event changes them.
+        let (word, writes) = match address {
+            dl11::RBUF => (Some(self.console.peek_data()), false),
+            dl11::RCSR..=dl11::XBUF => {
+                let quiet = marks.quiet_read && self.console.is_quiet();
+                (quiet.then(|| self.console.read(address, self.now)), false)
+            }
+            dl11_line::RCSR..=dl11_line::XBUF if self.serial.is_none() => return Cell::default(),
+            deuna::PCSR0..=deuna::PCSR3 if self.ethernet.is_none() => return Cell::default(),
+            uda50::IP..=uda50::SA => (Some(self.mscp.peek(address - uda50::IP)), false),
+            rk11::RKDS..=rk11::RKDB => (self.read_register(address), self.disk.is_ready()),
+            rh11::CS1..=rh11::CS3 => {
+                let (reads, writes) = self.massbus.quiet(address - rh11::CS1);
+                let word = (marks.quiet_read && reads).then(|| self.read_register(address));
+                (word.flatten(), writes)
+            }
+            _ if marks.quiet_read => (self.read_register(address), true),
+            _ => (None, true),
         };
-        let word = match address {
-            _ if !(read && reads) => None,
-            // Without the plan for the next event.
-            dl11::RCSR..=dl11::XBUF => Some(self.console.read(address, self.now)),
-            _ => self.read_register(address),
-        };
-        Cell::of(n, word, writes)
+        Cell::of(marks, word, writes)
     }
 
     /// A word of the memory, and not of the I/O page.
@@ -610,9 +626,8 @@ impl Unibus {
             rk11::RKDS..=rk11::RKDB => self.disk.read(address, self.now)?,
             rh11::CS1..=rh11::CS3 => self.massbus.read(address - rh11::CS1, self.now),
             uda50::IP..=uda50::SA => {
-                let memory = &mut UnibusMemory(&mut self.memory);
-                let word = self.mscp.read(address - uda50::IP, self.now, memory);
-                // A read of IP does the commands of the controller, which can give an interrupt.
+                let word = self.mscp.read(address - uda50::IP, self.now);
+                // After a read of IP, the controller works before the next instruction.
                 self.plan_one(Device::Mscp);
                 word
             }

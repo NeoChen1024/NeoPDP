@@ -1,0 +1,28 @@
+# Proof of the registers of the devices (tb/common/unibus/unibus_cells_formal.sv):
+#   prove: an access has its answer after two clocks, and that of its marks; an access that needs
+#     its device stops the run and is in the queue; after a read with an effect, no read of the
+#     same run gets a word; the queue loses nothing and keeps the order (unbounded)
+#   cover: the properties are not empty
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 6
+cover: mode cover
+cover: depth 30
+
+[engines]
+prove: smtbmc
+cover: smtbmc
+
+[script]
+read_verilog -sv -formal unibus_cells.sv
+read_verilog -sv -formal unibus_cells_formal.sv
+prep -top unibus_cells_formal
+memory_map -formal
+
+[files]
+../../../rtl/common/unibus/unibus_cells.sv
+unibus_cells_formal.sv

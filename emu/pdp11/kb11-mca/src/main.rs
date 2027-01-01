@@ -103,7 +103,7 @@ fn start<'a>(program: &Program, cpu: &'a mut Cpu, bus: &'a mut Small) -> Machine
 /// The addresses of the instructions up to the start of iteration `iterations`, counted from 0, and the places of the
 /// starts in them.
 fn addresses(program: &Program, iterations: usize) -> R<(Vec<u16>, Vec<usize>)> {
-    let (mut cpu, mut bus) = (Cpu::new(MEMORY), Small::new(memory(program)));
+    let (mut cpu, mut bus) = (Cpu::new(MEMORY), Small::new(memory(program), 0));
     let mut m = start(program, &mut cpu, &mut bus);
     let (mut addresses, mut starts) = (Vec::new(), Vec::new());
     loop {
@@ -137,7 +137,7 @@ fn memory(program: &Program) -> Vec<u16> {
 
 /// Runs the program, and gives the trace.
 fn trace(program: &Program, testbench: &str, instructions: u32) -> R<Trace> {
-    let (mut cpu, mut bus) = (Cpu::new(MEMORY), Small::new(memory(program)));
+    let (mut cpu, mut bus) = (Cpu::new(MEMORY), Small::new(memory(program), 0));
     let mut m = start(program, &mut cpu, &mut bus);
     let mut bench = Bench::new(testbench, 1)?;
     bench.sync(m.memory.bus.words(), &[])?;

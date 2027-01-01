@@ -23,48 +23,33 @@ module kb11_core
 ) (
     input  logic        clk,
     input  logic        reset,
-    // The state, while the core is stopped. The second word is in the high half:
-    //   0 to 7      two registers: R0 to R5 of each set, then the SP of the modes 0 to 3
-    //   8           the PS and the PC. After a write, the last instruction was not SPL
-    //   9           bits 2 to 0 of MMR3, the relocation, the addresses of 22 bits, bit 9 of MMR0, and
-    //               a mark: no abort and no trap is in MMR0, and no maintenance mode (write only)
-    //   10          the size of the memory in 64 bytes, the first address of the stack that needs
-    //               no trap (write only)
-    //   12, 13      the pages whose registers the program wrote. A write of 12 clears both
-    //   14, 15      the pages with a write
-    //   16 to 27    the halves of AC0 to AC5, the low one first
-    //   28          the FPS
-    //   64 to 127   the PAR and the PDR of a page
-    // The PS can also write them while an access to a register waits for it.
+    // The state, while the core is stopped. The numbers are those of the words of STATE in
+    // spec/pdp11/regmap.toml.
     input  logic        set_valid,
     input  logic [6:0]  set_at,
     input  logic [31:0] set_data,
     input  logic [6:0]  get_at,
     output logic [31:0] get_data,
     input  logic        run,
-    input  logic [31:0] limit,       // the number of instructions. An interrupt is not one
+    input  logic [31:0] limit,       // the number of instructions
     input  logic        stop,        // the next instruction is the last one. It stays up to the stop
     input  break_t      breaks[BREAKS],
     input  watch_t      watches[WATCHES],
     output logic        stopped,
     output stop_e       cause,
     output logic [31:0] count,
-    output logic        after_spl,   // after a stop: the last instruction was SPL
-    output logic        changed,     // after a stop: the words 12 and 13 are not 0
-    // An access to a register that the core does not have, or the vector of an interrupt.
-    // `reg_at` is in the I/O page. After an error, the core stops before the instruction.
+    // An access to a register that the core does not have. `reg_at` is in the I/O page. After an error,
+    // the core stops before the instruction.
     output logic        reg_valid,
     output logic        reg_write,
-    output logic        reg_vector,
     output logic [12:0] reg_at,
     output logic [15:0] reg_data,
     output logic [1:0]  reg_bytes,
-    output logic        reg_ask,     // a write that must not go to the queue of the writes
     input  logic        reg_done,
     input  logic        reg_error,
     input  logic [15:0] reg_answer,
     input  logic [2:0]  request,     // the highest level of the interrupts that wait
-    // The PS changed a line of the memory, while the core is stopped or waits for a register.
+    // The PS changed a line of the memory, while the core is stopped.
     input  logic        forget,
     input  logic [21:5] forget_at,
     // The memory: a line is 4 words of 64 bits. `write_idle`: each write has its answer.
@@ -82,7 +67,6 @@ module kb11_core
     output view_t       view,        // for the front panel
     // After the end of each instruction: the registers and the PC.
     output logic [1:0]  record,      // how many ended
-    output logic        record_interrupt,
     output logic [15:0][15:0] record_registers,
     output logic [15:0] record_ps,
     output logic [15:0] record_pc,
@@ -99,13 +83,13 @@ module kb11_core
   status_t status;
   logic relocate;  // MMR0 bit 0
   logic page_traps, mmr0_plain;  // MMR0 bit 9, and the bits 15 to 12 and 8 are off
+  logic after_spl;  // the last instruction was SPL
   logic [2:0] spaces;  // MMR3 bits 2 to 0: a D space for the kernel, the supervisor, the user
   logic wide;  // addresses of 22 bits, else 18
   logic [15:0] memory_top;
   logic [15:0] stack_limit;  // the first address that needs no trap
   logic [63:0] written, accessed;  // W and A of the pages
   logic [63:0] new_pages;  // the program wrote their registers
-  assign changed = new_pages != '0;
   (* ram_style = "distributed" *) logic [15:0] page_base[64];
   // Vivado can make registers of an array of structures, so an array with a `ram_style` has only bits.
   (* ram_style = "distributed" *) logic [$bits(rule_t)-1:0] page_rule[64];
@@ -161,7 +145,7 @@ module kb11_core
   logic [12:0] reg_load_at[LOADQ];
   num_t reg_load_num[LOADQ];
   logic [1:0] reg_load_kind[LOADQ];
-  logic reg_ends, reg_bad, reg_quiet, reg_oldest, reg_store, reg_did, reg_changed, page_write, reg_waits;
+  logic reg_ends, reg_bad, reg_quiet, reg_oldest, reg_store, reg_did, page_write, reg_waits;
   logic reg_checked, reg_new;  // the write is done, and its effect on the instructions after it is known
   logic reg_is_ps;
   logic [STORES-1:0] s_valid;
@@ -339,7 +323,7 @@ module kb11_core
     else go_path = ended_path;
 
   // ----------------------------------------------------------------------- K: the places
-  logic k_take, k_interrupt, k_idle, r_fire;
+  logic k_take, k_idle, r_fire;
   logic [1:0] r_valid;
   logic [15:0] new_ps;
   step_t r_step[2];
@@ -375,7 +359,6 @@ module kb11_core
       .in_likely(f_likely),
       .in_path(f_path),
       .take(f_take),
-      .pc(pc),
       .status(status),
       .flags(flags),
       .relocate(relocate),
@@ -391,9 +374,6 @@ module kb11_core
       .after_spl(after_spl),
       .at_limit(at_limit),
       .interrupt_take(k_take),
-      .interrupt(k_interrupt),
-      .vector_valid(reg_vector && reg_done),
-      .vector_word(reg_answer),
       .idle(k_idle),
       .valid(r_valid),
       .step(r_step),
@@ -732,7 +712,7 @@ module kb11_core
     end
   end
   always_ff @(posedge clk) begin
-    if (reg_ends && reg_write && !reg_vector && since_num == safe) {since_nzv, since_c} <= '0;
+    if (reg_ends && reg_write && since_num == safe) {since_nzv, since_c} <= '0;
     for (int i = 0; i < 2; i++) if (r_go[i]) begin
       flags_old[r_num[i][4:0]] <= r_flags_old[i];
       if (r_place[i].write_nzv) since_nzv <= 1'b0;
@@ -1718,7 +1698,7 @@ module kb11_core
         reg_load_num[k] <= m_load.num;
         reg_load_kind[k] <= {m_load.first, m_load.absolute};
       end
-      if (reg_ends && !reg_write && !reg_vector && reg_from[k] || load_new[k] || flush)
+      if (reg_ends && !reg_write && reg_from[k] || load_new[k] || flush)
         wait_reg[k] <= 1'b0;
     end
     if (m_ok && m_answer || flush) answer_ready <= 1'b0;
@@ -1727,7 +1707,7 @@ module kb11_core
       answer_num <= miss_num;
       answer <= miss_word;
     end
-    if (reg_ends && !reg_write && !reg_vector) begin
+    if (reg_ends && !reg_write) begin
       answer_ready <= 1'b1;
       answer_num <= reg_num;
       answer <= reg_word;
@@ -1760,14 +1740,14 @@ module kb11_core
   status_t ps_status;
   flags_t ps_flags;
   assign reg_page = reg_state == REG_NO ? get_at[5:0] : page_of_register(reg_at);
-  assign reg_is_page = !reg_vector && is_page_register(reg_at);
-  assign reg_is_ps = !reg_vector && reg_at[12:1] == PS_AT[12:1];
+  assign reg_is_page = is_page_register(reg_at);
+  assign reg_is_ps = reg_at[12:1] == PS_AT[12:1];
   // MMR0 to MMR2 without an abort in MMR0, if the load comes directly after the words of its
   // instruction: MMR0 has the page of the last word, MMR1 the change of the PC, and MMR2 the PC. The
   // next word must not be in another page.
   logic reg_first, reg_absolute;
   logic [15:0] mmr_word;
-  assign reg_is_mmr = !reg_vector && !reg_write && reg_first && relocate && mmr0_plain && pc[12:1] != '1 &&
+  assign reg_is_mmr = !reg_write && reg_first && relocate && mmr0_plain && pc[12:1] != '1 &&
       reg_at[12:1] inside {MMR0_AT[12:1], MMR1_AT[12:1], MMR2_AT[12:1]};
   always_comb
     unique case (reg_at[2:1])
@@ -1775,12 +1755,10 @@ module kb11_core
       MMR1_AT[2:1]: mmr_word = reg_absolute ? 16'o27 : 16'd0;
       default: mmr_word = pc;
     endcase
-  // A write of MMR0 that only changes the bits 0 and 9. The PS (the processor of the board) can learn of
-  // it later.
-  logic reg_mmr0, reg_mmr0_plain;
-  assign reg_mmr0 = reg_write && reg_at[12:1] == MMR0_AT[12:1];
-  assign reg_mmr0_plain = reg_bytes == 2'b11 && reg_data[15:12] == '0 && !reg_data[8];
-  assign reg_ask = reg_mmr0 && !reg_mmr0_plain;
+  // A write of MMR0 that leaves no abort, no trap and no maintenance mode in it.
+  logic reg_to_mmr0;
+  assign reg_to_mmr0 = reg_write && reg_at[12:1] == MMR0_AT[12:1] && reg_bytes == 2'b11 && reg_data[15:12] == '0 &&
+      !reg_data[8];
   // The store of the same place must have a right address first: an access cannot go back.
   assign reg_oldest = state == S_RUN && safe_here && head == safe_end && c_valid == '0 && !fence && !at_limit &&
       !bad[s_at] && !wait_address[s_at];
@@ -1803,12 +1781,6 @@ module kb11_core
   assign reg_store = register_of[s_at] && !reg_did && !wait_alu[s_at] && !wait_load[s_at] && !wait_data[s_at];
   always_comb for (int k = 0; k < LOADQ; k++) reg_from[k] = wait_reg[k] && reg_load_num[k] == safe;
   assign reg_valid = reg_state == REG_AWAY;
-  // The PS changes the state during an access. The words 9 and 10 can come without a change. If the
-  // access brings an interrupt, an SPL after it can already have left K without a stop.
-  logic set_new;
-  logic [2:0] request_q;
-  assign set_new = set_valid && !(set_at == 7'd9 && set_data[4:0] == {wide, relocate, spaces} ||
-                                  set_at == 7'd10 && set_data == {stack_limit, memory_top});
   // The value of the PS after a write. The T bit does not change.
   always_comb begin
     logic [15:0] w;
@@ -1825,7 +1797,7 @@ module kb11_core
     {page_pdr[3], page_pdr[2:0]} = {reg_rule.down, reg_rule.access};
     reg_word = reg_state == REG_AWAY ? reg_answer : reg_is_mmr ? mmr_word : reg_is_ps ? status_word(status, flags) :
         reg_at[5] ? page_base[reg_page] : page_pdr;
-    reg_waits = !(reg_is_mmr && reg_free || reg_is_ps && (reg_free || reg_write) || reg_is_page && (reg_write ? page_drained : reg_drained));
+    reg_waits = !(reg_is_mmr && reg_free || reg_is_ps && (reg_free || reg_write) || reg_to_mmr0 || reg_is_page && (reg_write ? page_drained : reg_drained));
     reg_ends = reg_state == REG_HERE ? !reg_waits : reg_state == REG_AWAY && reg_done;
     reg_bad = reg_ends && (reg_state == REG_AWAY ? reg_error :
         reg_write && reg_is_ps && ps_status.mode == 2'd2);
@@ -1834,17 +1806,11 @@ module kb11_core
   always_ff @(posedge clk) begin
     unique case (reg_state)
       REG_NO: begin
-        reg_vector <= 1'b0;
         reg_num <= safe;
         // Only a write uses these.
         reg_data <= s_data[s_end];
         reg_bytes <= s_byte[s_end] ? {s_pa[s_end][0], !s_pa[s_end][0]} : 2'b11;
-        if (k_take) begin
-          reg_state <= REG_HERE;
-          reg_vector <= 1'b1;
-          reg_write <= 1'b0;
-          reg_at <= '0;
-        end else if (reg_oldest && reg_from != '0 && !answer_ready) begin
+        if (reg_oldest && reg_from != '0 && !answer_ready) begin
           reg_state <= REG_HERE;
           reg_write <= 1'b0;
           reg_at <= '0;
@@ -1864,28 +1830,20 @@ module kb11_core
     // What a write changes for the instructions after it, one clock later. They start again only if one
     // of them can have used the old state:
     // - all, if the write turns the relocation on or off, and if R did not see that the store is to the
-    //   PS word. For each access, the PS (the processor of the board) can also change the state of the
-    //   core or the memory (`reg_changed`);
+    //   PS word;
     // - the mode or the set of registers, or an interrupt that can come now;
     // - the flags (`flags_old`). MFPI and MTPI wait for the previous mode (`k_previous`);
     // - the page, for a store or for the words of the instructions. A load waits (`s_page_waits`).
-    if (reg_ends && reg_write && !reg_vector) begin
+    if (reg_ends && reg_write) begin
       reg_kind <= {reg_state == REG_HERE && reg_is_ps && s_ps_waits[s_end], reg_state == REG_HERE && reg_is_page};
-      reg_all <= reg_state == REG_HERE ? reg_is_ps && !s_ps_waits[s_end] :
-          reg_mmr0 && reg_mmr0_plain && reg_data[0] != relocate;
+      reg_all <= reg_is_ps && !s_ps_waits[s_end] || reg_to_mmr0 && reg_data[0] != relocate;
       reg_mode <= ps_status.mode != status.mode || ps_status.set != status.set;
       reg_flags <= reg_bytes[0];
     end
     reg_new <= reg_all || request > status.level ||
         reg_kind[1] && (reg_mode || reg_flags && flags_old != '0) ||
         reg_kind[0] && ((s_in_page & s_younger) != '0 || reg_at_map == f_map && code_pages[reg_at_page]);
-    request_q <= request;
-    if (reg_valid && (forget || set_new || request > request_q)) reg_changed <= 1'b1;
-    if (flush) reg_changed <= 1'b0;
-    if (reset) begin
-      reg_state <= REG_NO;
-      {reg_changed, reg_vector} <= '0;
-    end
+    if (reset) reg_state <= REG_NO;
   end
   always_ff @(posedge clk) begin
     if (page_write && reg_at[5]) page_base[reg_page] <= reg_data;
@@ -1912,8 +1870,7 @@ module kb11_core
   assign s_at = safe[4:0];
   assign s_at1 = s_at + 5'd1;
   assign safe_here = safe != tail;
-  // `stop` can come at any time, also in the middle of an interrupt whose device has given its vector. So
-  // it counts only at the end of an instruction, where `limit` also does.
+  // `stop` can come at any time. It counts only at the end of an instruction, where `limit` also does.
   logic stop_here;
   assign at_limit = safe == safe_end && (safe_count == limit || stop_here);
   // The software does a return to a program with the T bit, or to the mode that does not exist.
@@ -1934,7 +1891,7 @@ module kb11_core
       !(wait_load[s_at1] && done_load != {1'b1, safe1}) && !wait_address[s_at1] && !(wait_data[s_at1] && done_data != {1'b1, safe1});
   // What the instruction that ends at `safe` needs after it: a new start.
   assign safe_code = code_seen || code_of[s_at];
-  assign safe_new = new_seen || trap_of[s_at] || return_of[s_at] || reg_did && reg_new || reg_changed;
+  assign safe_new = new_seen || trap_of[s_at] || return_of[s_at] || reg_did && reg_new;
   assign safe_wrong = wrong_valid && wrong_num == safe;
   // The store of the instruction to a register comes first. The second place must be a simple
   // one, and the first one must not need a new start.
@@ -2017,12 +1974,12 @@ module kb11_core
     if (ms_error || ms_valid && ms_watched) bad[ms_store.num[4:0]] <= 1'b1;
     if (ms_valid && !ms_error && in_registers(ms_pa)) register_of[ms_store.num[4:0]] <= 1'b1;
     if (m_valid && m_good && m_load.rmw && m_register) register_of[m_load.num[4:0]] <= 1'b1;
-    if (reg_bad && !reg_vector) bad[reg_num[4:0]] <= 1'b1;
+    if (reg_bad) bad[reg_num[4:0]] <= 1'b1;
     if (reg_did) reg_checked <= 1'b1;
     if (reg_ends && reg_write && !reg_bad) begin
       reg_did <= 1'b1;
       s_register[s_end] <= 1'b1;
-      if (reg_state == REG_AWAY && reg_mmr0 && reg_mmr0_plain)
+      if (reg_to_mmr0)
         {mmr0_plain, page_traps, relocate} <= {1'b1, reg_data[9], reg_data[0]};
       if (reg_state == REG_HERE && reg_is_ps) begin
         {status, flags} <= {ps_status, ps_flags};
@@ -2048,8 +2005,8 @@ module kb11_core
       if (register_of[s_at]) {reg_did, reg_checked} <= '0;
       if (last_of[s_at]) begin
         safe_end <= safe + 6'd1;
-        safe_count <= safe_count + 32'(!k_interrupt);
-        stop_here <= stop && !k_interrupt;
+        safe_count <= safe_count + 32'd1;
+        stop_here <= stop;
         {code_seen, new_seen} <= '0;
         if (safe_code) {fence, fence_code} <= '1;
         if (safe_new) {fence, fence_go} <= '1;
@@ -2063,8 +2020,8 @@ module kb11_core
       code_seen <= code;
       if (last_of[s_at1]) begin
         safe_end <= safe + 6'd2;
-        safe_count <= safe_count + 32'(!k_interrupt) + 32'(last_of[s_at]);
-        stop_here <= stop && !k_interrupt;
+        safe_count <= safe_count + 32'd1 + 32'(last_of[s_at]);
+        stop_here <= stop;
         code_seen <= 1'b0;
         if (code) {fence, fence_code} <= '1;
         if (wrong_valid && wrong_num == safe + 6'd1) fence <= 1'b1;
@@ -2089,8 +2046,7 @@ module kb11_core
     c_go <= c_flushes && fence_go;
 
     record <= 2'(c_last[0]) + 2'(c_last[1]);
-    record_interrupt <= k_interrupt;
-    count <= count + 32'(c_last[0] && !k_interrupt) + 32'(c_last[1] && !k_interrupt);
+    count <= count + 32'(c_last[0]) + 32'(c_last[1]);
     for (int i = 0; i < 2; i++) if (c_valid[i]) begin
       if (c_ended[i].load_change) registers[c_ended[i].load_base[3:0]] <= c_load_base[i];
       if (c_ended[i].store_change) registers[c_ended[i].store_base[3:0]] <= c_store_base[i];
@@ -2140,8 +2096,8 @@ module kb11_core
       if (head == safe_end && c_valid == '0 && !fence && safe_here && (bad[s_at] || wrong_return) &&
           !at_limit) begin
         state <= S_ENDS;
-        cause <= k_interrupt ? STOP_INTERRUPT : STOP_INSTRUCTION;
-      end else if (reg_vector && reg_done && reg_error) begin
+        cause <= STOP_INSTRUCTION;
+      end else if (k_take) begin
         state <= S_ENDS;
         cause <= STOP_INTERRUPT;
       end else if (head == safe_end && c_valid == '0 && !fence && at_limit) begin
@@ -2161,9 +2117,8 @@ module kb11_core
           flags <= set_data[3:0];
           status <= status_of(set_data[15:0]);
           pc <= set_data[31:16];
-          after_spl <= 1'b0;
         end
-        7'd9: {mmr0_plain, page_traps, wide, relocate, spaces} <= set_data[6:0];
+        7'd9: {after_spl, mmr0_plain, page_traps, wide, relocate, spaces} <= set_data[7:0];
         7'd10: {stack_limit, memory_top} <= set_data;
         default: ;
       endcase
@@ -2203,11 +2158,13 @@ module kb11_core
     else if (get_at[3])
       unique case (get_at[2:0])
         3'd0: get_data = {pc, status_word(status, flags)};
+        3'd1: get_data = 32'({after_spl, mmr0_plain, page_traps, wide, relocate, spaces});
+        3'd2: get_data = {stack_limit, memory_top};
         3'd4: get_data = new_pages[31:0];
         3'd5: get_data = new_pages[63:32];
         3'd6: get_data = written[31:0];
         3'd7: get_data = written[63:32];
-        default: ;
+        default: get_data = '0;
       endcase
   end
   always_comb for (int k = 0; k < 16; k++) record_registers[k] = registers[k];

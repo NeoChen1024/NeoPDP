@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use kb11_core_soft::State;
 use kb11_core_soft::disasm::disassemble;
 
-use crate::bench::{self, Bench, Cause, Event, Kind, R, Record, Request, Times};
+use crate::bench::{self, Bench, Cause, Event, Kind, Mark, R, Record, Request, Times};
 use crate::machine::{Machine, Words};
 use crate::stops::only_writes;
 
@@ -126,33 +126,31 @@ pub fn compare<B: Words>(
     let mut ahead: Option<(Option<u16>, usize)> = None;
     let mut before = state(m);
     let mut stop_at = None;
-    let (cause, clocks, spl) = loop {
+    // The instruction had an access with the mark `Stops`, so it must be the last one. After such a read, the core
+    // gets no other word.
+    let (mut is_last, mut had_read, mut refused) = (false, false, false);
+    let (cause, clocks, modes) = loop {
         match bench.event()? {
             Event::Stop => stop_at = Some(n),
             Event::Store(store) => stores.push(store),
             Event::Request(request) => {
+                if is_last && ahead.is_none() {
+                    return Err(format!(
+                        "the core asks for {request} after the last instruction; {}",
+                        context(m, last)
+                    ));
+                }
                 if ahead.is_none() {
                     before = state(m);
-                    let stores = m.memory.stores.len();
-                    if m.interrupt_is_due() != (request.kind == Kind::Vector) {
+                    if m.interrupt_is_due() {
                         return Err(format!(
-                            "the core asks for {request}, and an interrupt is due: {}; {}",
-                            m.interrupt_is_due(),
+                            "the core asks for {request}, and an interrupt is due; {}",
                             context(m, last)
                         ));
                     }
-                    if request.kind == Kind::Vector {
-                        if let Some(places) = &mut counts.places {
-                            places.push(None);
-                        }
-                        let vector = m.interrupt();
-                        m.memory.accesses.push_front((request, vector));
-                        ahead = Some((None, stores));
-                    } else {
-                        counts.place(m);
-                        ahead = Some((m.word(), stores));
-                        m.step();
-                    }
+                    counts.place(m);
+                    ahead = Some((m.word(), m.memory.stores.len()));
+                    m.step();
                 }
                 let clears = request.kind == Kind::Write
                     && ahead.is_some_and(|a| a.0.is_some_and(only_writes));
@@ -173,52 +171,39 @@ pub fn compare<B: Words>(
                         ));
                     }
                 };
-                // A device can change the memory, and a register the relocation.
-                let own = ahead.map_or(0, |a| a.1);
-                bench.sync(m.memory.bus.words(), &m.memory.stores[own..])?;
-                // `kb11-core-soft` did all accesses of the instruction. The core gets the
-                // relocation after the last one, because it can come from that one.
-                if m.memory.accesses.is_empty() {
-                    m.give_relocation(bench)?;
-                }
-                // An interrupt with a push to a register is for the PS.
-                let push = request.kind == Kind::Vector && m.memory.device.is_some();
-                let refused = answer.is_none() || push || !m.core_can();
-                let level = m.memory.bus.request();
-                bench.answer(answer.unwrap_or(0), refused, level)?;
+                let mark = match m.memory.bus.mark(&request) {
+                    _ if !m.core_can() || had_read && request.kind == Kind::Read => Mark::Refuse,
+                    // The device needs the processor before the next instruction.
+                    Mark::Quiet if m.memory.bus.request() != level => Mark::Stops,
+                    mark => mark,
+                };
+                let stops = mark == Mark::Stops && answer.is_some();
+                had_read |= stops && request.kind == Kind::Read;
+                is_last |= stops;
+                refused |= mark == Mark::Refuse;
+                bench.answer(answer.filter(|_| mark != Mark::Refuse), stops)?;
             }
-            Event::Record(count, interrupt, record) => {
+            Event::Record(count, record) => {
                 for _ in 0..count {
-                    let pc;
-                    if let Some((word, _)) = ahead.take() {
-                        pc = before.pc;
-                        m.memory.skip_own(None);
-                        if interrupt != word.is_none() || !m.memory.accesses.is_empty() {
-                            return Err(format!(
-                                "the core did not ask for {}; {}",
-                                rest(m),
-                                context(m, last)
-                            ));
-                        }
-                    } else {
+                    if ahead.take().is_none() {
                         before = state(m);
-                        pc = before.pc;
-                        if m.interrupt_is_due() {
+                        if is_last || m.interrupt_is_due() {
                             return Err(format!(
-                                "the core did not take an interrupt; {}",
+                                "the core did not take an interrupt, or did not stop after an access; {}",
                                 context(m, last)
                             ));
                         }
                         counts.place(m);
                         m.step();
-                        m.memory.skip_own(None);
-                        if interrupt || !m.memory.accesses.is_empty() {
-                            return Err(format!(
-                                "the core did an interrupt, or it did not ask for {}; {}",
-                                rest(m),
-                                context(m, last)
-                            ));
-                        }
+                    }
+                    let pc = before.pc;
+                    m.memory.skip_own(None);
+                    if !m.memory.accesses.is_empty() {
+                        return Err(format!(
+                            "the core did not ask for {}; {}",
+                            rest(m),
+                            context(m, last)
+                        ));
                     }
                     if m.due {
                         let marks = m.marks;
@@ -228,11 +213,11 @@ pub fn compare<B: Words>(
                         ));
                     }
                     let expected = state(m);
-                    if last.len() == 12 {
+                    if last.len() >= 12 {
                         last.pop_front();
                     }
-                    last.push_back((before, expected, words(m, pc), interrupt));
-                    n += u64::from(!interrupt);
+                    last.push_back((before, expected, words(m, pc), false));
+                    n += 1;
                 }
                 let expected = state(m);
                 if record != expected {
@@ -243,7 +228,7 @@ pub fn compare<B: Words>(
                     ));
                 }
             }
-            Event::End(cause, clocks, spl) => break (cause, clocks, spl),
+            Event::End(cause, clocks, modes) => break (cause, clocks, modes),
         }
     };
     counts.clocks += clocks;
@@ -291,11 +276,11 @@ pub fn compare<B: Words>(
         }
         let new = u64::from(bench.get(bench::NEW_PAGES + 1)?) << 32
             | u64::from(bench.get(bench::NEW_PAGES)?);
-        // The PS needs to know that the last instruction was SPL. It is not a stop.
-        let expected = m.memory.pages;
-        if new != expected || m.cpu.core_state().hold != spl {
+        let expected = (m.memory.pages, m.modes());
+        if (new, modes) != expected {
             return Err(format!(
-                "the new pages are {new:016x}, and must be {expected:016x}; the last one was SPL: {spl}; {}",
+                "the new pages and the modes are {:x?}, and must be {expected:x?}; {}",
+                (new, modes),
                 context(m, last)
             ));
         }
@@ -325,7 +310,8 @@ pub fn compare<B: Words>(
     counts.early += u64::from(stop_at.is_some() && cause == Cause::Limit && n < u64::from(limit));
     let word = match (cause, ahead) {
         (Cause::Limit, _)
-            if n != u64::from(limit) && (stop_at.is_none() || n == 0) || ahead.is_some() =>
+            if n != u64::from(limit) && (stop_at.is_none() && !is_last || n == 0)
+                || ahead.is_some() =>
         {
             return Err(format!(
                 "a stop at the limit after {n} of {limit} instructions; {}",
@@ -334,8 +320,25 @@ pub fn compare<B: Words>(
         }
         (Cause::Limit, _) => return Ok(Stop::Limit),
         (_, Some((word, _))) => word,
+        (Cause::Interrupt, None) if m.interrupt_is_due() => {
+            let before = state(m);
+            if let Some(places) = &mut counts.places {
+                places.push(None);
+            }
+            m.interrupt();
+            let after = state(m);
+            last.push_back((before, after, String::new(), true));
+            counts.stops += 1;
+            return Ok(Stop::Alone(None));
+        }
         (Cause::Interrupt | Cause::Time, None) => {
             return Err(format!("no interrupt was there; {}", context(m, last)));
+        }
+        (Cause::Instruction, None) if m.interrupt_is_due() => {
+            return Err(format!(
+                "the core did not take an interrupt; {}",
+                context(m, last)
+            ));
         }
         (Cause::Instruction, None) => {
             let word = m.word();
@@ -350,7 +353,7 @@ pub fn compare<B: Words>(
     };
     counts.stops += 1;
     counts.marks += u64::from(m.due);
-    if !m.due && !m.for_the_ps(word) {
+    if !m.due && !refused && !m.for_the_ps(word) {
         return Err(format!(
             "the core left {}, which it has; {}",
             word.map_or("an interrupt".into(), |w| format!("{w:06o}")),

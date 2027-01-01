@@ -18,8 +18,6 @@ module kb11_decode
     input  flags_t      flags,   // for a trap: then no instruction is in the core
     input  logic        relocate,
     input  logic [2:0]  spaces,  // MMR3: a D space for the kernel, the supervisor, the user
-    input  logic        interrupt,  // the word is IOT, but the trap uses `vector_in`
-    input  logic [15:0] vector_in,
     input  logic [15:0] new_ps,  // of a trap, from its place 2 on
     input  need_t       need,
     input  logic        fp_double,  // the modes of the FPS
@@ -251,7 +249,7 @@ module kb11_decode
   assign is_trap = w[15:9] == 7'o104 || w == 16'o3 || w == 16'o4;
   assign is_return = w == 16'o2 || w == 16'o6;
   assign is_spl = w[15:3] == 13'o00023;
-  assign vector = interrupt ? vector_in : w[15] ? (w[8] ? 16'o34 : 16'o30) : w[2] ? 16'o20 : 16'o14;
+  assign vector = w[15] ? (w[8] ? 16'o34 : 16'o30) : w[2] ? 16'o20 : 16'o14;
   assign new_status = status_of(new_ps);
   assign new_map = pages_of(new_status.mode, 1'b1, relocate, spaces);
   assign new_bad = new_status.trace || new_status.mode == 2'd2;

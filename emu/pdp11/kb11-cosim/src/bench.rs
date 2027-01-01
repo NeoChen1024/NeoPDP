@@ -3,6 +3,8 @@
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
+use kb11_core_pl::regmap::core::{STATE, state as words};
+
 pub type R<T> = Result<T, String>;
 
 /// The state after an instruction.
@@ -36,7 +38,16 @@ pub enum Cause {
 pub enum Kind {
     Read,
     Write,
-    Vector,
+}
+
+/// What a word of CELLS lets the core do with an access (spec/pdp11/regmap.toml).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// The core stops before the instruction.
+    Refuse,
+    Quiet,
+    /// The core stops after the instruction.
+    Stops,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,15 +73,15 @@ impl std::fmt::Display for Request {
 
 /// What the testbench tells during a run.
 pub enum Event {
-    /// The end of one or two instructions, or of an interrupt, and the state after them.
-    Record(u8, bool, Record),
+    /// The end of one or two instructions, and the state after them.
+    Record(u8, Record),
     Store(Store),
     /// The core waits for [`Bench::answer`].
     Request(Request),
     /// The core got the input of [`Bench::stop_at`].
     Stop,
-    /// The clocks, and if the last instruction was SPL.
-    End(Cause, u64, bool),
+    /// The clocks, and the word [`MODES`].
+    End(Cause, u64, u32),
 }
 
 /// The places at which a debugger wants to stop. The core stops before each instruction and each interrupt with one of them.
@@ -94,24 +105,21 @@ impl Marks {
 }
 
 /// The numbers of the state (the port `set_at` of the core).
-pub const REGISTERS: u32 = 0;
-pub const PS_AND_PC: u32 = 8;
-/// Bits 0 and 9 of MMR0, the mark of [`plain`], and the bits of MMR3.
-pub const MMR: u32 = 9;
+pub const REGISTERS: u32 = words::REGISTERS as u32;
+pub const PS_AND_PC: u32 = words::PS_AND_PC as u32;
+pub const MODES: u32 = words::MODES as u32;
+pub const LIMITS: u32 = words::LIMITS as u32;
+pub const NEW_PAGES: u32 = words::NEW_PAGES as u32;
+pub const WRITTEN: u32 = words::WRITTEN as u32;
+pub const ACCUMULATORS: u32 = words::ACCUMULATORS as u32;
+pub const FPS: u32 = words::FPS as u32;
+pub const PAGES: u32 = words::PAGES as u32;
+const STATES: usize = STATE.depth;
 
 /// MMR0 has no abort, no trap and no maintenance mode. Then the core gives MMR0 to MMR2 itself.
 pub fn plain(mmr0: u16) -> bool {
     mmr0 & 0o170400 == 0
 }
-/// The size of the memory, and the stack limit.
-pub const LIMITS: u32 = 10;
-pub const NEW_PAGES: u32 = 12;
-pub const WRITTEN: u32 = 14;
-/// The halves of the accumulators, the low one first, then the FPS.
-pub const ACCUMULATORS: u32 = 16;
-pub const FPS: u32 = 28;
-pub const PAGES: u32 = 64;
-const STATES: usize = 128;
 /// The words of the memory of the testbench, at the start all 0.
 const WORDS: usize = 1 << 21;
 
@@ -122,9 +130,6 @@ pub enum Times {
     Random,
     /// The writes are very slow, so that the stores fill all places of the core.
     SlowWrites,
-    /// The memory of the board, and the time of its processor for an access to a register. The
-    /// instructions after the access fill the core.
-    SlowAnswers,
 }
 
 pub struct Bench {
@@ -276,8 +281,10 @@ impl Bench {
         self.send(format_args!("x {clock:x}\n"))
     }
 
-    pub fn answer(&mut self, word: u16, error: bool, level: u8) -> R<()> {
-        self.send(format_args!("a {word:x} {:x} {level:x}\n", u8::from(error)))?;
+    /// The word of a register, or `None` for an error. With `stop`, the instruction is the last one of the run.
+    pub fn answer(&mut self, word: Option<u16>, stop: bool) -> R<()> {
+        let (error, stop) = (u8::from(word.is_none()), u8::from(stop));
+        self.send(format_args!("a {:x} {error} {stop}\n", word.unwrap_or(0)))?;
         self.input.flush().map_err(text)
     }
 
@@ -298,7 +305,6 @@ impl Bench {
             "x" => Event::Stop,
             "r" => {
                 let count = next()? as u8;
-                let interrupt = next()? != 0;
                 let mut record = Record {
                     pc: next()? as u16,
                     ps: next()? as u16,
@@ -309,7 +315,7 @@ impl Bench {
                 for r in &mut record.registers {
                     *r = next()? as u16;
                 }
-                Event::Record(count, interrupt, record)
+                Event::Record(count, record)
             }
             "w" => {
                 let (address, word, bytes) = (next()? as u32, next()? as u16, next()? as u8);
@@ -321,8 +327,7 @@ impl Bench {
             "d" => {
                 let kind = match next()? {
                     0 => Kind::Read,
-                    1 => Kind::Write,
-                    _ => Kind::Vector,
+                    _ => Kind::Write,
                 };
                 Event::Request(Request {
                     kind,
@@ -338,15 +343,15 @@ impl Bench {
                     3 => Cause::Interrupt,
                     _ => Cause::Time,
                 };
-                let (clocks, _, spl) = (next()?, next()?, next()? != 0);
+                let (clocks, _, modes) = (next()?, next()?, next()? as u32);
                 // The instructions changed these.
-                self.known[..=PS_AND_PC as usize].fill(None);
+                self.known[..=MODES as usize].fill(None);
                 self.known[WRITTEN as usize..][..2].fill(None);
                 self.known[ACCUMULATORS as usize..=FPS as usize].fill(None);
                 if cause == Cause::Time {
                     self.known.fill(None);
                 }
-                Event::End(cause, clocks, spl)
+                Event::End(cause, clocks, modes)
             }
             _ => return Err(format!("the testbench: {:?}", self.line)),
         })

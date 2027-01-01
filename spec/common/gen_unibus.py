@@ -75,6 +75,10 @@ def validate(data: dict) -> None:
                 places.add(place + k)
             if r.get("quiet", "r") not in ("r", "w", "rw"):
                 raise DeviceError(f"{where}: 'quiet' is r, w or rw")
+            if r.get("early", "r") not in ("r", "w", "rw"):
+                raise DeviceError(f"{where}: 'early' is r, w or rw")
+            if set(r.get("early", "")) & set(r.get("quiet", "")):
+                raise DeviceError(f"{where}: an access is either 'quiet' or 'early'")
             if "plain" in r and r.get("quiet") != "rw":
                 raise DeviceError(f"{where}: 'plain' needs quiet = rw")
             regs[rn] = r

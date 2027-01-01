@@ -1171,7 +1171,8 @@ fn the_trace_in_the_pl() {
     let last: Vec<&str> = last.map(|i| i["address"].as_str().unwrap()).collect();
     // The PS does the WAIT and what comes after it.
     assert_eq!(last.last(), Some(&"001034"), "{last:?}");
-    assert!(last.contains(&"001104"), "{last:?}");
+    // In the subroutine. The RTS at 1104 can end together with the instruction after it.
+    assert!(last.contains(&"001100"), "{last:?}");
 }
 
 /// The stop at a word that a disk writes, and the processor there.
@@ -1199,7 +1200,8 @@ fn a_word_from_a_disk_on(choice: Choice, name: &str) -> (String, u64, [u16; 8]) 
     (stop, e.m.machine.time(), e.m.machine.cpu.registers())
 }
 
-/// The stop at the response of the UDA50, which comes inside of the read of IP.
+/// The stop at the response of the UDA50, which comes before the instruction after the read of IP. As for each event of a
+/// device, the stop is after that instruction.
 fn a_response_on(choice: Choice) -> (String, u64, [u16; 8]) {
     let mut e = engine_on(choice, None, None);
     let mut lines: Vec<String> = [
@@ -1240,7 +1242,7 @@ fn a_response_on(choice: Choice) -> (String, u64, [u16; 8]) {
 fn a_word_from_a_disk() {
     let soft = a_response_on(Choice::default());
     assert_eq!(soft.0, "watchpoint 1: kernel-d:2114 written by a device");
-    assert_eq!(soft.2[7], 0o1130, "directly after the read of IP");
+    assert_eq!(soft.2[7], 0o1132, "one instruction after the read of IP");
     if let Some(choice) = model() {
         assert_eq!(a_response_on(choice), soft);
     }

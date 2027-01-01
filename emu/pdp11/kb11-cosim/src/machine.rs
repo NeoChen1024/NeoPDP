@@ -2,10 +2,12 @@
 
 use std::collections::VecDeque;
 
+use kb11_core_pl::regmap::core::state::modes;
 use kb11_core_soft::{Bus, Cpu, IO_PAGE, Mapping};
-use kb11_machine::Unibus;
+use kb11_machine::devregs::MARKS;
+use kb11_machine::{Changed, Unibus};
 
-use crate::bench::{self, Bench, Kind, Marks, R, Request, Store};
+use crate::bench::{self, Bench, Kind, Mark, Marks, R, Request, Store};
 use crate::program::{self, PROGRAM, Random};
 use crate::stops::{is_for_the_ps, only_memory, only_writes};
 
@@ -28,6 +30,10 @@ const PAGES: [Option<u32>; 4] = [
 /// A bus with a memory that the core has too.
 pub trait Words: Bus {
     fn words(&self) -> &[u16];
+    /// The mark of a register that answers.
+    fn mark(&mut self, _: &Request) -> Mark {
+        Mark::Refuse
+    }
 }
 
 /// The first address of the registers of [`Small`].
@@ -36,18 +42,21 @@ const DEVICES: usize = 16;
 
 /// The memory of a random program, and a device: register 0 counts its reads, a write to
 /// register 1 makes an interrupt, and register 15 does not answer. The others are memory.
+/// The marks are random, as far as they are right.
 pub struct Small {
     pub words: Vec<u16>,
     registers: [u16; DEVICES],
+    rng: Random,
     /// The level and the vector.
     pub request: Option<(u8, u16)>,
 }
 
 impl Small {
-    pub fn new(words: Vec<u16>) -> Self {
+    pub fn new(words: Vec<u16>, seed: u64) -> Self {
         Self {
             words,
             registers: [0; DEVICES],
+            rng: Random::new(!seed),
             request: None,
         }
     }
@@ -61,6 +70,19 @@ impl Small {
 impl Words for Small {
     fn words(&self) -> &[u16] {
         &self.words
+    }
+
+    fn mark(&mut self, request: &Request) -> Mark {
+        let first = DEVICE as u16 & 0o17777;
+        let n = request.address.wrapping_sub(first) / 2;
+        let effect = n == 0 && request.kind == Kind::Read || n == 1 && request.kind == Kind::Write;
+        match self.rng.below(8) {
+            _ if usize::from(n) >= DEVICES => Mark::Refuse,
+            0 => Mark::Refuse,
+            1 | 2 => Mark::Stops,
+            _ if effect => Mark::Stops,
+            _ => Mark::Quiet,
+        }
     }
 }
 
@@ -112,6 +134,22 @@ impl Bus for Small {
 impl Words for Unibus {
     fn words(&self) -> &[u16] {
         self.memory.words()
+    }
+
+    fn mark(&mut self, request: &Request) -> Mark {
+        let address = IO_PAGE | u32::from(request.address);
+        let Some(n) = Changed::entry(address) else {
+            return Mark::Refuse;
+        };
+        let cell = self.cell(n);
+        let marks = &MARKS[n];
+        match request.kind {
+            Kind::Read if marks.early_read => Mark::Stops,
+            Kind::Read if marks.quiet_read => Mark::Quiet,
+            Kind::Write if cell.posts && cell.post_stops => Mark::Stops,
+            Kind::Write if cell.posts => Mark::Quiet,
+            _ => Mark::Refuse,
+        }
     }
 }
 
@@ -173,7 +211,9 @@ impl<B: Words> Watched<'_, B> {
     fn log(&mut self, kind: Kind, address: u32, word: u16, bytes: u8, answer: Option<u16>) {
         self.device = Some(address);
         self.unit |= is_page_register(address) || matches!(address & !1, MMR0..=MMR2 | MMR3);
-        if address & !1 == PS || is_page_register(address) {
+        let to_mmr0 =
+            kind == Kind::Write && address & !1 == MMR0 && bytes == 3 && bench::plain(word);
+        if address & !1 == PS || is_page_register(address) || to_mmr0 {
             if kind == Kind::Write && is_page_register(address) {
                 let modes = PAGES.iter().zip([0, 16, 32, 48]);
                 for (first, mode) in modes.filter_map(|(p, n)| Some(((*p)?, n))) {
@@ -386,8 +426,8 @@ impl<'a, B: Words> Machine<'a, B> {
         self.memory.bus.request() > priority && !self.cpu.core_state().hold
     }
 
-    /// Takes one interrupt, and gives its vector.
-    pub fn interrupt(&mut self) -> Option<u16> {
+    /// Takes one interrupt.
+    pub fn interrupt(&mut self) {
         self.memory.accesses.clear();
         (self.memory.error, self.memory.device) = (false, None);
         (self.memory.quiet, self.memory.vector) = (false, None);
@@ -395,9 +435,7 @@ impl<'a, B: Words> Machine<'a, B> {
         self.memory.references.clear();
         self.cpu.service(&mut self.memory);
         self.trapped = self.cpu.trap_page();
-        self.due = self.watched(None);
         self.memory.quiet = true;
-        self.memory.vector
     }
 
     /// The instruction at the PC. There is none in the I/O page.
@@ -502,25 +540,23 @@ impl<'a, B: Words> Machine<'a, B> {
             let page = self.page(n);
             bench.set(bench::PAGES + n, page)?;
         }
-        self.give_relocation(bench)
-    }
-
-    /// The state that the registers on the PS change.
-    pub fn give_relocation(&mut self, bench: &mut Bench) -> R<()> {
-        let mapping = self.cpu.mapping();
-        let spaces = u32::from(self.register(MMR3) & 7);
-        let mmr0 = self.register(MMR0);
-        bench.set(
-            bench::MMR,
-            u32::from(mapping == Mapping::Bits22) << 4
-                | u32::from(mapping != Mapping::Bits16) << 3
-                | u32::from(mmr0 >> 9 & 1) << 5
-                | u32::from(bench::plain(mmr0)) << 6
-                | spaces,
-        )?;
+        let modes = self.modes();
+        bench.set(bench::MODES, modes)?;
         let top = self.memory.bus.words().len() as u32 / 32;
         let limit = self.register(STACK_LIMIT).saturating_add(0o400);
         bench.set(bench::LIMITS, u32::from(limit) << 16 | top)
+    }
+
+    /// The word [`bench::MODES`].
+    pub fn modes(&mut self) -> u32 {
+        let mmr3 = u32::from(self.register(MMR3));
+        let mmr0 = self.register(MMR0);
+        modes::WIDE.of(mmr3 >> 4 & 1)
+            | modes::RELOCATE.of(u32::from(mmr0 & 1))
+            | modes::PAGE_TRAPS.of(u32::from(mmr0 >> 9 & 1))
+            | modes::MMR0_PLAIN.of(u32::from(bench::plain(mmr0)))
+            | modes::AFTER_SPL.of(u32::from(self.cpu.core_state().hold))
+            | modes::SPACES.of(mmr3 & 7)
     }
 }
 

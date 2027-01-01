@@ -62,11 +62,10 @@ fn one_program(
     let times = match rng.one_in(3) {
         true if mix.stores => Times::SlowWrites,
         true => Times::Random,
-        false if mix.system => Times::SlowAnswers,
         false => Times::Board,
     };
     let (start, memory) = program::memory(&mut rng, mix, MEMORY as usize / 2);
-    let mut bus = Small::new(memory);
+    let mut bus = Small::new(memory, seed);
     let mut cpu = Cpu::new(MEMORY);
     let mut m = Machine::new(&mut cpu, &mut bus);
     if relocated {

@@ -12,7 +12,7 @@ use std::sync::atomic::AtomicBool;
 
 use kb11_core_pl::regmap::core as map;
 use kb11_core_pl::{DESIGN, Marks, Panel, Watch};
-use kb11_machine::devregs::{QUIET, dl11, kw11l, rh11, rk11, tm11, uda50};
+use kb11_machine::devregs::{MARKS, dl11, dl11_line, dz11, kw11l, rh11, rk11, tm11, uda50};
 use kb11_machine::{Cpu, DiskType, DriveType, Memory, MscpType, Observer, State};
 use kb11_panel::table;
 use pair::Pair;
@@ -120,7 +120,7 @@ fn program(rng: &mut Random) -> Vec<u16> {
     for (n, vector) in vectors.into_iter().enumerate() {
         let mut code = vec![0o005237, SAVE + 0o100 + 2 * n as u16];
         for _ in 0..rng.below(4) {
-            let from = QUIET[rng.below(QUIET.len() as u64) as usize].0;
+            let from = rng.pick(&MARKS).address;
             code.extend([0o013737, io(from), SAVE]);
         }
         if vector == 0o60 {
@@ -151,9 +151,9 @@ fn program(rng: &mut Random) -> Vec<u16> {
     mscp_start(&mut code);
     let first = MAIN + 2 * code.len() as u16;
     while code.len() < 700 {
-        let quiet = QUIET[rng.below(QUIET.len() as u64) as usize].0;
+        let quiet = rng.pick(&MARKS).address;
         let word = rng.word();
-        match rng.below(34) {
+        match rng.below(37) {
             0..=2 => code.extend([0o013737, io(quiet), SAVE + 4]),
             3 => code.extend([0o123737, io(quiet) + 1, SAVE + 4]),
             // A transfer uses these registers at its end, and must not go into the program.
@@ -163,8 +163,37 @@ fn program(rng: &mut Random) -> Vec<u16> {
             4..=6 if [rk11::RKWC, rh11::WC].contains(&quiet) => {
                 put(&mut code, quiet, 0o177400 | word);
             }
-            // A word for SA in step 1 selects a vector, and the program has no handler there.
-            4..=6 if [rk11::RKCS, tm11::MTC, rh11::CS1, rh11::BAE, uda50::SA].contains(&quiet) => {}
+            // A word for SA in step 1 selects a vector, and the program has no handler there. The same is true for an
+            // interrupt of the lines.
+            4..=6 | 34..=36
+                if [
+                    rk11::RKCS,
+                    tm11::MTC,
+                    rh11::CS1,
+                    rh11::BAE,
+                    uda50::SA,
+                    uda50::IP,
+                ]
+                .contains(&quiet)
+                    || (dz11::CSR..=dz11::MSR).contains(&quiet)
+                    || (dl11_line::RCSR..=dl11_line::XBUF).contains(&quiet) => {}
+            // Two registers in one instruction, also after a read with an effect, or a register and the memory.
+            34 | 35 if [rk11::RKBA, rh11::BA, rk11::RKWC, rh11::WC].contains(&quiet) => {}
+            34 => {
+                let (any, buffer) = (rng.pick(&MARKS).address, rng.buffer());
+                let from = rng.pick(&[dl11::RBUF, uda50::IP, any]);
+                let to = rng.pick(&[dl11::XBUF, dl11::RCSR, rh11::OF, quiet]);
+                let second = rng.pick(&[dl11::RCSR, uda50::SA, quiet]);
+                let place = rng.pick(&[RESPONSE + 10, RINGS + 2, buffer]);
+                code.extend(match rng.below(3) {
+                    0 => [0o013737, io(from), io(to)],
+                    1 => [0o023737, io(from), io(second)],
+                    _ => [0o023737, io(from), place],
+                });
+                code.extend([0o013737, 0o177776, SAVE + 6]);
+            }
+            35 => code.extend([rng.pick(&[0o005237, 0o005137, 0o005037]), io(quiet)]),
+            36 => code.extend([0o013746, io(quiet), 0o012637, SAVE + 4]),
             4..=5 => {
                 let op = rng.pick(&[0o012737, 0o052737, 0o042737]);
                 code.extend([op, word, io(quiet)]);
@@ -330,6 +359,7 @@ fn pair_of(model: &std::ffi::OsString, seed: u64) -> Result<(Pair, Random), Stri
     p.both(|m| {
         // An address without an answer ends an instruction in its middle.
         m.bus.add_ethernet([2, 0, 0, 0, 0, 1]);
+        m.bus.add_serial();
         m.cpu.switches = 0o123456;
         m.start(MAIN);
     });
@@ -342,7 +372,9 @@ fn run(model: &std::ffi::OsString, seed: u64) -> Result<[u64; 2], String> {
     let mut stops = Random(seed.wrapping_mul(0xD6E8_FEB8_6659_FD93) | 1);
     let grain = std::env::var("KB11_PL_GRAIN").ok();
     let grain = grain.map_or(u64::MAX, |n| n.parse().unwrap());
-    for _ in 0..60 {
+    // A WAIT for the clock takes much of the time.
+    let mut passes = 0..400;
+    while (p.pl.counts.logic < 20_000 || passes.start < 60) && passes.next().is_some() {
         let time = match rng.below(3) {
             0 => 1 + rng.below(20),
             _ => 1 + rng.below(3000),
@@ -365,6 +397,10 @@ fn run(model: &std::ffi::OsString, seed: u64) -> Result<[u64; 2], String> {
             p.both(|m| m.bus.type_text(b"x"));
         }
     }
+    // The clocks count only in a run, and at most two instructions end in one.
+    let clocks = p.pl.clocks();
+    assert_eq!(clocks, p.pl.clocks());
+    assert!(2 * clocks >= p.pl.counts.logic, "{clocks} clocks");
     println!("{seed}: {} instructions, {:?}", p.pl.time(), p.pl.counts);
     Ok([p.pl.counts.posted, p.pl.counts.stopped])
 }
@@ -449,7 +485,7 @@ fn marks(rng: &mut Random, last: &std::collections::VecDeque<u16>) -> Marks {
                 2 => 0o1776 - 2 * rng.below(6) as u32,
                 3 => rng.pick(&[0o60, 0o64, 0o100, 0o102, 0o220, 0o254]),
                 4 => rng.pick(&[0o17_777_776, 0o17_772_340, kw11l::LKS]),
-                _ => QUIET[rng.below(QUIET.len() as u64) as usize].0,
+                _ => rng.pick(&MARKS).address,
             };
             // `kb11-core-soft` reads the operand of CLR, and the core does not. So there is no mark only for reads.
             let read = rng.one_in(2);
@@ -662,10 +698,8 @@ fn memory_management(model: &std::ffi::OsString) {
         p.pl.counts
     };
     let before = to(first);
-    // The queue has room for 16 writes.
     let some = to(first + 8 * 8);
-    assert_eq!([some.accesses, some.alone], [before.accesses, before.alone]);
-    assert_eq!(some.posted - before.posted, 2 * 8);
+    assert_eq!([some.posted, some.alone], [before.posted, before.alone]);
     let passes = 8 * u64::from(PASSES);
     // The driver looks one time if the loop only waits.
     assert!(to(first + passes).alone <= before.alone + 1);
@@ -757,7 +791,7 @@ fn other_code_at_a_branch(model: &std::ffi::OsString) {
             p.run(end - p.pl.time()).unwrap();
         }
         // A new start in each pass of the second loop costs about 5 clocks.
-        let clocks = p.pl.clocks().0;
+        let clocks = p.pl.clocks();
         assert!(clocks < 5 * u64::from(PASSES), "{clocks} clocks");
     }
 }
@@ -814,7 +848,7 @@ fn a_request_that_comes_again(model: &std::ffi::OsString) {
     p.compare_memory().unwrap();
 }
 
-/// More instructions in one run than DATA.DONE can count, then an access to a register whose time both machines must
+/// More instructions in one run than 16 bits can count, then an access to a register whose time both machines must
 /// have, and a stop from outside after more instructions than that.
 fn a_long_run(model: &std::ffi::OsString) {
     const LOOP: u64 = 1 << 16;
@@ -841,7 +875,8 @@ fn a_long_run(model: &std::ffi::OsString) {
     // The pauses between the looks for a loop become longer than 65,536 instructions.
     p.run(16 * LOOP).unwrap();
     assert_eq!(p.pl.time(), 16 * LOOP);
-    assert!(p.pl.counts.starts <= 8, "{:?}", p.pl.counts);
+    // The status of the RK11 has no mark, so the PS does that instruction: one time in two loops.
+    assert!(p.pl.counts.starts <= 16, "{:?}", p.pl.counts);
     p.pl.stop_after = Some(LOOP + LOOP / 2);
     p.run(8 * LOOP).unwrap();
     assert_eq!(p.pl.counts.stopped, 1, "{:?}", p.pl.counts);

@@ -254,15 +254,27 @@ fn write(memory: &mut impl Memory, address: u32, words: &[u16]) -> Result<(), Fa
     store_words(memory, address, words).ok_or(Fault::Timeout)
 }
 
+/// The CRC of each byte.
+const CRC_OF_BYTE: [u32; 256] = {
+    let mut table = [0; 256];
+    let mut byte = 0;
+    while byte < 256 {
+        let (mut c, mut bit) = (byte as u32, 0);
+        while bit < 8 {
+            c = c >> 1 ^ if c & 1 != 0 { 0xedb8_8320 } else { 0 };
+            bit += 1;
+        }
+        table[byte] = c;
+        byte += 1;
+    }
+    table
+};
+
 /// The CRC of IEEE 802.3 in the order of the wire.
 fn crc(frame: &[u8]) -> [u8; CRC] {
-    let mut c = !0u32;
-    for &b in frame {
-        c ^= u32::from(b);
-        for _ in 0..8 {
-            c = c >> 1 ^ if c & 1 != 0 { 0xedb8_8320 } else { 0 };
-        }
-    }
+    let c = frame.iter().fold(!0u32, |c, &b| {
+        c >> 8 ^ CRC_OF_BYTE[usize::from(c as u8 ^ b)]
+    });
     (!c).to_le_bytes()
 }
 

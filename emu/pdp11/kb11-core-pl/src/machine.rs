@@ -514,8 +514,9 @@ impl Machine {
     fn push_devices(&mut self) {
         let (cells, regs) = (&mut self.cells, &mut self.regs);
         for (line, count) in self.m.bus.memory.take_lines() {
-            let v = line << map::forget::LINE.lsb | count << map::forget::LINES.lsb;
-            regs.write32(map::FORGET.offset, v);
+            for v in forgets(line, count) {
+                regs.write32(map::FORGET.offset, v);
+            }
         }
         self.m.bus.changed_cells(|n, cell| {
             // Without `plain`, the word after a write is not that of the write. So a read waits for
@@ -925,6 +926,16 @@ fn cell_at(address: u32) -> usize {
     map::CELLS.offset + 4 * ((address - IO_PAGE) as usize / 2)
 }
 
+/// The words for FORGET: these lines, in parts that fit its field. Two devices can write more than 256 KiB in one piece
+/// between two starts of the core.
+fn forgets(line: u32, count: u32) -> impl Iterator<Item = u32> {
+    let most = map::forget::LINES.max();
+    (0..count).step_by(most as usize).map(move |n| {
+        let part = most.min(count - n);
+        (line + n) << map::forget::LINE.lsb | part << map::forget::LINES.lsb
+    })
+}
+
 /// The pages with the bit W.
 fn written_of(pages: &[Page; 64]) -> u64 {
     let bits = pages.iter().enumerate();
@@ -937,5 +948,30 @@ fn write(bus: &mut Unibus, address: u32, word: u16, bytes: u32) -> Option<()> {
         1 => bus.write_byte(address, word as u8),
         2 => bus.write_byte(address + 1, (word >> 8) as u8),
         _ => bus.write(address, word),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Each line goes out of the caches one time, also in the whole memory of 4 MiB.
+    #[test]
+    fn all_lines_fit_the_register() {
+        for (line, count) in [
+            (5, 1),
+            (0, 8191),
+            (0, 8192),
+            (100_000, 12_032),
+            (0, 1 << 17),
+        ] {
+            let mut next = line;
+            for v in forgets(line, count) {
+                assert_eq!(map::forget::LINE.get(v), next);
+                assert_ne!(map::forget::LINES.get(v), 0);
+                next += map::forget::LINES.get(v);
+            }
+            assert_eq!(next, line + count);
+        }
     }
 }

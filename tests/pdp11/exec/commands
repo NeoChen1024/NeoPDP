@@ -150,8 +150,10 @@ cat out
 
 cc -o traced traced.c; cc -o tracer tracer.c; for i in p i k e; do echo $i; ./tracer $i traced $i; done
 
-# Each instruction alone
-cc -o traced traced.c; cc -o tracer tracer.c; ./tracer s traced s; ./tracer s /bin/echo a b
+# Each instruction alone. An interrupt comes before the trace trap of the same instruction, and then the program does one more
+# instruction before the next trap (Handbook, page 5-3). So the largest number of steps of five runs is the right one.
+cc -o traced traced.c; cc -o tracer tracer.c
+for p in 'traced s' '/bin/echo a b'; do for i in 1 2 3 4 5; do ./tracer s $p; done >all; grep -v after all | sort | uniq -c; grep after all | sort | tail -1; done; rm all
 
 cc -o waits waits.c; ./waits
 

@@ -517,6 +517,19 @@ fn interrupts() {
     t.get(IP);
     t.wait(50_000);
     assert!(!taken(&mut t) && t.answer().is_some());
+    // Three commands for two places: the port needs a place, so the interrupt comes at once.
+    for _ in 0..3 {
+        t.send(GET_COMMAND_STATUS, 1, &[0]);
+    }
+    t.get(IP);
+    assert!(taken(&mut t));
+    assert_eq!(indicators(&t), [false, true]);
+    t.set_words(RINGS - 2, &[0]);
+    assert!(t.answer().is_some() && t.answer().is_some());
+    t.wait(200);
+    assert!(t.answer().is_some());
+    t.wait(50_000);
+    assert!(!taken(&mut t));
     // A full ring of commands with the flag: the port takes the first one.
     for _ in 0..COMMANDS {
         t.send(GET_COMMAND_STATUS, 1, &[0]);
@@ -526,8 +539,8 @@ fn interrupts() {
     }
     t.get(IP);
     assert!(taken(&mut t));
-    assert_eq!(indicators(&t), [true, false]);
-    t.set_words(RINGS - 4, &[0]);
+    assert_eq!(indicators(&t), [true, true]);
+    t.set_words(RINGS - 4, &[0, 0]);
     // There are two places for responses. The port waits for more, and needs no read of IP then.
     t.wait(1000);
     assert!(t.answer().is_some() && t.answer().is_some());

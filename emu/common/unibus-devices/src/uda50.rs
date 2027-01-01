@@ -11,7 +11,8 @@
 //!   their end messages. So a program that looks into the response ring after this read needs no
 //!   interrupt.
 //! - The interrupt for a response comes 20 ms later, and only if the program has not taken all
-//!   responses then. A program without other work does not see this time.
+//!   responses then. A program without other work does not see this time. If the controller needs a
+//!   place in the response ring, the interrupt comes at once.
 //! - Each of the first steps of the initialization takes 0.1 ms.
 //! - The port has no enhanced diagnostics (DI is 0 in step 1): no wrap mode, and no test of the
 //!   polling and of the purge (UP, 9.2.1).
@@ -563,8 +564,12 @@ impl Uda50 {
         if unit.is_none() && command.is_none() {
             return Ok(false);
         }
-        // The controller keeps no response, so it waits for a place.
+        // The controller keeps no response, so it waits for a place. The program must take a
+        // response first, so its interrupt does not wait.
         let Some((place, high)) = self.responses.take(memory)? else {
+            if self.interrupt_at.take().is_some() {
+                self.remind(memory)?;
+            }
             self.work(now);
             return Ok(false);
         };

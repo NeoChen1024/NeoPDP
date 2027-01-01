@@ -11,7 +11,8 @@
 # "UG" is the DZ11 User's Guide, EK-DZ110-UG-002. "PH" is the PDP-11 Peripherals Handbook
 # of 1976, "RH70" the RH70 Option Description of February 1977 (CSS-MO-F-5.2-27),
 # "RP05/06" the RP05/RP06 Maintenance Manual, EK-RP056-MM-01, "RP07" the RP07 Service
-# Manual, ER-ORP07-SV, and "DEUNA" the DEUNA User's Guide, EK-DEUNA-UG-001.
+# Manual, ER-ORP07-SV, "DEUNA" the DEUNA User's Guide, EK-DEUNA-UG-001, and "UP" the
+# Storage System Unibus Port Description, AA-L621A-TK.
 #
 # `quiet` names the accesses for which a processor in the PL need not wait: they change
 # nothing but the register itself (docs/pdp11/core.md, "The registers of the devices").
@@ -330,4 +331,31 @@ values = [
   { name = "PRIMARY_LOAD", value = 1 },
   { name = "READY", value = 2 },
   { name = "RUNNING", value = 3 },
+]
+
+[[device]]
+name = "uda50"
+title = "UDA50, the controller of the MSCP disks"
+source = "UP, 3.3"
+registers = [
+  { name = "IP", offset = 0o0, title = "Initialization (write), polling (read)" },
+  { name = "SA", offset = 0o2, title = "Status, address and purge", quiet = "r" },
+]
+
+# The word of a read, and those that the host writes in each step (UP, 9.2).
+[[device.fields]]
+register = "SA"
+fields = [
+  { name = "ER", lsb = 15, title = "Fatal error: bits 10 to 0 have its code (R)" },
+  { name = "S4", lsb = 14, title = "Step 4 (R)" },
+  { name = "S3", lsb = 13, title = "Step 3 (R)" },
+  { name = "S2", lsb = 12, title = "Step 2 (R)" },
+  { name = "S1", lsb = 11, title = "Step 1 (R)" },
+  { name = "ONE", lsb = 15, title = "Step 1: always 1 (W)" },
+  { name = "COMMANDS", lsb = 11, width = 3, title = "Step 1: the length of the command ring, as a power of 2 (W)" },
+  { name = "RESPONSES", lsb = 8, width = 3, title = "Step 1: the length of the response ring, as a power of 2 (W)" },
+  { name = "IE", lsb = 7, title = "Step 1: an interrupt at the end of steps 1 to 3 (W)" },
+  { name = "VECTOR", lsb = 0, width = 7, title = "Step 1: the vector divided by 4, or 0 for no interrupts (W)" },
+  { name = "PI", lsb = 0, title = "Step 2: the host wants purge interrupts (W)" },
+  { name = "GO", lsb = 0, title = "Step 4: start the operation (W)" },
 ]

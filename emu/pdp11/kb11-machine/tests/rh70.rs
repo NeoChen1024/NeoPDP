@@ -124,13 +124,13 @@ fn the_type_of_a_disk() {
         (174_423_040, 0o20022),
         (174_423_552, 0o20042),
         (516_096_000, 0o20042),
+        // This is an RA92, which is not on the RH70.
+        (516_096_512, 0),
     ] {
         m.attach_disk(1, image("type", 0, Some(size)), false, None)
             .unwrap();
         assert_eq!(kind(&mut m), Some(want), "{size}");
     }
-    let large = image("large", 0, Some(516_096_512));
-    assert!(m.attach_disk(1, large, false, None).is_err());
     let rp07 = image("small", 0, Some(516_096_000));
     let rp06 = Some(DiskType::Massbus(DriveType::Rp06));
     assert!(m.attach_disk(1, rp07, false, rp06).is_err());

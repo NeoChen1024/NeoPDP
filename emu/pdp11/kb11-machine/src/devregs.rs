@@ -389,9 +389,19 @@ pub mod deuna {
     pub const VECTOR: u16 = 0o120;
 }
 
+/// UDA50, the controller of the MSCP disks (UP, 3.3).
+pub mod uda50 {
+    /// Initialization (write), polling (read).
+    pub const IP: u32 = 0o17772150;
+    /// Status, address and purge.
+    pub const SA: u32 = 0o17772152;
+    /// The level of the interrupt requests.
+    pub const LEVEL: u16 = 0o5;
+}
+
 /// The registers with accesses that have no effect: the address, a read has none, a write
 /// has none, and a write sets all bits. `Unibus::cell` has the conditions.
-pub const QUIET: [(u32, bool, bool, bool); 32] = [
+pub const QUIET: [(u32, bool, bool, bool); 33] = [
     (dl11::RCSR, true, false, false),
     (dl11::XCSR, true, false, false),
     (kw11l::LKS, true, false, false),
@@ -424,4 +434,5 @@ pub const QUIET: [(u32, bool, bool, bool); 32] = [
     (deuna::PCSR1, true, false, false),
     (deuna::PCSR2, true, true, false),
     (deuna::PCSR3, true, true, false),
+    (uda50::SA, true, false, false),
 ];

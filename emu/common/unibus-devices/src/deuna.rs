@@ -16,11 +16,11 @@
 
 use std::collections::VecDeque;
 
-use crate::Memory;
 use crate::devregs::deuna::pcsr0::COMMAND;
 use crate::devregs::deuna::pcsr0::{DNI, INTE, INTR, PCEI, RCBI, RSET, RXI, SERI, TXI};
 use crate::devregs::deuna::pcsr1::PCTO;
 use crate::devregs::deuna::{PCSR0, PCSR1, PCSR2, pcsr0_command as command, pcsr1_state as state};
+use crate::{Memory, load_words, store_words};
 
 /// An address of the Ethernet.
 pub type Address = [u8; 6];
@@ -246,21 +246,12 @@ pub struct Deuna {
     pub irq: bool,
 }
 
-/// Words of the memory of the Unibus.
 fn read<const N: usize>(memory: &mut impl Memory, address: u32) -> Result<[u16; N], Fault> {
-    let mut bytes = [[0; 2]; N];
-    if memory.load(address, 2, bytes.as_flattened_mut(), N) != N {
-        return Err(Fault::Timeout);
-    }
-    Ok(bytes.map(u16::from_le_bytes))
+    load_words(memory, address).ok_or(Fault::Timeout)
 }
 
 fn write(memory: &mut impl Memory, address: u32, words: &[u16]) -> Result<(), Fault> {
-    let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
-    if memory.store(address, 2, &bytes, words.len()) != words.len() {
-        return Err(Fault::Timeout);
-    }
-    Ok(())
+    store_words(memory, address, words).ok_or(Fault::Timeout)
 }
 
 /// The CRC of IEEE 802.3 in the order of the wire.

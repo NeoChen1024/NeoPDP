@@ -432,7 +432,7 @@ pub static TABLE: Table<Cmd> = Table {
         ("cty", "The console terminal"),
         ("deuna", "The Ethernet interface"),
         ("disasm", "The instructions in the memory"),
-        ("disk", "The disk units: RK05, RP06 and RP07"),
+        ("disk", "The disk units: RK05, RP06, RP07, RA92 and RD53"),
         ("dz", "The DZ11 lines: Telnet listeners and connections"),
         ("expect", "Wait for text in the CTY output"),
         ("help", "List the commands"),
@@ -556,7 +556,7 @@ mod tests {
             ),
             (
                 "disk 1 attach x --type",
-                "--type: one of rk05, rp06, rp07 expected",
+                "--type: one of rk05, rp06, rp07, ra92, rd53 expected",
             ),
             (
                 "panel data x",

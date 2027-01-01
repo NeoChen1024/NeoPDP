@@ -288,3 +288,13 @@ constants = [
   { name = "LEVEL", value = 0o5, title = "The level of the interrupt requests" },
   { name = "VECTOR", value = 0o120, title = "The vector" },
 ]
+
+# The first UDA50, with the address and the level of the /etc/dtab of 2.11BSD. The program gives
+# it the vector. spec/common/unibus.toml has the registers.
+[[device]]
+name = "uda50"
+common = true
+base = 0o17772150
+constants = [
+  { name = "LEVEL", value = 0o5, title = "The level of the interrupt requests" },
+]

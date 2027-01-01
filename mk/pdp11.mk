@@ -47,8 +47,8 @@ $(BSD)/system.dsk: $(BSD_SCRIPT)/install.script $(BSD_SCRIPT)/original.script $(
 $(BSD)/net.dsk: $(BSD_SCRIPT)/install.script $(BSD_SCRIPT)/neokb11.script $(NEOKB11_TAPE) | neokb11
 	$(call bsd-tape,$(NEOKB11_TAPE))
 
-bsd-boot: $(BSD)/system.dsk neokb11 ## 2.11BSD from an RP06: a compiler, a new RP07, and tapes
-	$(call sessions,$(BSD)/system.dsk,$(OUT)/211bsd,$(addprefix tests/pdp11/211bsd/,session.script tape.script))
+bsd-boot: $(BSD)/system.dsk neokb11 ## 2.11BSD from an RP06: a compiler, a new RP07, a new RA92, and tapes
+	$(call sessions,$(BSD)/system.dsk,$(OUT)/211bsd,$(addprefix tests/pdp11/211bsd/,session.script mscp.script tape.script))
 	$(call tape,$(OUT)/211bsd,211bsd)
 
 # The same sessions on the emulator and on the Verilator model of the core with its driver

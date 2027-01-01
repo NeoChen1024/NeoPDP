@@ -91,7 +91,7 @@ memory_kib = 1024            # 8 to 3840; default is 3840
 cpu = "soft"                 # or "pl", the core in the PL (docs/pdp11/core.md)
 
 [disk.0]                     # units 0 to 7
-type = "rk05"                # or rp06, rp07; if omitted, the image size selects the type
+type = "rk05"                # or rp06, rp07, ra92, rd53; if omitted, the image size selects the type
 image = "rk0.dsk"
 read_only = false
 

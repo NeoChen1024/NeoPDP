@@ -4,7 +4,7 @@
 use std::fs::File;
 
 use kb11_core_soft::Bus;
-use kb11_machine::devregs::{QUIET, rh11, rk11, tm11};
+use kb11_machine::devregs::{QUIET, rh11, rk11, tm11, uda50};
 use kb11_machine::{Cell, DiskType, DriveType, Machine};
 
 /// An empty image without a name.
@@ -63,7 +63,11 @@ fn a_quiet_access_changes_nothing_else() {
                 .read(QUIET[next(QUIET.len() as u64) as usize].0)
                 .map(|_| ()),
             6 => m.bus.write(rh11::AS, 0o377),
-            7 if next(50) == 0 => {
+            // The steps of the UDA50, and its polling.
+            7 if next(4) == 0 => m.bus.write(uda50::IP, word),
+            7 => m.bus.write(uda50::SA, word | 0o100001),
+            8 => m.bus.read(uda50::IP).map(|_| ()),
+            9 if next(50) == 0 => {
                 m.bus.reset();
                 Some(())
             }

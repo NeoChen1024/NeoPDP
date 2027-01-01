@@ -18,7 +18,7 @@ Running `neokb11 [OPTION...] DISK...` attaches the disk images to units 0, 1, an
 
 - `neokb11` shares its main loop, operator console, control socket, recording/replay, and script runner with `neoks10` through the `engine` crate ([`engine.md`](../common/engine.md)). [`console.md`](console.md) lists all commands.
 - `neokb11-panel` displays the front panel of a running instance in a host window.
-- Each disk unit is an RK05 on the RK11, or an RP06 or RP07 on the RH70. Image size selects the drive type unless `type` in the configuration or `--type` on `disk attach` overrides it. Unit numbers match drive numbers, so each slot holds at most one disk.
+- Each disk unit is an RK05 on the RK11, an RP06 or RP07 on the RH70, or an RA92 or RD53 on the UDA50, which has only the units 0 to 3. Image size selects the drive type unless `type` in the configuration or `--type` on `disk attach` overrides it. It never selects an RD53, because such an image can also be a short one of an RP06. Unit numbers match drive numbers, so each slot holds at most one disk.
 - Disk images store consecutive 16-bit little-endian words, sector by sector. Reads past the end of a short image return 0.
 - The TM11 supports 8 tape units configured via `tape N mount FILE` or `[tape.N]` using SIMH tape images. `boot tape` boots from the second tape record, matching the DEC boot ROM (the first record is a label) **[emulator]** (SIMH 87eb7d5e, `pdp11_tm.c`).
 - `--cpu pl` runs the out-of-order core in the PL ([`core.md`](core.md)) instead of `kb11-core-soft`, using the same PS devices.
@@ -27,7 +27,7 @@ Running `neokb11 [OPTION...] DISK...` attaches the disk images to units 0, 1, an
 | Crate | Contents |
 |---|---|
 | `kb11-core-soft` | Software PDP-11/70 CPU with MMU and FP11-C FPU; memory and devices sit behind a trait |
-| `kb11-machine` | Physical memory, Unibus map, primary and secondary DL11, KW11-L, RK11, and TM11; imports DZ11, RH70, DEUNA, and tape image handling from `unibus-devices` |
+| `kb11-machine` | Physical memory, Unibus map, primary and secondary DL11, KW11-L, RK11, and TM11; imports DZ11, RH70, UDA50, DEUNA, and tape image handling from `unibus-devices` |
 | `kb11-core-pl` | PS driver for the PL core ([`core.md`](core.md), "The core and the PS") |
 | `kb11-perf` | Performance model for design-space exploration ([`perf-model.md`](perf-model.md)) |
 | `kb11-cosim` | Instruction-by-instruction co-simulation against `kb11-core-soft` (`make cosim-pdp11`, `make diag-core-pdp11`) |
@@ -50,9 +50,15 @@ Three fast paths in `kb11-core-soft` avoid redundant work per instruction:
 | RT-11, `files.script`, on the board | 2.88 MIPS |
 | Unix V5, `kernel.script`, on a PC | 47.6 MIPS |
 
-`spec/pdp11/devices.toml` is the single definition of PDP-11 device registers. For the DZ11, RH70, and DEUNA, it specifies their bus addresses while `spec/common/unibus.toml` defines their shared register layouts. Absent Unibus addresses must raise a bus timeout rather than returning a value because guest systems (such as RT-11) probe hardware options at boot.
+`spec/pdp11/devices.toml` is the single definition of PDP-11 device registers. For the DZ11, RH70, UDA50, and DEUNA, it specifies their bus addresses while `spec/common/unibus.toml` defines their shared register layouts. Absent Unibus addresses must raise a bus timeout rather than returning a value because guest systems (such as RT-11) probe hardware options at boot.
 
 The RH70 sits at address `17776700`, vector `254`, priority level 5 **[manual]** (Peripherals Handbook, page 4-412). Its DMA transfers access 22-bit physical memory directly without passing through the Unibus map **[manual]** (RH70 Option Description, chapter 1).
+
+The UDA50 sits at address `17772150`, priority level 5, as in 2.11BSD `/etc/dtab`. The program selects its vector in the initialization. It is the controller for MSCP disks: the program puts commands into a ring in memory, and the controller answers with messages in a second ring **[manual]** (Storage System Unibus Port Description, AA-L621A-TK; MSCP Basic Disk Functions Manual, AA-L619A-TK). Its addresses have 18 bits and pass through the Unibus map. The model implements all commands of the minimal disk subset.
+
+- An RA92 has 2,940,951 blocks: 3099 cylinders, 13 tracks and 73 sectors **[manual]** (RA90/RA92 Service Manual, EK-ORA90-SV-003, table 1-1). Its model number in the unit identifier is that of SIMH **[emulator]** (SIMH 87eb7d5e, `pdp11_rq.c`).
+- A real UDA50 has no RD53. The model permits one as a small disk.
+- A disk has no bad blocks and no replacement table, and the controller sends no error log messages. `emu/common/unibus-devices/src/uda50.rs` lists all differences.
 
 The TM11 sits at address `17772520`, vector `224`, priority level 5 **[manual]** (Peripherals Handbook, page 4-513). Because the TS11 occupies the same address and vector, the machine cannot include both. Tapes have no physical end-of-tape limit (`EOT` always reads 0); reading past the last record signals a bad-tape error.
 
@@ -111,6 +117,7 @@ The 2.11BSD boot loader always requires a disk on unit 0 even when booting from 
 - Device timings are expressed in these simulated microseconds. The console DL11 runs at 9600 bps.
 - RK11 commands complete in 0.1 ms, much faster than a physical RK05, so the completion interrupt arrives before the OS sleeps. Unix V5 scans the process table and then executes `WAIT`; if an interrupt fires between the two, the process misses the wakeup until the next clock tick. At 0.5 ms, most transfers hit that race: a kernel build under `--pace normal` took 48.7 s, whereas seven other timings from 0.02 ms to 11 ms all took 13 s to 14 s **[measured]** (2026-12-27).
 - RH70 commands also take 0.1 ms. 2.11BSD is insensitive to this delay: across six values from 0.02 ms to 11 ms, compiling the same C file under `--pace normal` took 1.8 s to 2.1 s **[measured]** (2026-12-27).
+- The UDA50 does one command after the other, and each takes 0.1 ms. The first steps of its initialization also take 0.1 ms each. The step with `GO` takes no time, because the boot block of 2.11BSD reads `IP` directly after it.
 - TM11 commands take 0.1 ms, plus 1 ms for rewind.
 
 | `--pace` | Execution speed | 60 Hz line clock | Deterministic across runs |
@@ -165,10 +172,11 @@ Sources are ranked in strict priority order, matching `AGENTS.md`: a lower sourc
    - *DZ11 User's Guide* (`EK-DZ110-UG-002`), *DEUNA User's Guide* (`EK-DEUNA-UG-001`).
    - *PDP-11 Peripherals Handbook*, 1976: DL11 (page 4-131), KW11-L (page 4-332), RK11-D (page 4-433), RJP04 (page 4-384), TM11 (page 4-501).
    - *RH70 Option Description* (`CSS-MO-F-5.2-27`), *RP05/RP06 Maintenance Manual* (`EK-RP056-MM-01`), and *RP07 Service Manual* (`ER-ORP07-SV`).
+   - *Storage System Unibus Port Description* (`AA-L621A-TK`), *MSCP Basic Disk Functions Manual*, version 1.2 (`AA-L619A-TK`), and *RA90/RA92 Disk Drive Service Manual* (`EK-ORA90-SV-003`).
 4. Guest operating systems: RT-11, Unix V5, and 2.11BSD (the Unix V5 disk and 2.11BSD tape include kernel sources).
 5. Reference emulators, primarily SIMH, used to surface edge cases rather than settle disputes.
 
-The first four documents are hosted at <https://bitsavers.trailing-edge.com/pdf/dec/pdp11/1170/>, the general handbooks at <https://bitsavers.trailing-edge.com/pdf/dec/pdp11/handbooks/>, and the Massbus manuals at <https://bitsavers.org/pdf/dec/unibus/RH70/>, <https://bitsavers.org/pdf/dec/disc/rp04_rp05_rp06/>, and <https://bitsavers.org/pdf/dec/disc/rp07/>.
+The first four documents are hosted at <https://bitsavers.trailing-edge.com/pdf/dec/pdp11/1170/>, the general handbooks at <https://bitsavers.trailing-edge.com/pdf/dec/pdp11/handbooks/>, and the Massbus manuals at <https://bitsavers.org/pdf/dec/unibus/RH70/>, <https://bitsavers.org/pdf/dec/disc/rp04_rp05_rp06/>, and <https://bitsavers.org/pdf/dec/disc/rp07/>. Those of the UDA50 and the RA92 are at <https://bitsavers.org/pdf/dec/disc/uda50/> and <https://bitsavers.org/pdf/dec/disc/ra90/>.
 
 Appendix B serves as the starting point for any future PDP-11 `impldef` table analogous to `spec/pdp10/impldef.toml`.
 
@@ -182,7 +190,7 @@ Verification follows the same three-pillar approach as NeoKS10 ([`verification.m
 | `make rt11-boot` | Scripted RT-11SJ V04.00C sessions on `neokb11`: Dungeon, file operations, and tape I/O |
 | `make unix-boot` | Scripted Unix V5 sessions on `neokb11`: assembler, sort, editor, clock, floating-point BASIC, self-hosted kernel build and boot, and a TM11 `tp` tape build |
 | `make bsd-install` | Scripted installation of 2.11BSD for NeoKB11 from its tape onto an RP06 |
-| `make bsd-boot` | Scripted 2.11BSD session on `neokb11`: C compiler, creating and checking an RP07 filesystem, writing two tapes, and booting from the first tape |
+| `make bsd-boot` | Scripted 2.11BSD session on `neokb11`: C compiler, creating and checking a filesystem on an RP07 and on an RA92, starting `GENERIC` from the RA92, writing two tapes, and booting from the first tape |
 | `make bsd-lines` | Connects 8 concurrent Telnet clients across all DZ11 lines in 2.11BSD (`--pace normal`), verifying echo, file round-trips, and clean session teardown on disconnect |
 | `make bsd-net` | Exercises 2.11BSD TCP/IP over both SLIP and DEUNA (`--pace normal`): FINGER, echo server, inbound TELNET and FTP from the host, and outbound TELNET to the host |
 | `make oracle-pdp11` | Fetches SIMH at the commit in `oracle/simh-pdp11.pin` and builds it with the trace patch |
@@ -193,7 +201,8 @@ When `kb11-core-soft` and SIMH disagree and a DEC document or diagnostic sides a
 `make rt11-boot` verifies the output disk image byte for byte. After RT-11 copies, assembles, links, deletes, and squeezes files, the resulting blocks match SIMH; `tests/pdp11/rt11/files.sha256` records the SIMH reference hash **[measured]** (2026-12-27).
 
 - The hash excludes `SWAP.SYS` because RT-11 spins in a two-instruction disk-wait loop and `SWAP.SYS` captures the interrupted PC, which varies with disk latency.
-- Because the local XXDP+ images lack RK11 and TM11 diagnostics, `emu/pdp11/kb11-machine/tests/rk11.rs` and `tm11.rs` test those controllers against expected behaviors from the Peripherals Handbook.
+- Because the local XXDP+ images lack RK11, TM11 and UDA50 diagnostics, `emu/pdp11/kb11-machine/tests/rk11.rs`, `tm11.rs` and `uda50.rs` test those controllers against expected behaviors from the manuals.
+- The numbers in `tests/pdp11/211bsd/mscp.script` come from SIMH. SIMH also starts 2.11BSD from an RA92 that NeoKB11 made, and NeoKB11 from one that SIMH wrote **[measured]** (2027-01-01).
 
 `make unix-boot` verifies checksums of an assembled binary, the unique-word count across the kernel sources, BASIC floating-point output, and checksums of a self-compiled Unix V5 kernel against identical SIMH runs **[measured]** (2026-12-27). Note that Unix V5's C compiler requires an FPU; without one, it aborts with `Fatal error in /lib/c0` on SIMH as well.
 
@@ -242,7 +251,7 @@ When `kb11-core-soft` and SIMH disagree and a DEC document or diagnostic sides a
 | Component | Scope |
 |---|---|
 | `front-panel`, `front-panel-window`, `rtl/common/panel/`, `plio` | Machine-independent |
-| `unibus-devices` | DZ11, RH11/RH70 with RP06/RP07 disks, DEUNA, and tape image handling; each device accepts register offsets, masks, and timestamps without knowing its bus address, interrupt vector, or host architecture |
+| `unibus-devices` | DZ11, RH11/RH70 with RP06/RP07 disks, UDA50 with RA92/RD53 disks, DEUNA, and tape image handling; each device accepts register offsets, masks, and timestamps without knowing its bus address, interrupt vector, or host architecture |
 | `ch11.rs` | Uses no 36-bit words, but depends on `ks10-machine`'s event type and register table |
 | `tm03.rs` | KS10-specific (36-bit words and KS10 tape packing formats) |
 | `unibus.rs`, `imp.rs` | KS10-specific |
@@ -256,7 +265,7 @@ Each shared device exposes methods for register reads and writes, next scheduled
 
 | Directory | Contents |
 |---|---|
-| `common/` | Machine-independent code: `engine` (console, scripts, NAT), front panel, `plio`, and shared Unibus devices (DZ11, RH11/RH70, DEUNA, tape images) |
+| `common/` | Machine-independent code: `engine` (console, scripts, NAT), front panel, `plio`, and shared Unibus devices (DZ11, RH11/RH70, UDA50, DEUNA, tape images) |
 | `pdp10/` | NeoKS10 |
 | `pdp11/` | NeoKB11 |
 

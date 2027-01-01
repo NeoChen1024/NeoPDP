@@ -11,7 +11,7 @@ use std::fs::File;
 
 use kb11_core_pl::regmap::core as map;
 use kb11_core_pl::{DESIGN, Marks, Panel, Watch};
-use kb11_machine::devregs::{QUIET, dl11, kw11l, rh11, rk11, tm11};
+use kb11_machine::devregs::{QUIET, dl11, kw11l, rh11, rk11, tm11, uda50};
 use kb11_machine::{Cpu, DiskType, DriveType, Memory, Observer, State};
 use kb11_panel::table;
 use pair::Pair;
@@ -129,7 +129,8 @@ fn program(rng: &mut Random) -> Vec<u16> {
             4..=6 if [rk11::RKWC, rh11::WC].contains(&quiet) => {
                 put(&mut code, quiet, 0o177400 | word);
             }
-            4..=6 if [rk11::RKCS, tm11::MTC, rh11::CS1, rh11::BAE].contains(&quiet) => {}
+            // A word for SA in step 1 selects a vector, and the program has no handler there.
+            4..=6 if [rk11::RKCS, tm11::MTC, rh11::CS1, rh11::BAE, uda50::SA].contains(&quiet) => {}
             4..=5 => {
                 let op = rng.pick(&[0o012737, 0o052737, 0o042737]);
                 code.extend([op, word, io(quiet)]);

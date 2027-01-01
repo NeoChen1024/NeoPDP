@@ -4,8 +4,9 @@ use kb11_core_soft::{Bus, IO_PAGE};
 use unibus_devices::deuna::{Address, Deuna};
 use unibus_devices::dz11::Dz11;
 use unibus_devices::rh11::{Model, Rh11, Words};
+use unibus_devices::uda50::Uda50;
 
-use crate::devregs::{QUIET, deuna, dl11, dl11_line, dz11, kw11l, memory, rh11, rk11, tm11};
+use crate::devregs::{QUIET, deuna, dl11, dl11_line, dz11, kw11l, memory, rh11, rk11, tm11, uda50};
 use crate::memory::UnibusMemory;
 use crate::{Dl11, INSTRUCTION, Kw11l, Memory, Rk11, Time, Tm11};
 
@@ -43,11 +44,11 @@ impl Cell {
 
 /// The entries of [`QUIET`] whose cell can be another one, a bit for each.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Changed(u32);
+pub struct Changed(u64);
 
 impl Changed {
     const NONE: Self = Self(0);
-    const ALL: Self = Self(u32::MAX >> (32 - QUIET.len()));
+    const ALL: Self = Self(u64::MAX >> (64 - QUIET.len()));
 
     /// The entry with the register at `address`.
     const fn one(address: u32) -> Self {
@@ -97,7 +98,7 @@ impl Iterator for Changed {
     fn next(&mut self) -> Option<usize> {
         let n = self.0.trailing_zeros();
         self.0 &= self.0.wrapping_sub(1);
-        (n < 32).then_some(n as usize)
+        (n < 64).then_some(n as usize)
     }
 }
 
@@ -109,18 +110,20 @@ enum Device {
     Clock,
     Disk,
     Massbus,
+    Mscp,
     Tape,
     Ethernet,
     Multiplexer,
 }
 
 impl Device {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Console,
         Self::Serial,
         Self::Clock,
         Self::Disk,
         Self::Massbus,
+        Self::Mscp,
         Self::Tape,
         Self::Ethernet,
         Self::Multiplexer,
@@ -133,6 +136,7 @@ impl Device {
             dl11::RCSR..=dl11::XBUF => Self::Console,
             kw11l::LKS => Self::Clock,
             rk11::RKDS..=rk11::RKDB => Self::Disk,
+            uda50::IP..=uda50::SA => Self::Mscp,
             tm11::MTS..=tm11::MTRD => Self::Tape,
             dl11_line::RCSR..=dl11_line::XBUF => Self::Serial,
             deuna::PCSR0..=deuna::PCSR3 => Self::Ethernet,
@@ -174,6 +178,8 @@ pub struct Unibus {
     pub disk: Rk11,
     /// The RH70 with the Massbus disks.
     pub massbus: Rh11,
+    /// The UDA50 with the MSCP disks.
+    pub mscp: Uda50,
     pub tape: Tm11,
     /// The interface to an Ethernet, if the machine has one.
     pub ethernet: Option<Deuna>,
@@ -205,6 +211,7 @@ impl Unibus {
             clock: Kw11l::default(),
             disk: Rk11::default(),
             massbus: Rh11::new(Model::Rh70, Words::Bits16, ONE_SECOND),
+            mscp: Uda50::new(ONE_SECOND),
             tape: Tm11::default(),
             ethernet: None,
             multiplexer: Dz11::new(ONE_SECOND),
@@ -474,6 +481,10 @@ impl Unibus {
                     self.massbus.event(now, &mut self.memory);
                     self.touch_after_transfer();
                 }
+                Device::Mscp => {
+                    self.touch(uda50::SA);
+                    self.mscp.event(now, &mut UnibusMemory(&mut self.memory));
+                }
                 Device::Tape => {
                     self.touch(tm11::MTS);
                     self.tape.event(now, &mut self.memory);
@@ -548,6 +559,7 @@ impl Unibus {
             Device::Clock => (self.clock.next(), self.clock.request(), kw11l::LEVEL),
             Device::Disk => (self.disk.next(), self.disk.request(), rk11::LEVEL),
             Device::Massbus => (self.massbus.next(), self.massbus.irq, rh11::LEVEL),
+            Device::Mscp => (self.mscp.next(), self.mscp.irq, uda50::LEVEL),
             Device::Tape => (self.tape.next(), self.tape.request(), tm11::LEVEL),
             Device::Ethernet => match &self.ethernet {
                 Some(d) => (d.next(), d.irq, deuna::LEVEL),
@@ -579,6 +591,12 @@ impl Unibus {
             kw11l::LKS => self.clock.read(),
             rk11::RKDS..=rk11::RKDB => self.disk.read(address, self.now)?,
             rh11::CS1..=rh11::CS3 => self.massbus.read(address - rh11::CS1, self.now),
+            uda50::IP..=uda50::SA => {
+                let word = self.mscp.read(address - uda50::IP, self.now);
+                // A read of IP starts the work of the controller.
+                self.plan_one(Device::Mscp);
+                word
+            }
             tm11::MTS..=tm11::MTRD => self.tape.read(address, self.now),
             deuna::PCSR0..=deuna::PCSR3 => self.ethernet.as_ref()?.read(address - deuna::PCSR0),
             dz11::CSR..=dz11::MSR => self.multiplexer.read(address - dz11::CSR, self.now),
@@ -622,6 +640,9 @@ impl Unibus {
             rh11::CS1..=rh11::CS3 => {
                 self.massbus
                     .write(address - rh11::CS1, word, mask, self.now);
+            }
+            uda50::IP..=uda50::SA => {
+                self.mscp.write(address - uda50::IP, word & mask, self.now);
             }
             tm11::MTS..=tm11::MTRD => self.tape.write(address, word, mask, self.now),
             deuna::PCSR0..=deuna::PCSR3 => {
@@ -759,6 +780,10 @@ impl Bus for Unibus {
                 self.massbus.acknowledge();
                 rh11::VECTOR
             }
+            uda50::LEVEL if self.mscp.irq => {
+                self.mscp.acknowledge();
+                self.mscp.vector()
+            }
             tm11::LEVEL if self.tape.request() => {
                 self.touch(tm11::MTS);
                 self.tape.acknowledge()
@@ -801,6 +826,7 @@ impl Bus for Unibus {
         self.clock.reset();
         self.disk.reset();
         self.massbus.reset();
+        self.mscp.reset(self.now);
         self.tape.reset();
         if let Some(d) = &mut self.ethernet {
             d.reset(self.now);

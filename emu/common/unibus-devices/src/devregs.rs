@@ -419,3 +419,41 @@ pub mod deuna {
         pub const RUNNING: u16 = 0o3;
     }
 }
+
+/// UDA50, the controller of the MSCP disks (UP, 3.3).
+pub mod uda50 {
+    /// Initialization (write), polling (read).
+    pub const IP: u32 = 0o0;
+    /// Status, address and purge.
+    pub const SA: u32 = 0o2;
+    /// Fields of SA.
+    pub mod sa {
+        /// Fatal error: bits 10 to 0 have its code (R).
+        pub const ER: u16 = 0o100000;
+        /// Step 4 (R).
+        pub const S4: u16 = 0o40000;
+        /// Step 3 (R).
+        pub const S3: u16 = 0o20000;
+        /// Step 2 (R).
+        pub const S2: u16 = 0o10000;
+        /// Step 1 (R).
+        pub const S1: u16 = 0o4000;
+        /// Step 1: always 1 (W).
+        pub const ONE: u16 = 0o100000;
+        /// Step 1: the length of the command ring, as a power of 2 (W).
+        pub const COMMANDS: u16 = 0o34000;
+        pub const COMMANDS_LSB: u32 = 11;
+        /// Step 1: the length of the response ring, as a power of 2 (W).
+        pub const RESPONSES: u16 = 0o3400;
+        pub const RESPONSES_LSB: u32 = 8;
+        /// Step 1: an interrupt at the end of steps 1 to 3 (W).
+        pub const IE: u16 = 0o200;
+        /// Step 1: the vector divided by 4, or 0 for no interrupts (W).
+        pub const VECTOR: u16 = 0o177;
+        pub const VECTOR_LSB: u32 = 0;
+        /// Step 2: the host wants purge interrupts (W).
+        pub const PI: u16 = 0o1;
+        /// Step 4: start the operation (W).
+        pub const GO: u16 = 0o1;
+    }
+}

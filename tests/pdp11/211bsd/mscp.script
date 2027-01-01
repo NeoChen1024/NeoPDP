@@ -1,0 +1,31 @@
+# 2.11BSD (make bsd-boot): the kernel GENERIC of the distribution with its own driver for a new RA92 on the UDA50. The numbers
+# are those of the same commands on SIMH. Without a label, the partition `a` is the complete disk. At the end,
+# the boot block of this disk starts the program `boot` and the kernel from it.
+disk 0 attach system.dsk
+disk 1 attach ra92.dsk --create --type ra92
+boot disk 0
+expect "Boot from xp(0,0,0) at 0176700" --steps 100000000
+expect ": " --steps 100000000
+cty send "\r" --when-quiet
+expect "\r\n# " --steps 3000000000
+cty send "PS1=ok:; mount -a; newfs /dev/rra1a; mount /dev/ra1a /mnt\r"
+expect "isize = 65488\r\n" --steps 1000000000
+expect "ok:" --steps 1000000000
+cty send "dmesg | grep RA92\r"
+expect "ra1: RA92  size=2940951\r\n" --steps 1000000000
+expect "ok:" --steps 1000000000
+cty send "cd /usr/src/bin; tar cf - . | (cd /mnt; tar xf -); cp /boot /unix /mnt; cd /\r"
+expect "\r\nok:" --steps 3000000000
+cty send "cat /mnt/*/*.c | sum; umount /mnt; fsck -t /tmp/f /dev/rra1a\r"
+expect "\r\n28693  1509\r\n" --steps 1000000000
+expect "\r\n338 files, 2723 used, 1463657 free\r\n" --steps 3000000000
+expect "ok:" --steps 1000000000
+cty send "dd if=/mdec/rauboot of=/dev/rra1a count=1; sync; halt\r"
+expect "halting" --steps 1000000000
+disk 0 detach
+boot disk 1
+expect "Boot from ra(0,1,0) at 0172150" --steps 100000000
+expect ": " --steps 100000000
+cty send "\r" --when-quiet
+expect "2.11 BSD UNIX #157" --steps 1000000000
+quit

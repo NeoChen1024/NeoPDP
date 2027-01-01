@@ -30,7 +30,8 @@ usage: neokb11 [OPTION...] DISK...
        neokb11 ctl [--control PATH] [--json] COMMAND...
        neokb11 help [--markdown]
 
-Run a PDP-11/70. DISK is the image of an RK05, an RP06 or an RP07; its size decides.
+Run a PDP-11/70. DISK is the image of an RK05, an RP06, an RP07 or an RA92; its
+size decides.
 The images go to the units 0, 1 and so on, and the system starts from unit 0. The
 guest writes to the images. `run` takes the images from CONFIG
 (docs/common/engine.md).

@@ -23,11 +23,12 @@ pub mod xxdp;
 use std::fs::File;
 use std::time::Duration;
 
-use devregs::rh11;
 use devregs::tm11::{MTBRC, MTC, MTS, mtc, mtc_function as function, mts};
+use devregs::{rh11, uda50};
 use unibus_devices::devregs::rh11::{cs1, cs1_cmd, of};
 pub use unibus_devices::rh11::DriveType;
 use unibus_devices::rh11::Words;
+pub use unibus_devices::uda50::DriveType as MscpType;
 
 pub use dl11::Dl11;
 pub use kb11_core_soft::{Bus, Cpu, Fpp, Mapping, State};
@@ -56,33 +57,37 @@ pub enum DiskType {
     Rk05,
     /// On the RH70.
     Massbus(DriveType),
+    /// On the UDA50.
+    Mscp(MscpType),
 }
 
 impl DiskType {
-    /// From the smallest to the largest.
-    pub const ALL: [Self; 3] = [
+    pub const ALL: [Self; 5] = [
         Self::Rk05,
         Self::Massbus(DriveType::Rp06),
         Self::Massbus(DriveType::Rp07),
+        Self::Mscp(MscpType::Ra92),
+        Self::Mscp(MscpType::Rd53),
     ];
+
+    /// The types that the size of an image can select, from the smallest to the largest. An image
+    /// with the size of an RD53 can be the start of an RP06.
+    const BY_SIZE: &[Self] = Self::ALL.split_at(4).0;
 
     pub const fn name(self) -> &'static str {
         match self {
             Self::Rk05 => "rk05",
             Self::Massbus(kind) => kind.name(),
+            Self::Mscp(kind) => kind.name(),
         }
     }
 
     /// The size of a full image. A shorter one has words of 0 after its end.
     pub fn image_bytes(self) -> u64 {
-        self.massbus()
-            .map_or(rk11::DISK_BYTES, |t| t.image_bytes(Words::Bits16))
-    }
-
-    fn massbus(self) -> Option<DriveType> {
         match self {
-            Self::Rk05 => None,
-            Self::Massbus(kind) => Some(kind),
+            Self::Rk05 => rk11::DISK_BYTES,
+            Self::Massbus(kind) => kind.image_bytes(Words::Bits16),
+            Self::Mscp(kind) => kind.image_bytes(),
         }
     }
 }
@@ -116,16 +121,20 @@ impl Machine {
 
     /// Starts the system on the disk of a unit.
     pub fn boot_disk(&mut self, unit: usize) -> Result<(), String> {
-        if self
-            .bus
-            .massbus
-            .drives
-            .get(unit)
-            .is_some_and(|d| d.is_some())
-        {
+        let massbus = self.bus.massbus.drives.get(unit);
+        if massbus.is_some_and(Option::is_some) {
             self.boot_massbus(unit)
+        } else if self.bus.mscp.has(unit) {
+            let block = self.bus.mscp.boot_block(unit);
+            self.boot_block(unit, block, uda50::IP)
         } else {
-            self.boot_rk05(unit)
+            let mut block = [0; 512];
+            let result = self.bus.disk.read_block(unit, 0, &mut block);
+            self.boot_block(
+                unit,
+                result.map(|()| block).map_err(|e| e.to_string()),
+                devregs::rk11::RKCS,
+            )
         }
     }
 
@@ -178,19 +187,20 @@ impl Machine {
         Ok(())
     }
 
-    /// Starts the system on an RK05: block 0 goes to address 0, R0 has the
-    /// number of the drive and R1 the address of a register of the controller
-    /// **[emulator]** (SIMH 87eb7d5e, PDP11/pdp11_rk.c, `boot_rom`).
-    fn boot_rk05(&mut self, drive: usize) -> Result<(), String> {
-        let mut block = [0; 512];
-        self.bus
-            .disk
-            .read_block(drive, 0, &mut block)
-            .map_err(|e| format!("disk {drive}: {e}"))?;
+    /// Starts the system with block 0 of a disk at address 0. R0 has the number of the drive, and
+    /// R1 the address of a register of the controller **[emulator]** (SIMH 87eb7d5e,
+    /// PDP11/pdp11_rk.c and PDP11/pdp11_rq.c, `boot_rom`).
+    fn boot_block(
+        &mut self,
+        unit: usize,
+        block: Result<[u8; 512], String>,
+        register: u32,
+    ) -> Result<(), String> {
+        let block = block.map_err(|e| format!("disk {unit}: {e}"))?;
         self.start(0);
         unibus_devices::Memory::store(&mut self.bus.memory, 0, 2, &block, block.len() / 2);
-        self.cpu.set_register(0, drive as u16);
-        self.cpu.set_register(1, devregs::rk11::RKCS as u16);
+        self.cpu.set_register(0, unit as u16);
+        self.cpu.set_register(1, register as u16);
         Ok(())
     }
 
@@ -205,7 +215,7 @@ impl Machine {
     ) -> Result<(), String> {
         let size = file.metadata().map_err(|e| e.to_string())?.len();
         let fits = |t: &DiskType| size <= t.image_bytes();
-        let kind = kind.or_else(|| DiskType::ALL.into_iter().find(fits));
+        let kind = kind.or_else(|| DiskType::BY_SIZE.iter().copied().find(fits));
         let Some(kind) = kind.filter(fits) else {
             return Err(format!("{size} bytes are too many for the disk"));
         };
@@ -213,11 +223,15 @@ impl Machine {
             return Err("the units are 0 to 7".into());
         }
         self.detach_disk(unit);
-        match kind.massbus() {
-            None => self.bus.disk.attach(unit, file, protect),
-            Some(kind) => {
+        match kind {
+            DiskType::Rk05 => self.bus.disk.attach(unit, file, protect),
+            DiskType::Massbus(kind) => {
                 self.bus.massbus.attach(unit, kind, file, protect);
                 Ok(())
+            }
+            DiskType::Mscp(kind) => {
+                let now = self.time();
+                self.bus.mscp.attach(unit, kind, file, protect, now)
             }
         }
     }
@@ -225,6 +239,7 @@ impl Machine {
     pub fn detach_disk(&mut self, unit: usize) {
         self.bus.disk.detach(unit);
         self.bus.massbus.detach(unit);
+        self.bus.mscp.detach(unit);
     }
 
     /// An access of the operator: EXAM, or DEP with a word.

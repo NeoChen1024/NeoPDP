@@ -28,9 +28,9 @@ use std::os::unix::fs::FileExt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::Memory;
 use crate::devregs::rh11::{self as r, cs1, cs1_cmd as command, cs2, cs3, ds, er1, of};
 use crate::devregs::{rp06, rp07};
+use crate::{Memory, read_image};
 
 pub const DRIVES: usize = 8;
 /// The words of a sector, of 16 or of 18 bits.
@@ -288,27 +288,12 @@ impl Drive {
     }
 
     /// The sectors from byte `place` of the image on. After the end of the image, they have words of 0.
-    fn read_sectors(&self, mut place: u64, data: &mut [u8]) -> io::Result<()> {
+    fn read_sectors(&self, place: u64, data: &mut [u8]) -> io::Result<()> {
         let file = self
             .file
             .as_ref()
             .ok_or_else(|| io::Error::other("no disk"))?;
-        let mut rest = data;
-        while !rest.is_empty() {
-            match file.read_at(rest, place) {
-                Ok(0) => {
-                    rest.fill(0);
-                    break;
-                }
-                Ok(n) => {
-                    place += n as u64;
-                    rest = &mut rest[n..];
-                }
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(e),
-            }
-        }
-        Ok(())
+        read_image(file, place, data)
     }
 
     fn write_sectors(&self, place: u64, data: &[u8]) -> io::Result<()> {

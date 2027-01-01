@@ -4,8 +4,8 @@ all files that they make must be the same.
 
 Usage: exec.py [--out DIR] [--neokb11 PROGRAM] [--exec PROGRAM] [--disk NET.DSK] [--root DIR] [--libraries]
 
-With --libraries, DIR is from a system with other libraries: a program that a script compiles, and its size, can be another
-one. Its output must be the same.
+With --libraries, DIR is from a system with other libraries: a program that a script compiles, its size, and the number of
+steps of a program can be different. Its output must be the same.
 """
 
 import argparse
@@ -24,10 +24,12 @@ import terminal  # noqa: E402
 
 
 def compiled(data):
-    """The file without what depends on the libraries: nothing of a linked program, and no line of `size`."""
+    """The file without what depends on the libraries: nothing of a linked program, no line of `size`, and no number of steps.
+
+    /bin/echo takes its buffer from malloc, so another malloc changes its steps."""
     if data and data[:2] in (b"\x07\x01", b"\x08\x01", b"\x09\x01", b"\x18\x01", b"\x19\x01") and data[14:16] == b"\x01\x00":
         return b"a program"
-    return data and re.sub(rb"^(\d+\t){4}[0-9a-f]+", b"the size", data, flags=re.M)
+    return data and re.sub(rb"^(\d+\t){4}[0-9a-f]+|after \d+ steps$", b"the size", data, flags=re.M)
 
 
 def main():

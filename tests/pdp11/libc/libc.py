@@ -5,7 +5,7 @@ Usage: libc.py --out DIR --exec PROGRAM --root DIR --sources DIR [--count N] [--
 
 --root is the system of the distribution, and --sources is /usr/src of 2.11BSD for NeoKB11. neokb11-exec builds two programs: one
 with the functions of these sources, and one with those of the distribution. Both get the same random
-formats, numbers and lines. The expected results come from the C library of this computer and from Python. It is an error if
+formats, numbers, lines and allocations. The expected results come from the C library of this computer and from Python. It is an error if
 a result of the new functions is another one. The differences of the old ones are only counted.
 
 It is also an error if the new functions are too large. A program of the system can be near the limit of its code or of its
@@ -19,6 +19,7 @@ import shutil
 import struct
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -28,11 +29,14 @@ OLD = "vfprintf fputc putc fgets ldiv lrem aldiv alrem uldiv ulrem"
 # The bytes of code and of data that all functions together can have more than the old ones. All programs with overlays link
 # with this code.
 MORE = 154, 8
+# The same for malloc, which nearly all programs have. The data here are also those without a first value.
+MORE_MALLOC = 40, 2
 BUILD = f"""
 for i in *.s; do /lib/cpp -P $i | as -o `basename $i .s`.o || exit 1; done
 for i in {IN_C}; do cc -O -I/usr/src/lib/libc/stdio -c $i.c || exit 1; done
 o=; for i in {OBJECTS}; do o="$o $i.o"; done
 for i in formats divide lines; do cc -O -o $i.new $i.c $o || exit 1; cc -O -o $i.old $i.c || exit 1; done
+cc -O -c malloc.c && cc -O -o blocks.new blocks.c malloc.o && cc -O -o blocks.old blocks.c || exit 1
 """
 host = ctypes.CDLL(None)
 
@@ -160,6 +164,7 @@ def main():
     for name in OBJECTS.split():
         shutil.copy(library / (f"stdio/{name}.c" if name in IN_C.split() else f"pdp/crt/{name}.s"), out)
     shutil.copy(library / "pdp/crt/DEFS.h", out)
+    shutil.copy(library / "gen/malloc.c", out)
     command = [a.exec.resolve(), "--root", a.root.resolve(), "--work", out]
 
     def execute(*program, data=b""):
@@ -175,6 +180,16 @@ def main():
     large = any(n > o + more for n, o, more in zip(new, old, MORE))
     print(
         f"size: {new[0]} bytes of code and {new[1]} of data, the system has {old[0]} and {old[1]}: {'too large' if large else 'good'}"
+    )
+    wrong += large
+    rows = [
+        execute("sh", "-c", c).split(b"\n")[1].split()
+        for c in ("size malloc.o", "cd old; ar x /lib/libc.a malloc.o; size malloc.o")
+    ]
+    (new, new_data), (old, old_data) = ((int(t), int(d) + int(b)) for t, d, b, *_ in rows)
+    large = new > old + MORE_MALLOC[0] or new_data > old_data + MORE_MALLOC[1]
+    print(
+        f"malloc: {new} bytes of code and {new_data} of data, the system has {old} and {old_data}: {'too large' if large else 'good'}"
     )
     wrong += large
 
@@ -214,7 +229,53 @@ def main():
         bad = execute(f"./lines.{version}", data=text) != lines_of(text)
         print(f"fgets and fputc, {version}: {'different' if bad else 'good'}")
         wrong += bad if version == "new" else 0
+    scripts = [allocations(r) for _ in range(a.count // 100)]
+    for version in "new", "old":
+        with ThreadPoolExecutor() as pool:
+            bad = [b for b in pool.map(lambda script: blocks([*command, f"./blocks.{version}"], script), scripts) if b]
+        print(f"malloc, {version}: {len(bad)} of {len(scripts)} programs are wrong{f', the first one: {bad[0]}' if bad else ''}")
+        wrong += len(bad) if version == "new" else 0
+    # The free block at the end has 3000 of the 5000 bytes, so the program needs 2000 more, up to the next multiple of 1024.
+    script = b"".join(struct.pack("<HHH", ord(what), 0, size) for what, size in (("m", 3000), ("f", 0), ("m", 5000)))
+    breaks = [b for _, b in struct.iter_unpack("<HH", execute("./blocks.new", data=script))]
+    good = breaks[2] - breaks[0] <= 2000 + 1024
+    print(f"malloc, the block at the end: {breaks[2] - breaks[0]} bytes more: {'good' if good else 'wrong'}")
+    wrong += not good
     sys.exit(bool(wrong))
+
+
+def allocations(r):
+    """A random script for blocks.c, and the same without NULL for the old functions. At its end, all blocks are free, and one block
+    gets most of the memory."""
+    large, steps, live = r.choice([200, 1000, 4000, 12000]), [], set()
+    after = r.choice(["f", "fr", "fro", "frop"])
+    for _ in range(600):
+        k = r.randrange(64)
+        size = r.choice([1, 2, 7, 30, 100, 500, r.randrange(1, large), r.randrange(1, large)])
+        what = r.choice(after) if k in live else r.choice("mmz")
+        live.add(k)
+        if what == "f":
+            live.remove(k)
+        # Requests for more than all memory
+        steps.append((what, k, r.choice([50000, 65535]) if r.random() < 0.01 else size))
+    return steps + [("f", k, 0) for k in range(64)] + [("m", 0, 30000)]
+
+
+def blocks(command, script):
+    """What is wrong: nothing, if each block keeps its contents and the memory of the free blocks is there again."""
+    if command[-1].endswith("old"):
+        script = [("m" if what == "z" else what, k, size) for what, k, size in script]
+    data = b"".join(struct.pack("<HHH", ord(what), k, size) for what, k, size in script)
+    try:
+        done = subprocess.run(command, input=data, capture_output=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        return "no end after 60 s"
+    results = [x for x, _ in struct.iter_unpack("<HH", done.stdout)]
+    if done.returncode or len(results) != len(script):
+        return f"exit {done.returncode} after {len(results)} of {len(script)} requests"
+    if 2 in results:
+        return f"request {results.index(2)}: a block lost its contents"
+    return None if results[-1] == 1 else "not all memory is free at the end"
 
 
 def sizes(text):

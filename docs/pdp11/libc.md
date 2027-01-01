@@ -4,8 +4,8 @@
 replace those of the distribution (a design decision of 2026-12-30). `make perf-exec-pdp11` ([`exec.md`](exec.md)) gives the
 functions that need the most clocks in common programs, and so the order of this work.
 
-The sources are only in that repository: `usr/src/lib/libc/stdio` has the files in C, and `usr/src/lib/libc/pdp/crt` those in
-assembly. Their design, their measurements and their tests are here.
+The sources are only in that repository: `usr/src/lib/libc/stdio` and `usr/src/lib/libc/gen` have the files in C, and
+`usr/src/lib/libc/pdp/crt` those in assembly. Their design, their measurements and their tests are here.
 
 ## The functions
 
@@ -19,6 +19,7 @@ assembly. Their design, their measurements and their tests are here.
 | `ldiv.s`, `lrem.s`, `aldiv.s`, `alrem.s` | The divisions of `long`, which `cc` calls |
 | `uldiv.s`, `ulrem.s` | Those of `unsigned long` |
 | `lassign.s`, `ftoul.s` | Common parts of the divisions |
+| `malloc.c` | `malloc`, `free` and `realloc` |
 
 - **`printf`.** The function of the system compares each character of a format with a table, from its start on. The new one
   has a table with the kind of each character. Text goes into the buffer in one part. A decimal digit needs one
@@ -59,6 +60,28 @@ system with the new functions. Both systems are built again in the same way. The
 With the clocks of the kernel, the geometric mean is 1.14 (`make perf-kernel-pdp11`, the same day). `diff` has 2.53 there and
 `ls -lR` 1.52. `spell`, `ex`, `bc`, `csh` and `sh` have no difference larger than the error of the samples.
 
+## `malloc`
+
+The changes to `malloc.c` are about correctness, not speed. The allocator is still circular first-fit with a 2-byte header
+per block.
+
+- **Recovery after a failed request.** While searching, `malloc` merges adjacent free blocks. In the original, the block where
+  the next search starts could end up inside a larger merged block; after a failed request, the next small request was carved
+  out of it and a later one received the same bytes again. The search now restarts at the beginning of the arena.
+- **`realloc` keeps the block on failure.** It still frees first and then allocates, so a block can grow in place, but if that
+  fails it takes the old block back with its contents intact.
+- **`NULL` arguments.** `free(NULL)` does nothing and `realloc(NULL, n)` behaves like `malloc(n)`.
+- **Huge sizes.** Requests above 63,488 bytes fail. In the original, a size near 65,536 wrapped around and returned an empty
+  block.
+- **Growing the arena.** If the last block is free, only the missing bytes are requested from the system (rounded up to
+  1,024 bytes).
+
+`tests/pdp11/libc/blocks.c` runs random allocations, including ones that cannot succeed, and checks the contents of every
+block. The original fails 183 of 200 such runs **[measured]** (2027-01-01).
+
+Other search strategies are not worth it: replaying the calls of ten programs, circular first-fit inspects 2 to 11 blocks per
+call, while first-fit or best-fit from the start inspects 5 to 650 for about the same peak memory **[measured]** (2026-12-31).
+
 ## Size
 
 The new functions must not be much larger than the old ones, for two reasons:
@@ -75,8 +98,9 @@ The new functions must not be much larger than the old ones, for two reasons:
 | `printf` (`vfprintf.c`, `digits.s`, `sput.s`) | 1190 | 1368 | 98 | 100 |
 | All divisions | 334 | 320 | 0 | 0 |
 | `fgets`, `fputc` and `putc` | 256 | 232 | 0 | 0 |
+| `malloc`, `free` and `realloc` | 522 | 562 | 12 | 14 |
 
-`make libc-pdp11` fails if the sums are larger than a limit.
+`make libc-pdp11` fails if the sums are larger than a limit. `malloc` has its own limit, because nearly all programs have it.
 
 ## The order in the library
 

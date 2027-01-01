@@ -5,9 +5,12 @@ in the relevant doc) or rejected.
 
 ## 2.11BSD & Ports
 
-- **Ports repository & `iperf1nh`:** Create a separate repository for third-party
-  2.11BSD ports (design decision, 2027-01-01), starting with `iperf1nh` (a small
-  `iperf3`-like throughput and latency tool) to benchmark DEUNA.
+- **Ports repository & `iperf1nh`:** Create `2.11BSD-Ports` for programs that build
+  with `kb11cc` only (design decision, 2027-01-01), mostly small versions written
+  from scratch. First: `iperf1nh`, an `iperf3`-like tool to benchmark DEUNA.
+- **A later tape for ports:** Ship `kb11cc` on the installation tape, and add the
+  standard pieces that ports miss: `stddef.h`, `stdbool.h`, `memmove`, `atexit`,
+  `strtod`, and `bsearch` in `libc`; `_Bool` and designated initializers in `kb11cc`.
 - **Kernel hot paths:** Profile and optimize `fmove` and overlay switching
   (`ovhndlr`) without weakening any MMU/PDR checks.
 - **`libc`:** Evaluate optimizing `offtime` (13% of `ls -lR`), and decide

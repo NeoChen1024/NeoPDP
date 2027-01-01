@@ -85,9 +85,10 @@ check-rust:
 # for the build lock of cargo. -k runs the other jobs after a failure; -Otarget keeps
 # the output of each job together.
 BSD_TAPE = references/tuhs/Archive/Distributions/UCB/2BSD/2.11BSD-PL500/PL500.tap.bz2
-NEOKB11_TAPE = references/github/NeoChen1024/2.11BSD/releases/download/pl500-neokb11-2/2.11BSD-NeoKB11.tap.bz2
+# local.mk can name a newer tape that is not released yet.
+NEOKB11_TAPE ?= references/github/NeoChen1024/2.11BSD/releases/download/pl500-neokb11-2/2.11BSD-NeoKB11.tap.bz2
 ROWS_PDP10 = microcode diag-pdp10 its-boot
-ROWS_PDP11 = diag-pdp11 rt11-boot unix-boot bsd-boot bsd-ra92 bsd-net bsd-lines exec-pdp11
+ROWS_PDP11 = diag-pdp11 rt11-boot unix-boot bsd-boot bsd-ra92 bsd-net bsd-lines bsd-inodes exec-pdp11
 NEED_PDP10 = need-KS10_ITS_DISK
 NEED_PDP11 = need-KB11_XXDP need-KB11_RT11 need-KB11_UNIX $(BSD_TAPE) $(NEOKB11_TAPE)
 .PHONY: verify verify-pdp10 verify-pdp11 verify-build
@@ -97,7 +98,7 @@ verify: $(NEED_PDP10) $(NEED_PDP11) verify-build ## check and the rows of both m
 verify-pdp10: $(NEED_PDP10) verify-build ## check, microcode, diag-pdp10 and its-boot
 	+$(MAKE) -k -Otarget check $(ROWS_PDP10)
 
-verify-pdp11: $(NEED_PDP11) verify-build ## check, diag-pdp11, rt11-boot, unix-boot, bsd-boot, bsd-ra92, bsd-net, bsd-lines and exec-pdp11
+verify-pdp11: $(NEED_PDP11) verify-build ## check, diag-pdp11, rt11-boot, unix-boot, bsd-boot, bsd-ra92, bsd-net, bsd-lines, bsd-inodes and exec-pdp11
 	+$(MAKE) -k -Otarget check $(ROWS_PDP11)
 
 verify-build:

@@ -14,13 +14,14 @@ TIME = 1577836800  # of the files on a tape: 2020-01-01
 # The rate of the clock of 2.11BSD. It is above the speed of neokb11, so no file gets a date in the future, which `make` takes as
 # complete (docs/pdp11/architecture.md, "Time").
 MIPS = "100"
-# The commands to the console of the emulator, up to the first prompt.
-LOGIN = """disk 0 attach {disk}
+# The commands to the console of the emulator, up to the first prompt: of the single-user mode, and then of the multi-user mode.
+BOOT = """disk 0 attach {disk}
 {tape}boot disk 0
 expect ": " --steps 1000000000
 cty send "\\r" --when-quiet
 expect "\\r\\n# " --steps 3000000000
-cty send "\\x04"
+"""
+LOGIN = """cty send "\\x04"
 expect "login: " --steps 9000000000
 cty send "root\\r"
 expect "# " --steps 1000000000
@@ -61,17 +62,18 @@ def read_tape(path):
     return file
 
 
-def run(neokb11, disk, work, lines, files=None, results=None, keep=None, limit=None, links="data"):
+def run(neokb11, disk, work, lines, files=None, results=None, keep=None, limit=None, links="data", single=False):
     """2.11BSD does the commands on a copy of `disk`, in the new directory `work`. The result is the output.
 
     The directory `files` goes to /usr/b, where the commands run. The commands can write an archive to /dev/rmt0: its
     files go into the new directory `results`. `keep` is the name for the disk after the run.
     A run ends with an error after `limit` seconds. With `links` = "tar", a file of the archive can be a link to an absolute
-    name."""
+    name. With `single`, the commands run in the single-user mode, with /usr and /usr/src of an RA92."""
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
     copy_disk(disk, work / "system.dsk")
-    tape, script = "", commands(["PS1=ok:"])
+    tape, script = "", "" if single else LOGIN
+    script += commands(["PS1=ok:"] + ["mount /dev/ra0e /usr; mount /dev/ra0h /usr/src"] * single)
     if files:
         write_tape(work / "files.tap", archive(files))
         tape = "tape 0 mount files.tap\n"
@@ -79,7 +81,7 @@ def run(neokb11, disk, work, lines, files=None, results=None, keep=None, limit=N
     if results:
         script += "tape 0 mount new.tap --create\n"
     end = 'cty send "cd /; sync; sync; halt\\r"\nexpect "halting" --steps 9000000000\nquit\n'
-    (work / "script").write_text(LOGIN.format(disk="system.dsk", tape=tape) + script + commands(lines) + end)
+    (work / "script").write_text(BOOT.format(disk="system.dsk", tape=tape) + script + commands(lines) + end)
     command = [neokb11, "--no-control", "--mips", MIPS, "--script", "script"]
     try:
         r = subprocess.run(command, cwd=work, stdin=subprocess.DEVNULL, capture_output=True, timeout=limit)

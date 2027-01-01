@@ -127,6 +127,7 @@ command line or in gitignored `local.mk`:
 | `KB11_XXDP` | RL01 image of XXDP+ |
 | `KB11_RT11` | RK05 image of RT-11 |
 | `KB11_UNIX` | RK05 image of Unix V5 |
+| `NEOKB11_TAPE` | Optional: an installation tape of 2.11BSD in place of the released one |
 
 2.11BSD tests need no local images: `make references` downloads the TUHS
 distribution tape and the NeoKB11 release tape from
@@ -136,7 +137,8 @@ Key verification rules:
 
 - `make -j verify` runs `verify-pdp10` (`check`, `microcode`, `diag-pdp10`,
   `its-boot`) and `verify-pdp11` (`check`, `diag-pdp11`, `rt11-boot`,
-  `unix-boot`, `bsd-boot`, `bsd-ra92`, `bsd-net`, `bsd-lines`, `exec-pdp11`).
+  `unix-boot`, `bsd-boot`, `bsd-ra92`, `bsd-net`, `bsd-lines`, `bsd-inodes`,
+  `exec-pdp11`).
   Commit messages may name these umbrella targets instead of listing each row.
 - `make check` runs formatting, lints, unit tests, generated-file checks, and
   short random oracle comparisons. Without built oracles (`make oracle-pdp10`,

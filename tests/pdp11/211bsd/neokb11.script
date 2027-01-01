@@ -1,7 +1,9 @@
 # The second part of install-ra92.script for the tape of https://github.com/NeoChen1024/2.11BSD. Its system is complete: it has the
-# kernel, the device files and the files of /etc for this machine. The clock starts after the last date on the tape, for `make`.
+# kernel, the device files and the files of /etc for this machine. The clock must start after the last date on the tape: `make`
+# does not build a target again if its date is later than now. A new tape needs a new date here, and the command with `find` stops
+# the installation without it.
 # Without -n, `date` looks for a time daemon in the network. An error of fsck is a question, for which the script has no answer.
-cty send "PS1=ok:; date -n 2701010100; disklabel -r -B ra0 ra92\r"
+cty send "PS1=ok:; date -n 2701030000; disklabel -r -B ra0 ra92\r"
 expect "\r\nok:" --steps 1000000000
 cty send "for i in d e f h; do newfs ra0$i || echo failed; done; echo status $?\r"
 expect "\r\nstatus 0\r\nok:" --steps 1000000000
@@ -12,6 +14,8 @@ expect "\r\nstatus 0\r\nok:" --steps 5000000000
 cty send "cd src; mt -f /dev/rmt12 fsf; tar xpbf 20 /dev/rmt12; echo status $?\r"
 expect "\r\nstatus 0\r\nok:" --steps 5000000000
 cty send "mt rew; mt -f /dev/rmt12 fsf 8; tar xpbf 20 /dev/rmt12; echo status $?\r"
+expect "\r\nstatus 0\r\nok:" --steps 5000000000
+cty send "date >/tmp/now; test -z \"`find / -newer /tmp/now ! -type c -print | sed 1q`\"; echo status $?; rm /tmp/now\r"
 expect "\r\nstatus 0\r\nok:" --steps 5000000000
 cty send "cd /; chmod 755 / /usr /usr/src /usr/src/sys; sync; umount /dev/ra0h; umount /dev/ra0f; umount /dev/ra0e\r"
 expect "\r\nok:" --steps 1000000000

@@ -2,7 +2,7 @@
 
 ##@ NeoKB11 (KB11_XXDP=, KB11_RT11=, KB11_UNIX= or local.mk)
 
-.PHONY: perf-pdp11 perf-core-pdp11 diag-pdp11 rt11-boot unix-boot bsd-install bsd-boot bsd-ra92 bsd-net bsd-net-slip bsd-net-deuna bsd-lines
+.PHONY: perf-pdp11 perf-core-pdp11 diag-pdp11 rt11-boot unix-boot bsd-install bsd-boot bsd-ra92 bsd-net bsd-net-slip bsd-net-deuna bsd-lines bsd-inodes
 diag-pdp11: need-KB11_XXDP ## The DEC diagnostics, from XXDP+
 	cd emu && KB11_XXDP=$(abspath $(KB11_XXDP)) $(TEST) -p kb11-machine --test diag -- --nocapture
 
@@ -76,6 +76,9 @@ bsd-net-slip bsd-net-deuna: bsd-net-%: $(BSD)/net.dsk neokb11
 
 bsd-lines: $(BSD)/net.dsk neokb11 ## A login on each of the 8 lines of the DZ11 in 2.11BSD
 	$(NICE) $(PYTHON) tests/pdp11/211bsd/lines.py $(BIN)/neokb11 $< $(OUT)/211bsd-lines
+
+bsd-inodes: $(BSD)/net.dsk neokb11 ## The kernel of 2.11BSD opens the right files when its numbers of inodes start again
+	$(NICE) $(PYTHON) tests/pdp11/211bsd/inodes.py $(BIN)/neokb11 $< $(OUT)/211bsd-inodes
 
 # The benchmarks, with the compiler of 2.11BSD, with kb11cc and with GCC (docs/pdp11/benchmarks.md). GCC needs some
 # minutes, one time. BENCH_OPTIONS are options of neokb11.

@@ -18,6 +18,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from guest import copy_disk
 from net import login
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "common"))
@@ -106,7 +107,7 @@ def main():
     shutil.rmtree(where, ignore_errors=True)
     where.mkdir(parents=True)
     (where / "bsd.toml").write_text('[disk.0]\nimage = "system.dsk"\n[boot]\ndevice = "disk"\nunit = 0\n')
-    shutil.copyfile(disk, where / "system.dsk")
+    copy_disk(disk, where / "system.dsk")
     bsd = Live(neokb11, where, "bsd.toml")
     try:
         bsd.wait()

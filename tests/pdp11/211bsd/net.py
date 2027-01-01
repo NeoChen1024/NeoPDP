@@ -17,6 +17,8 @@ import sys
 import threading
 from pathlib import Path
 
+from guest import copy_disk
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "common"))
 
 from live import TIMEOUT, Live, fail, free_port, read_until  # noqa: E402
@@ -37,7 +39,7 @@ ECHO, SUPPRESS_GO_AHEAD = 1, 3
 
 def login(bsd):
     """Boots, and logs in on the console."""
-    bsd.expect("Boot from xp(0,0,0) at 0176700")
+    bsd.expect("Boot from ")
     bsd.expect(": ")
     bsd.type("\\r", "\n# ")
     bsd.type("\\x04", "\nlogin: ")
@@ -146,10 +148,9 @@ def main():
     ports = {name: free_port() for name in SERVICES}
     forward = "".join(f"{ports[k]} = {p}\n" for k, p in SERVICES.items())
     (where / "bsd.toml").write_text(
-        '[disk.0]\nimage = "system.dsk"\n[boot]\ndevice = "disk"\nunit = 0\n'
-        f"[{interface}]\n[{interface}.forward]\n{forward}"
+        '[disk.0]\nimage = "system.dsk"\n[boot]\ndevice = "disk"\nunit = 0\n' f"[{interface}]\n[{interface}.forward]\n{forward}"
     )
-    shutil.copyfile(disk, where / "system.dsk")
+    copy_disk(disk, where / "system.dsk")
     bsd = Live(neokb11, where, "bsd.toml")
     try:
         bsd.wait()

@@ -1,0 +1,190 @@
+# Installs 2.11BSD, patch level 500, from an installation tape on a new RA92, up to the first prompt of the new system. ra92.script
+# comes behind it. The steps are those of install.script, which is for an RP06. The partitions are those of the RA92 in
+# /etc/disktab: a for /, b for the swap area, d for /home, e for /usr, f for /usr/spool, and h for /usr/src. The partition g is
+# over d, e and f.
+disk 0 attach new.dsk --create --type ra92
+tape 0 mount install.tap --ro
+boot tape
+expect "Boot from tm(0,0,0) at 0172522" --steps 100000000
+expect ": " --steps 100000000
+# The disk label. The program gets the geometry from the controller. It loses a character that comes before its question, so each
+# one waits.
+cty send "tm(0,1)\r" --when-quiet
+expect "Disk? " --steps 1000000000
+cty send "ra(0,0)\r" --when-quiet
+expect "Proceed? [y/n]" --steps 100000000
+cty send "y" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "m" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "p" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "n" --when-quiet
+expect "]? " --steps 100000000
+cty send "8\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "s" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "a" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "t" --when-quiet
+expect "]: " --steps 100000000
+cty send "2.11BSD\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "o" --when-quiet
+expect "]: " --steps 100000000
+cty send "0\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "s" --when-quiet
+expect "]: " --steps 100000000
+cty send "15884\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "q" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "s" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "b" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "t" --when-quiet
+expect "]: " --steps 100000000
+cty send "swap\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "o" --when-quiet
+expect "]: " --steps 100000000
+cty send "15884\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "s" --when-quiet
+expect "]: " --steps 100000000
+cty send "16720\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "q" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "s" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "d" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "t" --when-quiet
+expect "]: " --steps 100000000
+cty send "2.11BSD\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "o" --when-quiet
+expect "]: " --steps 100000000
+cty send "32604\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "s" --when-quiet
+expect "]: " --steps 100000000
+cty send "227136\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "q" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "s" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "e" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "t" --when-quiet
+expect "]: " --steps 100000000
+cty send "2.11BSD\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "o" --when-quiet
+expect "]: " --steps 100000000
+cty send "259740\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "s" --when-quiet
+expect "]: " --steps 100000000
+cty send "409600\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "q" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "s" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "f" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "t" --when-quiet
+expect "]: " --steps 100000000
+cty send "2.11BSD\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "o" --when-quiet
+expect "]: " --steps 100000000
+cty send "669340\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "s" --when-quiet
+expect "]: " --steps 100000000
+cty send "182464\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "q" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "s" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "h" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "t" --when-quiet
+expect "]: " --steps 100000000
+cty send "2.11BSD\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "o" --when-quiet
+expect "]: " --steps 100000000
+cty send "851804\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "s" --when-quiet
+expect "]: " --steps 100000000
+cty send "2089147\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "q" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "q" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "m" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "n" --when-quiet
+expect "]: " --steps 100000000
+cty send "ra92\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "l" --when-quiet
+expect "]: " --steps 100000000
+cty send "PL500\r" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "q" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "q" --when-quiet
+expect "q(uit)? " --steps 100000000
+cty send "d" --when-quiet
+expect "sectors/track: 73" --steps 1000000000
+expect "a: 15884 0  2.11BSD " --steps 100000000
+expect "b: 16720 15884  swap " --steps 100000000
+expect "d: 227136 32604  2.11BSD " --steps 100000000
+expect "e: 409600 259740  2.11BSD " --steps 100000000
+expect "f: 182464 669340  2.11BSD " --steps 100000000
+expect "h: 2089147 851804  2.11BSD " --steps 100000000
+expect "q(uit)? " --steps 100000000
+cty send "w" --when-quiet
+expect "q(uit)? " --steps 1000000000
+cty send "q" --when-quiet
+# The file system of /, with the default sizes, and its contents.
+expect "Boot from tm(0,0,1) at 0172522" --steps 1000000000
+expect ": " --steps 100000000
+cty send "tm(0,2)\r" --when-quiet
+expect "file system: " --steps 1000000000
+cty send "ra(0,0)\r" --when-quiet
+expect "file sys size [7942]: " --steps 100000000
+cty send "\r" --when-quiet
+expect "bytes per inode [4096]: " --steps 100000000
+cty send "\r" --when-quiet
+expect "(m; 2 default): " --steps 100000000
+cty send "\r" --when-quiet
+expect " default): " --steps 100000000
+cty send "\r" --when-quiet
+expect "Boot from tm(0,0,2) at 0172522" --steps 1000000000
+expect ": " --steps 100000000
+cty send "tm(0,3)\r" --when-quiet
+expect "Tape? " --steps 1000000000
+cty send "tm(0,5)\r" --when-quiet
+expect "Disk? " --steps 100000000
+cty send "ra(0,0)\r" --when-quiet
+expect "Last chance before scribbling on disk. " --steps 100000000
+cty send "\r" --when-quiet
+expect "End of tape" --steps 1000000000
+# The new system
+expect "Boot from tm(0,0,3) at 0172522" --steps 1000000000
+expect ": " --steps 100000000
+cty send "ra(0,0)unix\r" --when-quiet
+expect "\r\n# " --steps 1000000000

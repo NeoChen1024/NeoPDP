@@ -38,6 +38,11 @@ def archive(directory):
     return data.getvalue()
 
 
+def copy_disk(disk, to):
+    """A copy of the image of a disk that keeps its holes: an RA92 has 1.5 GB, and most of it is empty."""
+    subprocess.run(["cp", "--reflink=auto", "--sparse=always", "--no-preserve=mode", disk, to], check=True)
+
+
 def write_tape(path, data):
     data += bytes(-len(data) % RECORD)
     size = struct.pack("<I", RECORD)
@@ -62,7 +67,7 @@ def run(neokb11, disk, work, lines, files=None, results=None, keep=None, limit=N
     name."""
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
-    shutil.copyfile(disk, work / "system.dsk")
+    copy_disk(disk, work / "system.dsk")
     tape, script = "", commands(["PS1=ok:"])
     if files:
         write_tape(work / "files.tap", archive(files))
@@ -102,7 +107,9 @@ def run(neokb11, disk, work, lines, files=None, results=None, keep=None, limit=N
 def root(neokb11, disk, directory):
     """The files of 2.11BSD that neokb11-exec needs, in the new directory `directory`."""
     # /usr/include/sys is a link to /sys/h, and /sys one to /usr/src/sys.
-    sources = "man/man1 lib/libc usr.lib/libom " + " ".join(f"sys/{d}" for d in "h pdp pdpif pdpuba net netinet netns netimp".split())
+    sources = "man/man1 lib/libc usr.lib/libom " + " ".join(
+        f"sys/{d}" for d in "h pdp pdpif pdpuba net netinet netns netimp".split()
+    )
     names = "bin lib sbin etc usr/bin usr/ucb usr/lib usr/include usr/libexec usr/share usr/local usr/sbin usr/new usr/libdata usr/dict sys"
     # A line for the terminal of 2.11BSD has less than 256 characters.
     lines = ["cd /", f"n='{names}'", f'for i in {sources}; do n=\\"$n usr/src/$i\\"; done', "tar cf /dev/rmt0 $n"]

@@ -105,6 +105,22 @@ The [2.11BSD repository](https://github.com/NeoChen1024/2.11BSD) is the primary 
 
 `tests/pdp11/211bsd/install.script` follows *Installing and Operating 2.11BSD on the PDP-11* (November 2026, chapter 2), using the standard RP06 partition layout. `original.script` and `neokb11.script` do the rest for each tape, up to `fsck`. Running the script for the distribution on SIMH produces identical file contents **[measured]** (2026-12-27), differing only in timestamps and unused directory-entry padding bytes.
 
+`install-ra92.script` does the same for an RA92 on the UDA50, with the partitions of the RA92 in `/etc/disktab`:
+
+| Partition | Use | Blocks |
+|---|---|---|
+| `a` | `/` | 15,884 |
+| `b` | Swap area | 16,720 |
+| `d` | `/home` | 227,136 |
+| `e` | `/usr` | 409,600 |
+| `f` | `/usr/spool` | 182,464 |
+| `h` | `/usr/src` | 2,089,147 |
+
+- The partition `g` is over `d`, `e` and `f`. So a system uses `g` or these three, but not both.
+- The standalone `disklabel` of the tape writes the first label, because it asks the controller for the geometry. The `ra` driver gives a disk without a label one partition `a` for all blocks. It then refuses a label with a smaller `a`.
+- `newfs` limits the partition `h` to 65,488 inodes. `fsck` completes on it, but `icheck` ends with a memory fault, on SIMH too **[measured]** (2027-01-01).
+- `make bsd-ra92` uses this script for the tape of the distribution. `ra92.script` is its second part. The counts of `fsck` and `df` are those of the same script on SIMH **[measured]** (2027-01-01).
+
 The kernel enables a 1 MiB RAM disk for `/tmp` so compiler temporary files stay in memory. `/etc/rc` recreates the filesystem on every boot. A kernel build uses at most 223 KiB of `/tmp`. If total RAM is too small (such as `--memory 1024`), the kernel prints `ram: nospace` and falls back to the root filesystem. At 1472 KiB and 1600 KiB, the RAM disk leaves too little free RAM for userspace and boot fails; use either at most 1280 KiB or at least 2048 KiB.
 
 `/etc/hosts.allow` of `net.dsk` permits connections from the host gateway only. Its name server file is `/etc/resolv.conf.dist`, because the stock file queries public DNS servers and tests run offline. Rename it to `/etc/resolv.conf` to enable external DNS resolution.
@@ -193,6 +209,7 @@ Verification follows the same three-pillar approach as NeoKS10 ([`verification.m
 | `make unix-boot` | Scripted Unix V5 sessions on `neokb11`: assembler, sort, editor, clock, floating-point BASIC, self-hosted kernel build and boot, and a TM11 `tp` tape build |
 | `make bsd-install` | Scripted installation of 2.11BSD for NeoKB11 from its tape onto an RP06 |
 | `make bsd-boot` | Scripted 2.11BSD session on `neokb11`: C compiler, creating and checking a filesystem on an RP07 and on an RA92, starting `GENERIC` from the RA92, writing two tapes, and booting from the first tape |
+| `make bsd-ra92` | Installs the distribution from its tape onto an RA92 as the root disk, with 6 partitions, and starts it from there. The original driver `ra` does the work |
 | `make bsd-lines` | Connects 8 concurrent Telnet clients across all DZ11 lines in 2.11BSD (`--pace normal`), verifying echo, file round-trips, and clean session teardown on disconnect |
 | `make bsd-net` | Exercises 2.11BSD TCP/IP over both SLIP and DEUNA (`--pace normal`): FINGER, echo server, inbound TELNET and FTP from the host, and outbound TELNET to the host |
 | `make oracle-pdp11` | Fetches SIMH at the commit in `oracle/simh-pdp11.pin` and builds it with the trace patch |

@@ -208,7 +208,7 @@ class Bench:
         work = self.out / "run"
         shutil.rmtree(work, ignore_errors=True)
         work.mkdir()
-        shutil.copyfile(self.out / "bench.dsk", work / "bench.dsk")
+        guest.copy_disk(self.out / "bench.dsk", work / "bench.dsk")
         command = [self.neokb11, "--no-control", "--pace", "normal", "--script", self.out / "bench.script", *options]
         with open(work / "out", "wb") as out:
             r = subprocess.run(command, cwd=work, stdin=subprocess.DEVNULL, stdout=out)

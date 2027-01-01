@@ -1,0 +1,54 @@
+# The second part of install-ra92.script for the tape of the distribution (make bsd-ra92), and then a start from the new disk. The
+# results of fsck, and the numbers of the session, are those of the same steps on SIMH.
+cty send "PS1=ok:; date 2701010100; disklabel -r -B ra0 ra92\r"
+expect "\r\nok:" --steps 1000000000
+cty send "cd /dev; rm *mt*; ./MAKEDEV tm0; sync; cd /\r"
+expect "\r\nok:" --steps 1000000000
+cty send "for i in d e f h; do newfs ra0$i; done\r"
+expect "isize = 28384\r\n" --steps 1000000000
+expect "isize = 51200\r\n" --steps 1000000000
+expect "isize = 22800\r\n" --steps 1000000000
+expect "isize = 65488\r\n" --steps 1000000000
+expect "ok:" --steps 1000000000
+cty send "umask 22; mount /dev/ra0e /usr; mkdir /home /usr/spool /usr/src; mount /dev/ra0f /usr/spool; mount /dev/ra0h /usr/src; cd /usr\r"
+expect "\r\nok:" --steps 1000000000
+cty send "mt rew; mt -f /dev/rmt12 fsf 6; tar xpbf 20 /dev/rmt12; echo status $?\r"
+expect "\r\nstatus 0\r\nok:" --steps 5000000000
+cty send "cd src; mt -f /dev/rmt12 fsf; tar xpbf 20 /dev/rmt12; echo status $?\r"
+expect "\r\nstatus 0\r\nok:" --steps 5000000000
+cty send "mt rew; mt -f /dev/rmt12 fsf 8; tar xpbf 20 /dev/rmt12; echo status $?\r"
+expect "\r\nstatus 0\r\nok:" --steps 5000000000
+cty send "cd /; chmod 755 / /usr /usr/src /usr/src/sys; sync; umount /dev/ra0h /dev/ra0f; umount /dev/ra0e\r"
+expect "\r\nok:" --steps 1000000000
+cty send "for i in d e f h; do fsck -t /tmp/f /dev/rra0$i; done\r"
+expect "\r\n2 files, 2 used, 111790 free\r\n" --steps 5000000000
+expect "\r\n3894 files, 32892 used, 168706 free\r\n" --steps 5000000000
+expect "\r\n39 files, 32 used, 89773 free\r\n" --steps 5000000000
+expect "\r\n7002 files, 35343 used, 1005135 free\r\n" --steps 5000000000
+expect "ok:" --steps 1000000000
+cty send "cd /etc; (echo /dev/ra0a / ufs rw 1 1; echo /dev/ra0b none swap sw 0 0; echo /dev/ra0e /usr ufs rw 1 2) > fstab\r"
+expect "\r\nok:" --steps 1000000000
+cty send "for i in 'd /home' 'f /usr/spool' 'h /usr/src'; do echo /dev/ra0$i ufs rw 1 2; done >> fstab; cat fstab; sync; halt\r"
+expect "halting" --steps 1000000000
+boot disk 0
+expect "Boot from ra(0,0,0) at 0172150" --steps 100000000
+expect ": " --steps 100000000
+cty send "\r" --when-quiet
+expect "\r\n# " --steps 3000000000
+cty send "\x04"
+expect "login: " --steps 3000000000
+cty send "root\r"
+expect "# " --steps 500000000
+cty send "PS1=ok:; cd /usr/src/bin; cc -O -o /home/ls.new ls/*.c; sum /home/ls.new; size /home/ls.new\r"
+expect "\r\n25632    34\r\n" --steps 1000000000
+expect "\r\n21372   1698    7922    30992   7910\r\n" --steps 100000000
+expect "ok:" --steps 100000000
+cty send "tar cf - . | (cd /home; tar xf -); cat /home/*/*.c | sum; df\r"
+expect "\r\n28693  1509\r\n" --steps 3000000000
+expect "ra0e      201598    32897   168701 " --steps 1000000000
+expect "ra0d      111792     2592   109200 " --steps 1000000000
+expect "ra0h     1040478    35364  1005114 " --steps 1000000000
+expect "ok:" --steps 1000000000
+cty send "cd /; sync; halt\r"
+expect "halting" --steps 1000000000
+quit

@@ -2,7 +2,7 @@
 
 ##@ NeoKB11 (KB11_XXDP=, KB11_RT11=, KB11_UNIX= or local.mk)
 
-.PHONY: perf-pdp11 perf-core-pdp11 diag-pdp11 rt11-boot unix-boot bsd-install bsd-boot bsd-net bsd-net-slip bsd-net-deuna bsd-lines
+.PHONY: perf-pdp11 perf-core-pdp11 diag-pdp11 rt11-boot unix-boot bsd-install bsd-boot bsd-ra92 bsd-net bsd-net-slip bsd-net-deuna bsd-lines
 diag-pdp11: need-KB11_XXDP ## The DEC diagnostics, from XXDP+
 	cd emu && KB11_XXDP=$(abspath $(KB11_XXDP)) $(TEST) -p kb11-machine --test diag -- --nocapture
 
@@ -32,20 +32,26 @@ unix-boot: need-KB11_UNIX neokb11 ## Unix V5: a session, BASIC, a new kernel, an
 BSD = $(OUT)/211bsd-install
 bsd-install: $(BSD)/net.dsk ## 2.11BSD for this machine from its installation tape: build/211bsd-install/net.dsk
 
-# $(call bsd-tape,TAPE): the disk from this tape, with the scripts of the rule
+# $(call bsd-tape,TAPE,DIR): new.dsk in this directory from this tape, with the scripts of the rule
 define bsd-tape
-	rm -rf $(@:.dsk=) && mkdir -p $(@:.dsk=)
-	bzip2 -dc $(1) >$(@:.dsk=)/install.tap
-	cat $(filter %.script,$^) >$(@:.dsk=)/script
-	cd $(@:.dsk=) && $(NICE) $(BIN)/neokb11 --no-control --script script </dev/null >output 2>&1 || \
-	    { tail -n 5 output; echo "the installation failed, see $(@:.dsk=)/output" >&2; exit 1; }
-	mv $(@:.dsk=)/new.dsk $@ && rm $(@:.dsk=)/install.tap
+	rm -rf $(2) && mkdir -p $(2)
+	bzip2 -dc $(1) >$(2)/install.tap
+	cat $(filter %.script,$^) >$(2)/script
+	cd $(2) && $(NICE) $(BIN)/neokb11 --no-control --script script </dev/null >output 2>&1 || \
+	    { tail -n 5 output; echo "the installation failed, see $(2)/output" >&2; exit 1; }
+	rm $(2)/install.tap
 endef
 BSD_SCRIPT = tests/pdp11/211bsd
 $(BSD)/system.dsk: $(BSD_SCRIPT)/install.script $(BSD_SCRIPT)/original.script $(BSD_TAPE) | neokb11
-	$(call bsd-tape,$(BSD_TAPE))
+	$(call bsd-tape,$(BSD_TAPE),$(@:.dsk=))
+	mv $(@:.dsk=)/new.dsk $@
 $(BSD)/net.dsk: $(BSD_SCRIPT)/install.script $(BSD_SCRIPT)/neokb11.script $(NEOKB11_TAPE) | neokb11
-	$(call bsd-tape,$(NEOKB11_TAPE))
+	$(call bsd-tape,$(NEOKB11_TAPE),$(@:.dsk=))
+	mv $(@:.dsk=)/new.dsk $@
+
+bsd-ra92: $(BSD_SCRIPT)/install-ra92.script $(BSD_SCRIPT)/ra92.script $(BSD_TAPE) neokb11 ## 2.11BSD of the distribution on an RA92: the installation, and a start from it
+	$(call bsd-tape,$(BSD_TAPE),$(OUT)/211bsd-ra92)
+	rm $(OUT)/211bsd-ra92/new.dsk
 
 bsd-boot: $(BSD)/system.dsk neokb11 ## 2.11BSD from an RP06: a compiler, a new RP07, a new RA92, and tapes
 	$(call sessions,$(BSD)/system.dsk,$(OUT)/211bsd,$(addprefix tests/pdp11/211bsd/,session.script mscp.script tape.script))

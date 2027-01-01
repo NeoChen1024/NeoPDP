@@ -202,7 +202,7 @@ release of this tape.
   after one build of the test programs. It continues after a failure and prints the
   output of each job together. `make verify-pdp10` is `check`, `microcode`,
   `diag-pdp10` and `its-boot`; `make verify-pdp11` is `check`, `diag-pdp11`,
-  `rt11-boot`, `unix-boot`, `bsd-boot`, `bsd-net`, `bsd-lines` and `exec-pdp11`. A commit message can name them in place of
+  `rt11-boot`, `unix-boot`, `bsd-boot`, `bsd-ra92`, `bsd-net`, `bsd-lines` and `exec-pdp11`. A commit message can name them in place of
   their rows.
 - `make check` is: format, lint, unit tests, a check that the generated
   files are current, and short random runs against the reference emulators.

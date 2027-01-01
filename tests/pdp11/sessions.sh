@@ -19,7 +19,7 @@ fail() { echo "$*" >&2; exit 1; }
 # run DIR SCRIPT [OPTION]
 run() (
     mkdir "$1"
-    cp "$image" "$1/system.dsk"
+    cp --reflink=auto --sparse=always "$image" "$1/system.dsk"
     chmod u+w "$1/system.dsk"
     script=$(realpath "$2")
     cd "$1"

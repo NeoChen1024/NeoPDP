@@ -189,8 +189,6 @@ impl Test {
         self.send(opcode, unit, parameters);
         let sent = self.command.wrapping_sub(1) % COMMANDS;
         assert_eq!(self.get(IP), 0);
-        assert_eq!(self.answer(), None, "the command takes time");
-        self.wait(200);
         let ring = self.words(COMMAND_RING + 4 * sent, 2);
         assert_eq!(ring[1], FLAG, "the port gives the command back");
         let words = self.answer().unwrap()[2..].to_vec();
@@ -470,24 +468,54 @@ fn interrupts() {
     t.put(SA, 1);
     t.wait(200);
     assert!(!taken(&mut t), "the end of step 4");
-    // The ring of the responses gets its first one: an interrupt, and the word before the ring.
+    // The ring of the responses gets its first one: an interrupt, and the word before the ring. The
+    // program has 20 ms to take the response without it.
     t.send(SET_CONTROLLER, 0, &[0, 0]);
     t.send(GET_COMMAND_STATUS, 1, &[0]);
     t.get(IP);
-    t.wait(150);
+    t.wait(19_900);
+    assert!(!taken(&mut t));
+    assert_eq!(indicators(&t), [false; 2]);
+    t.wait(200);
     assert!(taken(&mut t));
     assert_eq!(indicators(&t), [false, true]);
     t.set_words(RINGS - 2, &[0]);
-    // The second one comes while the program has not taken the first.
-    t.wait(200);
+    t.wait(50_000);
     assert!(!taken(&mut t));
-    assert_eq!(t.words(RINGS - 4, 2), [0, 0]);
     assert!(t.answer().is_some() && t.answer().is_some());
-    // Without the flag in the descriptor, no interrupt comes.
-    t.set_words(RINGS + 2, &[OWN]);
+    // The program takes the responses: no interrupt.
+    for _ in 0..2 {
+        t.send(GET_COMMAND_STATUS, 1, &[0]);
+    }
+    t.get(IP);
+    assert!(t.answer().is_some() && t.answer().is_some());
+    t.wait(50_000);
+    assert!(!taken(&mut t));
+    assert_eq!(indicators(&t), [false; 2]);
+    // It takes only the first one.
+    for _ in 0..2 {
+        t.send(GET_COMMAND_STATUS, 1, &[0]);
+    }
+    t.get(IP);
+    assert!(t.answer().is_some());
+    t.wait(20_100);
+    assert!(taken(&mut t) && t.answer().is_some());
+    t.set_words(RINGS - 2, &[0]);
+    // The time for a later response starts again.
+    t.order(GET_COMMAND_STATUS, 1, &[0]);
+    t.wait(15_000);
     t.send(GET_COMMAND_STATUS, 1, &[0]);
     t.get(IP);
-    t.wait(200);
+    t.wait(15_000);
+    assert!(!taken(&mut t));
+    t.wait(5_100);
+    assert!(taken(&mut t) && t.answer().is_some());
+    t.set_words(RINGS - 2, &[0]);
+    // Without the flag in the descriptor, no interrupt comes.
+    t.set_words(RINGS + 4 * t.response + 2, &[OWN]);
+    t.send(GET_COMMAND_STATUS, 1, &[0]);
+    t.get(IP);
+    t.wait(50_000);
     assert!(!taken(&mut t) && t.answer().is_some());
     // A full ring of commands with the flag: the port takes the first one.
     for _ in 0..COMMANDS {
@@ -497,17 +525,18 @@ fn interrupts() {
         t.set_words(COMMAND_RING + 4 * n + 2, &[OWN | FLAG]);
     }
     t.get(IP);
-    t.wait(150);
     assert!(taken(&mut t));
-    assert_eq!(indicators(&t), [true, true]);
+    assert_eq!(indicators(&t), [true, false]);
     t.set_words(RINGS - 4, &[0]);
     // There are two places for responses. The port waits for more, and needs no read of IP then.
     t.wait(1000);
+    assert!(t.answer().is_some() && t.answer().is_some());
+    assert_eq!(t.answer(), None);
+    t.wait(200);
+    assert!(t.answer().is_some() && t.answer().is_some());
+    t.wait(50_000);
     assert!(!taken(&mut t));
-    assert!(t.answer().is_some() && t.answer().is_some());
-    t.wait(400);
-    assert!(t.answer().is_some() && t.answer().is_some());
-    assert_eq!(t.words(RINGS - 4, 1), [0], "only one transition from full");
+    assert_eq!(indicators(&t), [false; 2], "only one transition from full");
 }
 
 /// Which of the two words before the rings tell of an interrupt: for the commands, and for the responses.

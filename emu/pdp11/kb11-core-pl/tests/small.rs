@@ -12,13 +12,17 @@ use std::fs::File;
 use kb11_core_pl::regmap::core as map;
 use kb11_core_pl::{DESIGN, Marks, Panel, Watch};
 use kb11_machine::devregs::{QUIET, dl11, kw11l, rh11, rk11, tm11, uda50};
-use kb11_machine::{Cpu, DiskType, DriveType, Memory, Observer, State};
+use kb11_machine::{Cpu, DiskType, DriveType, Memory, MscpType, Observer, State};
 use kb11_panel::table;
 use pair::Pair;
 
 const SAVE: u16 = 0o1200;
 const HANDLERS: u16 = 0o2000;
 const MAIN: u16 = 0o3000;
+/// The two rings of the UDA50 with one entry each, a response and a command.
+const RINGS: u16 = 0o7010;
+const RESPONSE: u16 = 0o7104;
+const COMMAND: u16 = 0o7204;
 const BUFFER: u16 = 0o20000;
 const BUFFER_BYTES: u16 = 0o20000;
 
@@ -50,7 +54,7 @@ impl Random {
     }
 }
 
-/// The low 16 bits of an address of the I/O page.
+/// The low 16 bits of an address.
 fn io(address: u32) -> u16 {
     address as u16
 }
@@ -74,6 +78,33 @@ fn identity(code: &mut Vec<u16>) {
     }
 }
 
+/// A command for the UDA50. Its work is done after the read of IP.
+fn mscp(code: &mut Vec<u16>, opcode: u16, count: u16, buffer: u16, block: u16) {
+    for (at, word) in [(8, opcode), (12, count), (16, buffer), (28, block)] {
+        put(code, u32::from(COMMAND + at), word);
+    }
+    for at in [RINGS + 2, RINGS + 6] {
+        put(code, u32::from(at), 0o140000);
+    }
+    code.extend([0o005737, io(uda50::IP)]);
+}
+
+/// The initialization of the UDA50, with the vector 154, and its unit 2 goes online.
+fn mscp_start(code: &mut Vec<u16>) {
+    put(code, uda50::IP, 0);
+    let words = [0o100000 | (0o154 / 4), RINGS, 0, 1];
+    for (step, word) in words.into_iter().enumerate() {
+        // BIT #step,@#SA; BEQ .-6
+        code.extend([0o032737, 0o4000 << step, io(uda50::SA), 0o001774]);
+        put(code, uda50::SA, word);
+    }
+    for (at, word) in [(RINGS, RESPONSE), (RINGS + 4, COMMAND), (COMMAND - 4, 60)] {
+        put(code, u32::from(at), word);
+    }
+    put(code, u32::from(COMMAND + 4), 2);
+    mscp(code, 0o11, 0, 0, 0);
+}
+
 fn program(rng: &mut Random) -> Vec<u16> {
     let mut memory = vec![0; 0o100000 / 2];
     for word in &mut memory[usize::from(BUFFER) / 2..] {
@@ -82,8 +113,8 @@ fn program(rng: &mut Random) -> Vec<u16> {
     // The vectors: each handler counts, looks at some registers, and returns.
     let mut at = HANDLERS;
     let vectors = [
-        0o4, 0o10, 0o14, 0o20, 0o24, 0o30, 0o34, 0o60, 0o64, 0o100, 0o120, 0o220, 0o224, 0o240,
-        0o244, 0o250, 0o254,
+        0o4, 0o10, 0o14, 0o20, 0o24, 0o30, 0o34, 0o60, 0o64, 0o100, 0o120, 0o154, 0o220, 0o224,
+        0o240, 0o244, 0o250, 0o254,
     ];
     for (n, vector) in vectors.into_iter().enumerate() {
         let mut code = vec![0o005237, SAVE + 0o100 + 2 * n as u16];
@@ -113,13 +144,15 @@ fn program(rng: &mut Random) -> Vec<u16> {
         put(&mut code, 0o17_772_516, rng.pick(&[0, 0o20]));
         put(&mut code, 0o17_777_572, 1);
     }
+    put(&mut code, rh11::CS2, 1);
     put(&mut code, rh11::CS1, 0o21);
     put(&mut code, rh11::OF, 0o10000);
+    mscp_start(&mut code);
     let first = MAIN + 2 * code.len() as u16;
     while code.len() < 700 {
         let quiet = QUIET[rng.below(QUIET.len() as u64) as usize].0;
         let word = rng.word();
-        match rng.below(30) {
+        match rng.below(34) {
             0..=2 => code.extend([0o013737, io(quiet), SAVE + 4]),
             3 => code.extend([0o123737, io(quiet) + 1, SAVE + 4]),
             // A transfer uses these registers at its end, and must not go into the program.
@@ -147,7 +180,7 @@ fn program(rng: &mut Random) -> Vec<u16> {
                 put(&mut code, rk11::RKCS, rng.pick(&[0o105, 0o105, 0o103, 0o5]));
             }
             8..=9 => {
-                put(&mut code, rh11::CS2, 0);
+                put(&mut code, rh11::CS2, 1);
                 put(
                     &mut code,
                     rh11::WC,
@@ -159,6 +192,15 @@ fn program(rng: &mut Random) -> Vec<u16> {
                 put(&mut code, rh11::DC, rng.below(4) as u16);
                 put(&mut code, rh11::CS1, rng.pick(&[0o171, 0o171, 0o161, 0o71]));
             }
+            30..=32 => {
+                let opcode = rng.pick(&[0o41, 0o41, 0o42, 0o40]);
+                let (count, buffer) = (2 * (1 + rng.below(256)) as u16, rng.buffer());
+                mscp(&mut code, opcode, count, buffer, rng.below(64) as u16);
+                // The words of the transfer, with no instruction between, and the status.
+                code.extend([0o063703, buffer, 0o063703, buffer + count - 2]);
+                code.extend([0o063703, RESPONSE + 10]);
+            }
+            33 if rng.one_in(8) => mscp_start(&mut code),
             // The sum of a part of the buffer, a copy, and a write.
             10..=12 => code.extend([
                 0o012700,
@@ -274,8 +316,12 @@ fn pair_of(model: &std::ffi::OsString, seed: u64) -> Result<(Pair, Random), Stri
         m.bus.memory.words_mut()[..memory.len()].copy_from_slice(&memory);
         m
     });
-    for kind in [DiskType::Rk05, DiskType::Massbus(DriveType::Rp06)] {
-        let unit = usize::from(kind != DiskType::Rk05);
+    let kinds = [
+        DiskType::Rk05,
+        DiskType::Massbus(DriveType::Rp06),
+        DiskType::Mscp(MscpType::Ra92),
+    ];
+    for (unit, kind) in kinds.into_iter().enumerate() {
         let [a, b] = image(&mut rng);
         p.pl.attach_disk(unit, a, false, Some(kind))?;
         p.soft.attach_disk(unit, b, false, Some(kind))?;

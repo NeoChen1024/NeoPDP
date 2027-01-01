@@ -117,7 +117,9 @@ The 2.11BSD boot loader always requires a disk on unit 0 even when booting from 
 - Device timings are expressed in these simulated microseconds. The console DL11 runs at 9600 bps.
 - RK11 commands complete in 0.1 ms, much faster than a physical RK05, so the completion interrupt arrives before the OS sleeps. Unix V5 scans the process table and then executes `WAIT`; if an interrupt fires between the two, the process misses the wakeup until the next clock tick. At 0.5 ms, most transfers hit that race: a kernel build under `--pace normal` took 48.7 s, whereas seven other timings from 0.02 ms to 11 ms all took 13 s to 14 s **[measured]** (2026-12-27).
 - RH70 commands also take 0.1 ms. 2.11BSD is insensitive to this delay: across six values from 0.02 ms to 11 ms, compiling the same C file under `--pace normal` took 1.8 s to 2.1 s **[measured]** (2026-12-27).
-- The UDA50 does one command after the other, and each takes 0.1 ms. The first steps of its initialization also take 0.1 ms each. The step with `GO` takes no time, because the boot block of 2.11BSD reads `IP` directly after it.
+- A command of the UDA50 takes no time (design decision, 2027-01-01). The read of `IP` that starts the work also does it, and the end message is in the response ring after this read. The driver of 2.11BSD looks into this ring at the end of `rastart()`, so it takes the response there and needs no interrupt. This saves the event, the interrupt and a process switch for each transfer.
+- The interrupt for a response of the UDA50 comes 20 ms after the response, and only if the program has not taken all responses by then. A later command starts this time again. If the program waits in `WAIT` or in an idle loop, the 20 ms pass at once.
+- The first steps of the initialization of the UDA50 take 0.1 ms each, and always give their interrupt. The step with `GO` takes no time, because the boot block of 2.11BSD reads `IP` directly after it.
 - TM11 commands take 0.1 ms, plus 1 ms for rewind.
 
 | `--pace` | Execution speed | 60 Hz line clock | Deterministic across runs |

@@ -592,8 +592,9 @@ impl Unibus {
             rk11::RKDS..=rk11::RKDB => self.disk.read(address, self.now)?,
             rh11::CS1..=rh11::CS3 => self.massbus.read(address - rh11::CS1, self.now),
             uda50::IP..=uda50::SA => {
-                let word = self.mscp.read(address - uda50::IP, self.now);
-                // A read of IP starts the work of the controller.
+                let memory = &mut UnibusMemory(&mut self.memory);
+                let word = self.mscp.read(address - uda50::IP, self.now, memory);
+                // A read of IP does the commands of the controller, which can give an interrupt.
                 self.plan_one(Device::Mscp);
                 word
             }

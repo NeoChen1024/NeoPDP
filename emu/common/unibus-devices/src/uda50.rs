@@ -7,8 +7,12 @@
 //!
 //! Not as the hardware:
 //!
-//! - A command and each of the first steps of the initialization take 0.1 ms. The controller does one command
-//!   after the other, in the order of the ring.
+//! - A command takes no time: the read of IP does all commands in the ring, in their order, and gives
+//!   their end messages. So a program that looks into the response ring after this read needs no
+//!   interrupt.
+//! - The interrupt for a response comes 20 ms later, and only if the program has not taken all
+//!   responses then. A program without other work does not see this time.
+//! - Each of the first steps of the initialization takes 0.1 ms.
 //! - The port has no enhanced diagnostics (DI is 0 in step 1): no wrap mode, and no test of the
 //!   polling and of the purge (UP, 9.2.1).
 //! - There are no error log messages, and no "last fail" message. The flags for them have no effect.
@@ -250,6 +254,14 @@ impl Ring {
         self.base + 4 * u32::from(entry)
     }
 
+    /// True if the port owns the descriptor before the current one. The host fills the descriptors in
+    /// their order, so then the port owns all.
+    fn is_back(&self, memory: &mut impl Memory) -> Result<bool, u16> {
+        let before = (self.current + self.entries - 1) % self.entries;
+        let [high] = load_words(memory, self.place(before) + 2).ok_or(fatal::RING_READ)?;
+        Ok(high & OWN != 0)
+    }
+
     /// The current descriptor if the port owns it: the address of the message and the high word.
     fn take(&self, memory: &mut impl Memory) -> Result<Option<(u32, u16)>, u16> {
         let [low, high] = load_words(memory, self.place(self.current)).ok_or(fatal::RING_READ)?;
@@ -258,14 +270,9 @@ impl Ring {
     }
 
     /// Gives the current descriptor back to the host. True if the host asked for an interrupt at a
-    /// transition of the ring, and this is one: before it, the port owned all descriptors. A
-    /// look at the one before the current one shows that, because the host fills them in order.
+    /// transition of the ring, and this is one: before it, the port owned all descriptors.
     fn give(&mut self, memory: &mut impl Memory, high: u16) -> Result<bool, u16> {
-        let before = (self.current + self.entries - 1) % self.entries;
-        let all = high & FLAG != 0 && {
-            let [high] = load_words(memory, self.place(before) + 2).ok_or(fatal::RING_READ)?;
-            high & OWN != 0
-        };
+        let all = high & FLAG != 0 && self.is_back(memory)?;
         let place = self.place(self.current) + 2;
         store_words(memory, place, &[high & !OWN | FLAG]).ok_or(fatal::RING_WRITE)?;
         self.current = (self.current + 1) % self.entries;
@@ -292,6 +299,8 @@ pub struct Uda50 {
     sa: u16,
     /// The time of the next work.
     work_at: Option<u64>,
+    /// The time of the interrupt for the responses.
+    interrupt_at: Option<u64>,
     /// The word of the host in step 1.
     first: u16,
     /// The host wants purge interrupts, so the communications area has two words more.
@@ -317,6 +326,7 @@ impl Uda50 {
             state: State::Starts,
             sa: 0,
             work_at: Some(0),
+            interrupt_at: None,
             first: 0,
             purges: false,
             commands: Ring::default(),
@@ -329,9 +339,15 @@ impl Uda50 {
         }
     }
 
-    /// The time of a command or of a step of the initialization.
+    /// The time of a step of the initialization, and of a second look for a place in the response ring.
     fn step(&self) -> u64 {
         self.second / 10_000
+    }
+
+    /// The time in which a program can take a response without an interrupt. This is a choice: longer
+    /// than the usual time to the next command. Then that one can replace the interrupt.
+    fn patience(&self) -> u64 {
+        self.second / 50
     }
 
     /// INIT, and a write of IP: the initialization starts again, and the units go offline.
@@ -411,20 +427,16 @@ impl Uda50 {
 
     // ---- The registers -------------------------------------------------------------------
 
-    /// A read of IP starts the polling.
-    pub fn read(&mut self, offset: u32, now: u64) -> u16 {
+    /// A read of IP does the commands in the ring.
+    pub fn read(&mut self, offset: u32, now: u64, memory: &mut impl Memory) -> u16 {
         if offset != IP {
             return self.sa;
         }
         if self.state == State::Runs {
-            self.work(now);
+            let result = self.poll(now, memory);
+            self.check(result);
         }
         0
-    }
-
-    /// The status, without an effect.
-    pub fn status(&self) -> u16 {
-        self.sa
     }
 
     pub fn write(&mut self, offset: u32, word: u16, now: u64) {
@@ -458,11 +470,17 @@ impl Uda50 {
     // ---- The time ------------------------------------------------------------------------
 
     pub fn next(&self) -> u64 {
-        self.work_at.unwrap_or(u64::MAX)
+        let times = [self.work_at, self.interrupt_at];
+        times.into_iter().flatten().min().unwrap_or(u64::MAX)
     }
 
     pub fn event(&mut self, now: u64, memory: &mut impl Memory) {
-        if now < self.next() {
+        if self.interrupt_at.is_some_and(|t| now >= t) {
+            self.interrupt_at = None;
+            let result = self.remind(memory);
+            self.check(result);
+        }
+        if self.work_at.is_none_or(|t| now < t) {
             return;
         }
         self.work_at = None;
@@ -475,8 +493,14 @@ impl Uda50 {
             State::Runs => self.poll(now, memory),
             State::Step(_, None) | State::Stopped => Ok(()),
         };
+        self.check(result);
+    }
+
+    /// A fatal error stops the controller.
+    fn check(&mut self, result: Result<(), u16>) {
         if let Err(code) = result {
             self.state = State::Stopped;
+            (self.work_at, self.interrupt_at) = (None, None);
             self.sa = sa::ER | code;
             self.disconnect();
         }
@@ -521,8 +545,15 @@ impl Uda50 {
         Ok(())
     }
 
-    /// Does one command, or sends one attention message.
+    /// Does all commands, and sends all attention messages.
     fn poll(&mut self, now: u64, memory: &mut impl Memory) -> Result<(), u16> {
+        self.work_at = None;
+        while self.message(now, memory)? {}
+        Ok(())
+    }
+
+    /// Does one command, or sends one attention message. False: there is no more work now.
+    fn message(&mut self, now: u64, memory: &mut impl Memory) -> Result<bool, u16> {
         let news = |unit: &Option<Unit>| unit.as_ref().is_some_and(|u| u.news);
         let unit = self.units.iter().position(news);
         let command = match unit {
@@ -530,12 +561,12 @@ impl Uda50 {
             None => self.commands.take(memory)?,
         };
         if unit.is_none() && command.is_none() {
-            return Ok(());
+            return Ok(false);
         }
         // The controller keeps no response, so it waits for a place.
         let Some((place, high)) = self.responses.take(memory)? else {
             self.work(now);
-            return Ok(());
+            return Ok(false);
         };
         let (message, credits) = match command {
             Some((address, high)) => {
@@ -559,12 +590,17 @@ impl Uda50 {
             return Err(fatal::PACKET_WRITE);
         }
         if self.responses.give(memory, high)? {
-            self.interrupt(memory, 2)?;
+            self.interrupt_at = Some(now + self.patience());
         }
-        if self.units.iter().any(news) || self.commands.take(memory)?.is_some() {
-            self.work(now);
+        Ok(true)
+    }
+
+    /// The time for the interrupt of the responses.
+    fn remind(&mut self, memory: &mut impl Memory) -> Result<(), u16> {
+        match self.responses.is_back(memory)? {
+            true => Ok(()),
+            false => self.interrupt(memory, 2),
         }
-        Ok(())
     }
 
     /// The interrupt for a transition of a ring: a word before the rings tells which one.

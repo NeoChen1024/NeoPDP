@@ -855,12 +855,15 @@ impl Machine {
             let write = st::KIND.get(s) == st::kind::WRITE;
             self.answers.push((address, write, word));
         }
+        let wrote = self.m.bus.memory.has_lines();
         self.push_devices();
         // An event can come earlier than before. As `kb11-machine`, the core stops after an
-        // instruction that printed.
+        // instruction that printed, and for a debugger if the device wrote into the memory.
         let quiet = self.m.bus.quiet();
         let prints = self.m.bus.console.output.len() != printed;
-        let end = if prints { now } else { quiet.max(now) };
+        let watches = self.marks.watches.iter().flatten().any(|w| w.write);
+        let stops = prints || wrote && watches;
+        let end = if stops { now } else { quiet.max(now) };
         let new = (*limit).min((end - start).min(LONGEST) as u32);
         if new != *limit {
             *limit = new;

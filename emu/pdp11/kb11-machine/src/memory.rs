@@ -111,6 +111,11 @@ impl Memory {
         self.words = Vec::new();
     }
 
+    /// True if lines of the region changed since the last [`Memory::take_lines`].
+    pub fn has_lines(&self) -> bool {
+        self.outside.as_ref().is_some_and(|o| !o.lines.is_empty())
+    }
+
     /// Takes the lines of the region that changed since the last call.
     pub fn take_lines(&mut self) -> impl Iterator<Item = (u32, u32)> {
         self.outside.iter_mut().flat_map(|o| o.lines.drain(..))

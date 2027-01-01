@@ -1075,8 +1075,51 @@ fn a_word_from_a_disk_on(choice: Choice, name: &str) -> (String, u64, [u16; 8]) 
     (stop, e.m.machine.time(), e.m.machine.cpu.registers())
 }
 
+/// The stop at the response of the UDA50, which comes inside of the read of IP.
+fn a_response_on(choice: Choice) -> (String, u64, [u16; 8]) {
+    let mut e = engine_on(choice, None, None);
+    let mut lines: Vec<String> = [
+        // Rings with one entry each at 2010, the response at 2104, the command ONLINE at 2204.
+        "mem deposit 2010 2104 140000 2204 140000",
+        "mem deposit 2200 74 0 0 0 0 0 11",
+        "mem deposit 1000 5037 172150",
+    ]
+    .map(String::from)
+    .into();
+    // BIT #step,@#SA; BEQ .-6; MOV #word,@#SA
+    for (n, word) in ["100000", "2010", "0", "1"].into_iter().enumerate() {
+        let at = 0o1004 + 14 * n;
+        lines.push(format!(
+            "mem deposit {at:o} 32737 {:o} 172152 1774 12737 {word} 172152",
+            0o4000 << n
+        ));
+    }
+    // The port cleared the rings: MOV #word,@#address. Then TST @#IP; INC R0; BR .-2
+    for line in [
+        "mem deposit 1074 12737 2104 2010 12737 2204 2014 12737 140000 2012 12737 140000 2016",
+        "mem deposit 1124 5737 172150 5200 776",
+        "cpu start 1000",
+        "cpu halt",
+        // The opcode and the status of the response.
+        "watch set 2114",
+    ] {
+        lines.push(line.into());
+    }
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    load(&mut e, &lines);
+    let stop = run_to_stop(&mut e, "cpu continue");
+    assert_eq!(e.m.machine.bus.memory.peek(0o2114), Some(0o211));
+    (stop, e.m.machine.time(), e.m.machine.cpu.registers())
+}
+
 #[test]
 fn a_word_from_a_disk() {
+    let soft = a_response_on(Choice::default());
+    assert_eq!(soft.0, "watchpoint 1: kernel-d:2114 written by a device");
+    assert_eq!(soft.2[7], 0o1130, "directly after the read of IP");
+    if let Some(choice) = model() {
+        assert_eq!(a_response_on(choice), soft);
+    }
     let soft = a_word_from_a_disk_on(Choice::default(), "word-soft");
     assert_eq!(soft.0, "watchpoint 1: kernel-d:4000 written by a device");
     if let Some(choice) = model() {

@@ -5,9 +5,8 @@ in the relevant doc) or rejected.
 
 ## 2.11BSD & Ports
 
-- **Ports repository & `iperf1nh`:** Create `2.11BSD-Ports` for programs that build
-  with `kb11cc` only (design decision, 2027-01-01), mostly small versions written
-  from scratch. First: `iperf1nh`, an `iperf3`-like tool to benchmark DEUNA.
+- **`iperf1nh` in [2.11BSD-Ports](https://github.com/NeoChen1024/2.11BSD-Ports):**
+  Build it natively in 2.11BSD; so far it is only cross-built.
 - **A later tape for ports:** Ship `kb11cc` on the installation tape, and add the
   standard pieces that ports miss: `stddef.h`, `stdbool.h`, `memmove`, `atexit`,
   `strtod`, and `bsearch` in `libc`; `_Bool` and designated initializers in `kb11cc`.
@@ -20,6 +19,9 @@ in the relevant doc) or rejected.
 
 ## DEUNA network performance
 
+- **60 Hz wakeups in the 2.11BSD kernel (first):** `net_trap.s:call` returns from a
+  DEUNA interrupt without the `_knetisr` check of `mch_trap.s:call`, so an idle
+  system handles each packet at the next clock tick (RTT 15.9 ms). Add the check.
 - **Baseline measurements (`iperf1nh`):** Measure small-packet RTT, one-way TCP
   TX/RX (4 KiB vs 8 KiB socket buffers), and one-way UDP on both
   `kb11-core-soft` and the PL core.

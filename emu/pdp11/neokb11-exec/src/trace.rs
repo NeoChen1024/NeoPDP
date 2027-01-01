@@ -44,6 +44,12 @@ fn user_word(p: &Process, at: u16) -> u16 {
     }
 }
 
+/// The process goes on at another place, so the system call in which it waited does not start again.
+fn forget_call(p: &mut Process) {
+    p.again_call = false;
+    p.given = 0;
+}
+
 /// Changes it. Only the registers and the overlay are possible.
 fn set_user_word(p: &mut Process, at: u16, word: u16) -> Option<()> {
     let accumulator = usize::from(at.wrapping_sub(ACCUMULATORS) / 2);
@@ -61,7 +67,13 @@ fn set_user_word(p: &mut Process, at: u16, word: u16) -> Option<()> {
             p.map();
         }
         _ if at == R0 + 4 => ps = word,
-        _ => registers[(0..8).find(|&r| place(r) == at)?] = word,
+        _ => {
+            let r = (0..8).find(|&r| place(r) == at)?;
+            registers[r] = word;
+            if r == 7 {
+                forget_call(p);
+            }
+        }
     }
     for (n, &word) in registers[..6].iter().enumerate() {
         p.cpu.set_register(n, word);
@@ -112,7 +124,12 @@ impl System {
             6 => set_user_word(p, address & !1, data).map(|()| data),
             7 | 9 if usize::from(data) < SIGNALS => {
                 let (sp, pc, ps) = (p.register(6), p.register(7), p.cpu.ps());
-                let pc = if address == 1 { pc } else { address };
+                let pc = if address == 1 {
+                    pc
+                } else {
+                    forget_call(p);
+                    address
+                };
                 let trace = if request == 9 { TRACE } else { 0 };
                 Space::go(&mut p.cpu, pc, ps | trace);
                 p.cpu.set_register(6, sp);

@@ -49,6 +49,8 @@ instructions. Then the next one runs. The number of the first process is 2.
 - A directory gives its files in the order of their names.
 - `select` gives all files as ready.
 - `ptrace` has all requests of 2.11BSD. Of the user structure, it has the registers, those of the floating point and the overlay.
+  If a traced process waits in a system call and its parent gives it a signal, 2.11BSD stops it with this signal a second time.
+  `neokb11-exec` does not.
   A program that is traced stops at each signal and after `exec`.
 - If a program needs a system call that does not exist here, the call returns `EINVAL`, and a message has its number.
 

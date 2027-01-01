@@ -154,3 +154,6 @@ cc -o traced traced.c; cc -o tracer tracer.c; for i in p i k e; do echo $i; ./tr
 cc -o traced traced.c; cc -o tracer tracer.c; ./tracer s traced s; ./tracer s /bin/echo a b
 
 cc -o waits waits.c; ./waits
+
+# 2.11BSD stops this process two times with the alarm (docs/pdp11/exec.md)
+cc -o tracer tracer.c; cc -o paused paused.c; ./tracer p paused | uniq

@@ -24,6 +24,7 @@ pub const SIGBUS: usize = 10;
 pub const SIGSEGV: usize = 11;
 pub const SIGPIPE: usize = 13;
 pub const SIGALRM: usize = 14;
+pub const SIGSTOP: usize = 17;
 pub const SIGCHLD: usize = 20;
 /// The bit T of a PS.
 pub const TRACE: u16 = 0o20;
@@ -157,6 +158,11 @@ impl Process {
         }
     }
 
+    /// The signals that wait. No process can block these two (`sigcantmask` in `/usr/src/sys/h/signalvar.h`).
+    pub fn block(&mut self, mask: u32) {
+        self.blocked = mask & !(1 << (SIGKILL - 1) | 1 << (SIGSTOP - 1));
+    }
+
     /// The process can go on: it runs, or a signal comes to it.
     pub fn is_ready(&self) -> bool {
         match self.state {
@@ -278,7 +284,7 @@ impl Process {
         for (k, &word) in (0u16..).zip(head.iter().chain(&context)) {
             self.space.set_word(frame.wrapping_add(2 * k), word);
         }
-        self.blocked |= self.actions[n].mask | 1 << (n - 1);
+        self.block(self.blocked | self.actions[n].mask | 1 << (n - 1));
         self.cpu.set_register(0, handler);
         // No step of a debugger goes on in the handler, but it does after its end.
         let ps = self.cpu.ps() & !TRACE;
@@ -292,7 +298,7 @@ impl Process {
         let mut word = |n: u16| self.space.word(context.wrapping_add(2 * n));
         let mask = u32::from(word(1)) << 16 | u32::from(word(2));
         let [sp, r5, r1, r0, pc, ps] = [3, 4, 5, 6, 7, 8].map(&mut word);
-        self.blocked = mask & !(1 << (SIGKILL - 1));
+        self.block(mask);
         for (n, word) in [(5, r5), (1, r1), (0, r0)] {
             self.cpu.set_register(n, word);
         }

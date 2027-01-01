@@ -226,9 +226,14 @@ impl System {
                 self.end(n, signal as u16);
                 return;
             }
-            if matches!(self.processes[n].state, State::Stopped(_)) {
-                self.tell_parent(n);
-                return;
+            match self.processes[n].state {
+                State::Runs => {}
+                State::Stopped(_) => {
+                    self.tell_parent(n);
+                    return;
+                }
+                // The signals had no effect, so the process still waits.
+                _ => return,
             }
             let p = &mut self.processes[n];
             let start = Instant::now();
@@ -405,9 +410,9 @@ impl System {
                 if a[1] != 0 {
                     let set = p.space.long(a[1]);
                     match a[0] {
-                        1 => p.blocked |= set,
-                        2 => p.blocked &= !set,
-                        3 => p.blocked = set,
+                        1 => p.block(old | set),
+                        2 => p.block(old & !set),
+                        3 => p.block(set),
                         _ => return Done::Error(EINVAL),
                     }
                 }
@@ -419,7 +424,8 @@ impl System {
             107 => {
                 let p = &mut self.processes[n];
                 let mask = p.space.long(a[0]);
-                p.state = State::Suspended(std::mem::replace(&mut p.blocked, mask));
+                p.state = State::Suspended(p.blocked);
+                p.block(mask);
                 Done::Moved
             }
             103 => {

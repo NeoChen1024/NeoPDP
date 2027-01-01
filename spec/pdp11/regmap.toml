@@ -12,7 +12,7 @@ The core of the PDP-11 with its memory bridge (docs/pdp11/core.md). The PS gives
 state and a limit, does the accesses to the devices that have an effect, and does the \
 instructions that the logic does not have."""
 id = 0x4B42_3131       # "KB11"
-version = 8
+version = 9
 window_bytes = 0x10_0000
 
 [block.hp]
@@ -34,7 +34,7 @@ description = "Constant. Identifies the design. Read it before any other registe
 name = "VERSION"
 offset = 0x004
 access = "ro"
-reset = 8
+reset = 9
 description = "Version of this register map."
 
 [[block.register]]
@@ -457,16 +457,22 @@ reset = 0
 description = "The lamps of the devices. In each field, the most significant bit is the left lamp of the signal in spec/pdp11/panel.toml."
 
 [[block.register.field]]
-name = "DISK_RP"
-lsb = 23
+name = "MSCP"
+lsb = 17
 width = 8
-description = "The signal disk_rp."
+description = "The signal mscp."
 
 [[block.register.field]]
-name = "DISK_RK"
+name = "RH70"
+lsb = 16
+width = 1
+description = "The signal rh70."
+
+[[block.register.field]]
+name = "RK11"
 lsb = 15
-width = 8
-description = "The signal disk_rk."
+width = 1
+description = "The signal rk11."
 
 [[block.register.field]]
 name = "TAPE"

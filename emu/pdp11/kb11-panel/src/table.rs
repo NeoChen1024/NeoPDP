@@ -5,7 +5,7 @@
 use front_panel::{Layout, Signal};
 
 /// The number of lamps.
-pub const LAMPS: usize = 159;
+pub const LAMPS: usize = 153;
 
 /// A parity error, an address error.
 pub const ERRORS: Signal = Signal { first: 0, count: 2 };
@@ -55,38 +55,41 @@ pub const FP11: Signal = Signal { first: 83, count: 1 };
 /// The processor waits for an interrupt.
 pub const WAIT: Signal = Signal { first: 84, count: 1 };
 
-/// The drive does a command.
-pub const DISK_RP: Signal = Signal { first: 85, count: 8 };
+/// The UDA50 works; a read, a write, an interrupt that the CPU takes; the unit does a command.
+pub const MSCP: Signal = Signal { first: 85, count: 8 };
 
-/// The drive transfers blocks.
-pub const DISK_RK: Signal = Signal { first: 93, count: 8 };
+/// An RP06 or RP07 does a command.
+pub const RH70: Signal = Signal { first: 93, count: 1 };
+
+/// An RK05 transfers blocks.
+pub const RK11: Signal = Signal { first: 94, count: 1 };
 
 /// The TM11 does a function; a tape rewinds.
-pub const TAPE: Signal = Signal { first: 101, count: 2 };
+pub const TAPE: Signal = Signal { first: 95, count: 2 };
 
 /// Characters to or from the console terminal and the DZ11 lines.
-pub const LINES: Signal = Signal { first: 103, count: 9 };
+pub const LINES: Signal = Signal { first: 97, count: 9 };
 
 /// Datagrams from and to the serial line.
-pub const SLIP: Signal = Signal { first: 112, count: 2 };
+pub const SLIP: Signal = Signal { first: 106, count: 2 };
 
 /// Frames from and to the DEUNA.
-pub const ETHERNET: Signal = Signal { first: 114, count: 2 };
+pub const ETHERNET: Signal = Signal { first: 108, count: 2 };
 
 /// The instructions in the window: a lamp is on from this number on.
-pub const WINDOW: Signal = Signal { first: 116, count: 8 };
+pub const WINDOW: Signal = Signal { first: 110, count: 8 };
 
 /// One or two instructions end in this clock.
-pub const RETIRED: Signal = Signal { first: 124, count: 2 };
+pub const RETIRED: Signal = Signal { first: 118, count: 2 };
 
 /// The unit works in this clock; BUS is an access to a device register.
-pub const UNITS: Signal = Signal { first: 126, count: 8 };
+pub const UNITS: Signal = Signal { first: 120, count: 8 };
 
 /// The cache of the instructions or of the data waits for the memory.
-pub const MISS: Signal = Signal { first: 134, count: 2 };
+pub const MISS: Signal = Signal { first: 128, count: 2 };
 
 /// Million instructions in the last second, without those of idle loops that the program skips.
-pub const MIPS: Signal = Signal { first: 136, count: 23 };
+pub const MIPS: Signal = Signal { first: 130, count: 23 };
 
 pub static LAYOUT: Layout = Layout {
     lamps: LAMPS,
@@ -109,8 +112,9 @@ pub static LAYOUT: Layout = Layout {
         ("request", REQUEST),
         ("fp11", FP11),
         ("wait", WAIT),
-        ("disk_rp", DISK_RP),
-        ("disk_rk", DISK_RK),
+        ("mscp", MSCP),
+        ("rh70", RH70),
+        ("rk11", RK11),
         ("tape", TAPE),
         ("lines", LINES),
         ("slip", SLIP),

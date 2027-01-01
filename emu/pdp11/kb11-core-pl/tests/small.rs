@@ -850,7 +850,8 @@ fn panel_registers(model: &std::ffi::OsString) {
         ];
         let panel = fields.iter().fold(0, |all, f| all | f.mask()) & v;
         let more = map::panel_hold_more::LAMPS.mask() & v;
-        let (devices, mips) = (v & !(1 << 31), map::panel_mips::LAMPS.mask() & v);
+        let all_devices = (1 << 25) - 1;
+        let (devices, mips) = (v & all_devices, map::panel_mips::LAMPS.mask() & v);
         assert_eq!(
             all.map(|r| regs.read32(r)),
             [panel, v, v, more, devices, mips]
@@ -874,7 +875,7 @@ fn panel(model: &std::ffi::OsString) {
         })
     }
     // The lamps of the devices, a bit pattern for each signal, and those of the number.
-    const DEVICES: u32 = 0xb1 << 23 | 0x4d << 15 | 2 << 13 | 0o403 << 4 | 1 << 2 | 2;
+    const DEVICES: u32 = 0xb1 << 17 | 1 << 16 | 2 << 13 | 0o403 << 4 | 1 << 2 | 2;
     const MIPS: u32 = 0o25_170_426;
     // The time constant of the filter is 3 million clocks. On the board, the work of the PS takes clocks.
     let count = if model == "board" { 6_000_000 } else { 300_000 };
@@ -917,8 +918,9 @@ fn panel(model: &std::ffi::OsString) {
                 (0, 0)
             );
             let devices = [
-                (table::DISK_RP, 0xb1),
-                (table::DISK_RK, 0x4d),
+                (table::MSCP, 0xb1),
+                (table::RH70, 1),
+                (table::RK11, 0),
                 (table::TAPE, 0b10),
                 (table::LINES, 0o403),
                 (table::SLIP, 0b01),
@@ -1073,7 +1075,7 @@ fn panel(model: &std::ffi::OsString) {
     );
     // The lamps of the core go out, and those of the devices stay.
     assert!(now[table::WAIT.first] > 50 && now[table::WINDOW.first] < l[table::WINDOW.first]);
-    assert!(now[table::DISK_RP.first] >= l[table::DISK_RP.first]);
+    assert!(now[table::MSCP.first] >= l[table::MSCP.first]);
     let end = p.pl.time() + count;
     while p.pl.time() < end {
         p.pl.step_idle(end).unwrap();

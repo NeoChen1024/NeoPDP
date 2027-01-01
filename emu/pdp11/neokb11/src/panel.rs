@@ -48,20 +48,24 @@ impl Panel {
 
     /// The lamps of the devices, and the rate of the instructions, of which `done` are done.
     pub fn show(&mut self, s: &mut Sample, m: &Machine, done: u64, now: Instant) {
-        for (k, d) in m.bus.massbus.drives.iter().enumerate() {
-            let commands = d.as_ref().map_or(0, |d| d.commands);
-            self.work.count(table::DISK_RP, k, commands);
+        let c = &m.bus.mscp.counts;
+        let mscp = [c.all, c.reads, c.writes, c.interrupts];
+        for (k, &n) in mscp.iter().chain(&c.units).enumerate() {
+            self.work.count(table::MSCP, k, n);
         }
-        for (k, &n) in m.bus.disk.transfers.iter().enumerate() {
-            self.work.count(table::DISK_RK, k, n);
-        }
+        let all = |counts: &mut dyn Iterator<Item = u32>| counts.fold(0, u32::wrapping_add);
+        let mut commands = m.bus.massbus.drives.iter().flatten().map(|d| d.commands);
+        self.work.count(table::RH70, 0, all(&mut commands));
+        let mut transfers = m.bus.disk.transfers.iter().copied();
+        self.work.count(table::RK11, 0, all(&mut transfers));
         self.work.count(table::TAPE, 0, m.bus.tape.functions);
         if m.bus.tape.rewinding() {
             self.note(table::TAPE, 1);
         }
         let signals = [
-            table::DISK_RP,
-            table::DISK_RK,
+            table::MSCP,
+            table::RH70,
+            table::RK11,
             table::TAPE,
             table::LINES,
             table::SLIP,
@@ -85,7 +89,7 @@ pub fn for_pl(
 ) {
     let mut s = Sample::default();
     panel.show(&mut s, m, done, now);
-    let first = table::DISK_RP.first;
+    let first = table::MSCP.first;
     let devices = Signal {
         first,
         count: table::ETHERNET.first + table::ETHERNET.count - first,

@@ -81,7 +81,7 @@ module kb11_pl
   view_t view;
   logic hold;
   logic [84:0] held;
-  logic [30:0] devices;
+  logic [24:0] devices;
   logic [22:0] mips;
   logic [2:0] address_select;
   logic [1:0] data_select;

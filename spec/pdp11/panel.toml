@@ -231,22 +231,32 @@ colours = ["rose"]
 source = "The processor waits for an interrupt"
 
 [[group]]
-signal = "disk_rp"
-title = "RP06 RP07 DISK"
+signal = "mscp"
+title = "MSCP DISK"
 row = 6
 column = 0
-labels = ["0", "1", "2", "3", "4", "5", "6", "7"]
-colours = ["magenta"]
-source = "The drive does a command"
+labels = ["ACT", "RD", "WR", "INT", "0", "1", "2", "3"]
+colours = ["magenta", "rose"]
+breaks = [4]
+source = "The UDA50 works; a read, a write, an interrupt that the CPU takes; the unit does a command"
 
 [[group]]
-signal = "disk_rk"
-title = "RK05 DISK"
+signal = "rh70"
+title = "RH70"
 row = 6
-column = 9
-labels = ["0", "1", "2", "3", "4", "5", "6", "7"]
+column = 11
+labels = ["ACT"]
+colours = ["magenta"]
+source = "An RP06 or RP07 does a command"
+
+[[group]]
+signal = "rk11"
+title = "RK11"
+row = 6
+column = 14
+labels = ["ACT"]
 colours = ["rose"]
-source = "The drive transfers blocks"
+source = "An RK05 transfers blocks"
 
 [[group]]
 signal = "tape"

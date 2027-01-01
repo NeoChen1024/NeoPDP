@@ -9,8 +9,8 @@ package panel_pkg;
   localparam int HEIGHT = 720;
   localparam int COLS = 160;
   localparam int ROWS = 45;
-  localparam int TILES = 497;
-  localparam int LAMPS = 159;
+  localparam int TILES = 499;
+  localparam int LAMPS = 153;
   // The filter of the brightness: a look at each lamp every SWEEP clocks, and a
   // step of 1 / 2**SHIFT. The time constant is 29.66 ms.
   localparam int SWEEP = 181;
@@ -80,48 +80,52 @@ package panel_pkg;
   localparam int FIRST_WAIT = 84;
   localparam int COUNT_WAIT = 1;
 
-  // The drive does a command.
-  localparam int FIRST_DISK_RP = 85;
-  localparam int COUNT_DISK_RP = 8;
+  // The UDA50 works; a read, a write, an interrupt that the CPU takes; the unit does a command.
+  localparam int FIRST_MSCP = 85;
+  localparam int COUNT_MSCP = 8;
 
-  // The drive transfers blocks.
-  localparam int FIRST_DISK_RK = 93;
-  localparam int COUNT_DISK_RK = 8;
+  // An RP06 or RP07 does a command.
+  localparam int FIRST_RH70 = 93;
+  localparam int COUNT_RH70 = 1;
+
+  // An RK05 transfers blocks.
+  localparam int FIRST_RK11 = 94;
+  localparam int COUNT_RK11 = 1;
 
   // The TM11 does a function; a tape rewinds.
-  localparam int FIRST_TAPE = 101;
+  localparam int FIRST_TAPE = 95;
   localparam int COUNT_TAPE = 2;
 
   // Characters to or from the console terminal and the DZ11 lines.
-  localparam int FIRST_LINES = 103;
+  localparam int FIRST_LINES = 97;
   localparam int COUNT_LINES = 9;
 
   // Datagrams from and to the serial line.
-  localparam int FIRST_SLIP = 112;
+  localparam int FIRST_SLIP = 106;
   localparam int COUNT_SLIP = 2;
 
   // Frames from and to the DEUNA.
-  localparam int FIRST_ETHERNET = 114;
+  localparam int FIRST_ETHERNET = 108;
   localparam int COUNT_ETHERNET = 2;
 
   // The instructions in the window: a lamp is on from this number on.
-  localparam int FIRST_WINDOW = 116;
+  localparam int FIRST_WINDOW = 110;
   localparam int COUNT_WINDOW = 8;
 
   // One or two instructions end in this clock.
-  localparam int FIRST_RETIRED = 124;
+  localparam int FIRST_RETIRED = 118;
   localparam int COUNT_RETIRED = 2;
 
   // The unit works in this clock; BUS is an access to a device register.
-  localparam int FIRST_UNITS = 126;
+  localparam int FIRST_UNITS = 120;
   localparam int COUNT_UNITS = 8;
 
   // The cache of the instructions or of the data waits for the memory.
-  localparam int FIRST_MISS = 134;
+  localparam int FIRST_MISS = 128;
   localparam int COUNT_MISS = 2;
 
   // Million instructions in the last second, without those of idle loops that the program skips.
-  localparam int FIRST_MIPS = 136;
+  localparam int FIRST_MIPS = 130;
   localparam int COUNT_MIPS = 23;
 
   // The colours of the cells and of the parts of a lamp: red, green, blue.

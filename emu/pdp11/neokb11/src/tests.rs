@@ -553,8 +553,17 @@ fn a_datagram_replays() {
 // The lamps of the devices, and the number after the first second of the loop.
 #[test]
 fn the_lamps_of_the_devices_and_the_number() {
-    use kb11_panel::table::{ETHERNET, LINES, MIPS, SLIP};
+    use kb11_panel::table::{ETHERNET, LINES, MIPS, MSCP, RH70, RK11, SLIP};
     let mut e = engine(None, None);
+    let dir = test_dir("lamps");
+    for (unit, kind) in [(1, "rp06"), (2, "rk05")] {
+        let path = dir.join(kind);
+        let line = format!(
+            "disk {unit} attach {} --type {kind} --create",
+            path.display()
+        );
+        assert!(cmd(&mut e, &line).ok);
+    }
     let (tx, _rx) = std::sync::mpsc::sync_channel(4);
     e.feed.connect(tx);
     e.own_input(Own::Deuna([2, 0, 0, 0, 0, 1])).unwrap();
@@ -577,6 +586,26 @@ fn the_lamps_of_the_devices_and_the_number() {
     assert_eq!(lamps(&mut e), [0; 3]);
     // 1000 instructions in a second are 0.0 MIPS.
     assert_eq!(e.feed.last().get(MIPS), front_panel::number(0));
+    // A write of IP is the start of the initialization: ACT. Then a NOP of the RP06, and a read of a word of the RK05.
+    let disks = |e: &mut Engine| [MSCP, RH70, RK11].map(|s| e.feed.last().get(s));
+    assert_eq!(disks(&mut e), [0; 3]);
+    assert!(cmd(&mut e, "mem deposit 17776710 1").ok);
+    assert!(cmd(&mut e, "mem deposit 17777406 177777 4000 40000").ok);
+    for (k, line, on) in [
+        (0, "mem deposit 17772150 0", 0b1000_0000),
+        (1, "mem deposit 17776700 1", 1),
+        (2, "mem deposit 17777404 5", 1),
+    ] {
+        lamps(&mut e);
+        assert_eq!(disks(&mut e)[k..], [0, 0, 0][k..], "before {line}");
+        assert!(cmd(&mut e, line).ok);
+        for _ in 0..10_000 {
+            engine::Machine::step(&mut e.m).unwrap();
+        }
+        lamps(&mut e);
+        assert_eq!(disks(&mut e)[k], on, "{line}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // The commands of the debugger read the memory with the relocation of the program. The guest does not see them: neither

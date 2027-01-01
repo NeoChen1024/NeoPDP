@@ -6,7 +6,7 @@ use std::fs::File;
 use std::os::unix::fs::FileExt;
 
 use kb11_core_soft::Bus;
-use kb11_machine::{DiskType, MEMORY, Machine, MscpType};
+use kb11_machine::{DiskType, MEMORY, Machine, MscpCounts as Counts, MscpType};
 
 const IP: u32 = 0o17_772_150;
 const SA: u32 = 0o17_772_152;
@@ -550,6 +550,33 @@ fn interrupts() {
     t.wait(50_000);
     assert!(!taken(&mut t));
     assert_eq!(indicators(&t), [false; 2], "only one transition from full");
+    assert_eq!(t.m.bus.mscp.counts.interrupts, 8, "those that the CPU took");
+}
+
+// The numbers for the lamps of the front panel. The initialization has a write of IP and three steps.
+#[test]
+fn counts() {
+    let mut t = Test::online("counts");
+    for (opcode, block) in [(WRITE, 5), (READ, 5), (READ, 6)] {
+        assert_eq!(
+            t.transfer(opcode, 512, BUFFER.into(), block),
+            (0, 512),
+            "{opcode:o}"
+        );
+    }
+    // There is no unit 2.
+    t.order(READ, 2, &[0; 12]);
+    let mut counts = Counts {
+        all: 4 + 2 + 3 + 1,
+        reads: 2,
+        writes: 1,
+        interrupts: 0,
+        units: [0, 4, 0, 0],
+    };
+    assert_eq!(t.m.bus.mscp.counts, counts);
+    t.put(IP, 1);
+    counts.all += 1;
+    assert_eq!(t.m.bus.mscp.counts, counts);
 }
 
 /// Which of the two words before the rings tell of an interrupt: for the commands, and for the responses.

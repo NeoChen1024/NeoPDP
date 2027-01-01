@@ -171,7 +171,9 @@ Additional lamp rows above and below the original 11/70 console expose extended 
 | `BUS REQUEST` | Highest pending device interrupt level |
 | `FP11` | Software CPU: next instruction is an FPU instruction. PL core: FPU is active |
 | `WAIT` | Processor is waiting for an interrupt |
-| `RP06 RP07 DISK`, `RK05 DISK`, `TAPE` | Active drive command or tape rewind |
+| `MSCP DISK` | `ACT`: any work of the UDA50, also its initialization. `RD`, `WR`: a read or write command. `INT`: an interrupt that the processor takes. `0`–`3`: a command for this unit |
+| `RH70`, `RK11` | A command of an RP06 or RP07, a transfer of an RK05 |
+| `TAPE` | A function of the TM11, or a tape rewind |
 | `TERMINAL LINES`, `SLIP`, `ETHERNET` | Serial, SLIP, or Ethernet traffic |
 | `MIPS` | Seven-segment readout showing million instructions over the last second (`0.0` to `199.9`, active on both software and PL CPUs; [`front-panel.md`](../common/front-panel.md), "The number") |
 | `INSTRUCTION WINDOW` | Thermometer bar of occupied ROB entries in the PL core |

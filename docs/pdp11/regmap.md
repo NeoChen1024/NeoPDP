@@ -9,14 +9,14 @@ the start of the register window on M_AXI_GP0.
 
 The core of the PDP-11 with its memory bridge (docs/pdp11/core.md). The PS gives it the state and a limit, does the accesses to the devices that have an effect, and does the instructions that the logic does not have.
 
-- ID: 0x4B423131. Version: 8.
+- ID: 0x4B423131. Version: 9.
 - Window: 0x100000 bytes.
 - HP memory: 0x1F000000, 0x1000000 bytes. The reserved region of the board interface: docs/pl-interface.md of https://github.com/NeoChen1024/PYNQ-Z2, tag pl-interface-v1. A word of the guest memory has 2 bytes, the low byte first.
 
 | Offset | Name | Access | Reset | Description |
 |---|---|---|---|---|
 | 0x000 | ID | ro | 0x4B423131 | Constant. Identifies the design. Read it before any other register. |
-| 0x004 | VERSION | ro | 0x00000008 | Version of this register map. |
+| 0x004 | VERSION | ro | 0x00000009 | Version of this register map. |
 | 0x008 | BUILD | ro | 0x00000000 | The first 32 bits of the git commit of the build. The Vivado script sets it. |
 | 0x00C | CAPS | ro | 0x00000000 | The sizes of this bitstream. |
 | 0x010 | CTRL | wo | 0x00000000 | Commands. |
@@ -161,8 +161,9 @@ The core of the PDP-11 with its memory bridge (docs/pdp11/core.md). The PS gives
 | 3:2 | SLIP | rw | The signal slip. |
 | 12:4 | LINES | rw | The signal lines. |
 | 14:13 | TAPE | rw | The signal tape. |
-| 22:15 | DISK_RK | rw | The signal disk_rk. |
-| 30:23 | DISK_RP | rw | The signal disk_rp. |
+| 15 | RK11 | rw | The signal rk11. |
+| 16 | RH70 | rw | The signal rh70. |
+| 24:17 | MSCP | rw | The signal mscp. |
 
 ### PANEL_MIPS
 

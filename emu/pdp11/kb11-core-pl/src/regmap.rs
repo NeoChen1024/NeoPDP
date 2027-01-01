@@ -10,7 +10,7 @@ pub mod core {
     /// Value of the ID register.
     pub const ID_VALUE: u32 = 0x4b42_3131;
     /// Version of the register map.
-    pub const VERSION_VALUE: u32 = 8;
+    pub const VERSION_VALUE: u32 = 9;
     /// Bus address of the HP memory. The reserved region of the board interface: docs/pl-interface.md of https://github.com/NeoChen1024/PYNQ-Z2, tag pl-interface-v1. A word of the guest memory has 2 bytes, the low byte first.
     pub const HP_BASE: u32 = 0x1f00_0000;
     /// Size of the HP memory in bytes.
@@ -25,7 +25,7 @@ pub mod core {
     /// Version of this register map. Access: ro.
     pub const VERSION: Reg = Reg {
         offset: 0x004,
-        reset: 0x0000_0008,
+        reset: 0x0000_0009,
     };
 
     /// The first 32 bits of the git commit of the build. The Vivado script sets it. Access: ro.
@@ -533,15 +533,21 @@ pub mod core {
             width: 2,
         };
 
-        /// The signal disk_rk. Access: rw.
-        pub const DISK_RK: Field = Field {
+        /// The signal rk11. Access: rw.
+        pub const RK11: Field = Field {
             lsb: 15,
-            width: 8,
+            width: 1,
         };
 
-        /// The signal disk_rp. Access: rw.
-        pub const DISK_RP: Field = Field {
-            lsb: 23,
+        /// The signal rh70. Access: rw.
+        pub const RH70: Field = Field {
+            lsb: 16,
+            width: 1,
+        };
+
+        /// The signal mscp. Access: rw.
+        pub const MSCP: Field = Field {
+            lsb: 17,
             width: 8,
         };
     }

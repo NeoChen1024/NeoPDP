@@ -293,6 +293,25 @@ enum State {
     Stopped,
 }
 
+/// What the controller did, for the lamps of a front panel. An INIT does not change it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    /// All work: a step of the initialization, a command, an attention message.
+    pub all: u32,
+    pub reads: u32,
+    pub writes: u32,
+    /// The interrupts that the processor took.
+    pub interrupts: u32,
+    /// The commands that each unit did.
+    pub units: [u32; UNITS],
+}
+
+impl Counts {
+    fn add(count: &mut u32) {
+        *count = count.wrapping_add(1);
+    }
+}
+
 pub struct Uda50 {
     /// The units of the time in one second.
     second: u64,
@@ -317,6 +336,7 @@ pub struct Uda50 {
     data: Vec<u8>,
     /// The request for an interrupt. The program chose the [`Uda50::vector`].
     pub irq: bool,
+    pub counts: Counts,
 }
 
 impl Uda50 {
@@ -337,6 +357,7 @@ impl Uda50 {
             units: [const { None }; UNITS],
             data: Vec::new(),
             irq: false,
+            counts: Counts::default(),
         }
     }
 
@@ -359,6 +380,7 @@ impl Uda50 {
             work_at: Some(now + self.step()),
             units,
             data,
+            counts: self.counts,
             ..Self::new(self.second)
         };
         self.disconnect();
@@ -424,6 +446,7 @@ impl Uda50 {
 
     pub fn acknowledge(&mut self) {
         self.irq = false;
+        Counts::add(&mut self.counts.interrupts);
     }
 
     // ---- The registers -------------------------------------------------------------------
@@ -443,6 +466,7 @@ impl Uda50 {
     pub fn write(&mut self, offset: u32, word: u16, now: u64) {
         if offset == IP {
             self.reset(now);
+            Counts::add(&mut self.counts.all);
             return;
         }
         let State::Step(step, None) = self.state else {
@@ -514,6 +538,7 @@ impl Uda50 {
 
     /// The end of one of the first three steps, with the word of the host (UP, 9.2).
     fn initialize(&mut self, step: u8, word: u16, memory: &mut impl Memory) -> Result<(), u16> {
+        Counts::add(&mut self.counts.all);
         match step {
             1 => {
                 self.first = word;
@@ -573,6 +598,7 @@ impl Uda50 {
             self.work(now);
             return Ok(false);
         };
+        Counts::add(&mut self.counts.all);
         let (message, credits) = match command {
             Some((address, high)) => {
                 let (text, length) = fetch(memory, address)?;
@@ -672,7 +698,16 @@ impl Uda50 {
             opcode::GET_UNIT_STATUS => self.unit_status(c, number, &mut end),
             _ => match self.units.get_mut(number).and_then(Option::as_mut) {
                 None => status::OFFLINE,
-                Some(unit) => unit.execute(number, c, &mut end, &mut self.data, memory),
+                Some(unit) => {
+                    let counts = &mut self.counts;
+                    Counts::add(&mut counts.units[number]);
+                    match code {
+                        opcode::READ => Counts::add(&mut counts.reads),
+                        opcode::WRITE => Counts::add(&mut counts.writes),
+                        _ => {}
+                    }
+                    unit.execute(number, c, &mut end, &mut self.data, memory)
+                }
             },
         };
         end.set(at::STATUS, status);

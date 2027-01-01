@@ -6,7 +6,7 @@
 package core_regmap_pkg;
   localparam [31:0] WINDOW_BYTES = 32'h00100000;
   localparam [31:0] ID_VALUE = 32'h4B423131;
-  localparam [31:0] VERSION_VALUE = 32'h00000008;
+  localparam [31:0] VERSION_VALUE = 32'h00000009;
   // The reserved region of the board interface: docs/pl-interface.md of https://github.com/NeoChen1024/PYNQ-Z2, tag pl-interface-v1. A word of the guest memory has 2 bytes, the low byte first.
   localparam [31:0] HP_BASE = 32'h1F000000;
   localparam [31:0] HP_SIZE = 32'h01000000;
@@ -19,7 +19,7 @@ package core_regmap_pkg;
 
   // VERSION (ro): Version of this register map.
   localparam [31:0] VERSION_OFFSET = 32'h00000004;
-  localparam [31:0] VERSION_RESET = 32'h00000008;
+  localparam [31:0] VERSION_RESET = 32'h00000009;
   localparam [31:0] VERSION_MASK = 32'hFFFFFFFF;
 
   // BUILD (ro): The first 32 bits of the git commit of the build. The Vivado script sets it.
@@ -277,7 +277,7 @@ package core_regmap_pkg;
   // PANEL_DEVICES (rw): The lamps of the devices. In each field, the most significant bit is the left lamp of the signal in spec/pdp11/panel.toml.
   localparam [31:0] PANEL_DEVICES_OFFSET = 32'h00000060;
   localparam [31:0] PANEL_DEVICES_RESET = 32'h00000000;
-  localparam [31:0] PANEL_DEVICES_MASK = 32'h7FFFFFFF;
+  localparam [31:0] PANEL_DEVICES_MASK = 32'h01FFFFFF;
   localparam [31:0] PANEL_DEVICES_ETHERNET_LSB = 32'd0;
   localparam [31:0] PANEL_DEVICES_ETHERNET_WIDTH = 32'd2;
   localparam [31:0] PANEL_DEVICES_ETHERNET_MASK = 32'h00000003;
@@ -290,12 +290,15 @@ package core_regmap_pkg;
   localparam [31:0] PANEL_DEVICES_TAPE_LSB = 32'd13;
   localparam [31:0] PANEL_DEVICES_TAPE_WIDTH = 32'd2;
   localparam [31:0] PANEL_DEVICES_TAPE_MASK = 32'h00006000;
-  localparam [31:0] PANEL_DEVICES_DISK_RK_LSB = 32'd15;
-  localparam [31:0] PANEL_DEVICES_DISK_RK_WIDTH = 32'd8;
-  localparam [31:0] PANEL_DEVICES_DISK_RK_MASK = 32'h007F8000;
-  localparam [31:0] PANEL_DEVICES_DISK_RP_LSB = 32'd23;
-  localparam [31:0] PANEL_DEVICES_DISK_RP_WIDTH = 32'd8;
-  localparam [31:0] PANEL_DEVICES_DISK_RP_MASK = 32'h7F800000;
+  localparam [31:0] PANEL_DEVICES_RK11_LSB = 32'd15;
+  localparam [31:0] PANEL_DEVICES_RK11_WIDTH = 32'd1;
+  localparam [31:0] PANEL_DEVICES_RK11_MASK = 32'h00008000;
+  localparam [31:0] PANEL_DEVICES_RH70_LSB = 32'd16;
+  localparam [31:0] PANEL_DEVICES_RH70_WIDTH = 32'd1;
+  localparam [31:0] PANEL_DEVICES_RH70_MASK = 32'h00010000;
+  localparam [31:0] PANEL_DEVICES_MSCP_LSB = 32'd17;
+  localparam [31:0] PANEL_DEVICES_MSCP_WIDTH = 32'd8;
+  localparam [31:0] PANEL_DEVICES_MSCP_MASK = 32'h01FE0000;
 
   // PANEL_MIPS (rw): The number of the front panel.
   localparam [31:0] PANEL_MIPS_OFFSET = 32'h00000064;

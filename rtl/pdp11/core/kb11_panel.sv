@@ -11,7 +11,7 @@ module kb11_panel
     input  logic             hold,
     input  logic [84:0]      held,
     // The PS always gives the lamps of the devices and the number.
-    input  logic [30:0]      devices,
+    input  logic [24:0]      devices,
     input  logic [22:0]      mips,
     input  logic [2:0]       address_select,
     input  logic [1:0]       data_select,
@@ -30,7 +30,7 @@ module kb11_panel
   endfunction
 
   // The first lamps are those that the PS can hold.
-  localparam int HELD = FIRST_DISK_RP;
+  localparam int HELD = FIRST_MSCP;
   logic [0:LAMPS-1] live;
   always_comb begin
     // There is no parity, and an address error is there only for the PS. PAUSE is a state in an
@@ -67,7 +67,7 @@ module kb11_panel
       live = '0;
       for (int n = 0; n < HELD; n++) live[n] = held[n];
     end
-    live[FIRST_DISK_RP+:31] = devices;
+    live[FIRST_MSCP+:25] = devices;
     live[FIRST_MIPS+:COUNT_MIPS] = mips;
   end
   always_ff @(posedge clk) lamps <= live;

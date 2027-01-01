@@ -80,7 +80,7 @@ module kb11_regs #(
     // `lamp_a`, one clock later.
     output logic              hold,
     output logic [84:0]       held,  // bit n is lamp n
-    output logic [30:0]       devices,
+    output logic [24:0]       devices,
     output logic [22:0]       mips,
     output logic [ 2:0]       address_select,
     output logic [ 1:0]       data_select,
@@ -237,7 +237,7 @@ module kb11_regs #(
         PANEL_HOLD_LO_OFFSET: held[31:0] <= s_wdata;
         PANEL_HOLD_HI_OFFSET: held[63:32] <= s_wdata;
         PANEL_HOLD_MORE_OFFSET: held[84:64] <= s_wdata[PANEL_HOLD_MORE_LAMPS_LSB+:21];
-        PANEL_DEVICES_OFFSET: devices <= s_wdata[30:0];
+        PANEL_DEVICES_OFFSET: devices <= s_wdata[24:0];
         PANEL_MIPS_OFFSET: mips <= s_wdata[PANEL_MIPS_LAMPS_LSB+:23];
         default: ;
       endcase

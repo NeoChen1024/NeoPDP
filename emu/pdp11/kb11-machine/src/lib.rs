@@ -28,7 +28,7 @@ use devregs::{rh11, uda50};
 use unibus_devices::devregs::rh11::{cs1, cs1_cmd, of};
 pub use unibus_devices::rh11::DriveType;
 use unibus_devices::rh11::Words;
-pub use unibus_devices::uda50::DriveType as MscpType;
+pub use unibus_devices::uda50::{Counts as MscpCounts, DriveType as MscpType};
 
 pub use dl11::Dl11;
 pub use kb11_core_soft::{Bus, Cpu, Fpp, Mapping, State};

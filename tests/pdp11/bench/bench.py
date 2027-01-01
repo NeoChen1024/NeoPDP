@@ -201,7 +201,7 @@ class Bench:
                 lines += [f"echo == mn.{k}; time ./mn.{k} test t10k.im t10k.lb"]
         lines += [f"echo == validate cm.{k}; ./cm.{k} 0x3415 0x3415 0x66 {1500 if k == 'cc' else 4000}" for k in COLUMNS]
         (self.out / "bench.script").write_text(
-            guest.LOGIN.format(disk="bench.dsk", tape="") + guest.commands(["PS1=ok:", *lines]) + "quit\n"
+            guest.BOOT.format(disk="bench.dsk", tape="") + guest.LOGIN + guest.commands(["PS1=ok:", *lines]) + "quit\n"
         )
 
     def run(self, options):

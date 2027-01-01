@@ -72,8 +72,8 @@ of the workloads. The reports are in `build/perf-kernel/`.
 - 2.11BSD runs on `kb11-machine`, with `kb11-core-soft` as its processor. In a sample, the model of the core does the same
   instructions, with a comparison of each one.
 - The names come from `/unix` and `/netnix`. The code in the memory shows which overlay a page has.
-- `thunks` is the code through which a call gets to a function in an overlay. `user` has all of the user mode, and
-  `interrupts` the clocks in which the core takes an interrupt.
+- `thunks` is the code through which a call gets to a function in an overlay. `user` has all of the user mode. The
+  PS does the interrupts, so they have no clocks here.
 - The line clock has the rate of the board: a tick for each 1.5 million instructions. The time of the disk is not in the
   result.
 - The core leaves some instructions to the PS, for example an access to a register of a device. They have no clocks, and the

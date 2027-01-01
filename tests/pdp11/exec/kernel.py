@@ -44,7 +44,7 @@ def run(a, name):
     (directory / "system.dsk").symlink_to(a.out / "work.dsk")
     lines = ["PS1=ok:", "cd /usr/b; sync", f"sh w.{name} >/dev/null 2>x.err"]
     script = directory / "script"
-    script.write_text(guest.LOGIN.format(disk="system.dsk", tape="") + guest.commands(lines))
+    script.write_text(guest.BOOT.format(disk="system.dsk", tape="") + guest.LOGIN + guest.commands(lines))
     files = [a.out / "kernel" / f for f in ("unix", "netnix")]
     command = [a.kernel, a.testbench, script, directory, *files, str(a.samples)]
     r = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True)

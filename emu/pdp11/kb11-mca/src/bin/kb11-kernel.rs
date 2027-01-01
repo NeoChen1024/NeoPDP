@@ -37,7 +37,6 @@ const LONG: u64 = 1_000_000;
 const KERNEL: usize = 0;
 const NETWORK: usize = 1;
 const USER: usize = 2;
-const INTERRUPT: usize = 3;
 /// The words of an overlay in the memory that show which one it is.
 const WORDS: usize = 256;
 
@@ -189,7 +188,8 @@ fn sample(
             let limit = RUN.min(end - done) as u32;
             matches!(
                 compare(bench, &mut m, limit, Times::Board, &mut counts, &mut last)?,
-                Stop::Alone(_)
+                // The PS also does each interrupt, but that is no instruction.
+                Stop::Alone(Some(_))
             )
         } else {
             m.step_alone();
@@ -199,17 +199,13 @@ fn sample(
             let memory = whole.bus.words();
             let mut places: Vec<Place> = Vec::new();
             for place in counts.places.take().unwrap_or_default() {
-                let (place, at) = match place {
-                    None => ((INTERRUPT, 0, 0), 0),
-                    Some((ps, pc, base)) => {
-                        let place = match ps >> 14 {
-                            0 => (KERNEL, overlays.number(pc, base, memory), pc),
-                            1 => (NETWORK, 0, pc),
-                            _ => (USER, 0, 0),
-                        };
-                        (place, (base + u32::from(pc & 0o17776)) as usize / 2)
-                    }
+                let (ps, pc, base) = place;
+                let place = match ps >> 14 {
+                    0 => (KERNEL, overlays.number(pc, base, memory), pc),
+                    1 => (NETWORK, 0, pc),
+                    _ => (USER, 0, 0),
                 };
+                let at = (base + u32::from(pc & 0o17776)) as usize / 2;
                 sums.rows.entry(place).or_insert_with(|| {
                     let words = [0, 1, 2].map(|k| memory.get(at + k).copied().unwrap_or(0));
                     (Row::default(), words)
@@ -248,7 +244,6 @@ fn main() -> ExitCode {
             program("kernel", &unix),
             program("network", &network),
             program("user", &[]),
-            program("interrupts", &[]),
         ];
         let mut overlays = Overlays::new(&unix).ok_or("the file of the kernel has no overlays")?;
         let directory = Path::new(directory);

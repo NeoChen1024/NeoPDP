@@ -21,16 +21,15 @@ pub struct Counts {
     pub marks: u64,
     /// The runs that the input `stop` ended before the limit.
     pub early: u64,
-    /// If it is there, it gets the place of each instruction: the PS, the PC, and the physical address of the page. `None`
-    /// is an interrupt.
-    pub places: Option<Vec<Option<(u16, u16, u32)>>>,
+    /// If it is there, it gets the place of each instruction: the PS, the PC, and the physical address of the page.
+    pub places: Option<Vec<(u16, u16, u32)>>,
 }
 
 impl Counts {
     fn place<B: Words>(&mut self, m: &mut Machine<B>) {
         if let Some(places) = &mut self.places {
             let pc = m.cpu.registers()[7];
-            places.push(Some((m.cpu.ps(), pc, m.code_page(pc))));
+            places.push((m.cpu.ps(), pc, m.code_page(pc)));
         }
     }
 }
@@ -322,9 +321,6 @@ pub fn compare<B: Words>(
         (_, Some((word, _))) => word,
         (Cause::Interrupt, None) if m.interrupt_is_due() => {
             let before = state(m);
-            if let Some(places) = &mut counts.places {
-                places.push(None);
-            }
             m.interrupt();
             let after = state(m);
             last.push_back((before, after, String::new(), true));

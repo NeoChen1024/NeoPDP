@@ -221,7 +221,7 @@ Verification follows the same three-pillar approach as NeoKS10 ([`verification.m
 | `make bsd-ra92` | Installs the distribution from its tape onto an RA92 as the root disk, with 6 partitions, and starts it from there. The original driver `ra` does the work |
 | `make bsd-lines` | Connects 8 concurrent Telnet clients across all DZ11 lines in 2.11BSD (`--pace normal`), verifying echo, file round-trips, and clean session teardown on disconnect |
 | `make bsd-inodes` | Opens 600 files at random in 2.11BSD while the kernel's 16-bit inode counter wraps around once in each of 150 rounds, and checks that every file has its own contents |
-| `make bsd-net` | Exercises 2.11BSD TCP/IP over both SLIP and DEUNA (`--pace normal`): FINGER, echo server, inbound TELNET and FTP from the host, and outbound TELNET to the host |
+| `make bsd-net` | Exercises 2.11BSD TCP/IP over both SLIP and DEUNA (`--pace normal`): FINGER, echo server, inbound TELNET and FTP from the host, and outbound TELNET to the host. Over the DEUNA, a round trip must not wait for the 60 Hz clock |
 | `make oracle-pdp11` | Fetches SIMH at the commit in `oracle/simh-pdp11.pin` and builds it with the trace patch |
 | `make check-oracle-pdp11` | Differential testing of `kb11-core-soft` against SIMH on random programs (part of `make check`); 75% use random MMU page tables and 50% include FPU instructions, checking PC, PSW, GPRs, CPU error register, MMU and FPU registers, and all memory writes before every instruction |
 

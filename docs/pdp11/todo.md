@@ -10,6 +10,12 @@ in the relevant doc) or rejected.
 - **A later tape for ports:** Ship `kb11cc` on the installation tape, and add the
   standard pieces that ports miss: `stddef.h`, `stdbool.h`, `memmove`, `atexit`,
   `strtod`, and `bsearch` in `libc`; `_Bool` and designated initializers in `kb11cc`.
+- **NEOKB11 kernel overlays & LTO:** Reorganize `Make.nsunix` to move cold
+  TTY/swap/prot objects out of `BASE` (`tty.o` alone in one overlay for `kb11cc`),
+  promote `trap`, `sys_generic`, `sys_pipe`, `vfs_vnops`, `ufs_syscalls`,
+  `ufs_syscalls2`, `kern_sig2`, and `ufs_disksubr` into `BASE`, group
+  `kern_exec`/`fork`/`exit`/`vm_text` and `uipc_syscalls`/`kern_time` into shared
+  overlays, and build the shipped `NEOKB11` kernel with `kb11cc -O -lto`.
 - **Kernel hot paths:** Profile and optimize `fmove` and overlay switching
   (`ovhndlr`) without weakening any MMU/PDR checks.
 - **`libc`:** Evaluate optimizing `offtime` (13% of `ls -lR`), and decide
@@ -17,11 +23,11 @@ in the relevant doc) or rejected.
 - **`libtmpmem`:** Build a portable C89 paged-memory library only when a
   toolchain pass or port actually hits the 64 KiB data limit.
 
+- **Report upstream:** Prepare the fixes of faults in the official 2.11BSD for its
+  maintainer: inode numbers in the name cache, `malloc`, and network interrupts.
+
 ## DEUNA network performance
 
-- **60 Hz wakeups in the 2.11BSD kernel (first):** `net_trap.s:call` returns from a
-  DEUNA interrupt without the `_knetisr` check of `mch_trap.s:call`, so an idle
-  system handles each packet at the next clock tick (RTT 15.9 ms). Add the check.
 - **Baseline measurements (`iperf1nh`):** Measure small-packet RTT, one-way TCP
   TX/RX (4 KiB vs 8 KiB socket buffers), and one-way UDP on both
   `kb11-core-soft` and the PL core.

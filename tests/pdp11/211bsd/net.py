@@ -15,6 +15,7 @@ import shutil
 import socket
 import sys
 import threading
+import time
 from pathlib import Path
 
 from guest import copy_disk
@@ -33,6 +34,7 @@ INTERFACES = {
 }
 PROMPT = "\nok:"
 PASSWORD = "Massbus-70"
+ROUND_TRIPS = 200
 IAC, DONT, DO, WONT, WILL = 255, 254, 253, 252, 251
 ECHO, SUPPRESS_GO_AHEAD = 1, 3
 
@@ -68,6 +70,25 @@ def echo(port):
             back += b
     if back != data:
         fail(f"echo: {len(data)} bytes, {len(back)} other bytes back")
+
+
+def round_trips(port):
+    """2.11BSD handles a packet when it comes. If it waits for the next tick of its clock, each round trip takes 1/60 s.
+
+    The best of three, because the host can have other work."""
+    best = TIMEOUT
+    with socket.create_connection(("127.0.0.1", port), TIMEOUT) as s:
+        s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        for _ in range(3):
+            start = time.monotonic()
+            for k in range(ROUND_TRIPS):
+                s.sendall(bytes([k]))
+                if s.recv(1) != bytes([k]):
+                    fail("echo: another byte back")
+            best = min(best, time.monotonic() - start)
+    if best > ROUND_TRIPS / 60 / 2:
+        fail(f"{ROUND_TRIPS} round trips took {best:.2f} s: 2.11BSD waits for its clock")
+    return best / ROUND_TRIPS
 
 
 def telnet(port, name):
@@ -159,6 +180,7 @@ def main():
             s.sendall(b"root\r\n")
             read_until(s, b"Shell: /bin/sh")
         echo(ports["echo"])
+        trip = round_trips(ports["echo"]) if interface == "deuna" else None
         telnet(ports["telnet"], name)
         files(bsd, ports["ftp"])
         from_bsd(bsd)
@@ -170,7 +192,8 @@ def main():
     (where / "system.dsk").unlink()
     print(
         f"bsd-net, {interface}: FINGER, echo, TELNET and FTP to 2.11BSD, TELNET from 2.11BSD;",
-        f"{show['from_guest']} datagrams from 2.11BSD, {show['to_guest']} to 2.11BSD",
+        f"{show['from_guest']} datagrams from 2.11BSD, {show['to_guest']} to 2.11BSD"
+        + (f"; a round trip of {trip * 1000:.1f} ms" if trip else ""),
     )
 
 

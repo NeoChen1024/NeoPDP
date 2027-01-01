@@ -150,10 +150,10 @@ The comparisons did not change the clock: the setup slack stayed within 0.1 ns (
 
 **Real-code samples.** `make perf-core-pdp11` runs Verilator samples of the Unix V5 and 2.11BSD workloads with lockstep comparison, reporting IPC and stop causes. On full board sessions with warm caches (see "The speed on the board" below), the core reaches 0.91 IPC on Unix V5 kernel build and 0.82 IPC on the 2.11BSD session (excluding PS waits), or 95% and 89% of the simplified performance model (`0.963` / `0.922`). Cold-cache Verilator samples run lower (`0.817` / `0.748`, **[measured]** 2026-12-29), with remaining loss versus the idealized model coming from branch mispredictions and load replays (16 / 14 mispredictions, 7 / 6 late R-stage redirects, and 73 / 37 load replays per 1,000 instructions).
 
-**The clock.** **[measured]** 2026-12-30, Vivado 2025.2.1 (`make synth-pdp11`, complete core with FP11-C FPU and HDMI front panel at 100 MHz):
+**The clock.** **[measured]** 2027-01-01, Vivado 2025.2.1 (`make synth-pdp11`, complete core with FP11-C FPU and HDMI front panel at 100 MHz):
 
-- Utilization: 33,286 LUTs (621 for the HDMI front panel), 14,582 registers, 45 RAMB36, 19 RAMB18, and 8 DSP blocks.
-- Setup slack at 10 ns: `+0.011 ns` for speed grade `-1`, `+1.640 ns` for speed grade `-2`; hold timing passes for `-1`.
+- Utilization: 33,203 LUTs (621 for the HDMI front panel), 14,599 registers, 45 RAMB36, 19 RAMB18, and 8 DSP blocks.
+- Setup slack at 10 ns: `+0.016 ns` for speed grade `-1`, `+1.734 ns` for speed grade `-2`; hold timing passes for `-1`.
 
 **The speed grade.** The PYNQ-Z2 carries a `-1` part. Design decision (2026-12-29): Vivado optimizes for `-1`, hold timing must pass for `-1`, and setup signoff uses `-2`. This preserves timing headroom for microarchitecture features while still keeping paths close to `-1` limits. `build.sh` reports both slacks.
 
@@ -261,11 +261,14 @@ The PS needs 0.23 µs for one poll of `STATUS`, and these mean times for each se
 | A simple register access | 1.2 µs |
 | An interrupt vector | 1.6 µs |
 | An RH70 command | 7 µs |
-| The end of a disk transfer, with the restart of the core | 15 µs |
+| The end of a disk transfer of the RH70, with the restart of the core | 15 µs |
+| An MSCP read, with its answer | 22 µs |
+| An MSCP write, with its answer | 30 to 37 µs |
 
 - **A CPU for this thread.** If Linux keeps a CPU of the board free (`isolcpus=1` in its command line), the thread that runs the core takes it. All other threads and programs stay on the other CPU. The driver of the PDP-10 core does the same. **[measured]** 2026-12-31, `211bsd/session` beside two busy programs: 7.9 s, as on an idle board. Without `isolcpus`, it takes 12.3 to 13.2 s.
 - One thread does this work. The core gets no answer faster from a second thread: the PS only polls while the core runs, and the data of a disk transfer is less than half of the time of its end.
-- With the patched `xp.c` driver ([2.11BSD](architecture.md#211bsd)), a transfer has two or three blocking accesses: the command, the vector, and `BAE` if the high address bits change.
+- A transfer of an MSCP disk has one blocking access: the read of `IP`, in which the PS does the command. The core does not stop, and nearly no interrupt follows: 6 in a build of the `GENERIC` kernel of 2.11BSD, with 45,300 transfers. The times of MSCP are from this build and another session, 2027-01-01. A block of its file systems has 1 KB.
+- This build has 22,100 transfers of the system disk and 23,200 of `/tmp`, which is the disk in the memory of the PS. It takes 20.1 s **[measured]** (2027-01-01, the last two of three builds, `--pace normal`).
 
 **Benchmarks.** [`benchmarks.md`](benchmarks.md) reports CoreMark, Dhrystone, Whetstone, and `mnist` from `cc -O`, `kb11cc` and GCC 16. Under `cc -O`, `mnist` executes 80 `MUL`/`DIV`/`ASH` instructions per 1,000 instructions; with a single EIS unit, 41% of sampled cycles stalled in R waiting for it, motivating the second EIS unit.
 

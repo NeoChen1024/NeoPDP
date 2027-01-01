@@ -12,7 +12,7 @@ use engine::nat::{self, Nat, Network};
 use engine::terminal::ESCAPE;
 use engine::{Dz11, Kind, Reply, Work};
 use front_panel::{Layout, MAX_LAMPS};
-use kb11_machine::{Cycle, DiskType, INSTRUCTION, LINE, MEMORY_MAX, State};
+use kb11_machine::{Cycle, DiskType, INSTRUCTION, LINE, MEMORY_MAX, MscpType, State};
 use kb11_panel::table::{ETHERNET, LAMPS, LAYOUT, LINES, SLIP};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -70,6 +70,31 @@ pub enum Own {
     Deuna([u8; 6]),
     /// A frame on the Ethernet.
     Frame(Vec<u8>),
+    /// The unit is an empty disk in the memory of this computer, which ends with the program.
+    Scratch { unit: usize },
+}
+
+/// The type of the disk in the memory.
+const SCRATCH: DiskType = DiskType::Mscp(MscpType::Rd53);
+
+/// A file without a name, in the memory if this computer has the usual place for it. It uses memory only for what the
+/// guest writes.
+fn scratch_file() -> std::io::Result<File> {
+    let memory = Path::new("/dev/shm");
+    let directory = match memory.is_dir() {
+        true => memory.to_path_buf(),
+        false => std::env::temp_dir(),
+    };
+    let path = directory.join(format!("neokb11-{}.scratch", std::process::id()));
+    let mut options = File::options();
+    let file = options
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&path)?;
+    std::fs::remove_file(&path)?;
+    file.set_len(SCRATCH.image_bytes())?;
+    Ok(file)
 }
 
 /// The machine with the rotary switches of its front panel.
@@ -561,6 +586,13 @@ impl engine::Machine for Kb11 {
             Own::Deuna(address) => {
                 e.m.machine.bus.add_ethernet(address);
                 Ok("a DEUNA".into())
+            }
+            Own::Scratch { unit } => {
+                let file = scratch_file().map_err(|x| format!("the disk in memory: {x}"))?;
+                e.m.machine.attach_disk(unit, file, false, Some(SCRATCH))?;
+                let text = format!("an empty {} in memory", SCRATCH.name());
+                e.images[Kind::Disk as usize][unit] = Some((text.into(), false));
+                Ok(String::new())
             }
             Own::Frame(frame) => {
                 e.m.panel.note(ETHERNET, 0);

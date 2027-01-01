@@ -58,6 +58,7 @@ The UDA50 sits at address `17772150`, priority level 5, as in 2.11BSD `/etc/dtab
 
 - An RA92 has 2,940,951 blocks: 3099 cylinders, 13 tracks and 73 sectors **[manual]** (RA90/RA92 Service Manual, EK-ORA90-SV-003, table 1-1). Its model number in the unit identifier is that of SIMH **[emulator]** (SIMH 87eb7d5e, `pdp11_rq.c`).
 - A real UDA50 has no RD53. The model permits one as a small disk.
+- If the unit 3 has no image, `neokb11` puts an empty RD53 there at each start. Its contents are in the memory of the host, and only the blocks that the guest writes use memory. The disk ends with the program. `disk 3 detach` removes it.
 - A disk has no bad blocks and no replacement table, and the controller sends no error log messages. `emu/common/unibus-devices/src/uda50.rs` lists all differences.
 
 The TM11 sits at address `17772520`, vector `224`, priority level 5 **[manual]** (Peripherals Handbook, page 4-513). Because the TS11 occupies the same address and vector, the machine cannot include both. Tapes have no physical end-of-tape limit (`EOT` always reads 0); reading past the last record signals a bad-tape error.

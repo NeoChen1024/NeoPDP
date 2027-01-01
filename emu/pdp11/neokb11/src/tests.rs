@@ -185,6 +185,20 @@ fn a_new_disk() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+// The disk in memory is there without a file, and another image takes its place.
+#[test]
+fn a_disk_in_memory() {
+    let mut e = engine(None, None);
+    e.own_input(Own::Scratch { unit: 3 }).unwrap();
+    assert!(e.m.machine.bus.mscp.has(3));
+    let text = cmd(&mut e, "show devices").text;
+    assert_eq!(text, "disk 3: an empty rd53 in memory\n");
+    assert_eq!(e.m.machine.bus.mscp.boot_block(3), Ok([0; 512]));
+    assert!(cmd(&mut e, "disk 3 detach").ok);
+    assert!(!e.m.machine.bus.mscp.has(3));
+    assert!(e.own_input(Own::Scratch { unit: 4 }).is_err());
+}
+
 // Characters that the program did not read: the output is not quiet, however late.
 #[test]
 fn input_that_waits_is_not_quiet() {

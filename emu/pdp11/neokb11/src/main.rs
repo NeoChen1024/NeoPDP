@@ -34,7 +34,8 @@ Run a PDP-11/70. DISK is the image of an RK05, an RP06, an RP07 or an RA92; its
 size decides.
 The images go to the units 0, 1 and so on, and the system starts from unit 0. The
 guest writes to the images. `run` takes the images from CONFIG
-(docs/common/engine.md).
+(docs/common/engine.md). Without an image, the unit 3 is an empty RD53 in memory,
+which ends with the program.
 
   --ro              do not write to the images
   --memory KIB      the memory, 8 to 3840 (default 3840)
@@ -60,6 +61,9 @@ On the terminal, Ctrl-] opens the operator prompt; `help` there lists the comman
 `console` and `ctl` use NEOKB11_CONTROL, or neokb11.sock in the current directory, if
 --control is not given.
 ";
+
+/// The last unit of the UDA50. 2.11BSD has /tmp there.
+const SCRATCH_UNIT: usize = 3;
 
 #[derive(Default)]
 struct RunArgs {
@@ -156,6 +160,9 @@ fn run(a: RunArgs) -> Result<i32, String> {
                 model,
                 sha256: None,
             })?;
+        }
+        if e.images[Kind::Disk as usize][SCRATCH_UNIT].is_none() {
+            e.own_input(Own::Scratch { unit: SCRATCH_UNIT })?;
         }
         let short = !a.disks.is_empty() && a.run.script.is_none();
         let boot = cfg.boot.map(|b| (b.device, b.unit));

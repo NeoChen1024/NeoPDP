@@ -266,7 +266,7 @@ The PS needs 0.23 µs for one poll of `STATUS`, and these mean times for each se
 - One thread does this work. The core gets no answer faster from a second thread: the PS only polls while the core runs, and the data of a disk transfer is less than half of the time of its end.
 - With the patched `xp.c` driver ([2.11BSD](architecture.md#211bsd)), a transfer has two or three blocking accesses: the command, the vector, and `BAE` if the high address bits change.
 
-**Benchmarks.** [`benchmarks.md`](benchmarks.md) reports CoreMark, Dhrystone, Whetstone, and `mnist` with both `cc -O` and GCC 16. Under `cc -O`, `mnist` executes 80 `MUL`/`DIV`/`ASH` instructions per 1,000 instructions; with a single EIS unit, 41% of sampled cycles stalled in R waiting for it, motivating the second EIS unit.
+**Benchmarks.** [`benchmarks.md`](benchmarks.md) reports CoreMark, Dhrystone, Whetstone, and `mnist` from `cc -O`, `kb11cc` and GCC 16. Under `cc -O`, `mnist` executes 80 `MUL`/`DIV`/`ASH` instructions per 1,000 instructions; with a single EIS unit, 41% of sampled cycles stalled in R waiting for it, motivating the second EIS unit.
 
 A 3-million-iteration C double-precision add/mul/div loop under 2.11BSD takes 2.1 s on the PL core (0.30 IPC) versus 58.1 s on `kb11-core-soft` on the board.
 

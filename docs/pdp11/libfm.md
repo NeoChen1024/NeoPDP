@@ -51,12 +51,7 @@ FP11, and the double mode of the FPS, which each C program has.
 | `pow` | 0.1 to 20 | 425 | 544 | 1.27 | 145 |
 | `hypot` | -10 to 10 | 139 | 405 | 1.29 | 2.03 |
 
-**[measured]** 2026-12-30, Whetstone on the board at 100 MHz, in MWIPS ([`benchmarks.md`](benchmarks.md) gives the unit):
-
-| Compiler | `-lm` | `-lfm -lm` |
-|---|---|---|
-| `cc -O` of 2.11BSD | 32.3 | 44.1 |
-| GCC `-O2` | 53.9 | 98.4 |
+[`benchmarks.md`](benchmarks.md) has the results of Whetstone with both libraries.
 
 ## Differences to `libm`
 

@@ -1,36 +1,70 @@
 # Benchmarks of NeoKB11
 
-Four benchmark programs run under 2.11BSD using two compilers: the native 2.11BSD C compiler (`cc -O`) and a modern cross-compiling GCC. The native compiler measures performance on contemporary PDP-11 software, while GCC exposes more of the PL core's hardware throughput.
+Four benchmark programs run in 2.11BSD. They come from three compilers:
+
+- `cc -O` is the C compiler of 2.11BSD. It shows the speed of the software of that time.
+- [`kb11cc`](https://github.com/NeoChen1024/kb11cc) is the compiler of this project. It also runs in 2.11BSD.
+- GCC is a modern cross-compiler.
 
 ## Results
 
-**[measured]** 2026-12-30, 2.11BSD with the libraries of the distribution, PL core at 100 MHz, median of three runs. The PC is a Ryzen 7 5700X3D running `kb11-core-soft` (PC numbers for CoreMark and GCC builds are from a single run).
+**[measured]** 2027-01-01, PL core at 100 MHz, median of three runs:
 
-| Program | PL core, `cc -O` | PL core, GCC `-O2` | PL core, GCC `-O3` | PC, `cc -O` | PC, GCC `-O2` | Real PDP-11, `cc -O` |
-|---|---|---|---|---|---|---|
-| CoreMark (iterations/s) | 57.1 | 233.9 | 222.6 | 30.8 | 113.5 | Not known |
-| Dhrystone 2.2 (Dhrystones/s) | 152284 | 289855 | 288462 | 64795 | 118343 | PDP-11/44: 738 (`BENCHMARK-RESULTS-20261019.txt`) |
-| Whetstone | 32.1 MWIPS | 53.7 MWIPS | 53.7 MWIPS | 26.7 MWIPS | 43.7 MWIPS | PDP-11/73: approximately 1.1 MWIPS (`whetstone/README.md`) |
-| `mnist test` (9855 of 10000 correct) | 12.5 s | 7.1 s | 6.5 s | 22.1 s | 14.1 s | Not known |
+| Program | `cc -O` | `kb11cc -O` | `kb11cc -O -lto` | GCC `-O2` | GCC `-O3` |
+|---|---|---|---|---|---|
+| CoreMark (iterations/s) | 57.8 | 251.3 | 275.2 | 238.3 | 226.8 |
+| Dhrystone 2.2 (Dhrystones/s) | 151515 | 189873 |  | 304569 | 295567 |
+| Dhrystone, not by its rules |  | 197368 | 281690 | 431655 | 444444 |
+| Whetstone, old `libm` (MWIPS) | 32.6 | 35.5 | 38.1 | 54.4 | 54.4 |
+| Whetstone, `libfm` (MWIPS) | 44.2 | 49.6 | 55.0 | 102.1 | 102.3 |
+| `mnist test` (s) | 12.2 | 8.5 | 8.2 | 6.8 | 6.2 |
 
-With GCC `-O2`, the PL core reaches 2.34 CoreMark/MHz. Because Dhrystone rules forbid cross-function inlining and interprocedural optimization, the table reports builds with `-fno-inline -fno-ipa-cp -fno-ipa-sra -fno-ipa-icf`. Without those flags, GCC `-O3` reaches 434783 Dhrystones/s.
+The same programs on a PC (Ryzen 7 5700X3D) with `kb11-core-soft`, median of three runs:
 
-GCC's speedup comes primarily from emitting far fewer instructions for the same work. Core hardware counters (`--stats`, excluding OS boot):
+| Program | `cc -O` | `kb11cc -O` | `kb11cc -O -lto` | GCC `-O2` | GCC `-O3` |
+|---|---|---|---|---|---|
+| CoreMark (iterations/s) | 30.0 | 114.8 | 126.5 | 112.4 | 106.9 |
+| Dhrystone 2.2 (Dhrystones/s) | 62435 | 67720 |  | 114286 | 114286 |
+| Dhrystone, not by its rules |  | 70755 | 109489 | 169014 | 175953 |
+| Whetstone, old `libm` (MWIPS) | 25.8 | 28.2 | 32.4 | 43.8 | 43.4 |
+| Whetstone, `libfm` (MWIPS) | 36.9 | 42.0 | 51.9 | 91.0 | 90.6 |
+| `mnist test` (s) | 22.6 | 19.2 | 18.3 | 14.2 | 12.5 |
 
-| Program | Instructions, `cc -O` | Instructions, GCC | IPC, `cc -O` | IPC, GCC |
-|---|---|---|---|---|
-| CoreMark, one iteration (`-O2`) | 1.59 million | 0.49 million | 0.90 | 1.12 |
-| Dhrystone, one pass (`-O2 -fno-inline ...`) | 775 | 452 | 1.16 | 1.27 |
-| Whetstone, one loop (`-O2`) | 1.54 million | 0.95 million | 0.47 | 0.49 |
-| `mnist test` (`-O3`) | 1124 million | 672 million | 0.90 | 1.03 |
+A lower number is better only for `mnist test`. All programs write the right results, for example 9855 of 10000 correct digits.
 
-All four programs time themselves against the 60 Hz line clock and therefore require `--pace normal`.
+- **Libraries.** All programs use the `libc.a` of 2.11BSD for NeoKB11. Only Whetstone calls mathematical functions. It has one row
+  with the `libm.a` of the distribution and one with [`libfm`](libfm.md), which is the `libm.a` of 2.11BSD for NeoKB11.
+- **CoreMark.** The best result is 2.75 CoreMark/MHz, from `kb11cc -O -lto`.
+- **Dhrystone.** Its rules do not permit inlining and optimization across functions. So its row has the options `-O -ninl` for
+  `kb11cc`, and `-fno-inline -fno-ipa-cp -fno-ipa-sra -fno-ipa-icf` for GCC. `cc` does neither. The next row is without these
+  options: `kb11cc -O` has inlining, and `-lto` also passes arguments in registers. Do not compare this row with other results of
+  Dhrystone.
+- **Real machines.** With `cc -O`, a PDP-11/44 has 738 Dhrystones/s (`BENCHMARK-RESULTS-20261019.txt`), and a PDP-11/73 has about
+  1.1 MWIPS (`whetstone/README.md`). Both numbers are from the repository of these programs ("The programs").
+
+All programs measure their time with the line clock of 60 Hz, so they need `--pace normal`.
+
+### Instructions
+
+**[measured]** 2027-01-01, user instructions for one unit of work in [`neokb11-exec`](exec.md), and the instructions for each clock
+that follow from them and the results of the board:
+
+| Program | `cc -O` | `kb11cc -O` | `kb11cc -O -lto` | GCC `-O2` | GCC `-O3` |
+|---|---|---|---|---|---|
+| CoreMark, one iteration | 1.558 million (0.90) | 0.498 million (1.25) | 0.454 million (1.25) | 0.477 million (1.14) | 0.497 million (1.13) |
+| Dhrystone, one pass | 756 (1.15) | 734 (1.39) | | 440 (1.34) | 440 (1.30) |
+| Dhrystone, not by its rules | | 705 (1.39) | 466 (1.31) | 315 (1.36) | 308 (1.37) |
+| Whetstone, one loop, old `libm` | 1.472 million (0.48) | 1.469 million (0.52) | 1.222 million (0.47) | 0.907 million (0.49) | 0.908 million (0.49) |
+| Whetstone, one loop, `libfm` | 1.049 million (0.46) | 1.047 million (0.52) | 0.799 million (0.44) | 0.484 million (0.49) | 0.485 million (0.50) |
+| `mnist test` | 1077 million (0.88) | 1001 million (1.18) | 955 million (1.16) | 726 million (1.07) | 634 million (1.02) |
+
+The time of `mnist test` includes the kernel and the disk, so its real number of instructions for each clock is a little higher.
 
 ## The programs
 
 `tests/pdp11/bench/sources.lock` pins the URL and SHA-256 hash of every source file.
 
-- **CoreMark** is version 1.02 from <https://github.com/eembc/coremark>, ported via `core_portme.h` and `core_portme.c`. Under GCC, the upstream CoreMark sources are unmodified and pass full validation, giving a compliant result string: `CoreMark 1.0 : 235.5 / GCC16.2.0 -O2 -fno-defer-pop, with gcc.patch / STATIC`.
+- **CoreMark** is version 1.02 from <https://github.com/eembc/coremark>, ported via `core_portme.h` and `core_portme.c`. For `kb11cc` and GCC, the upstream CoreMark sources are unmodified and pass the validation run. In the format of CoreMark, the results are `CoreMark 1.0 : 275.2 / kb11cc 25ee3da -O -lto -i / STATIC` and `CoreMark 1.0 : 238.3 / GCC16.2.0 -O2 -fno-defer-pop, with gcc.patch / STATIC`.
 - **Dhrystone, Whetstone, and `mnist`** come from <https://github.com/davepl/pdpsrc/tree/403fa682942882b6c35775e90aeb99845af52c02/bsd>. The real PDP-11 reference figures and the expected accuracy of 9855/10000 test digits come from that repository.
 - **Whetstone units.** One outer loop of `whetstone.c` executes the Netlib reference counts (<https://www.netlib.org/benchmark/whetstone.c>) with `LOOP=10`, which equals 1 million Whetstone instructions. Because `davepl/pdpsrc`'s `whetstone.c` treats one loop as 10,000 Whetstone instructions, its printed output is 100× too low. The table above reports true MWIPS by the Netlib definition, including for the real PDP-11/73.
 
@@ -38,7 +72,9 @@ All four programs time themselves against the 60 Hz line clock and therefore req
 
 **`cc -O`** is the native C compiler from 2.11BSD patch level 500. It accepts ANSI prototypes and definitions, but does not support aggregate initializers on automatic variables. `bench.py` rewrites the one automatic struct initializer in `core_list_join.c`, so the `cc -O` CoreMark score is not an official CoreMark result.
 
-**GCC** is GCC 16.2.0 targeting `pdp11-aout`. GNU `ld` links its object files against 2.11BSD's `crt0.o`, `libc.a`, and `libm.a` so Whetstone calls the same math library as `cc`. [`libfm`](libfm.md) is a faster one, and these results do not use it. Unpatched GCC's PDP-11 backend emits miscompiled code (crashing CoreMark or failing CRC validation). `tests/pdp11/bench/gcc.patch` fixes five backend bugs:
+**`kb11cc`** is commit `25ee3da`. `bench.py` runs it on the host, where it gives the same programs as in 2.11BSD. `-ninl` switches inlining off.
+
+**GCC** is GCC 16.2.0 targeting `pdp11-aout`. GNU `ld` links its object files against 2.11BSD's `crt0.o`, `libc.a`, and `libm.a`, so Whetstone calls the same math library as with `cc`. Unpatched GCC's PDP-11 backend emits miscompiled code (crashing CoreMark or failing CRC validation). `tests/pdp11/bench/gcc.patch` fixes five backend bugs:
 
 - Signed 32-bit (`long`) comparisons mistakenly used signed comparisons on the low 16-bit word.
 - `mulhisi3` multiplied the wrong register when the operand sat in the low register of the destination pair.
@@ -62,6 +98,6 @@ Additional GCC PDP-11 backend bugs remain. `make check-gcc-pdp11` compiles 150 r
 To run on the board, copy `bench.dsk` and `bench.script` to a directory on the board, execute `neokb11`, and format the results on the PC:
 
 ```shell
-neokb11 --no-control --pace normal --cpu pl --script bench.script > out     # on the board, 8 minutes
+neokb11 --no-control --pace normal --cpu pl --script bench.script > out     # on the board, 16 minutes
 python3 tests/pdp11/bench/bench.py table out                                # on the PC
 ```

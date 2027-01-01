@@ -9,7 +9,7 @@ the distribution. The same arguments go to libfm.a and to libm.a of the distribu
 than that of libm.a, or more than LIMIT units of the last bit away. The library and its tape stay in DIR.
 
 With --clocks, kb11-mca gives the clocks of a call on the core for random arguments, for both libraries. LIBRARY has
-/usr/lib/libm.a and /lib/libc.a of the system.
+/usr/lib/libm.a and /lib/libc.a of the distribution.
 """
 
 import argparse

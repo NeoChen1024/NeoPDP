@@ -196,14 +196,16 @@ Board numbers are at 100 MHz on a PYNQ-Z2; PC reference numbers are `--cpu soft`
 * Real workloads on the board: 77 MIPS in a Unix V5 session (72 MIPS compiling its own kernel in 2 seconds), 61 MIPS on
   RT-11 file work, and 86 MIPS compiling the 2.11BSD kernel (3.13 billion instructions in 36 seconds, vs. 70 seconds on
   the PC interpreter).
-* 2.11BSD benchmarks on the board (`cc -O` / patched GCC 16 `pdp11-aout`; full tables and reproduction via
-  `make bench-pdp11` in [docs/pdp11/benchmarks.md](docs/pdp11/benchmarks.md)):
-  * CoreMark: 57.1 / 233.9 iterations/s (2.34 CoreMark/MHz with GCC `-O2`).
-  * Dhrystone 2.2 (`-fno-inline`): 152,284 / 289,855 passes/s (a
+* 2.11BSD benchmarks on the board, from `cc -O` / [`kb11cc`](https://github.com/NeoChen1024/kb11cc) `-O -lto` / patched
+  GCC 16 `-O2` (full tables and reproduction via `make bench-pdp11` in
+  [docs/pdp11/benchmarks.md](docs/pdp11/benchmarks.md)):
+  * CoreMark: 57.8 / 275.2 / 238.3 iterations/s (2.75 CoreMark/MHz with `kb11cc`).
+  * Dhrystone 2.2 without inlining, so `kb11cc` has no `-lto` here: 151,515 / 189,873 / 304,569 passes/s (a
     [real 11/44](https://github.com/davepl/pdpsrc/blob/403fa682942882b6c35775e90aeb99845af52c02/bsd/BENCHMARK-RESULTS-20261019.txt)
     scores 738 with `cc -O`).
-  * Whetstone (double precision): 32.1 / 53.7 MWIPS (vs. 26.7 / 43.7 MWIPS on the PC interpreter).
-  * `mnist test` (10,000 images, 9855 correct): 12.5 s / 7.1 s (vs. 22.1 s / 14.1 s on the PC interpreter).
+  * Whetstone (double precision, with the faster `libfm`): 44.2 / 55.0 / 102.1 MWIPS (vs. 36.9 / 51.9 / 91.0 MWIPS on the
+    PC interpreter).
+  * `mnist test` (10,000 images, 9855 correct): 12.2 s / 8.2 s / 6.8 s (vs. 22.6 s / 18.3 s / 14.2 s on the PC interpreter).
 * The Rust interpreter on the board's ARM core runs at 2.2 to 2.9 MIPS.
 * Resource usage (core + HDMI front panel): ~34,000 LUTs on the Zynq-7020.
 

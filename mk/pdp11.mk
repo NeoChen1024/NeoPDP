@@ -71,22 +71,24 @@ bsd-net-slip bsd-net-deuna: bsd-net-%: $(BSD)/net.dsk neokb11
 bsd-lines: $(BSD)/net.dsk neokb11 ## A login on each of the 8 lines of the DZ11 in 2.11BSD
 	$(NICE) $(PYTHON) tests/pdp11/211bsd/lines.py $(BIN)/neokb11 $< $(OUT)/211bsd-lines
 
-# The benchmarks, with the compiler of 2.11BSD and with GCC (docs/pdp11/benchmarks.md). GCC needs some
+# The benchmarks, with the compiler of 2.11BSD, with kb11cc and with GCC (docs/pdp11/benchmarks.md). GCC needs some
 # minutes, one time. BENCH_OPTIONS are options of neokb11.
 BENCH         = $(OUT)/pdp11-bench
 BSD_ROOT      = $(OUT)/211bsd-root
+BSD_OLD_ROOT  = $(OUT)/211bsd-original-root
 GCC_PDP11     = $(OUT)/pdp11-gcc
 GCC_JOBS     ?= $(shell nproc)
 BENCH_ROUNDS ?= 3
 BENCH_SEEDS  ?= 1 150
 bench = $(NICE) $(PYTHON) tests/pdp11/bench/bench.py --out $(BENCH) --neokb11 $(BIN)/neokb11 --disk $(BSD)/net.dsk \
-    --gcc $(GCC_PDP11) --exec $(BIN)/neokb11-exec --root $(BSD_ROOT)
+    --gcc $(GCC_PDP11) --exec $(BIN)/neokb11-exec --root $(BSD_ROOT) --kb11cc 3rdparty/kb11cc --libm $(BSD_OLD_ROOT)/usr/lib/libm.a
 .PHONY: gcc-pdp11 bench-pdp11 bench-disk-pdp11 check-gcc-pdp11
 gcc-pdp11: $(GCC_PDP11)/bin/pdp11-aout-gcc ## Get GCC from the network and build it for the PDP-11, with corrections
 $(GCC_PDP11)/bin/pdp11-aout-gcc: tests/pdp11/bench/gcc.patch tests/pdp11/bench/gcc.sh
 	$(NICE) sh tests/pdp11/bench/gcc.sh $(GCC_PDP11) $(GCC_JOBS) $$($(PYTHON) tests/pdp11/bench/bench.py fetch /binutils- /gcc-)
 
-bench-disk-pdp11: $(BSD)/net.dsk $(GCC_PDP11)/bin/pdp11-aout-gcc neokb11 ## A disk and a script with the benchmarks
+bench-disk-pdp11: $(BSD)/net.dsk $(BSD_OLD_ROOT).stamp $(GCC_PDP11)/bin/pdp11-aout-gcc neokb11 ## A disk and a script with the benchmarks
+	$(MAKE) -C 3rdparty/kb11cc
 	$(bench) disk $(BENCH_ROUNDS)
 bench-pdp11: bench-disk-pdp11 ## CoreMark, Dhrystone, Whetstone and mnist in 2.11BSD, on this computer
 	$(bench) run $(BENCH_OPTIONS)
@@ -99,7 +101,6 @@ $(BSD_ROOT).stamp: $(BSD)/net.dsk tests/pdp11/211bsd/guest.py | neokb11
 	$(NICE) $(PYTHON) tests/pdp11/211bsd/guest.py root $(BIN)/neokb11 $< $(BSD_ROOT)
 	touch $@
 # The system of the distribution, for comparisons
-BSD_OLD_ROOT  = $(OUT)/211bsd-original-root
 $(BSD_OLD_ROOT).stamp: $(BSD)/system.dsk tests/pdp11/211bsd/guest.py | neokb11
 	$(NICE) $(PYTHON) tests/pdp11/211bsd/guest.py root $(BIN)/neokb11 $< $(BSD_OLD_ROOT)
 	touch $@
@@ -169,8 +170,8 @@ bsd-cc: $(CC_ROOT).stamp neokb11 neokb11-exec ## 2.11BSD with kb11cc in the plac
 LIBFM = $(OUT)/libfm
 libfm-pdp11: $(BSD_OLD_ROOT).stamp $(BSD_ROOT).stamp neokb11-exec ## The faster libm of 2.11BSD: its tape for another system, and its errors against those of libm
 	$(NICE) $(PYTHON) tests/pdp11/libfm/libfm.py --out $(LIBFM) $(library)
-libfm-clocks-pdp11: libfm-pdp11 $(TB_KB11_MCA) kb11-mca bench-disk-pdp11 ## The clocks of these functions on the core
-	$(NICE) $(PYTHON) tests/pdp11/libfm/libfm.py --out $(LIBFM) --clocks $(BENCH)/library $(MCA_PDP11)
+libfm-clocks-pdp11: libfm-pdp11 $(TB_KB11_MCA) kb11-mca $(BSD_OLD_ROOT).stamp ## The clocks of these functions on the core
+	$(NICE) $(PYTHON) tests/pdp11/libfm/libfm.py --out $(LIBFM) --clocks $(BSD_OLD_ROOT) $(MCA_PDP11)
 
 # The performance model of the core in the PL (docs/pdp11/perf-model.md): some minutes, less
 # with -j.

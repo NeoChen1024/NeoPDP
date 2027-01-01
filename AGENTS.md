@@ -237,7 +237,7 @@ release of this tape.
   core, and compares each instruction with `kb11-core-soft`.
 - `make diag-core-pdp11` runs the DEC diagnostics on the Verilator model of the PDP-11 core, with
   the same comparison. It takes some minutes.
-- `make bench-pdp11` runs CoreMark, Dhrystone, Whetstone and `mnist` in 2.11BSD, from its own compiler and from
+- `make bench-pdp11` runs CoreMark, Dhrystone, Whetstone and `mnist` in 2.11BSD, from its own compiler, from `kb11cc` and from
   GCC (`docs/pdp11/benchmarks.md`). `make gcc-pdp11` builds that GCC from the network with `tests/pdp11/bench/gcc.patch`, and
   `make check-gcc-pdp11` tests it with random programs. These targets are not rows of the table above.
 - `make libc-pdp11` builds the faster functions of `libc` in `neokb11-exec` and tests them (`docs/pdp11/libc.md`). Their sources are

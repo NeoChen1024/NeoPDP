@@ -1,8 +1,8 @@
 """The benchmarks of docs/pdp11/benchmarks.md, for `make bench-pdp11`.
 
-Usage: bench.py [--out DIR] [--neokb11 PROGRAM] [--disk NET.DSK] [--gcc DIR] COMMAND
+Usage: bench.py [--out DIR] [--neokb11 PROGRAM] [--disk NET.DSK] [--gcc DIR] [--kb11cc DIR] [--libm FILE] COMMAND
   fetch TEXT...        gets the files of sources.lock whose URL has one of the texts
-  disk [ROUNDS]        makes bench.dsk, with the programs of the two compilers, and bench.script
+  disk [ROUNDS]        makes bench.dsk, with the programs of the three compilers, and bench.script
   run [OPTION...]      runs them on this computer, with the options of neokb11, and prints the table
   table FILE           prints the table of a run on another computer, from its output
   random FIRST LAST    compiles random programs with GCC, and compares their results with this computer
@@ -11,6 +11,7 @@ Usage: bench.py [--out DIR] [--neokb11 PROGRAM] [--disk NET.DSK] [--gcc DIR] COM
 import argparse
 import gzip
 import hashlib
+import os
 import re
 import shutil
 import statistics
@@ -28,6 +29,11 @@ import random_c  # noqa: E402
 HERE = Path(__file__).resolve().parent
 SOURCES = HERE.parents[2] / "references" / "bench"
 LEVELS = {"o2": "-O2", "o3": "-O3"}
+KB11CC = {"kb": ["-O"], "lto": ["-O", "-lto"]}
+# The columns of the table. The programs have these ends.
+COLUMNS = {"cc": "`cc -O`", "kb": "`kb11cc -O`", "lto": "`kb11cc -O -lto`", "o2": "GCC `-O2`", "o3": "GCC `-O3`"}
+# The others have both. -lto gives arguments in registers to the functions of Dhrystone, which its rules do not permit.
+DHRYSTONES = {"cc": ["dry"], "lto": ["dryi"]}
 # -fno-defer-pop and gcc.patch: docs/pdp11/benchmarks.md, "The compilers". The libraries of 2.11BSD keep no
 # register of the FP11. The headers of 2.11BSD have parameters with the name `restrict`.
 GCC_FLAGS = "-std=gnu89 -Drestrict= -m45 -mfpu -mint16 -msplit -mac0 -fno-defer-pop -w -nostdinc".split()
@@ -69,16 +75,19 @@ class Bench:
     def __init__(self, a):
         self.out, self.neokb11, self.net, self.gcc = a.out.resolve(), a.neokb11.resolve(), a.disk.resolve(), a.gcc.resolve()
         self.exec = [a.exec.resolve(), "--root", a.root.resolve()]
+        self.kb11cc, self.libm = a.kb11cc.resolve(), a.libm.resolve()
 
     def guest(self, lines, files=None, **more):
         """2.11BSD does the commands (guest.run)."""
         return guest.run(self.neokb11, self.net, self.out / "guest", lines, files, **more)
 
     def library(self):
-        """The C library and the headers of 2.11BSD."""
-        where = self.out / "library"
-        if not where.exists():
+        """The C library and the headers of 2.11BSD, again if the disk is a newer one."""
+        where, stamp = self.out / "library", self.out / "library.stamp"
+        if not stamp.exists() or stamp.stat().st_mtime < self.net.stat().st_mtime:
+            shutil.rmtree(where, ignore_errors=True)
             self.guest(["tar chf /dev/rmt0 /lib/crt0.o /lib/libc.a /usr/lib/libm.a /usr/include"], results=where)
+            stamp.touch()
         return where
 
     def tool(self, name, *arguments):
@@ -87,7 +96,19 @@ class Bench:
             raise RuntimeError(r.stderr[-1000:])
         return r.stdout.strip()
 
-    def compile(self, program, sources, *flags):
+    def compile_kb11cc(self, program, sources, *flags, libm="-lm"):
+        """A program for 2.11BSD with kb11cc and the library of the system."""
+        where = program.with_name(program.name + ".o")
+        where.mkdir(parents=True)
+        build = self.kb11cc / "build"
+        command = [build / "kb11cc", f"-B{build}/", *flags, "-i", "-o", program, *sources, libm]
+        environment = dict(os.environ, KB11_ROOT=str(self.library()))
+        r = subprocess.run(command, cwd=where, env=environment, capture_output=True, text=True)
+        if r.returncode or "no optimization" in r.stdout:
+            raise RuntimeError(f"{program.name}: {(r.stdout + r.stderr)[-1000:]}")
+        shutil.rmtree(where)
+
+    def compile(self, program, sources, *flags, libm=None):
         """A program for 2.11BSD with GCC and the library of the system."""
         library, objects = self.library(), []
         include = ["-isystem", library / "usr/include", "-isystem", self.tool("gcc", "-print-file-name=include")]
@@ -99,14 +120,15 @@ class Bench:
             objects.append(where / f"{len(objects)}.o")
             self.tool("gcc", *GCC_FLAGS, *include, *flags, "-c", "-o", objects[-1], s)
         libc, libgcc = library / "lib/libc.a", self.tool("gcc", "-m45", "-mfpu", "-print-libgcc-file-name")
-        libraries = [library / "usr/lib/libm.a", libc, libgcc, libc]
+        libraries = [libm or library / "usr/lib/libm.a", libc, libgcc, libc]
         # `cc` also names fltused if a program has floating point. Without it, printf writes no such number.
         self.tool("ld", "-u", "fltused", "--imagic", "-o", program, library / "lib/crt0.o", *objects, *libraries)
         shutil.rmtree(where)
 
     def disk(self, rounds):
-        """NAME.cc is from the compiler of 2.11BSD, and NAME.o2 and NAME.o3 are from GCC. `dryi` is Dhrystone with
-        functions that go into others, which its rules do not permit."""
+        """NAME.cc is from the compiler of 2.11BSD, NAME.kb and NAME.lto are from kb11cc, and NAME.o2 and NAME.o3 are from GCC.
+        `dryi` is Dhrystone with an optimization over more than one function, which its rules do not permit. `who` is Whetstone
+        with the libm of the distribution, and `wh` has that of the system."""
         files = self.out / "files"
         shutil.rmtree(files, ignore_errors=True)
         (files / "s" / "dry").mkdir(parents=True)
@@ -124,9 +146,28 @@ class Bench:
                 (files / f"wh.{level}", [whetstone], flag),
                 (files / f"mn.{level}", [mnist], flag),
             ]
-        self.library()
+        if self.libm.read_bytes() == (self.library() / "usr/lib/libm.a").read_bytes():
+            fail(f"{self.libm} is the libm of the system")
+        commit = subprocess.run(["git", "-C", self.kb11cc, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout
+        own = []
+        for level, flags in KB11CC.items():
+            text = f'-DFLAGS_STR="{" ".join(flags)} -i"', f'-DCOMPILER_VERSION="kb11cc {commit.strip()}"'
+            own += [
+                (files / f"cm.{level}", sources, *flags, *text, *includes),
+                (files / f"dryi.{level}", [dry], *flags),
+                (files / f"wh.{level}", [whetstone], *flags),
+                (files / f"mn.{level}", [mnist], *flags),
+            ]
+        own.append((files / "dry.kb", [dry], "-O", "-ninl"))
         with ThreadPoolExecutor() as pool:
-            list(pool.map(lambda j: self.compile(*j), jobs))
+            made = [pool.submit(self.compile, *j) for j in jobs] + [pool.submit(self.compile_kb11cc, *j) for j in own]
+            made += [pool.submit(self.compile, files / f"who.{k}", [whetstone], f, libm=self.libm) for k, f in LEVELS.items()]
+            made += [
+                pool.submit(self.compile_kb11cc, files / f"who.{k}", [whetstone], *f, libm=self.libm) for k, f in KB11CC.items()
+            ]
+            for m in made:
+                m.result()
+        shutil.copy2(self.libm, files / "s/libmo.a")
         for f in [*core, HERE / "core_portme.c", HERE / "core_portme.h"]:
             text = f.read_text()
             if f.name == "core_list_join.c":
@@ -143,20 +184,22 @@ class Bench:
             (files / ("t10k.im" if "images" in f.name else "t10k.lb")).write_bytes(gzip.decompress(f.read_bytes()))
         lines = [
             "cd s; cc -O -i -o ../cm.cc core_*.c; cc -O -o ../wh.cc whetstone.c -lm; cc -O -i -o ../mn.cc mnist.c",
+            "ranlib libmo.a; cc -O -o ../who.cc whetstone.c libmo.a",
             "cd dry; cc -O -o ../../dry.cc dry.c; cd ../..; rm -r s",
-            "test -f cm.cc -a -f dry.cc -a -f mn.cc -a -f wh.cc && echo all are there",
+            "test -f cm.cc -a -f dry.cc -a -f mn.cc -a -f wh.cc -a -f who.cc && echo all are there",
         ]
         text = self.guest(lines, files, keep=self.out / "bench.dsk")
         if "\nall are there\n" not in text:
             fail(f"cc: {text[-1500:]}")
         lines = ["cd /usr/b"]
         for _ in range(rounds):
-            for k in "cc", *LEVELS:
+            for k in COLUMNS:
                 count = 1500 if k == "cc" else 4000
                 lines += [f"echo == cm.{k}; ./cm.{k} 0 0 0x66 {count}"]
-                lines += [f"echo == {d}.{k}; ./{d}.{k} 1000000 2>&1" for d in (["dry"] if k == "cc" else ["dry", "dryi"])]
-                lines += [f"echo == wh.{k}; ./wh.{k} 300 2>&1", f"echo == mn.{k}; time ./mn.{k} test t10k.im t10k.lb"]
-        lines += [f"echo == validate cm.{k}; ./cm.{k} 0x3415 0x3415 0x66 {1500 if k == 'cc' else 4000}" for k in ("cc", *LEVELS)]
+                lines += [f"echo == {d}.{k}; ./{d}.{k} 1000000 2>&1" for d in DHRYSTONES.get(k, ["dry", "dryi"])]
+                lines += [f"echo == {w}.{k}; ./{w}.{k} 300 2>&1" for w in ("who", "wh")]
+                lines += [f"echo == mn.{k}; time ./mn.{k} test t10k.im t10k.lb"]
+        lines += [f"echo == validate cm.{k}; ./cm.{k} 0x3415 0x3415 0x66 {1500 if k == 'cc' else 4000}" for k in COLUMNS]
         (self.out / "bench.script").write_text(
             guest.LOGIN.format(disk="bench.dsk", tape="") + guest.commands(["PS1=ok:", *lines]) + "quit\n"
         )
@@ -227,7 +270,7 @@ def table(data):
         value = None
         if kind == "cm" and (m := re.search(r"^CoreMark 1\.0 : ([\d.]+)", part, re.M)) and "ERROR" not in part:
             value = float(m[1])
-        elif kind == "wh" and "PASS" in part and "MISMATCH" not in part:
+        elif kind in ("wh", "who") and "PASS" in part and "MISMATCH" not in part:
             # The program prints a hundredth of the rate, in thousands (docs/pdp11/benchmarks.md).
             value = float(re.search(r"KWIPS\): +([\d.]+)", part)[1]) / 10
         elif kind == "mn" and "9855/10000 correct" in part:
@@ -243,20 +286,21 @@ def table(data):
     rows = {
         "cm": "CoreMark, iterations in each second",
         "dry": "Dhrystone 2.2, passes in each second",
-        "dryi": "Dhrystone, one function in another",
-        "wh": "Whetstone, MWIPS",
+        "dryi": "Dhrystone, not by its rules",
+        "who": "Whetstone, `libm` of the distribution, MWIPS",
+        "wh": "Whetstone, `libfm`, MWIPS",
         "mn": "`mnist test`, s",
     }
-    print("| Program | `cc -O` | GCC `-O2` | GCC `-O3` |\n|---|---|---|---|")
+    print(f"| Program | {' | '.join(COLUMNS.values())} |\n|---{'|---' * len(COLUMNS)}|")
     for row, title in rows.items():
-        cells = [found.get(f"{row}.{k}") for k in ("cc", *LEVELS)]
+        cells = [found.get(f"{row}.{k}") for k in COLUMNS]
         print(f"| {title} | " + " | ".join(f"{statistics.median(c):.6g}" if c else "" for c in cells) + " |")
     print(f"\nRounds: {min(map(len, found.values()))}. All results are right")
 
 
 def main():
     p = argparse.ArgumentParser(usage=__doc__)
-    for name in "--out", "--neokb11", "--disk", "--gcc", "--exec", "--root":
+    for name in "--out", "--neokb11", "--disk", "--gcc", "--exec", "--root", "--kb11cc", "--libm":
         p.add_argument(name, type=Path, default=Path("."))
     p.add_argument("command", choices=["fetch", "disk", "run", "table", "random"])
     p.add_argument("rest", nargs=argparse.REMAINDER)

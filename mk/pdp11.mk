@@ -150,6 +150,20 @@ native-pdp11: $(NATIVE) neokb11 kdb ## kb11cc compiles itself and the kernel in 
 	$(NICE) $(PYTHON) tests/pdp11/211bsd/lines.py $(BIN)/neokb11 $< $(OUT)/native-lines
 	$(NICE) $(PYTHON) tests/pdp11/211bsd/debugger.py $(BIN)/neokb11 $(BIN)/kdb $< $(NATIVE:.dsk=.logs)/unix $(OUT)/native-kdb
 
+# A kernel with the whole-program optimization of kb11cc: a test of kb11cc, which no other target uses
+.PHONY: kernel-lto-pdp11
+LTO_DISK = $(OUT)/kernel-lto/lto.dsk
+$(LTO_DISK): tests/pdp11/211bsd/kernel_lto.py tests/pdp11/211bsd/units.sh $(wildcard 3rdparty/kb11cc/src/*) $(BSD)/net.dsk $(BSD_ROOT).stamp | neokb11 neokb11-exec
+	$(MAKE) -C 3rdparty/kb11cc
+	$(NICE) $(PYTHON) tests/pdp11/211bsd/kernel_lto.py --neokb11 $(BIN)/neokb11 --exec $(BIN)/neokb11-exec --disk $(BSD)/net.dsk \
+	    --root $(BSD_ROOT) --kb11cc 3rdparty/kb11cc --out $(@D)
+kernel-lto-pdp11: $(LTO_DISK) neokb11 neokb11-exec ## A kernel of 2.11BSD from kb11cc -lto, as a test: the network, the lines and all scripts of exec-pdp11 with it
+	$(NICE) $(PYTHON) tests/pdp11/211bsd/net.py $(BIN)/neokb11 $< $(OUT)/lto-slip slip
+	$(NICE) $(PYTHON) tests/pdp11/211bsd/net.py $(BIN)/neokb11 $< $(OUT)/lto-deuna deuna
+	$(NICE) $(PYTHON) tests/pdp11/211bsd/lines.py $(BIN)/neokb11 $< $(OUT)/lto-lines
+	$(NICE) $(PYTHON) tests/pdp11/exec/exec.py --out $(OUT)/exec-lto --neokb11 $(BIN)/neokb11 --exec $(BIN)/neokb11-exec \
+	    --disk $< --root $(BSD_ROOT)
+
 # This disk with kb11cc in the place of cc, and all programs from it
 .PHONY: bsd-cc
 CC_DISK = $(BSD)/cc.dsk

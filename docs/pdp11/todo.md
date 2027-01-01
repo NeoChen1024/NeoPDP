@@ -117,8 +117,6 @@ than using the 2.11BSD-only `libvmf`, a proposed portable C89 library (`libtmpme
 
 ### Open questions
 
-- If the kernel is built with `-lto`. A trial has 0.8 % fewer clocks for the 19 workloads, and it needs more steps in the build
-  ([`docs/linker.md`](https://github.com/NeoChen1024/kb11cc/blob/master/docs/linker.md), "The kernel").
 - Where the ports are: in this repository, or in that of 2.11BSD.
 - Which ports are first.
 

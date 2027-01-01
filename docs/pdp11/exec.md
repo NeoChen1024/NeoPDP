@@ -151,6 +151,17 @@ The kernel of the distribution cannot come from `kb11cc`: a part of `in_cksum` i
 sources of [2.11BSD for NeoKB11](https://github.com/NeoChen1024/2.11BSD), this function is in assembly, `make CC=...` gives the
 compiler to all Makefiles of the kernel, and the overlays have room for the code from `kb11cc`, which is 2 % larger.
 
+### A kernel with `-lto`
+
+`make kernel-lto-pdp11` builds the kernel with the whole-program optimization of `kb11cc` (`tests/pdp11/211bsd/kernel_lto.py`).
+This kernel is only a test of `kb11cc`: no other disk has it. The usual kernel is without `-lto`, because the gain is less than
+1 % and the build has more steps
+([`docs/linker.md`](https://github.com/NeoChen1024/kb11cc/blob/master/docs/linker.md) of `kb11cc`, "The kernel").
+
+1. `neokb11-exec` runs the build, and the disk `build/kernel-lto/lto.dsk` has the result.
+2. With this kernel, the tests of the network (SLIP and DEUNA) and of the terminal lines must pass.
+3. The scripts of `make exec-pdp11` must give the same in 2.11BSD with this kernel and in `neokb11-exec`.
+
 ### 2.11BSD with `kb11cc` as its compiler
 
 `make bsd-cc` makes the disk `cc.dsk` from `native.dsk`. In 2.11BSD, `tests/pdp11/211bsd/compiler.sh` puts `kb11cc` in the

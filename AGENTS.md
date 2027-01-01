@@ -251,6 +251,8 @@ release of this tape.
   compiler of 2.11BSD. Then they build the system again (`docs/pdp11/exec.md`). Run it after a change of `kb11cc`.
 - `make native-pdp11` lets `kb11cc` compile itself and the kernel in 2.11BSD, and tests this kernel (`docs/pdp11/exec.md`). Run
   it after a change of `kb11cc`.
+- `make kernel-lto-pdp11` builds the kernel with `kb11cc -lto` and tests it (`docs/pdp11/exec.md`). It is a stress test of `kb11cc`: no other
+  target uses this kernel.
 - `make bsd-cc` puts `kb11cc` in the place of the compiler of 2.11BSD, which then builds itself again (`docs/pdp11/exec.md`). It
   needs the disk of `make native-pdp11`.
 - `make perf-exec-pdp11` gives the clocks of the user mode of 19 common workloads of 2.11BSD on the core, by function. Give its

@@ -10,7 +10,8 @@ cp text a; cp a b; cmp a b; echo x >>b; cmp a b; cmp -l a words | head -5; cmp -
 
 echo 1; chmod 600 text; chmod u+x,g+r text; ls -l text | cut -c1-10 2>/dev/null; ls -l text | awk '{print $1}'
 
-dd if=words of=o1 conv=ucase; dd if=words of=o2 conv=swab bs=64; dd if=words of=o3 conv=ebcdic; dd if=o3 conv=ascii | cmp - words; dd if=words ibs=80 obs=1024 cbs=20 conv=block of=o4; dd if=o4 cbs=20 conv=unblock of=o5
+# dd writes its time if it takes 10 ms or more
+(dd if=words of=o1 conv=ucase; dd if=words of=o2 conv=swab bs=64; dd if=words of=o3 conv=ebcdic; dd if=o3 conv=ascii | cmp - words; dd if=words ibs=80 obs=1024 cbs=20 conv=block of=o4; dd if=o4 cbs=20 conv=unblock of=o5; echo $?) 2>&1 | grep -v transferred
 
 diff prog.c clock.c; diff -e prog.c clock.c; diff -c prog.c signals.c; diff -b text words | tail; diff -n prog.c clock.c; diff -h text words | head -20
 

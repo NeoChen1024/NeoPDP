@@ -1,6 +1,6 @@
 # NeoKB11: a PDP-11/70
 
-NeoKB11 is the PDP-11/70 machine in NeoPDP. `neokb11` runs RT-11 and Unix V5 from RK05 disks and 2.11BSD from RP06/RP07 disks, with TM11 magnetic tapes, DZ11 terminal lines, SLIP, DEUNA Ethernet, a front panel, and an out-of-order PL core ([`core.md`](core.md)). See [`benchmarks.md`](benchmarks.md) for performance results and [`perf-model.md`](perf-model.md) for the pre-build performance study.
+NeoKB11 is the PDP-11/70 machine in NeoPDP. `neokb11` runs RT-11 and Unix V5 from RK05 disks and 2.11BSD from an RA92, RP06 or RP07 disk, with TM11 magnetic tapes, DZ11 terminal lines, SLIP, DEUNA Ethernet, a front panel, and an out-of-order PL core ([`core.md`](core.md)). See [`benchmarks.md`](benchmarks.md) for performance results and [`perf-model.md`](perf-model.md) for the pre-build performance study.
 
 ## Decisions
 
@@ -10,7 +10,7 @@ NeoKB11 is the PDP-11/70 machine in NeoPDP. `neokb11` runs RT-11 and Unix V5 fro
 - **Skip unused hardware quirks.** KB11 microcode side effects that no guest software depends on are omitted; code comments and unit tests record each case.
 - **Fixed 1 µs instruction time.** Every instruction takes 1 µs in software time; under `--pace normal`, only the 60 Hz line clock tracks host wall time ([Time](#time)).
 - **Display-only front panel.** Console commands change switch positions ([`front-panel.md`](../common/front-panel.md)).
-- **No hardware workarounds for legacy mechanical-disk drivers.** Where an unmodified driver wastes substantial time on non-mechanical storage (such as rotational search in 2.11BSD's `xp.c`), the build script patches the guest driver instead of adding PL hardware (`make bsd-boot` still tests the unmodified distribution).
+- **No hardware workarounds for legacy mechanical-disk drivers.** The `xp` driver of 2.11BSD searches for a sector before each transfer, which has no use on a disk that does not turn. The PL has no hardware for this. Instead, the system is on a UDA50, whose unmodified `ra` driver gives one command for each transfer.
 
 ## The program
 
@@ -97,16 +97,16 @@ route add default 10.0.2.2 1
 
 ## 2.11BSD
 
-Tests use 2.11BSD patch level 500 from two installation tapes, which `make references` fetches. Each one becomes an RP06 disk image in `build/211bsd-install/`, in less than a minute:
+Tests use 2.11BSD patch level 500 from two installation tapes, which `make references` fetches. Each one becomes a disk image in `build/211bsd-install/`, in less than a minute:
 
 | Image | Tape | Contents |
 |---|---|---|
-| `net.dsk` (`make bsd-install`) | The release of [2.11BSD for NeoKB11](https://github.com/NeoChen1024/2.11BSD) that `third-party.lock` pins | Faster libraries ([`libc.md`](libc.md), [`libfm.md`](libfm.md)) in all programs, a kernel with DEUNA, SLIP and DZ11 (`tty00`–`tty07` logins), NAT addresses, and `/tmp` on a RAM disk |
-| `system.dsk` | The distribution from TUHS | Stock system with `GENERIC` kernel (TM11, RK11, RH70; no networking). The tests compare the other system with it |
+| `net.dsk` (`make bsd-install`) | The release of [2.11BSD for NeoKB11](https://github.com/NeoChen1024/2.11BSD) that `third-party.lock` pins | Faster libraries ([`libc.md`](libc.md), [`libfm.md`](libfm.md)) in all programs, a kernel with DEUNA, SLIP and DZ11 (`tty00`–`tty07` logins), NAT addresses, and `/tmp` on the disk in memory. It is on an RA92 |
+| `system.dsk` | The distribution from TUHS | Stock system with `GENERIC` kernel (TM11, RK11, RH70; no networking), on an RP06. The tests compare the other system with it |
 
 The [2.11BSD repository](https://github.com/NeoChen1024/2.11BSD) is the primary source of all changes to the system. Its `README.md` lists them, and its `tools/` make the tape. No patch removes a check of the kernel or of the memory management. Two kernel patches avoid writes to PARs and PDRs: on the core in the PL, younger loads wait for such a write ([`core.md`](core.md)).
 
-`tests/pdp11/211bsd/install.script` follows *Installing and Operating 2.11BSD on the PDP-11* (November 2026, chapter 2), using the standard RP06 partition layout. `original.script` and `neokb11.script` do the rest for each tape, up to `fsck`. Running the script for the distribution on SIMH produces identical file contents **[measured]** (2026-12-27), differing only in timestamps and unused directory-entry padding bytes.
+`tests/pdp11/211bsd/install.script` follows *Installing and Operating 2.11BSD on the PDP-11* (November 2026, chapter 2), using the standard RP06 partition layout. `original.script` does the rest, up to `fsck`. Running the script for the distribution on SIMH produces identical file contents **[measured]** (2026-12-27), differing only in timestamps and unused directory-entry padding bytes.
 
 `install-ra92.script` does the same for an RA92 on the UDA50, with the partitions of the RA92 in `/etc/disktab`:
 
@@ -122,9 +122,11 @@ The [2.11BSD repository](https://github.com/NeoChen1024/2.11BSD) is the primary 
 - The partition `g` is over `d`, `e` and `f`. So a system uses `g` or these three, but not both.
 - The standalone `disklabel` of the tape writes the first label, because it asks the controller for the geometry. The `ra` driver gives a disk without a label one partition `a` for all blocks. It then refuses a label with a smaller `a`.
 - `newfs` limits the partition `h` to 65,488 inodes. `fsck` completes on it, but `icheck` ends with a memory fault, on SIMH too **[measured]** (2027-01-01).
-- `make bsd-ra92` uses this script for the tape of the distribution. `ra92.script` is its second part. The counts of `fsck` and `df` are those of the same script on SIMH **[measured]** (2027-01-01).
+- `neokb11.script` is its second part for `net.dsk`. `make bsd-ra92` uses it for the tape of the distribution, with `ra92.script` as its second part. The counts of `fsck` and `df` are those of the same script on SIMH **[measured]** (2027-01-01).
 
-The kernel enables a 1 MiB RAM disk for `/tmp` so compiler temporary files stay in memory. `/etc/rc` recreates the filesystem on every boot. A kernel build uses at most 223 KiB of `/tmp`. If total RAM is too small (such as `--memory 1024`), the kernel prints `ram: nospace` and falls back to the root filesystem. At 1472 KiB and 1600 KiB, the RAM disk leaves too little free RAM for userspace and boot fails; use either at most 1280 KiB or at least 2048 KiB.
+`/tmp` is the empty RD53 on unit 3, with 68 MB. `/etc/rc` makes a new file system on it at each start. The writes of its inodes do not wait (`async` in `/etc/fstab`). Without this unit, `/tmp` is a directory of `/`. The system starts for many users with 640 KiB of memory or more, and its C compiler works **[measured]** (2027-01-01).
+
+The kernel of `net.dsk` has no driver for the RH70 and the RK11. For such a disk, start `ra(0,0)genunix`, which is the `GENERIC` kernel of the distribution. The [`README.md` of that repository](https://github.com/NeoChen1024/2.11BSD#kernel) gives the command for `autoconfig` with this kernel.
 
 `/etc/hosts.allow` of `net.dsk` permits connections from the host gateway only. Its name server file is `/etc/resolv.conf.dist`, because the stock file queries public DNS servers and tests run offline. Rename it to `/etc/resolv.conf` to enable external DNS resolution.
 
@@ -212,7 +214,7 @@ Verification follows the same three-pillar approach as NeoKS10 ([`verification.m
 | `make diag-pdp11` | Runs DEC diagnostics for CPU, MMU, Unibus map, FPU, KW11-L, DL11, DZ11, and RH70 on `kb11-machine` from a local XXDP+ RL01 image |
 | `make rt11-boot` | Scripted RT-11SJ V04.00C sessions on `neokb11`: Dungeon, file operations, and tape I/O |
 | `make unix-boot` | Scripted Unix V5 sessions on `neokb11`: assembler, sort, editor, clock, floating-point BASIC, self-hosted kernel build and boot, and a TM11 `tp` tape build |
-| `make bsd-install` | Scripted installation of 2.11BSD for NeoKB11 from its tape onto an RP06 |
+| `make bsd-install` | Scripted installation of 2.11BSD for NeoKB11 from its tape onto an RA92 |
 | `make bsd-boot` | Scripted 2.11BSD session on `neokb11`: C compiler, creating and checking a filesystem on an RP07 and on an RA92, starting `GENERIC` from the RA92, writing two tapes, and booting from the first tape |
 | `make bsd-ra92` | Installs the distribution from its tape onto an RA92 as the root disk, with 6 partitions, and starts it from there. The original driver `ra` does the work |
 | `make bsd-lines` | Connects 8 concurrent Telnet clients across all DZ11 lines in 2.11BSD (`--pace normal`), verifying echo, file round-trips, and clean session teardown on disconnect |

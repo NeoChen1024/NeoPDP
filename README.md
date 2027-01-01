@@ -31,8 +31,8 @@ Zynq-7020 allows.
     hardware floating point.
   * `--cpu uop`: KS10 data-path model that executes the real microcode, one microinstruction at a time.
 * **NeoKB11** (`neokb11`, [architecture](docs/pdp11/architecture.md), [core](docs/pdp11/core.md)): a PDP-11/70 with
-  3840 KiB of memory, full MMU, hardware EIS and FP11-C floating point, RK11/RH70 disks, TM11 tapes, a DZ11 terminal
-  multiplexer, and TCP/IP over DEUNA Ethernet or SLIP through the same user-mode NAT. Runs `--cpu soft` (Rust
+  3840 KiB of memory, full MMU, hardware EIS and FP11-C floating point, RK11, RH70 and UDA50 disks, TM11 tapes, a DZ11
+  terminal multiplexer, and TCP/IP over DEUNA Ethernet or SLIP through the same user-mode NAT. Runs `--cpu soft` (Rust
   interpreter) or `--cpu pl` (2-wide out-of-order 100 MHz FPGA core with a 32-entry window). Boots RT-11, Unix V5
   (including self-hosted kernel builds), and 2.11BSD installed from its original distribution tape.
 * **Front panel** ([docs](docs/common/front-panel.md)): desktop windows (`neoks10-panel`, `neokb11-panel`) or direct
@@ -100,7 +100,7 @@ emu/target/release/neoks10-panel --control ~/its/neoks10.sock
 ```
 
 [2.11BSD for NeoKB11](https://github.com/NeoChen1024/2.11BSD) has an installation tape with faster libraries and a kernel for
-this machine, including networking. `make bsd-install` installs it onto an RP06 image in less than a minute:
+this machine, including networking. `make bsd-install` installs it onto an RA92 image in less than a minute:
 
 ```shell
 make references                         # the tape, and also the DEC manuals

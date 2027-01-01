@@ -26,8 +26,8 @@ unix-boot: need-KB11_UNIX neokb11 ## Unix V5: a session, BASIC, a new kernel, an
 	$(call sessions,$(KB11_UNIX),$(OUT)/unix-v5,$(addprefix tests/pdp11/unix-v5/,session.script basic.script kernel.script tape.script))
 	$(call tape,$(OUT)/unix-v5,unix-v5)
 
-# 2.11BSD comes from two installation tapes: that of the distribution (system.dsk), and that of
-# https://github.com/NeoChen1024/2.11BSD, with faster libraries, and a kernel and the files of /etc for this machine (net.dsk).
+# 2.11BSD comes from two installation tapes: that of the distribution (system.dsk, an RP06), and that of
+# https://github.com/NeoChen1024/2.11BSD, with faster libraries, and a kernel and the files of /etc for this machine (net.dsk, an RA92).
 # This takes some minutes, one time.
 BSD = $(OUT)/211bsd-install
 bsd-install: $(BSD)/net.dsk ## 2.11BSD for this machine from its installation tape: build/211bsd-install/net.dsk
@@ -45,7 +45,7 @@ BSD_SCRIPT = tests/pdp11/211bsd
 $(BSD)/system.dsk: $(BSD_SCRIPT)/install.script $(BSD_SCRIPT)/original.script $(BSD_TAPE) | neokb11
 	$(call bsd-tape,$(BSD_TAPE),$(@:.dsk=))
 	mv $(@:.dsk=)/new.dsk $@
-$(BSD)/net.dsk: $(BSD_SCRIPT)/install.script $(BSD_SCRIPT)/neokb11.script $(NEOKB11_TAPE) | neokb11
+$(BSD)/net.dsk: $(BSD_SCRIPT)/install-ra92.script $(BSD_SCRIPT)/neokb11.script $(NEOKB11_TAPE) | neokb11
 	$(call bsd-tape,$(NEOKB11_TAPE),$(@:.dsk=))
 	mv $(@:.dsk=)/new.dsk $@
 

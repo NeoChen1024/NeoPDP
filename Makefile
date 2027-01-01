@@ -85,7 +85,7 @@ check-rust:
 # for the build lock of cargo. -k runs the other jobs after a failure; -Otarget keeps
 # the output of each job together.
 BSD_TAPE = references/tuhs/Archive/Distributions/UCB/2BSD/2.11BSD-PL500/PL500.tap.bz2
-NEOKB11_TAPE = references/github/NeoChen1024/2.11BSD/releases/download/pl500-neokb11-1/2.11BSD-NeoKB11.tap.bz2
+NEOKB11_TAPE = references/github/NeoChen1024/2.11BSD/releases/download/pl500-neokb11-2/2.11BSD-NeoKB11.tap.bz2
 ROWS_PDP10 = microcode diag-pdp10 its-boot
 ROWS_PDP11 = diag-pdp11 rt11-boot unix-boot bsd-boot bsd-ra92 bsd-net bsd-lines exec-pdp11
 NEED_PDP10 = need-KS10_ITS_DISK

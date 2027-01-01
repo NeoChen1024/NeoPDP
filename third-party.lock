@@ -1,7 +1,10 @@
 # Third-party files that stay out of git (AGENTS.md, "Third-party material").
 # Each line: SHA-256 and the source URL. `make references` copies the files
 # into references/<site>/<path> (bitsavers, trailing-edge, tuhs, github) and checks them.
+63c4e1919f8ca9f5f578c512385084b486f279327728fe0d3c73cb9286516b56  https://bitsavers.org/pdf/dec/disc/ra90/EK-ORA90-SV-003_RA90_RA92_Service_Jun90.pdf
 6d8a400520ad2917971f9d792f698b564f587903ec2b53f83e49edb24bbbd834  https://bitsavers.org/pdf/dec/disc/rp04_rp05_rp06/EK-RP056-MM-01_maint_Dec75.pdf
+e17b54bbfbf8cc0ed5643d6d062207d78efae75d442e985bc8215742e81c8ce3  https://bitsavers.org/pdf/dec/disc/uda50/AA-L619A-TK_MSCP_BasicDiscFnsV1.2_Apr82.pdf
+eff4ae453e20b6817903826e6ec328fba2fdf8e7b54ab0359f74a24fcaa0ce0b  https://bitsavers.org/pdf/dec/disc/uda50/AA-L621A-TK_UnibusPortDescription_1982.pdf
 3b0e3150a48d489b0909699d9b081c5970526662596b58f09cc2abc8333b0663  https://bitsavers.org/pdf/dec/magtape/tm03/TM03_TechnicalManual_Jul79.pdf
 dbdb8a0d841b4836717acefc1d1ca948d2c2345377cfa018830ee1af50d8a406  https://bitsavers.org/pdf/dec/magtape/tm03/TM03_UsersGuide.pdf
 d7201eac004c002dddb4d6ec220516b317aac4038d550ffff9d69377d52394db  https://bitsavers.org/pdf/dec/magtape/tu45/ER-00016_TU-45_Maint_May78.pdf
@@ -27,4 +30,4 @@ d87ebaa1b907d738fa5ab75fb658958c6ccc04bbc95fd4958b7e6abe54071122  https://pdp-10
 823513eaf25d19e6ae992809afcd3116bf8cb27b4b0657256842d61c6a56c8fa  https://bitsavers.org/components/amd/bitslice/1978_The_Am2900_Family_Data_Book.pdf
 d5982f96536b1dbecbeff409d2370970638716296dce7b318624d86221597a9e  https://bitsavers.org/components/intel/MCS80/98-153B_Intel_8080_Microcomputer_Systems_Users_Manual_197509.pdf
 198e8ca3d1e76ee17ea28b63040488ce9bec3c9157233ffc6272eae7fd19eaf9  https://www.tuhs.org/Archive/Distributions/UCB/2BSD/2.11BSD-PL500/PL500.tap.bz2
-634cc80dd8dc50350bae242c74ce8a28122d83c54c677ff67455e84a9822768a  https://github.com/NeoChen1024/2.11BSD/releases/download/pl500-neokb11-1/2.11BSD-NeoKB11.tap.bz2
+754cb97e1bc67d361c8ec681d63b09e4f78ee9dcaf24bb1bc934b85a1c989004  https://github.com/NeoChen1024/2.11BSD/releases/download/pl500-neokb11-2/2.11BSD-NeoKB11.tap.bz2

@@ -43,10 +43,11 @@ def inside(bsd, ours, calls_of):
         # `>` is before the process that has the processor: here, the kernel waits in idle() with it.
         if line is None or line[1:].split() != ours[pid][0][1:].split():
             fail(f"process {pid}: here {ours[pid][0]!r}, in 2.11BSD {line!r}")
-        # cron wakes up at each minute, which can be between the two: then its next time to sleep is another one
-        calls_of[pid], there = (re.sub(r"timo=[0-7]+", "timo=#", t) for t in (calls_of[pid], there))
+        # cron wakes up at each minute, which can be between the two: then its next time to sleep is another one, and its
+        # system call has other flags in the old PS and another value in the place of `dev`.
+        calls_of[pid], there = (re.sub(r"\b(timo|dev|nps)=-?[0-9]+", r"\1=#", t) for t in (calls_of[pid], there))
         # The memory changes between the two, so what is at an address does not count.
-        plain = [re.sub(r' (<[^>]*>|"[^"]*"(\.\.\.)?)(?=[,)])', "", t.replace(">0", "#0")) for t in (calls_of[pid], there)]
+        plain = [re.sub(r' (<[^>]*>|"(\\.|[^"\\])*"(\.\.\.)?)(?=[,)])', "", t.replace(">0", "#0")) for t in (calls_of[pid], there)]
         one, two = ([x.split() for x in re.findall(r"#\d+ .*", t)] for t in plain)
         if one != two and ours[pid][0][0] != ">":
             fail(f"process {pid}: here {calls_of[pid]}, in 2.11BSD {there}")
@@ -99,7 +100,7 @@ def main():
         if same < 8:
             fail(f"only {same} processes: {text}{system}")
         buffers = debug("buf").splitlines()
-        if len([b for b in buffers if re.match(r"[0-7]{6} +10,\d+ +\d+ +1024  .*done", b)]) < 20:
+        if len([b for b in buffers if re.match(r"[0-7]{6} +5,\d+ +\d+ +1024  .*done", b)]) < 20:
             fail("\n".join(buffers))
         debug("emu cpu continue")
         bsd.type("sync\\r", PROMPT)

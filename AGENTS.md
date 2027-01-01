@@ -1,435 +1,313 @@
 # Rules for work in this repository
 
-This file is a workflow guide. It is not a specification. Do not copy
-instruction semantics, bit layouts or other numbers from this file into code.
-Get them from the sources below.
+This file is a workflow guide, not a specification. Do not copy instruction
+semantics, bit layouts, or constants from here into code; take them from the
+sources below.
 
-`README.md` gives the goal and the state of the project. The repository NeoPDP has
-two machines: NeoKS10, a PDP-10 (KS10), and NeoKB11, a PDP-11/70.
-`docs/pdp10/architecture.md` and `docs/pdp11/architecture.md` give the parts, the
-verification levels and the plan of each one. Read `README.md` and the
-architecture of your machine first.
+NeoPDP contains two machines: **NeoKS10** (a PDP-10 / KS10) and **NeoKB11**
+(a PDP-11/70). Read `README.md` and the architecture document of your machine
+(`docs/pdp10/architecture.md` or `docs/pdp11/architecture.md`) first.
 
 ## Status
 
-For NeoKS10, the emulator, the microcode-level model and the pipelined core in the
-PL (`docs/pdp10/core.md`) run ITS. An earlier core in the PL is in
-`archive/ucode-core/`. `docs/pdp10/architecture.md`, "Status", summarizes what is built.
-For NeoKB11, the emulator and the out-of-order core in the PL (`docs/pdp11/core.md`) run RT-11,
-Unix V5 and 2.11BSD.
-For the parts that do not exist yet, the layout and the commands in this
-file are a plan. When you create a directory or a command, use the name
-that is given here. If a different name is necessary, change this file in
-the same commit.
+- **NeoKS10:** the emulator, the microcode-level model, and the pipelined PL
+  core (`docs/pdp10/core.md`) run ITS. An earlier PL core is archived in
+  `archive/ucode-core/`.
+- **NeoKB11:** the emulator and the out-of-order PL core (`docs/pdp11/core.md`)
+  run RT-11, Unix V5, and 2.11BSD.
+- When you add or rename a directory or command described here, update this
+  file in the same commit.
 
 ## Sources of truth
 
-Use the sources in this order. A lower source cannot overrule a higher
-source.
+Use sources in ranked order; a lower source never overrules a higher one. If
+two sources disagree, record both statements in `discrepancies.md` and follow
+the higher source.
 
-1. The ITS KS10 microcode sources: `src/kshack/` in
-   <https://github.com/PDP-10/its>. The files of the assembly are `its`,
-   `ks10`, `simple`, `flt`, `extend`, `inout`, `itspag` and `pagef`.
-   For the devices and the console, the same rank has the ITS system
-   sources (`src/system/`, for example `ksdefs` and the device drivers) and
-   the 8080 front-end sources (`src/kshack/*.m80`): they give what ITS and
-   the boot process expect.
-   A microcode step does what the KS10 data path does with it. The field
-   definitions of `ks10` and the DEC KS10 hardware documents (rank 3)
-   give the data path. A model of the data path that runs the assembled
-   microcode is the executable form of this rank.
-   If the control RAM has a DEC microcode, its listing (`KS10.MCR`) has
-   this rank for the steps of that microcode. It does not decide the
-   behaviour of the ITS microcode. A DEC microcode that runs on the model
-   tests the data path: an error there is an error of the data path.
-2. The expected values of the DEC KS10 diagnostics: recorded data of the
-   machine. A value applies only if the ITS microcode takes the path of
-   the DEC microcode, and only to the class of operands of the test.
-3. The manuals: the ITS notes in `doc/kshack/` of the same repository, and
-   the DEC manuals on <https://bitsavers.org/pdf/dec/pdp10/>. A statement
-   for the whole PDP-10 family applies to the KS10 only if no KS10 source
-   differs.
-4. The behaviour of other implementations: the emulators KLH10 and
-   `pdp10-ks`, and KS10FPGA (`3rdparty/KS10FPGA`), which implements the
-   data path of the DEC schematics. They find cases to examine. Their
-   agreement does not decide a case. A data path detail from KS10FPGA
-   has the mark [emulator] until a DEC schematic or manual gives it.
-5. Inside this repository:
-   - `spec/pdp10/instructions.*` is the only definition of the instruction set.
-   - `spec/pdp10/devices.*` is the only definition of the I/O device registers, apart from
-     the devices of `spec/common/unibus.toml`.
-   - `spec/pdp10/regmap.*` is the only definition of the PS/PL interface.
-   - `spec/pdp10/state.*` is the only list of the processor state of a
-     checkpoint.
-   - `spec/pdp10/ecc.*` is the only definition of the check bits of the
-     memory controller.
-   - `spec/pdp10/panel.*` is the only definition of the lamps and the layout of
-     the front panel.
-   - `spec/pdp10/impldef.*` is the only list of the behaviours in which the
-     implementations differ, with the choice of each core
-     (`docs/pdp10/conformance.md` gives the levels A, B and C).
-   - `ks10-core-soft` is the reference of the pipelined core.
-     `ks10-core-uop` is the executable form of the microcode; it gets only
-     corrections. `docs/pdp10/conformance.md`, "Comparisons", defines each
-     comparison.
-   - The masks of each comparison come from `spec/pdp10/impldef.toml` through a
-     generator (`pdp10::impldef`). Do not write a mask by hand.
+- **Board data:** pinned in submodule `3rdparty/PYNQ-Z2`
+  (<https://github.com/NeoChen1024/PYNQ-Z2>). Refer to it instead of copying
+  pin tables or measurements.
+- **Shared devices:** `spec/common/unibus.toml` is the single definition of
+  Unibus devices shared across machines.
 
-The order above is for the KS10. `docs/pdp11/architecture.md`, "Sources", gives the order
-for the PDP-11/70, and `spec/pdp11/` has the only definitions of its
-instruction set (`instructions.toml`), its device registers (`devices.toml`), its
-PS/PL interface (`regmap.toml`) and its front panel (`panel.toml`).
+### NeoKS10 (PDP-10)
 
-The data of the board is in <https://github.com/NeoChen1024/PYNQ-Z2>. The
-submodule `3rdparty/PYNQ-Z2` pins the commit that this repository uses. Do not
-copy pin tables or measurements from it. Refer to it.
+1. **ITS KS10 microcode and system sources** (`src/kshack/`, `src/system/`,
+   `src/kshack/*.m80` in <https://github.com/PDP-10/its>). The microcode
+   assembly files are `its`, `ks10`, `simple`, `flt`, `extend`, `inout`,
+   `itspag`, and `pagef`. Data-path semantics come from the field definitions
+   of `ks10` and DEC KS10 hardware manuals; `ks10-core-uop` is the executable
+   form of this rank. DEC microcode (`KS10.MCR`) holds this rank only for its
+   own steps and tests the data path.
+2. **DEC KS10 diagnostic expected values:** recorded machine data, applicable
+   only when ITS microcode takes the same path for that operand class.
+3. **Manuals:** ITS notes in `doc/kshack/` and DEC PDP-10 manuals on
+   <https://bitsavers.org/pdf/dec/pdp10/>. Family-wide statements apply to the
+   KS10 only when no KS10 source differs.
+4. **Other implementations:** KLH10, SIMH `pdp10-ks`, and `3rdparty/KS10FPGA`
+   (which mirrors DEC schematics). They surface cases to inspect but never
+   decide behavior; mark details from them `[emulator]` until confirmed by a
+   DEC schematic or manual.
+5. **Repository specs (`spec/pdp10/`):** single definitions of instructions,
+   devices, PS/PL `regmap`, checkpoint `state`, `ecc`, `panel`, and `impldef`
+   (masks come from `pdp10::impldef`, never hand-written). `ks10-core-soft` is
+   the reference for the pipelined core; `ks10-core-uop` receives only
+   corrections. See `docs/pdp10/conformance.md` for conformance levels and
+   comparisons.
 
-If two sources disagree, do not select one silently. Add the case to
-`docs/pdp10/discrepancies.md` with both statements, then use the higher source.
+### NeoKB11 (PDP-11/70)
 
-## Evidence marks
-
-Each statement about the machine in `docs/` or in a code comment has a mark.
-
-| Mark | Meaning |
-|---|---|
-| **[microcode]** | Read from the microcode source. Give the file and the label |
-| **[its]** | Read from the ITS system sources or the 8080 front-end sources. Give the file and the label |
-| **[manual]** | Read from a manual. Give the document and the page or section |
-| **[emulator]** | Seen in another emulator. Give the emulator and its commit |
-| **[measured]** | Measured on the board or in a test. Give the date and the method |
-| **[estimate]** | An estimate. Give its basis |
-
-- A value that has no source goes into `docs/pdp10/unknowns.md`, not into the code
-  as a fact.
-- Do not write a value that only looks correct.
-- A speed increase is a measurement. Give the two numbers and the method.
+`docs/pdp11/architecture.md` ("Sources") defines the external source hierarchy.
+Inside this repository, `spec/pdp11/` (`instructions.toml`, `devices.toml`,
+`regmap.toml`, `panel.toml`) and `spec/common/unibus.toml` are the sole
+definitions.
 
 ## Layout
 
-`spec/`, `emu/`, `rtl/`, `tb/`, `fpga/`, `tests/` and `docs/` have the same division:
+`spec/`, `emu/`, `rtl/`, `tb/`, `fpga/`, `tests/`, and `docs/` share a
+three-way split:
 
-- `common/` has what knows no machine. Do not put a fact of a machine into it.
-- `pdp10/` has the parts of NeoKS10.
-- `pdp11/` has the parts of NeoKB11. They use nothing of the KS10.
-
-A directory of this division exists only if it has a file.
+- `common/`: machine-agnostic code and specs. Keep machine-specific facts out.
+- `pdp10/`: NeoKS10 parts.
+- `pdp11/`: NeoKB11 parts (must not depend on anything in `pdp10/`).
 
 | Path | Contents |
 |---|---|
-| `mk/` | The parts of the `Makefile`: the logic, each machine, and the reference emulators |
-| `spec/common/` | The generators of a front panel (`gen_panel.py`, `panel_font.txt`) and of a register map (`gen_regmap.py`), and the registers of the Unibus devices that more than one machine has (`unibus.toml`, `gen_unibus.py`) |
-| `spec/pdp10/` | Instruction table, register map (`regmap.toml`), the implementation differences (`impldef.toml`), the processor state of a checkpoint (`state.toml`), the check bits of the memory (`ecc.toml`), the front panel (`panel.toml`), and their generators. `micro.py` is the microcode assembler |
-| `spec/pdp11/` | Instructions, device registers, register map, front panel, and their generator |
-| `emu/` | The Rust workspace of all machines |
-| `emu/common/` | `plio` is the access to the PL, with the trait `Regs` for a register window, `plio::sim` for the Verilator model of a design, and `plio::place` for the choice between the board and a model. `engine` is the program around a machine: the loop, the operator console, the control socket, the scripts, record and replay, and the NAT of a network interface (`docs/common/engine.md`). `unibus-devices` has the devices of the Unibus that know no machine: the DZ11, the RH11 and RH70 with RP06 and RP07 disks, the UDA50 with MSCP disks, the DEUNA, and the image of a tape. `front-panel` has the lamps, the times of the samples and the picture of a front panel, `front-panel-window` the program that shows it |
-| `emu/pdp10/` | `pdp10` has the word type, the instruction tables and the implementation differences from `spec/`. `ks10-machine` is the machine around the processor: the memory size, the Unibus adapters, the devices, the 8080 console and boot commands. `ks10-core-soft` is the software processor. `ks10-core-uop` is the microcode-level model. `ks10-core-pl` is the driver of the pipelined core in the PL, on the board or on its Verilator model, with the register map. `ks10-perf` is the performance model of the pipelined core. `ks10-cosim` compares that core with `ks10-core-soft`. `ks10-csl` is the CSL board with the DEC 8080 console program, for tests only. `neoks10` is the program `neoks10`: `engine` with the KS10, its configuration, commands and network. `ks10-panel` and `neoks10-panel` are its front panel |
-| `emu/pdp11/` | `kb11-core-soft` is the software processor, `kb11-machine` the machine around it, `neokb11` the program (`engine` with the PDP-11/70), `kb11-core-pl` the driver of the core in the PL, with the register map, `kb11-perf` the performance model of the core in the PL, `kb11-cosim` the comparison of that core with `kb11-core-soft`, `kb11-debug` the names, the lines, the types and the calls of a program of 2.11BSD or Unix, `kdb` the debugger with them, over the control socket (`docs/pdp11/debugger.md`; `neokb11` itself knows no names and no operating system), `kb11-mca` the clocks of a piece of assembly and of the kernel of 2.11BSD on that core (`docs/pdp11/mca.md`), `neokb11-exec` the program that runs a program of 2.11BSD without its kernel (`docs/pdp11/exec.md`), `kb11-panel` and `neokb11-panel` its front panel |
-| `rtl/` | SystemVerilog. `rtl/pdp10/core/` is the pipelined core with its memory bridge. `rtl/pdp11/core/` is the core of the PDP-11 with its memory bridge and its registers (`docs/pdp11/core.md`), `rtl/pdp11/core-path/` its timing experiment. `rtl/common/unibus/` is the copy of the device registers for a core. `rtl/common/panel/` is the front panel on HDMI. `rtl/pdp10/gen/` and `rtl/pdp11/gen/` have generated files |
-| `tb/` | Verilator co-simulation, mutation scripts (`tb/mutate.py`), SymbiYosys proofs. `tb/pdp10/cachesim/` is the cache model of Part A of the memory path experiment. `tb/pdp10/core/` is the testbench of `rtl/pdp10/core/` for `ks10-cosim`, `tb/pdp11/core/` that of `rtl/pdp11/core/` for `kb11-cosim`, `tb/common/panel/` that of `rtl/common/panel/`. `tb/common/pl/` is the testbench of a core with its registers, for the driver of the PS. `tb/pdp10/gen/` has generated files |
-| `fpga/` | Vivado scripts and constraints for the PYNQ-Z2. `fpga/pdp10/core/` builds `rtl/pdp10/core/` with `rtl/common/panel/`, `fpga/pdp11/core/` builds `rtl/pdp11/core/` with the same, `fpga/pdp11/core-path/` the timing experiment |
-| `archive/` | Work that ended. `archive/ucode-core/` is the core with the KS10 data path, its tests, its driver and its documents. `archive/memprobe/` is the test of the memory path, `archive/core-path/` the timing experiment of the pipelined core. Do not maintain them, and do not build on their files in place: copy what a live part needs |
-| `oracle/` | Pinned commits and patch files for the reference emulators |
-| `3rdparty/` | Git submodules: `its` is the PDP-10/its fork with the build changes, `PYNQ-Z2` is the board data, `KS10FPGA` is the FPGA KS10 that is a reference for the data path (shallow), `kb11cc` is the C compiler for 2.11BSD. `kb11cc` must not need NeoPDP: its tests get the paths of `neokb11-exec` and of the files of 2.11BSD from outside |
-| `its/` | The files that PDP-10/its needs under `build/<emulator>/` |
-| `tests/` | Guest programs, scripts, saved random seeds, expected traces |
-| `docs/` | The design documents, the proposals, the references, the records and the lists. `docs/pdp10/architecture.md`, "Documents", is the index. Among those of the KS10: `verification.md` (the tests and their results), `machine.md` (`ks10-machine`), `csl-model.md` (`ks10-csl`), `data-path.md` (the KS10 data path), `unknowns.md`, `discrepancies.md`, and the generated `regmap.md` |
-| `references/` | Third-party manuals from `third-party.lock`, made by `make references`. Git ignores it |
-| `third-party.lock` | Source URL and SHA-256 of each external file. The benchmarks have their own list, `tests/pdp11/bench/sources.lock`, because their GCC is large and only they need it |
+| `mk/` | Modular `Makefile` fragments (`rtl.mk`, `pdp10.mk`, `pdp11.mk`, `oracle.mk`) |
+| `spec/` | Machine-readable specs and code/doc generators (`common/`, `pdp10/`, `pdp11/`) |
+| `emu/common/` | `plio` (board/Verilator PL I/O), `engine` (loop, console, socket, scripts, record/replay, NAT), `unibus-devices` (DZ11, RH11/RH70, UDA50, DEUNA, tape images), `front-panel`, `front-panel-window` |
+| `emu/pdp10/` | `pdp10`, `ks10-machine`, `ks10-core-soft`, `ks10-core-uop`, `ks10-core-pl`, `ks10-perf`, `ks10-cosim`, `ks10-csl`, `neoks10`, `ks10-panel`, `neoks10-panel` |
+| `emu/pdp11/` | `kb11-core-soft`, `kb11-machine`, `kb11-core-pl`, `kb11-perf`, `kb11-cosim`, `kb11-debug`, `kdb`, `kb11-mca`, `neokb11-exec`, `neokb11`, `kb11-panel`, `neokb11-panel` |
+| `rtl/` | SystemVerilog cores (`pdp10/core/`, `pdp11/core/`, `pdp11/core-path/`), shared peripherals (`common/unibus/`, `common/panel/`), and generated packages (`*/gen/`) |
+| `tb/` | Verilator co-simulation testbenches, mutation testing (`tb/mutate.py`), SymbiYosys proofs, cache model (`pdp10/cachesim/`), and generated headers |
+| `fpga/` | Vivado build scripts and constraints for the PYNQ-Z2 |
+| `archive/` | Retired work (`ucode-core/`, `memprobe/`, `core-path/`). Do not maintain or build on it in place; copy anything needed into a live directory |
+| `oracle/` | Pinned commits (`*.pin`) and trace patches for reference emulators |
+| `3rdparty/` | Git submodules: `its`, `PYNQ-Z2`, `KS10FPGA`, `kb11cc` (`kb11cc` must stay independent of NeoPDP and receive external tool/image paths via environment variables) |
+| `its/` | Support files needed by PDP-10/its under `build/<emulator>/` |
+| `tests/` | Guest programs, scripts, saved failing random seeds, expected traces |
+| `docs/` | Design docs, references, measurements, and `todo.md` (`common/`, `pdp10/`, `pdp11/`) |
+| `references/` | Downloaded third-party manuals from `third-party.lock` (gitignored) |
+| `third-party.lock` | Source URLs and SHA-256 hashes of external files (benchmarks use `tests/pdp11/bench/sources.lock`) |
 
-Build output and downloaded files stay outside the repository tree, or in a
-directory that `.gitignore` excludes.
+Keep build outputs and downloads outside the repository or in gitignored paths.
 
-`make gen` writes files from `spec/`: `rtl/pdp10/gen/`, `tb/pdp10/gen/`,
-`emu/pdp10/ks10-core-pl/src/regmap.rs`, `emu/pdp10/pdp10/src/instructions.rs`,
-`emu/pdp10/pdp10/src/impldef/table.rs`,
-`emu/pdp10/ks10-machine/src/devregs.rs`, `docs/pdp10/regmap.md`, `docs/pdp10/instructions.md` and
-`docs/pdp10/devices.md`. It also writes `emu/pdp10/ks10-core-uop/src/fields.rs` from the
-field definitions of the ITS microcode, and `emu/pdp10/ks10-core-uop/src/ucode.rs`
-from the microcode that `spec/pdp10/micro.py` assembles. It writes
-`docs/pdp10/impldef.md` from `spec/pdp10/impldef.toml`, and
-`emu/pdp10/ks10-machine/src/state.rs` and `docs/pdp10/state.md` from `spec/pdp10/state.toml`,
-and `emu/pdp10/ks10-machine/src/ecc.rs` and `rtl/pdp10/gen/ks10_ecc_pkg.sv` from
-`spec/pdp10/ecc.toml`, and `emu/pdp10/ks10-panel/src/table.rs`,
-`rtl/pdp10/gen/panel_pkg.sv`, `rtl/pdp10/gen/panel_map.hex` and `rtl/pdp10/gen/panel_tiles.hex` from
-`spec/pdp10/panel.toml`, and `emu/pdp11/kb11-panel/src/table.rs` and the same files in `rtl/pdp11/gen/` from
-`spec/pdp11/panel.toml`.
-It writes `emu/common/unibus-devices/src/devregs.rs` from `spec/common/unibus.toml`.
-It writes `emu/pdp11/kb11-core-soft/src/instructions.rs`,
-`emu/pdp11/kb11-machine/src/devregs.rs`, `emu/pdp11/kb11-core-pl/src/regmap.rs`,
-`rtl/pdp11/gen/regmap_pkg.sv`, `tb/pdp11/gen/` and `docs/pdp11/regmap.md` from `spec/pdp11/`.
-It also writes `docs/pdp10/console.md`, `docs/pdp11/console.md` and `docs/pdp11/kdb.md` from the command tables
-of `emu/pdp10/neoks10`, `emu/pdp11/neokb11` and `emu/pdp11/kdb`. These files are in git, so that a build does not need
-the generators. Do not edit them. If they are not current, `make check`
-fails.
+**Generated files.** `make gen` generates Rust tables/regmaps, SystemVerilog
+packages/hex files, testbench headers, and reference docs (`regmap.md`,
+`devices.md`, `instructions.md`, `impldef.md`, `state.md`, `console.md`,
+`kdb.md`) from `spec/` and CLI command tables. Generated files are committed so
+builds do not require the generators. Never edit them by hand; `make check`
+fails if they are stale.
 
 ## Build and verification
 
-`make` lists the targets. `Makefile` has those for all machines, and `mk/` the
-others: `rtl.mk`, `pdp10.mk`, `pdp11.mk` and `oracle.mk`. If a test needs more than
-some lines of shell, make it a script in `tests/`.
+Run `make` to list all targets. If a test needs more than a few lines of shell,
+put it in a script under `tests/`.
 
-| Change | Run before the commit |
+| Change | Run before commit |
 |---|---|
-| A file in `spec/` | `make gen`, then all rows below |
-| The software processor of the KS10 or a device | `make check` |
-| The microcode-level model or the microcode | `make check`, `make microcode` |
-| The model of the CSL board (`emu/pdp10/ks10-csl`) | `make check`, `make csl` |
-| The PDP-11/70 (`emu/pdp11`) | `make -j verify-pdp11` |
-| A file in a `common/` directory | The rows of both machines |
-| A file in `rtl/` | `make check`, `make cosim`, and `make formal` for the changed module |
-| A new behaviour in `rtl/` | Also `make mutate` for the changed module |
+| Any file in `spec/` | `make gen`, then all applicable rows below |
+| KS10 software processor or device | `make check` |
+| KS10 microcode model or microcode | `make check`, `make microcode` |
+| CSL board model (`emu/pdp10/ks10-csl`) | `make check`, `make csl` |
+| PDP-11/70 (`emu/pdp11`) | `make -j verify-pdp11` |
+| Any file in a `common/` directory | Required rows for both machines |
+| Any file in `rtl/` | `make check`, `make cosim`, and `make formal` for the changed module |
+| New behavior in `rtl/` | Also `make mutate MODULE=<file>` for the changed module |
 | Before a merge | `make -j verify` |
-| A milestone, or a possible fault in a full system | `make its-build` |
-| A file in `fpga/`, or a timing claim | `make synth` or `make synth-pdp11` (100 MHz; other clocks optional), and read the timing report |
+| Milestone or possible full-system fault | `make its-build` |
+| Any file in `fpga/`, or any timing claim | `make synth` or `make synth-pdp11` (100 MHz), and read the timing reports |
 
-The local disk images are not in the repository. These variables name them, on the
-command line or in `local.mk`, which git ignores:
+Local proprietary disk images are not in git; set these variables on the
+command line or in gitignored `local.mk`:
 
 | Variable | Contents |
 |---|---|
-| `KS10_ITS_DISK` | `rp0.dsk` of the ITS build. The tapes of the build are next to it |
-| `KB11_XXDP` | An RL01 image of XXDP+ |
-| `KB11_RT11` | An RK05 image of RT-11 |
-| `KB11_UNIX` | An RK05 image of Unix V5 |
+| `KS10_ITS_DISK` | `rp0.dsk` from the ITS build (tapes alongside it) |
+| `KB11_XXDP` | RL01 image of XXDP+ |
+| `KB11_RT11` | RK05 image of RT-11 |
+| `KB11_UNIX` | RK05 image of Unix V5 |
 
-The tests of 2.11BSD need no such variable. `make references` gets two installation tapes: that of the distribution, and that
-of <https://github.com/NeoChen1024/2.11BSD>, which has all changes of the system for this machine. `make bsd-install` makes
-the disk from the second one. The other targets make the disks that they need. `third-party.lock` and the `Makefile` name the
-release of this tape.
+2.11BSD tests need no local images: `make references` downloads the TUHS
+distribution tape and the NeoKB11 release tape from
+<https://github.com/NeoChen1024/2.11BSD> (pinned in `third-party.lock`).
 
-- `make -j verify` runs `make check` and the rows of both machines as parallel jobs,
-  after one build of the test programs. It continues after a failure and prints the
-  output of each job together. `make verify-pdp10` is `check`, `microcode`,
-  `diag-pdp10` and `its-boot`; `make verify-pdp11` is `check`, `diag-pdp11`,
-  `rt11-boot`, `unix-boot`, `bsd-boot`, `bsd-ra92`, `bsd-net`, `bsd-lines` and `exec-pdp11`. A commit message can name them in place of
-  their rows.
-- `make check` is: format, lint, unit tests, a check that the generated
-  files are current, and short random runs against the reference emulators.
-- `make oracle-pdp10` builds the reference emulators of the KS10 (SIMH `pdp10-ks` and
-  KLH10 `kn10-ks-its`, pinned in `oracle/*.pin`) with the trace patches of `oracle/`
-  into `build/`. `make oracle-pdp11` gets the PDP-11 of SIMH from the network and
-  builds it in the same way. `make check` uses them. Without one, it prints
-  SKIPPED for it: a skip is not a pass.
-- `make microcode` extracts the listing of the microcode from the dump tape of the ITS
-  build (`output.tape`) and compares it with the assembly of `spec/pdp10/micro.py`. It
-  also runs the tests of `emu/pdp10/ks10-core-uop` that need the disk: the RAM file on
-  the disk and the boot of ITS. The other tests of the model use the
-  generated microcode (`ucode.rs`) and are part of `make check`.
-- `make diag-pdp10` and `make its-boot` have parts for one processor each: `diag-soft`,
-  `diag-uop` and `diag-core`, and the `its-*` targets that `make` lists.
-- `make mips` runs the fixed workload of `tests/pdp10/mips/` three times and prints the
-  rate of the software processor in MIPS. `MIPS_CPU=uop` measures the microcode-level
-  model. Give its output before and after a change that is for speed.
-- `make csl` extracts the DEC 8080 console program (the ROM images of
-  version 5.2 and the tape with its listing) from `references/` and runs
-  the tests of `emu/pdp10/ks10-csl`. With `KS10_ITS_DISK`, a test also boots ITS.
-- `make mem-trace` records the main memory cycles of the ITS boot on the
-  microcode-level model and runs the cache model of `tb/pdp10/cachesim/` on them
-  (Part A of `docs/pdp10/mem-path-experiment.md`).
-- `make perf` runs the workload of `make mips`, a MacLisp loop and the FORTRAN programs
-  of `tests/pdp10/perf/` on the performance model of the pipelined core
-  (`docs/pdp10/perf-model.md`). It fails if the decoder of the model does not agree with
-  the processor.
-- `make perf-pdp11` runs the build of the Unix V5 kernel and a session of 2.11BSD on the
-  performance model of the PDP-11 core (`docs/pdp11/perf-model.md`).
-- `make perf-core-pdp11` runs samples of the same workloads on the Verilator model of the
-  core, and compares each instruction with `kb11-core-soft`.
-- `make diag-core-pdp11` runs the DEC diagnostics on the Verilator model of the PDP-11 core, with
-  the same comparison. It takes some minutes.
-- `make bench-pdp11` runs CoreMark, Dhrystone, Whetstone and `mnist` in 2.11BSD, from its own compiler, from `kb11cc` and from
-  GCC (`docs/pdp11/benchmarks.md`). `make gcc-pdp11` builds that GCC from the network with `tests/pdp11/bench/gcc.patch`, and
-  `make check-gcc-pdp11` tests it with random programs. These targets are not rows of the table above.
-- `make libc-pdp11` builds the faster functions of `libc` in `neokb11-exec` and tests them (`docs/pdp11/libc.md`). Their sources are
-  only in the repository of 2.11BSD for NeoKB11. `BSD_SOURCES` is the `/usr/src` that has them (default: that of the release). Run
-  it after a change there.
-- `make libfm-pdp11` does this for the mathematical functions (`docs/pdp11/libfm.md`). `make libfm-clocks-pdp11` gives their clocks
-  on the core.
-- `make exec-pdp11` runs programs of 2.11BSD in `neokb11-exec` and in 2.11BSD on the emulator. Their outputs and files must be
-  the same (`docs/pdp11/exec.md`).
-- `make system-pdp11` builds all programs of 2.11BSD with `kb11cc` and compares their outputs with those of the programs from the
-  compiler of 2.11BSD. Then they build the system again (`docs/pdp11/exec.md`). Run it after a change of `kb11cc`.
-- `make native-pdp11` lets `kb11cc` compile itself and the kernel in 2.11BSD, and tests this kernel (`docs/pdp11/exec.md`). Run
-  it after a change of `kb11cc`.
-- `make kernel-lto-pdp11` builds the kernel with `kb11cc -lto` and tests it (`docs/pdp11/exec.md`). It is a stress test of `kb11cc`: no other
-  target uses this kernel.
-- `make bsd-cc` puts `kb11cc` in the place of the compiler of 2.11BSD, which then builds itself again (`docs/pdp11/exec.md`). It
-  needs the disk of `make native-pdp11`.
-- `make perf-exec-pdp11` gives the clocks of the user mode of 19 common workloads of 2.11BSD on the core, by function. Give its
-  output before and after a change of a library of 2.11BSD that is for speed. `WORKLOADS` selects some of them.
-- `make perf-kernel-pdp11` runs the same workloads in 2.11BSD on the complete machine and gives the clocks of the kernel on the
-  core, by function (`docs/pdp11/mca.md`, "The kernel"). Give its output before and after a change of the kernel that is for
-  speed.
-- `make cross` builds the programs of `emu/`, without those with a window, for the board
-  (armv7, musl, static), and runs their lint and unit tests for that target (qemu-arm).
-- `make cosim` has seven parts. `cosim-core` compares the pipelined core with
-  `ks10-core-soft` on random programs (`CORE_RECORDS` instructions for each seed of
-  `COSIM_SEEDS`). `cosim-pl` runs short programs with the driver of the PS on the
-  Verilator model of the core with its registers. `cosim-panel` compares the picture
-  of `rtl/common/panel/` with that of `emu/common/front-panel`, for two layouts. `cosim-pdp11`
-  compares the core of the PDP-11 with `kb11-core-soft` on random programs, with floating point from the
-  seed 100 on, the work of a system from the seed 200 on, writes into their own instructions from the seed 300 on and the stops of a debugger from the seed 400 on, and on those of
-  `tests/pdp11/core-seeds.txt`, which found an error before. `cosim-pl-pdp11` runs random programs
-  with devices with the driver of the PS on the Verilator model of the PDP-11 core with its
-  registers. `clocks-pdp11` compares the clocks of the programs in `tests/pdp11/clocks/` with `clocks.txt`. It needs the
-  assembler of `make gcc-pdp11`, and prints SKIPPED without it. `cosim-exec-pdp11` runs all instructions of some programs of
-  2.11BSD, for example of its C compiler, with `neokb11-exec` on the core, with the same comparison.
-- `make rt11-boot-pl`, `make unix-boot-pl` and `make bsd-boot-pl` run the sessions of the PDP-11 on that
-  model and on the emulator. The last one takes about an hour.
-- `make formal MODULE=<name>` runs `tb/pdp10/core/<name>.sby`: `pdp10_mem` and
-  `pdp10_regs` have a proof. `make mutate MODULE=<file>` mutates
-  `rtl/pdp10/core/<file>.sv`, `rtl/pdp11/core/<file>.sv` or `rtl/common/panel/<file>.sv`, for
-  example `pdp10_core`.
-- `make synth` builds the core with the front panel for each period in `PERIODS`
-  (default: 10 ns), and for 10 ns the bitstream `core.bit`. Read `groups.rpt` and `timing.rpt`.
-  `make synth-pdp11` does this for the core of the PDP-11 with its front panel. Its setup time must be right for the
-  speed grade -2 (`timing-2.rpt`; `docs/pdp11/core.md`, "The speed grade").
-- Run heavy jobs (synthesis, formal proofs, the ITS build) with `nice -n 19`.
-- Do not change a file that a test or a synthesis in progress reads.
-- State in the commit message which rows you ran. Do not state a result that
-  you did not see.
+Key verification rules:
+
+- `make -j verify` runs `verify-pdp10` (`check`, `microcode`, `diag-pdp10`,
+  `its-boot`) and `verify-pdp11` (`check`, `diag-pdp11`, `rt11-boot`,
+  `unix-boot`, `bsd-boot`, `bsd-ra92`, `bsd-net`, `bsd-lines`, `exec-pdp11`).
+  Commit messages may name these umbrella targets instead of listing each row.
+- `make check` runs formatting, lints, unit tests, generated-file checks, and
+  short random oracle comparisons. Without built oracles (`make oracle-pdp10`,
+  `make oracle-pdp11`), oracle tests print `SKIPPED`; a skip is never a pass.
+- `make synth-pdp11` optimizes for `-1`, requires `-1` hold timing, and signs
+  off 100 MHz setup timing at speed grade `-2` (`timing-2.rpt`; see
+  `docs/pdp11/core.md`).
+- For speed changes, report before-and-after measurements from the relevant
+  benchmark target (`make mips`, `make perf-exec-pdp11`,
+  `make perf-kernel-pdp11`, `make libfm-clocks-pdp11`, etc.).
+- After changes to `kb11cc` or 2.11BSD libraries, run the corresponding targets
+  (`system-pdp11`, `native-pdp11`, `kernel-lto-pdp11`, `libc-pdp11`,
+  `libfm-pdp11`). Use `make cross` to cross-build and test ARMv7 board
+  binaries under `qemu-arm`.
+- Run CPU-heavy jobs (synthesis, formal proofs, ITS build) with `nice -n 19`.
+- Never modify files that a running test or synthesis job is reading.
+- State in the commit message which verification rows actually ran. Never claim
+  a result you did not observe.
 
 ## Tests
 
-- An expected result comes from a different implementation or from recorded
-  data. It does not come from the code under test alone.
-- The software processor and the logic can have the same error. Their
-  agreement is not evidence that one of them is correct.
-- A regression test must fail without its fix. Make sure of this before the
-  commit.
-- Do not change a test to make it pass, unless the test is wrong. Then give
-  the source that shows the error.
-- Do not add a special case for the input of a test.
-- A random test that fails goes into `tests/` with its seed.
-- For a new behaviour in the logic, make mutants. A test set that kills no
-  mutant of the new code is not sufficient.
-- A formal proof has a time limit. A timeout is not a pass and not a fail.
-  Report it as a timeout.
-- The reference emulators and KS10FPGA are external. Pin them by commit
-  in `oracle/`. Keep the trace hook as a patch file. You can read their
-  source. Do not copy it.
+- Expected results must come from an independent implementation or recorded
+  data, never from the code under test alone.
+- Agreement between the software processor and RTL does not by itself prove
+  correctness; both can share the same bug.
+- Confirm that a regression test fails without its fix before committing.
+- Do not edit a test to make it pass unless the test itself is wrong, and cite
+  the source proving it wrong.
+- Never add special cases for test inputs.
+- Save failing random test seeds in `tests/`.
+- For new RTL behavior, run mutation tests (`tb/mutate.py`); a test suite that
+  kills no mutants of the new logic is insufficient.
+- Report formal proof timeouts as timeouts, never as passes or failures.
+- Keep reference emulators and `KS10FPGA` external (pinned in `oracle/` with
+  trace patches). You may read their source, never copy it.
 
 ## Rules for the emulator (Rust)
 
-- A guest program can never cause a panic or a crash of the emulator. A
-  guest error is a guest trap or a console message.
-- The modes for tests are deterministic: the `ks10-machine` and `ks10-core-soft` libraries, and
-  `neoks10 run --pace fast` or `realtime`. In them, all input that
-  changes with time (clock, terminal, network) goes through one layer that
-  can record and replay it. This layer must exist and work.
-- The mode for daily use (`--pace normal`) does not need to be
-  repeatable. Tests do not use it.
-- One `Machine` structure owns all state. Do not use `Rc<RefCell<_>>`.
-- A 36-bit word is its own type. Do not pass guest words as a bare `u64`.
-- `unsafe` is permitted in one place only: the module for `mmap` and for
-  the PL registers (`plio::mmio`).
-- Do not add a dependency without the approval of the owner. Do not use an
-  asynchronous runtime.
-- Decoders and constants come from `spec/`. Do not write a second copy by
-  hand.
-- Device I/O reads and writes the guest memory directly with `pread` and
-  `pwrite`. Do not use `O_DIRECT`.
-- The disk image keeps 8 bytes for each word. The tape image keeps the
-  format that the ITS tools write. A converter gives the formats of other
-  emulators.
+- Guest code must never panic or crash the emulator; handle guest errors as
+  guest traps or console messages.
+- Test modes (`--pace fast`, `--pace realtime`, and the machine/core libraries)
+  must stay deterministic: all time-varying input (clock, terminal, network)
+  goes through the record/replay layer.
+- Interactive mode (`--pace normal`) does not need to be repeatable and is not
+  used by deterministic tests.
+- One `Machine` struct owns all state; do not use `Rc<RefCell<_>>`.
+- `unsafe` is permitted only in `plio::mmio` (for `mmap` and PL register I/O).
+- Do not add crate dependencies without approval. Do not use an async runtime.
+- Generate decoders and register constants from `spec/`; never hand-duplicate
+  them.
+- Disk I/O uses `pread` and `pwrite` directly on guest memory, without
+  `O_DIRECT`.
+- **NeoKS10:** keep 36-bit words as a dedicated type (not bare `u64`); store
+  disk images as 8 bytes per word and tape images in ITS format.
+- **NeoKB11:** `neokb11` knows no symbols and no operating system. Names, types,
+  backtraces, and kernel structures belong in `kdb` and `kb11-debug`
+  (`docs/pdp11/debugger.md`).
 
 ## Rules for the logic (SystemVerilog)
 
-- The core in the PL is a pipelined PDP-10 of its own design. It follows
-  levels A and B of `docs/pdp10/conformance.md`. It does not run microcode, and
-  it does not copy the timing or the internal state of a KS10.
-- The core runs ITS first. Keep TOPS-10 and TOPS-20 possible: put the
-  functions that differ between the systems into parts with a clear
-  boundary (`docs/pdp10/architecture.md`, "Design decisions", decision 4).
-- The core gives a record at each completed instruction. The
-  co-simulation compares it with `ks10-core-soft`.
-- The console is the high-level console on the PS
-  (`docs/pdp10/console-interface.md`). The DEC 8080 program runs only in a model
-  of the 8080, in tests.
-- The register map comes from `spec/pdp10/regmap.*`.
-- The PS maps the guest memory without the CPU cache. If you change this,
-  you must show how the PS and the PL see the same data.
-- A read from the PL cache must not pass a queued write to the same address.
-- The front panel is a display only. It must not change the state of the
-  processor.
+### Common
+
+- Generate register maps from `spec/<machine>/regmap.*`.
+- The PS maps guest memory uncached; changing this requires proving PS/PL
+  coherence.
+- PL cache reads must never bypass an older queued store to the same address.
+- The front panel is display-only and must not affect processor state.
+- Co-simulate every RTL core instruction-by-instruction against its software
+  reference core (`ks10-cosim`, `kb11-cosim`).
+
+### NeoKS10
+
+- The PL core is a custom pipelined PDP-10 meeting levels A and B of
+  `docs/pdp10/conformance.md` (no microcode, no KS10 timing/internal-state
+  cloning).
+- Target ITS first while keeping TOPS-10/TOPS-20 cleanly separated
+  (`docs/pdp10/architecture.md`, decision 4).
+- The console lives on the PS (`docs/pdp10/console-interface.md`); the DEC 8080
+  console runs only in `ks10-csl` tests.
+
+### NeoKB11
+
+- The PL core is a custom out-of-order PDP-11/70 with FP11-C FPU
+  (`docs/pdp11/core.md`).
+- Optimize synthesis for `-1`, close `-1` hold timing, and close 100 MHz setup
+  timing at `-2`.
 
 ## Conventions
 
-- Bits of a guest word have the DEC numbers: bit 0 is the most significant
-  bit, and bit 35 is the least significant bit.
-- Guest addresses and guest values are octal in logs, messages and
-  documents. Use the helper functions for bit fields and for octal text.
-- Memory sizes use IEC units (Ki, Mi, Gi). Mass storage uses SI units.
-  State if a size is in words or in bytes.
-- Code, comments, messages and documents are in English.
+- **Bit numbering:** follow each architecture's convention — **PDP-10** uses
+  MSB-first (bit 0 is MSB, bit 35 is LSB); **PDP-11** uses LSB-first (bit 0 is
+  LSB, bit 15 is MSB).
+- **Numbers and units:** use octal for guest addresses and guest values. Use
+  IEC binary units (`KiB`, `MiB`, `GiB`) for memory and SI decimal units (`KB`,
+  `MB`, `GB`) for mass storage. Specify whether a size is in words or bytes.
+- **Language:** write all code, comments, commit messages, and documentation in
+  English.
 
-## Board and outside effects
+## Board, privacy, and third-party material
 
-- Load the PL through JTAG or from Linux. Do not write the configuration
-  flash unless the owner tells you to do so.
-- A command that has an effect outside the board needs the permission of the
-  owner in that session. Examples: a connection to a real LAN, a connection
-  to the public Chaosnet, a write to a storage medium.
-- Automatic tests do not use an outside network.
+- Load PL bitstreams via JTAG or Linux; do not write configuration flash unless
+  explicitly asked.
+- Actions with effects outside the board (real LAN, public Chaosnet, writing a
+  storage medium) require explicit permission in that session. Automated tests
+  must stay offline.
+- You may commit and push after running the required verification checks.
+- **Privacy:** never put real host names, user names, home directory paths,
+  real/LAN IP or MAC addresses, or serial numbers into repository files or
+  commit messages. (Virtual guest/NAT addresses used in documentation and tests
+  are permitted where needed.)
+- **Third-party files:** keep manuals, diagnostics, OS images, and vendor tool
+  outputs out of git. Record external URLs and SHA-256 hashes in
+  `third-party.lock` (prefer `bitsavers.org`). Never write a URL you did not
+  open.
 
-## Publication and privacy
+## Documentation and commits
 
-- You can commit and push without the permission of the owner. Run the
-  checks of "Build and verification" first. The project is an experiment
-  with no releases.
+### Commits
 
-Do not put these items into a file of the repository or into a commit
-message: host names, user names, home directory paths, IP addresses, MAC
-addresses, serial numbers.
+- Format subjects as `type(scope): summary` in the imperative mood, with no
+  trailing period.
+- Explain *why* in the body, include before/after figures for performance work,
+  and list the verification rows that ran.
 
-## Third-party material
+### Style and voice
 
-- Manuals, diagnostics, system images, and the output of vendor tools stay
-  out of the repository.
-- For each such file, `third-party.lock` has the URL and the SHA-256. Use a
-  bitsavers.org link when one exists.
-- Do not invent a URL. If you did not open the link, do not write it.
+- Write clear, direct, idiomatic technical English optimized for human readers.
+  Do not follow Simplified Technical English or artificial word-count rules.
+- Prefer active voice, present tense, standard hardware/CS terminology
+  (`retire`, `flush`, `redirect`, `invalidate`, `mispredict`, `stall`), and
+  concise paragraphs. Give every number its unit.
+- Public files (`README.md`, `docs/`, code comments) are written in the project
+  author's voice. Never write "the owner", "the agent", "the session", or
+  "approved by". Record decisions as design decisions with their date and
+  rationale.
+- Documents describe the **current** design and state, not a chronological log
+  of prototypes or superseded builds (history belongs in git). Update or remove
+  old text when designs change; keep past numbers or constraints only when they
+  still govern current design.
+- Give each topic one primary document and link to it instead of restating it.
+  Do not repeat rules from this file inside docs.
 
-## Writing
+### Document roles
 
-Commit subjects have the form `type(scope): summary`, in the imperative
-mood, with no period at the end. The body tells why, and which tests ran.
+Keep each document strictly within its role:
 
-Documents reflect the current design and state, not a chronological log of
-development steps, intermediate prototypes, or superseded builds. Keep history
-in git. When a design changes, remove or rewrite the old text; retain past
-decisions or numbers only when they explain a constraint that still matters.
+| Document | Belongs here | Does NOT belong here |
+|---|---|---|
+| `README.md` | Short visitor overview: photo/diagram, what is built, quick start, headline measurements, links to `docs/`. Plain engineering tone; first person is fine. | Implementation details, long specs. |
+| `architecture.md` | System map and index: subsystems, bus/device addresses, verification overview, links to component docs. | Deep subsystem internals (link instead). |
+| Component docs (`core.md`, `libc.md`, `debugger.md`, `exec.md`, `mca.md`, etc.) | Current design, invariants, key trade-offs, known limits, and brief notes on evaluated/rejected alternatives that constrain future work. | Dev logs, unstarted backlog items, superseded drafts. |
+| `benchmarks.md`, `verification.md` | Current measured results and test matrix (date, method, workload, baseline). | Multi-month historical run logs (git holds history). |
+| `todo.md` | **Concise bulleted backlog of open work to try next** (1–3 lines per item, grouped by area). | Completed work, rejected ideas, benchmark/profile tables, multi-paragraph design specs. Delete an item once done (moving results to the right doc) or rejected. |
+| `unknowns.md`, `discrepancies.md` | Unverified machine values and conflicting sources. | Resolved items (remove once settled). |
+| Generated docs (`regmap.md`, `devices.md`, `console.md`, `kdb.md`, etc.) | Output of `make gen` only. | Manual edits. |
 
-### Document language
+### Evidence marks
 
-Documents use simple technical English. Apply these sentence rules to
-approximately 80% of the sentences, using standard technical terminology rather
-than a restricted vocabulary:
+Tag factual claims about machine behavior, hardware specs, and measured results
+in design/reference docs and code comments with one of the following marks:
 
-- One statement in each sentence.
-- A maximum of 25 words in a descriptive sentence, and 20 words in a step.
-- Active voice and present tense.
-- Put the condition first: "If the queue is full, the core stops."
-- A maximum of 3 nouns together, and 6 sentences in a paragraph.
-- Use standard hardware and CS terms (for example: retire, flush, redirect,
-  invalidate, mispredict, stall) instead of awkward circumlocutions.
-- No metaphors, no idioms, no Latin abbreviations.
-- Numbers have units.
-- Technical names stay as they are.
+| Mark | Meaning |
+|---|---|
+| **[microcode]** | Read from microcode source (cite file and label) |
+| **[its]** | Read from ITS system or 8080 front-end source (cite file and label) |
+| **[manual]** | Read from a manual (cite document and page/section) |
+| **[emulator]** | Observed in another emulator (cite emulator and commit) |
+| **[measured]** | Measured on hardware or in a test (cite date and method) |
+| **[estimate]** | Derived estimate (state its basis) |
 
-### Voice of the documents
-
-`README.md`, `docs/` and the comments in code are public. They are in the
-voice of the author of the project.
-
-- Do not write "the owner", "the agent", "the session", or "approved by".
-  These words belong to the work rules in this file.
-- Write a decision as a design decision with its date. Give the reason,
-  not the person who decided.
-- Do not repeat a rule of this file in a document. If a document needs
-  the rule, link to this file.
-- `README.md` is for visitors. Keep it short: a picture, what is in the
-  repository, a quick start, how it is tested, some numbers, and links.
-  Details go to `docs/`. It has a plain engineering tone and can use the
-  first person. The rules of "Document language" do not apply to it. Its
-  numbers are measurements, or have a link to their source.
+- Do not invent plausible values. Unknown hardware values go in `unknowns.md`,
+  not into code as facts.
+- Speedup claims require before-and-after measurements and the method used.
+- Do not clutter `todo.md` with evidence marks or pasted data tables.

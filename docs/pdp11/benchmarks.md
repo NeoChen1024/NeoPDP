@@ -12,39 +12,39 @@ Four benchmark programs run in 2.11BSD. They come from three compilers:
 
 | Program | `cc -O` | `kb11cc -O` | `kb11cc -O -lto` | GCC `-O2` | GCC `-O3` |
 |---|---|---|---|---|---|
-| CoreMark (iterations/s) | 57.8 | 251.3 | 275.5 | 238.6 | 226.8 |
-| Dhrystone 2.2 (Dhrystones/s) | 151515 | 187500 |  | 304569 | 295567 |
-| Dhrystone, not by its rules |  | 189274 | 300000 | 431655 | 444444 |
-| Whetstone, old `libm` (MWIPS) | 32.6 | 35.5 | 38.1 | 54.4 | 54.4 |
-| Whetstone, `libfm` (MWIPS) | 44.2 | 49.6 | 54.9 | 102.1 | 102.3 |
-| `mnist test` (s) | 12.2 | 8.5 | 8.2 | 6.8 | 6.2 |
+| CoreMark (iterations/s) | 57.8 | 251.6 | 273.3 | 238.1 | 227.1 |
+| Dhrystone 2.2 (Dhrystones/s) | 151899 | 187500 |  | 295567 | 295567 |
+| Dhrystone, not by its rules |  | 188679 | 307692 | 431655 | 444444 |
+| Whetstone, old `libm` (MWIPS) | 32.6 | 35.6 | 51.9 | 54.4 | 54.4 |
+| Whetstone, `libfm` (MWIPS) | 44.2 | 49.9 | 92.3 | 102.1 | 102.3 |
+| `mnist test` (s) | 12.2 | 8.4 | 8.2 | 6.8 | 6.3 |
 
 The same programs on a PC (Ryzen 7 5700X3D) with `kb11-core-soft`, median of three runs:
 
 | Program | `cc -O` | `kb11cc -O` | `kb11cc -O -lto` | GCC `-O2` | GCC `-O3` |
 |---|---|---|---|---|---|
-| CoreMark (iterations/s) | 30.1 | 114.8 | 126.7 | 111.5 | 107.7 |
-| Dhrystone 2.2 (Dhrystones/s) | 61162 | 67114 |  | 114286 | 114723 |
-| Dhrystone, not by its rules |  | 70012 | 108499 | 166667 | 174927 |
-| Whetstone, old `libm` (MWIPS) | 25.8 | 27.9 | 32.6 | 43.7 | 43.6 |
-| Whetstone, `libfm` (MWIPS) | 36.7 | 42.0 | 52.2 | 90.4 | 90.7 |
-| `mnist test` (s) | 22.9 | 19.1 | 18.2 | 14.2 | 12.5 |
+| CoreMark (iterations/s) | 30.0 | 114.9 | 125.8 | 112.5 | 106.9 |
+| Dhrystone 2.2 (Dhrystones/s) | 62630 | 68027 |  | 114068 | 114504 |
+| Dhrystone, not by its rules |  | 71006 | 115385 | 168539 | 175439 |
+| Whetstone, old `libm` (MWIPS) | 25.9 | 28.4 | 41.8 | 43.9 | 43.7 |
+| Whetstone, `libfm` (MWIPS) | 36.9 | 42.4 | 83.0 | 90.9 | 90.5 |
+| `mnist test` (s) | 22.7 | 19.0 | 18.2 | 14.2 | 12.4 |
 
 A lower number is better only for `mnist test`. All programs write the right results, for example 9855 of 10000 correct digits.
 
 - **Libraries.** All programs use the `libc.a` of 2.11BSD for NeoKB11. Only Whetstone calls mathematical functions. It has one row
   with the `libm.a` of the distribution and one with [`libfm`](libfm.md), which is the `libm.a` of 2.11BSD for NeoKB11.
-- **CoreMark.** The best result is 2.76 CoreMark/MHz, from `kb11cc -O -lto`.
+- **CoreMark.** The best result is 2.73 CoreMark/MHz, from `kb11cc -O -lto`.
 - **Dhrystone.** Its rules do not permit inlining and optimization across functions. So its row has the options `-O -ninl` for
   `kb11cc`, and `-fno-inline -fno-ipa-cp -fno-ipa-sra -fno-ipa-icf` for GCC. `cc` does neither. The next row is without these
-  options: `kb11cc -O` has inlining, and `-lto` also passes arguments in registers. Do not compare this row with other results of
+  options: `kb11cc -O` has inlining, and `-lto` has more of it and also passes arguments in registers. Do not compare this row with other results of
   Dhrystone. The result also depends on the addresses of the code: if they move by some bytes, the front end of the core gives
   more or fewer pairs of instructions. Between two versions of `kb11cc`, the speed changed by -4 % and +7 % with the same
   number of instructions (**[measured]** 2027-01-01, board and RTL model).
-- **Whetstone.** The arguments of the procedure in module 8 do not change, so GCC removes the whole loop: its program does no
-  instruction for it. In the program of `kb11cc -O -lto` with `libfm`, this loop has 216005 of the 800067 instructions of one
-  Whetstone loop (**[measured]** 2027-01-01, `neokb11-exec --stats` with and without this loop). So this row does not compare
-  only the floating point code of the compilers.
+- **Whetstone.** The arguments of the procedure in module 8 do not change. GCC removes the whole loop, and `kb11cc -lto` moves the
+  calculation out of it: 45130 of its 519431 instructions for one Whetstone loop are for the 8990 turns of this loop
+  (**[measured]** 2027-01-01, `neokb11-exec --stats` with and without it). `cc` and `kb11cc -O` calculate each time. So this row
+  does not compare only the floating point code of the compilers.
 - **Real machines.** With `cc -O`, a PDP-11/44 has 738 Dhrystones/s (`BENCHMARK-RESULTS-20261019.txt`), and a PDP-11/73 has about
   1.1 MWIPS (`whetstone/README.md`). Both numbers are from the repository of these programs ("The programs").
 
@@ -57,11 +57,11 @@ that follow from them and the results of the board:
 
 | Program | `cc -O` | `kb11cc -O` | `kb11cc -O -lto` | GCC `-O2` | GCC `-O3` |
 |---|---|---|---|---|---|
-| CoreMark, one iteration | 1.558 million (0.90) | 0.498 million (1.25) | 0.454 million (1.25) | 0.477 million (1.14) | 0.497 million (1.13) |
+| CoreMark, one iteration | 1.558 million (0.90) | 0.498 million (1.25) | 0.459 million (1.25) | 0.477 million (1.14) | 0.497 million (1.13) |
 | Dhrystone, one pass | 756 (1.15) | 734 (1.38) | | 440 (1.34) | 440 (1.30) |
-| Dhrystone, not by its rules | | 705 (1.33) | 466 (1.40) | 315 (1.36) | 308 (1.37) |
-| Whetstone, one loop, old `libm` | 1.472 million (0.48) | 1.469 million (0.52) | 1.222 million (0.47) | 0.907 million (0.49) | 0.908 million (0.49) |
-| Whetstone, one loop, `libfm` | 1.049 million (0.46) | 1.047 million (0.52) | 0.799 million (0.44) | 0.484 million (0.49) | 0.485 million (0.50) |
+| Dhrystone, not by its rules | | 705 (1.33) | 453 (1.39) | 315 (1.36) | 308 (1.37) |
+| Whetstone, one loop, old `libm` | 1.472 million (0.48) | 1.474 million (0.53) | 0.943 million (0.49) | 0.907 million (0.49) | 0.908 million (0.49) |
+| Whetstone, one loop, `libfm` | 1.049 million (0.46) | 1.050 million (0.52) | 0.519 million (0.48) | 0.484 million (0.49) | 0.485 million (0.50) |
 | `mnist test` | 1077 million (0.88) | 1001 million (1.18) | 955 million (1.16) | 726 million (1.07) | 634 million (1.02) |
 
 The time of `mnist test` includes the kernel and the disk, so its real number of instructions for each clock is a little higher.

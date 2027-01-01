@@ -9,9 +9,7 @@ in the relevant doc) or rejected.
   Build it natively in 2.11BSD; so far it is only cross-built.
 - **The next tape:** Build the complete system and the kernel with `kb11cc -O -lto`
   (design decision, 2027-01-02), except for programs that fail with it. Ship
-  `kb11cc` on the tape. Add the standard pieces that ports miss: `stddef.h`,
-  `stdbool.h`, `memmove`, `atexit`, `strtod`, and `bsearch` in `libc`; `_Bool`,
-  designated initializers, and a warning for `long long` (32 bits) in `kb11cc`.
+  `kb11cc` on the tape.
 - **NEOKB11 kernel overlays & LTO:** Reorganize `Make.nsunix` to move cold
   TTY/swap/prot objects out of `BASE` (`tty.o` alone in one overlay for `kb11cc`),
   promote `trap`, `sys_generic`, `sys_pipe`, `vfs_vnops`, `ufs_syscalls`,

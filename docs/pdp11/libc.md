@@ -20,10 +20,18 @@ The sources are only in that repository: `usr/src/lib/libc/stdio` and `usr/src/l
 | `uldiv.s`, `ulrem.s` | Those of `unsigned long` |
 | `lassign.s`, `ftoul.s` | Common parts of the divisions |
 | `malloc.c` | `malloc`, `free` and `realloc` |
+| `strtod.c`, `atof.c` | `strtod`, and `atof` from it |
+| `atexit.c`, `exit.c`, `bsearch.c`, `memmove.s` | Standard functions that the system did not have |
 
 - **`printf`.** The function of the system compares each character of a format with a table, from its start on. The new one
   has a table with the kind of each character. Text goes into the buffer in one part. A decimal digit needs one
   `DIV`, in place of two divisions in floating point.
+- **`strtod`** has the method of the former `atof`: the digits as one number, times or divided by a power of 5, then
+  `ldexp`. It uses only exact powers of 5, up to 5^24. The former `atof` used larger ones: for some small numbers with many
+  digits, the power was too large for a `double`, and the program ended with a division by zero. The largest error of 4,441
+  random numbers is 2.0 units in the last place, and 2.6 for the former `atof` **[measured]** (2027-01-02, `neokb11-exec`,
+  against exact fractions).
+- **`atexit`.** `exit` calls the functions through a pointer, so a program without `atexit` does not get its code.
 - **Divisions.** If the divisor and the result have 16 bits, one `DIV` does the work. Else it is done in floating point, as
   in the system.
 - **`fgets`** looks for the end of the line in the buffer, in place of a `getc` for each character.
@@ -78,6 +86,9 @@ per block.
 
 `tests/pdp11/libc/blocks.c` runs random allocations, including ones that cannot succeed, and checks the contents of every
 block. The original fails 183 of 200 such runs **[measured]** (2027-01-01).
+
+`tests/pdp11/libc/standard.c` does the same for `strtod`, `atof`, `memmove`, `bsearch` and `atexit`. The expected results come from
+exact fractions and byte strings in Python.
 
 Other search strategies are not worth it: replaying the calls of ten programs, circular first-fit inspects 2 to 11 blocks per
 call, while first-fit or best-fit from the start inspects 5 to 650 for about the same peak memory **[measured]** (2026-12-31).

@@ -14,12 +14,14 @@ data, and one with less memory for the buffers of its files does a system call f
 
 import argparse
 import ctypes
+import math
 import random
 import shutil
 import struct
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from fractions import Fraction
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -37,6 +39,16 @@ for i in {IN_C}; do cc -O -I/usr/src/lib/libc/stdio -c $i.c || exit 1; done
 o=; for i in {OBJECTS}; do o="$o $i.o"; done
 for i in formats divide lines; do cc -O -o $i.new $i.c $o || exit 1; cc -O -o $i.old $i.c || exit 1; done
 cc -O -c malloc.c && cc -O -o blocks.new blocks.c malloc.o && cc -O -o blocks.old blocks.c || exit 1
+"""
+# The functions that the system did not have. Their headers are those of the sources.
+STANDARD = "stdio/exit.c stdlib/atexit.c stdlib/bsearch.c pdp/gen/strtod.c pdp/gen/atof.c pdp/gen/memmove.s pdp/gen/DEFS.h"
+HEADERS = "stddef.h stdbool.h stdlib.h string.h"
+BUILD_STANDARD = """
+/lib/cpp -P memmove.s | as -o memmove.o || exit 1
+for i in exit atexit bsearch strtod atof; do cc -O -I. -c $i.c || exit 1; done
+ar cr new.a exit.o atexit.o bsearch.o strtod.o atof.o memmove.o && ranlib new.a
+cc -O -I. -o standard standard.c new.a || exit 1
+echo 'main() { exit(0); }' > empty.c; cc -O -o empty empty.c new.a && nm empty | grep ' _atexit$'
 """
 host = ctypes.CDLL(None)
 
@@ -241,6 +253,13 @@ def main():
     good = breaks[2] - breaks[0] <= 2000 + 1024
     print(f"malloc, the block at the end: {breaks[2] - breaks[0]} bytes more: {'good' if good else 'wrong'}")
     wrong += not good
+    for name in STANDARD.split():
+        shutil.copy(library / name, out)
+    for name in HEADERS.split():
+        shutil.copy(a.sources.parent / "include" / name, out)
+    bad = standard(execute, r, a.count // 5)
+    print(f"strtod, memmove, bsearch, atexit: {len(bad)} errors{''.join(chr(10) + b for b in bad[:10])}")
+    wrong += len(bad)
     sys.exit(bool(wrong))
 
 
@@ -276,6 +295,95 @@ def blocks(command, script):
     if 2 in results:
         return f"request {results.index(2)}: a block lost its contents"
     return None if results[-1] == 1 else "not all memory is free at the end"
+
+
+def decimal(r):
+    """A text for strtod, its value (None if it has no number), and the length of the number."""
+    sign, digits = r.choice(["", "", "-", "+"]), lambda n: "".join(r.choice("0123456789") for _ in range(n))
+    whole, part = digits(r.choice([0, 1, 1, 2, 5, 17, 18, 25, 45])), digits(r.choice([0, 0, 1, 3, 17, 30]))
+    if r.random() < 0.2:
+        part = "0" * r.choice([1, 20, 45, 60, 90]) + part
+    number = whole + r.choice(["", "." + part] if whole else ["." + part])
+    any_digit, tail = number.strip("."), r.choice(["", "", "", "x", "e", "E+", "e-", ".", " 1", "-", "e+x"])
+    exponent = r.choice(
+        [0, 1, -1, 22, -22, 24, 25, -25, 36, 38, 39, -38, -39, -40, -56, 60, -60, 999, -32768, 99999, r.randint(-45, 45)]
+    )
+    if r.random() < 0.6:
+        number, power = f"{number}{r.choice('eE')}{exponent:{r.choice(['', '+', '03'])}}", exponent
+        tail = tail if tail[:1] not in "eE" else ""
+    else:
+        power = 0
+    if not any_digit:
+        return number + tail, None, 0
+    if tail == "." and "." not in number and "e" not in number.lower():
+        number, tail = number + ".", ""
+    blank = r.choice(["", "", " ", "\t \n", "\v\f\r"])
+    w, _, p = number.lower().partition("e")[0].partition(".")
+    value = Fraction(int(w + p or "0")) * Fraction(10) ** max(min(power - len(p), 400), -400)
+    return blank + sign + number + tail, -value if sign == "-" else value, len(blank + sign + number)
+
+
+def d_format(data):
+    """The value of a double of the PDP-11."""
+    a, b, c, d = struct.unpack("<4H", data)
+    bits = a << 48 | b << 32 | c << 16 | d
+    if not bits >> 55 & 255:
+        return Fraction(0)
+    value = Fraction((bits & (1 << 55) - 1) + (1 << 55)) * Fraction(2) ** ((bits >> 55 & 255) - 128 - 56)
+    return -value if bits >> 63 else value
+
+
+def standard(execute, r, count):
+    """The errors of the functions that the system did not have."""
+    wrong = []
+    if execute("sh", "-c", BUILD_STANDARD + "true"):
+        wrong.append("atexit is in each program")
+    largest, smallest = (1 - Fraction(1, 1 << 56)) * (1 << 127), Fraction(1, 1 << 128)
+    numbers = [decimal(r) for _ in range(count)]
+    numbers += [(t, None, 0) for t in ("", " ", ".", "-", "+.e5", "e5", "- 1", "x1")]
+    data = b"".join(b"d" + struct.pack("<H", len(t)) + t.encode() for t, _, _ in numbers)
+    results, worst = execute("./standard", data=data), 0.0
+    for n, (text, value, length) in enumerate(numbers):
+        line = results[22 * n :][:22]
+        (end, error, other), seen = struct.unpack("<3h", line[:6]), d_format(line[6:14])
+        size = abs(value or 0)
+        if size > largest:
+            good = error == 34 and abs(seen) == largest and (seen > 0) == (value > 0)
+        elif 0 < size < smallest:
+            good = error == 34 and seen == 0
+        else:
+            unit = Fraction(2) ** (math.frexp(float(size))[1] - 56) if size else 1
+            off = float(abs(seen - (value or 0)) / unit)
+            worst = max(worst, off)
+            # The former atof has errors up to 2.6 units, and ends the program for some small numbers.
+            good = error == 0 and off < (2.6 if size else 1e-9)
+        if not good or end != length or other or line[6:14] != line[14:]:
+            wrong.append(f"strtod {text!r}: {float(seen)}, the end {end} and not {length}, errno {error}")
+    print(f"strtod: {len(numbers)} numbers, the largest error is {worst:.3f} units in the last place")
+    moves = [(r.randrange(120), r.randrange(120), r.choice([0, 1, 2, 9, 10, 11, 12, r.randrange(130)])) for _ in range(count)]
+    results = execute("./standard", data=b"".join(b"m" + struct.pack("<3H", *m) for m in moves))
+    for n, (start, to, length) in enumerate(moves):
+        expected = bytearray(range(256))
+        expected[to : to + length] = bytes(range(start, start + length))
+        if results[258 * n :][:258] != struct.pack("<H", to) + expected:
+            wrong.append(f"memmove of {length} bytes from {start} to {to}")
+    searches = [(s, c, r.randrange(2 * c + 3)) for s in (1, 2, 3, 7) for c in range(65) for _ in range(6)]
+    results = execute("./standard", data=b"".join(b"b" + struct.pack("<3H", *s) for s in searches))
+    for (size, number, key), (place,) in zip(searches, struct.iter_unpack("<h", results), strict=True):
+        if place != (key // 2 * size if key % 2 == 0 and key < 2 * number else -1):
+            wrong.append(f"bsearch for {key} in {number} objects of {size} bytes: {place}")
+    full = "".join(f"second {n}\n" for n in range(31)) + "first 31\n"
+    for mode, status, n, lines in (
+        ("exit", 3, None, "second 0\nfirst 1\n"),
+        ("return", 4, None, "second 0\nfirst 1\n"),
+        ("full", 3, 32, full),
+        ("again", 9, None, "again 0\nsecond 1\nsecond 2\nfirst 3\n"),
+    ):
+        seen = execute("sh", "-c", f"./standard {mode}; echo $?").decode().split(" ", 4)
+        # The places in the structure are those of cc: a double is at an even address.
+        if [seen[0], *seen[2:]] != ["0", "12", "2", f"1{lines}{status}\n"] or n and int(seen[1]) != n:
+            wrong.append(f"atexit, {mode}: {seen}")
+    return wrong
 
 
 def sizes(text):

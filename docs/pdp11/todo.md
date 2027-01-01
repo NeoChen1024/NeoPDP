@@ -10,12 +10,9 @@ in the relevant doc) or rejected.
 - **The next tape:** Build the complete system and the kernel with `kb11cc -O -lto`
   (design decision, 2027-01-02), except for programs that fail with it. Ship
   `kb11cc` on the tape.
-- **NEOKB11 kernel overlays & LTO:** Reorganize `Make.nsunix` to move cold
-  TTY/swap/prot objects out of `BASE` (`tty.o` alone in one overlay for `kb11cc`),
-  promote `trap`, `sys_generic`, `sys_pipe`, `vfs_vnops`, `ufs_syscalls`,
-  `ufs_syscalls2`, `kern_sig2`, and `ufs_disksubr` into `BASE`, group
-  `kern_exec`/`fork`/`exit`/`vm_text` and `uipc_syscalls`/`kern_time` into shared
-  overlays, and build the shipped `NEOKB11` kernel with `kb11cc -O -lto`.
+- **LTO for the NEOKB11 kernel:** Build the shipped kernel with `kb11cc -O -lto`.
+  Its makefiles need the units of `kernel_lto.py`: the `spl` script on the assembly
+  of each unit, and the names that the other half of the kernel uses.
 - **Kernel hot paths:** Profile and optimize `fmove` and overlay switching
   (`ovhndlr`) without weakening any MMU/PDR checks.
 - **`libc`:** Evaluate optimizing `offtime` (13% of `ls -lR`), and decide

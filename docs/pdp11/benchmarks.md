@@ -39,6 +39,10 @@ A lower number is better only for `mnist test`. All programs write the right res
   `kb11cc`, and `-fno-inline -fno-ipa-cp -fno-ipa-sra -fno-ipa-icf` for GCC. `cc` does neither. The next row is without these
   options: `kb11cc -O` has inlining, and `-lto` also passes arguments in registers. Do not compare this row with other results of
   Dhrystone.
+- **Whetstone.** The arguments of the procedure in module 8 do not change, so GCC removes the whole loop: its program does no
+  instruction for it. In the program of `kb11cc -O -lto` with `libfm`, this loop has 216005 of the 800067 instructions of one
+  Whetstone loop (**[measured]** 2027-01-01, `neokb11-exec --stats` with and without this loop). So this row does not compare
+  only the floating point code of the compilers.
 - **Real machines.** With `cc -O`, a PDP-11/44 has 738 Dhrystones/s (`BENCHMARK-RESULTS-20261019.txt`), and a PDP-11/73 has about
   1.1 MWIPS (`whetstone/README.md`). Both numbers are from the repository of these programs ("The programs").
 

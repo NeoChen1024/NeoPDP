@@ -8,7 +8,7 @@ use crate::{Machine, Time};
 
 /// The debugger.
 pub trait Observer {
-    /// A step starts, and there can be a trap before its instruction. The references after this are of the trap.
+    /// A step starts, or a trap before its instruction: there can be more than one. The references after this are of the trap.
     fn starts(&mut self, cpu: &Cpu);
     /// The processor does the instruction at the PC now. The references after this are of it.
     fn executes(&mut self, cpu: &Cpu, memory: &Memory);
@@ -70,6 +70,10 @@ impl<B: Bus, O: Observer> Bus for Observed<'_, B, O> {
 
     fn error(&mut self) {
         self.bus.error();
+    }
+
+    fn trap(&mut self, cpu: &Cpu) {
+        self.observer.starts(cpu);
     }
 }
 

@@ -38,6 +38,9 @@ pub trait Bus {
     fn internal_write(&mut self, _address: u32, _word: u16, _mask: u16) {}
     /// The instruction ended with an error.
     fn error(&mut self) {}
+
+    /// A trap starts, with this processor before it. This is for a debugger.
+    fn trap(&mut self, _cpu: &Cpu) {}
 }
 
 #[inline(always)]
@@ -732,6 +735,7 @@ impl Cpu {
                 return self.state == State::Run;
             };
             self.state = State::Run;
+            bus.trap(self);
             self.trap(bus, vector, true);
         }
         false

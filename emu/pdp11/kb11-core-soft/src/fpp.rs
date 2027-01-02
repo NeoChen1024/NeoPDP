@@ -406,6 +406,36 @@ impl Fpp {
         self.set_codes(bits, code == OVERFLOW);
     }
 
+    /// LDF, LDCDF, CMPF, MODF, ADDF, SUBF, MULF or DIVF with a source that is already there.
+    fn operate(&mut self, op: Op, n: usize, source: u64, memory: bool) {
+        if memory && self.undefined(source) {
+            return;
+        }
+        match op {
+            Op::Ldf => {
+                self.set(n, source);
+                self.set_codes(source, false);
+            }
+            Op::Ldcdf => {
+                let result = self.convert(source, !self.on(DOUBLE));
+                self.set(n, result.bits);
+                self.set_codes(result.bits, result.overflow);
+            }
+            Op::Cmpf => self.compare(n, source),
+            Op::Modf => self.modulo(n, source),
+            Op::Subf => self.arithmetic(op, n, source ^ SIGN),
+            _ => self.arithmetic(op, n, source),
+        }
+    }
+
+    /// TSTF, with the first word of its operand.
+    fn test(&mut self, bits: u64, memory: bool) {
+        self.set_codes(bits, false);
+        if memory {
+            self.undefined(bits);
+        }
+    }
+
     // ---- Software JIT hooks --------------------------------------------------------
 
     /// `(double_precision, long_integer)` mode bits from FPS.
@@ -489,10 +519,7 @@ impl Fpp {
     /// Returns `self.trap`.
     pub fn jit_tstf(&mut self, pc: u16, bits: u64, memory: bool) -> bool {
         self.instruction = pc;
-        self.set_codes(bits, false);
-        if memory {
-            self.undefined(bits);
-        }
+        self.test(bits, memory);
         self.trap
     }
 
@@ -500,26 +527,7 @@ impl Fpp {
     /// Returns `self.trap`.
     pub fn jit_alu(&mut self, op: Op, n: usize, pc: u16, source: u64, memory: bool) -> bool {
         self.instruction = pc;
-        if memory && self.undefined(source) {
-            return self.trap;
-        }
-        match op {
-            Op::Ldf => {
-                self.set(n, source);
-                self.set_codes(source, false);
-            }
-            Op::Ldcdf => {
-                let to_single = !self.on(DOUBLE);
-                let result = self.convert(source, to_single);
-                self.set(n, result.bits);
-                self.set_codes(result.bits, result.overflow);
-            }
-            Op::Cmpf => self.compare(n, source),
-            Op::Modf => self.modulo(n, source),
-            Op::Subf => self.arithmetic(op, n, source ^ SIGN),
-            Op::Addf | Op::Mulf | Op::Divf => self.arithmetic(op, n, source),
-            _ => unreachable!(),
-        }
+        self.operate(op, n, source, memory);
         self.trap
     }
 
@@ -767,10 +775,7 @@ impl Cpu {
                 // The first word is sufficient (MM, page 3-18).
                 let place = self.floating_place(bus, word, if double { 8 } else { 4 })?;
                 let bits = self.read_floating(bus, place, 1)?;
-                self.fpp.set_codes(bits, false);
-                if memory {
-                    self.fpp.undefined(bits);
-                }
+                self.fpp.test(bits, memory);
             }
             Op::Absf => self.floating_single(bus, word, double, |bits| bits & !SIGN)?,
             Op::Negf => self.floating_single(bus, word, double, |bits| bits ^ SIGN)?,
@@ -784,24 +789,7 @@ impl Cpu {
             | Op::Ldcdf => {
                 let double = double != (op == Op::Ldcdf);
                 let source = self.floating_source(bus, word, double)?;
-                if memory && self.fpp.undefined(source) {
-                    return Ok(());
-                }
-                match op {
-                    Op::Ldf => {
-                        self.fpp.set(n, source);
-                        self.fpp.set_codes(source, false);
-                    }
-                    Op::Ldcdf => {
-                        let result = self.fpp.convert(source, double);
-                        self.fpp.set(n, result.bits);
-                        self.fpp.set_codes(result.bits, result.overflow);
-                    }
-                    Op::Cmpf => self.fpp.compare(n, source),
-                    Op::Modf => self.fpp.modulo(n, source),
-                    Op::Subf => self.fpp.arithmetic(op, n, source ^ SIGN),
-                    _ => self.fpp.arithmetic(op, n, source),
-                }
+                self.fpp.operate(op, n, source, memory);
             }
             Op::Stf => self.floating_store(bus, word, double, self.fpp.get(n))?,
             Op::Stcfd => {

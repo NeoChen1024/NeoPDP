@@ -259,7 +259,17 @@ Five stages missed 100 MHz because AC read, EA addition (with indirect/byte/stac
 | ITS boot and login (`--mips 30`, commit `9995495`) | **4.73 s** | With fast word-wide disk DMA and adaptive idle-loop burst sizing |
 | MUDDLE `FILE-COMPILE` of `COMBAT;MASTER` (99M instructions, `--mips 30`) | **4.10 s** (2.65 s in PL) | Disk-intensive workload |
 
-These rows are from the earlier protocol, in which the core waited for the PS at each I/O instruction. **[measured]** 2027-01-02, with the current one: ITS boot, login, and MIDAS STINK on the board (26.8M instructions, `--mips 30`, two runs) take 2.70 clocks per instruction, with 25,100 accesses to devices, 9,235 stops for them, and 4,223 steps on the PS. The final state equals that of `ks10-core-soft`.
+These rows are from the earlier protocol, in which the core waited for the PS at each I/O instruction. **[measured]** 2027-01-02, both protocols on the same session (ITS boot, login, and MIDAS STINK, `--mips 30`, 26.6M–26.9M instructions outside the idle loop, mean of three runs each, commits `66eb155` and `650c6f6`):
+
+| | Waits for the PS in X | Shadow words |
+|---|---|---|
+| Time outside the idle loop | 3.49 s | **2.19 s** |
+| Rate with the PS | 7.6 MIPS | **12.2 MIPS** |
+| Clocks for each instruction in the logic | 3.47 (2.64 without the waits) | 2.70 |
+| Steps on the PS | 3,710 | 4,223 |
+| Starts of the core | 33,718 | 41,497 |
+
+The session has 57,248 I/O instructions. With the shadow words, 25,100 accesses go through the queue to a device, and 9,235 stop the core. All runs end in the same state as `ks10-core-soft`. The gain comes from I/O, so a program that only computes should keep its speed **[estimate]**.
 
 ## Design decisions
 
@@ -271,7 +281,7 @@ Key architectural decisions governing the current core (2026-12-25 if not stated
 - **16 Ki-word dual-copy write-through cache, 16-word write queue, critical-word-first fill.** A 32 Ki-word cache gained only 2%–3% while doubling BRAM and failing 10 ns timing (−0.38 ns); draining all AXI write responses before a miss costs only 0.5%–0.8% CPI while avoiding associative store-queue address comparisons.
 - **PS handles ECC errors, page faults, and vectored interrupts.** They are rare, and each is a clean stop before the instruction.
 - **Interrupts without a vector stay in the core** (2027-01-02). The APR and program requests of ITS use `JSR` through the process table, and need no device.
-- **The PS/PL protocol of NeoKB11** (2027-01-02). The core used to wait in X for the PS at each I/O instruction (~3.0 µs average). With the shadow words, 84.5% of them need nothing from the PS before the next regular stop, at the cost of 5.5 RAMB36. The reason is not speed but one protocol, one set of RTL modules, and one driver loop for both machines.
+- **The PS/PL protocol of NeoKB11** (2027-01-02). The core used to wait in X for the PS at each I/O instruction (~3.0 µs average). With the shadow words, 84.5% of them need nothing from the PS before the next regular stop, at the cost of 5.5 RAMB36. The main reason is one protocol, one set of RTL modules, and one driver loop for both machines. An ITS boot with a login and MIDAS also needs 37% less time outside the idle loop ("Board performance").
 - **Device requests update only at PS stops.** Preserves exact instruction-count determinism across `--cpu pl` and `--cpu soft` without hardware async interrupt injection (longest `BLT` delays interrupts by at most ~5 ms).
 - **BTB with W-stage redirect and SP-indexed return table.** W-stage misprediction redirect trades 1 cycle of penalty (+2% CPI) to remove the X-to-fetch critical path; indexing returns by low stack-pointer bits survives direct `SP` manipulation and `AOS` skip-returns.
 - **Single-issue over dual-issue.** Prototype dual-issue gained ~1% while failing 10 ns timing, whereas single-lane forwarding and dirty-tracked TLB clears delivered far larger speedups at 100 MHz ([`dual-issue.md`](dual-issue.md)).

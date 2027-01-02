@@ -382,7 +382,7 @@ fn run(model: &std::ffi::OsString, seed: u64) -> Result<[u64; 2], String> {
         let mut state = State::Run;
         let end = p.soft.time() + time;
         while p.soft.time() < end && state != State::Halt {
-            p.pl.stop_after = (!stops.one_in(4)).then(|| stops.below(300));
+            p.pl.core.stop_after = (!stops.one_in(4)).then(|| stops.below(300));
             state = p.run(grain.min(end - p.soft.time()))?;
             p.compare_memory()?;
         }
@@ -877,7 +877,7 @@ fn a_long_run(model: &std::ffi::OsString) {
     assert_eq!(p.pl.time(), 16 * LOOP);
     // The status of the RK11 has no mark, so the PS does that instruction: one time in two loops.
     assert!(p.pl.counts.starts <= 16, "{:?}", p.pl.counts);
-    p.pl.stop_after = Some(LOOP + LOOP / 2);
+    p.pl.core.stop_after = Some(LOOP + LOOP / 2);
     p.run(8 * LOOP).unwrap();
     assert_eq!(p.pl.counts.stopped, 1, "{:?}", p.pl.counts);
 }

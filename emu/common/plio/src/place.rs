@@ -8,7 +8,7 @@ use crate::board;
 use crate::core::Core;
 use crate::mmio::Mapping;
 use crate::sim::PipeRegs;
-use crate::{Mem, Reg};
+use crate::{Field, Mem, Reg};
 
 /// A core, and the memory that it uses.
 pub struct Place {
@@ -26,12 +26,30 @@ pub struct Design {
     /// The registers that tell the design, with their values.
     pub id: (Reg, u32),
     pub version: (Reg, u32),
+    pub link: Link,
     /// The two halves of the counter of the clocks.
     pub clocks: [Reg; 2],
     pub trace: Mem,
     pub trace_position: Reg,
     /// The brightness of the lamps of the front panel.
     pub lamps: Mem,
+}
+
+/// The start and the stop of a core (rtl/common/pl/pl_link.sv), from its register map.
+pub struct Link {
+    pub command: Reg,
+    /// The command to stop.
+    pub stop: u32,
+    pub status: Reg,
+    /// 0 while the core runs, else the reason of its stop.
+    pub state: Field,
+    pub bus_error: Field,
+    /// The instructions of this run.
+    pub done: Field,
+    /// Lines of the memory that go out of the caches: the first one, and their number.
+    pub forget: Reg,
+    pub line: Field,
+    pub lines: Field,
 }
 
 /// Take the PL for this program. Two programs that use the core at the same

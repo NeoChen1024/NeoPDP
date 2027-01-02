@@ -34,9 +34,10 @@ pub struct Record {
 /// Why the core stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cause {
-    /// The logic does not have the instruction at the PC, or the interrupt
-    /// before it, or it has a page fail.
+    /// The logic does not have the instruction at the PC, or it has a page fail.
     Instruction,
+    /// The interrupt of a device comes before the instruction at the PC.
+    Interrupt,
     Limit,
     /// Before the limit, by a request of the testbench.
     Request,
@@ -44,6 +45,13 @@ pub enum Cause {
     Io(IoCycle),
     /// The core did not stop, and had a reset.
     Time,
+}
+
+impl Cause {
+    /// The PS does the next step.
+    pub fn for_the_ps(self) -> bool {
+        matches!(self, Cause::Instruction | Cause::Interrupt)
+    }
 }
 
 /// What one run gave.
@@ -61,6 +69,8 @@ pub struct Run {
 }
 
 pub struct Bench {
+    /// The requests of the devices for the next run: a bit for each PI level, level 1 at the left of 7.
+    pub requests: u8,
     /// The state of the core at the last stop.
     known: Option<State>,
     child: Child,
@@ -106,6 +116,7 @@ impl Bench {
         let input = child.stdin.take().ok_or("no stdin")?;
         let output = child.stdout.take().ok_or("no stdout")?;
         Ok(Bench {
+            requests: 0,
             known: None,
             child,
             input: BufWriter::new(input),
@@ -170,18 +181,24 @@ impl Bench {
     pub fn go(&mut self, n: u64, wait: (u32, u32), max: u64, out: &mut Run) -> R<Cause> {
         *out = Run::default();
         self.known = None;
-        writeln!(self.input, "g {n:x} {:x} {:x} {max:x}", wait.0, wait.1).map_err(text)?;
+        let (read, write, requests) = (wait.0, wait.1, self.requests);
+        writeln!(
+            self.input,
+            "g {n:x} {read:x} {write:x} {max:x} {requests:x}"
+        )
+        .map_err(text)?;
         self.now = None;
         self.records(out)
     }
 
-    /// Give the core the word `answer` of an I/O read, or `None` if no device
-    /// answers, the requests of the devices, and the limit from the start of the
-    /// run. `out` gets the records after it.
-    pub fn answer_io(&mut self, answer: Option<W36>, bus: u8, n: u64, out: &mut Run) -> R<Cause> {
+    /// Give the core the word `answer` of an I/O read, or `None` if the PS must do the
+    /// instruction. With `stop`, this is the last instruction of the run. `out` gets the records
+    /// after it.
+    pub fn answer_io(&mut self, answer: Option<W36>, stop: bool, out: &mut Run) -> R<Cause> {
         out.records.clear();
         let (bad, word) = (u8::from(answer.is_none()), answer.unwrap_or(W36::ZERO));
-        writeln!(self.input, "v {bad} {:x} {bus:x} {n:x}", word.get()).map_err(text)?;
+        let stop = u8::from(stop);
+        writeln!(self.input, "v {bad} {:x} {stop}", word.get()).map_err(text)?;
         self.records(out)
     }
 
@@ -237,6 +254,7 @@ impl Bench {
                 out.clocks = u64::from_str_radix(clocks, 16).map_err(|e| e.to_string())?;
                 let cause = match cause {
                     "i" => Cause::Instruction,
+                    "d" => Cause::Interrupt,
                     "l" => Cause::Limit,
                     "r" => Cause::Request,
                     _ => Cause::Time,
@@ -253,7 +271,7 @@ impl Bench {
         writeln!(self.input, "x").map_err(text)?;
         self.input.flush().map_err(text)?;
         let v = numbers(self.answer()?)?;
-        if v.len() != 141 {
+        if v.len() != 140 {
             return Err("a bad state".into());
         }
         let s = State {

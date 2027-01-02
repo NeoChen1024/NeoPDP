@@ -10,21 +10,23 @@
 //   r ADDR         the answer is one line with a word of the memory
 //   s K WORD       write the state K: 0 to 7F the ACs of the 8 blocks, 80 and
 //                  up the ST_* of rtl/pdp10/core/pdp10_pkg.sv
-//   g N PR PW MAX  run with the limit N. PR and PW are the chances of 256 that
+//   g N PR PW MAX BUS  run with the limit N and the requests BUS of the devices. PR
+//                  and PW are the chances of 256 that
 //                  the memory makes a read and a write wait, for a random time.
 //                  If both are 0, the times are those of the board; else the
 //                  request to stop sometimes comes before the limit. The answer
 //                  is one line for each record, and then "e CAUSE CLOCKS":
-//                  CAUSE is i for an instruction or an interrupt that the logic
-//                  does not have, l for the limit, r for the request, t for no
-//                  stop in MAX clocks or no record in 5000 clocks. After t, the
-//                  core has a reset.
+//                  CAUSE is i for an instruction that the logic does not have,
+//                  d for an interrupt of a device, l for the limit, r for the
+//                  request, t for no stop in MAX clocks or no record in 5000
+//                  clocks. After t, the core has a reset.
 //                  At an I/O instruction, the answer is "o ADDR KIND WORD" in
 //                  place of "e": KIND has bit 0 for a write and bit 1 for a
 //                  byte. The core waits for the command v.
-//   v BAD WORD BUS LIMIT  the answer to the I/O instruction, the new requests of
-//                  the devices and the new limit. Then the run goes on, as g.
-//   x              the answer is one line with the 141 values of the state
+//   v BAD WORD STOP  the answer to the I/O instruction. With STOP, this is the last
+//                  instruction (the mark of a cell, rtl/common/unibus/unibus_cells.sv).
+//                  Then the run goes on, as g.
+//   x              the answer is one line with the 140 values of the state
 //   d N            the answer is one line for each of the first N words of the
 //                  memory
 //   q              end
@@ -94,7 +96,7 @@ public:
         return top_.st_q;
     }
 
-    void go(uint64_t n, unsigned pr, unsigned pw, uint64_t max) {
+    void go(uint64_t n, unsigned pr, unsigned pw, uint64_t max, unsigned bus) {
         pr_ = std::min(pr, 224u);
         pw_ = std::min(pw, 224u);
         port_.chances(pr_, pw_);
@@ -103,6 +105,8 @@ public:
         records_ = 0;
         request_ = pr_ + pw_ != 0 && rng_() % 4 == 0 ? rng_() % 400 : UINT64_MAX;
         top_.limit = n;
+        top_.bus = bus;
+        last_io_ = false;
         top_.run = 1;
         flags_ = state(0x81) >> 23;
         top_.start = 1;
@@ -114,15 +118,18 @@ public:
         run();
     }
 
-    void answer(bool bad, uint64_t word, unsigned bus, uint64_t limit) {
+    void answer(bool bad, uint64_t word, bool stop) {
         if (!top_.io_req) {
             std::printf("no I/O instruction waits\n");
             return;
         }
-        // The order of the PS.
-        state(0x8C, bus);
-        top_.limit = limit;
         for (unsigned k = rng_() % 4; k--;) clock();
+        // The stop comes at least one clock before the answer.
+        last_io_ = stop;
+        if (stop) {
+            top_.run = 0;
+            clock();
+        }
         top_.io_done = 1;
         top_.io_bad = bad;
         top_.io_word = word;
@@ -140,21 +147,24 @@ private:
             clocks_++;
             if (clocks_ >= request_) top_.run = 0;
             if (top_.io_req) {
-                if (!port_.quiet(top_)) std::printf("an I/O instruction before the end of the stores\n");
                 std::printf("o %x %x %lx\n", top_.io_a, top_.io_write | top_.io_byte << 1, static_cast<unsigned long>(top_.io_d));
                 last_ = clocks_;
                 return;
             }
         }
-        const char cause = !top_.stopped ? 't' : top_.stop_instr ? 'i' : records_ == top_.limit ? 'l' : 'r';
+        const char cause = !top_.stopped ? 't' : top_.stop_instr ? 'i' : top_.stop_irq ? 'd' : records_ == top_.limit ? 'l' : 'r';
         if (records_ > top_.limit || cause == 'r' && top_.run || cause != 't' && records_ != top_.done) std::printf("a wrong stop: %c, %lu records, done %u, limit %u, run %d\n", cause, records_, top_.done, top_.limit, top_.run);
+        // No instruction and no interrupt comes after the limit, or after an I/O instruction that is the last one. A
+        // request from outside can come in the same clock as another reason.
+        if ((cause == 'i' || cause == 'd') && (records_ == top_.limit || last_io_))
+            std::printf("a wrong reason of the stop: %c, %lu records, limit %u\n", cause, records_, top_.limit);
         std::printf("e %c %lx\n", cause, clocks_);
         if (!top_.stopped) {
             top_.rst = 1;
             clock();
             top_.rst = 0;
             settle();
-            if (top_.stop_instr) std::printf("the reset does not stop the core\n");
+            if (top_.stop_instr || top_.stop_irq) std::printf("the reset does not stop the core\n");
         }
     }
 
@@ -237,6 +247,7 @@ private:
     std::vector<uint32_t> changed_;
     unsigned pr_ = 0, pw_ = 0;
     uint64_t records_ = 0, clocks_ = 0, last_ = 0, flags_ = 0, max_ = 0, request_ = 0;
+    bool last_io_ = false;  // the run ends with the I/O instruction
     bool answered_ = false;
     Vpdp10_cpu top_;
 };
@@ -248,8 +259,8 @@ int main(int argc, char** argv) {
     Bench b(argc > 1 ? std::strtoull(argv[1], nullptr, 10) : 1);
     char line[256];
     while (std::fgets(line, sizeof line, stdin)) {
-        unsigned long p = 0, q = 0, r = 0, s = 0;
-        int n = std::sscanf(line + 1, "%lx %lx %lx %lx", &p, &q, &r, &s);
+        unsigned long p = 0, q = 0, r = 0, s = 0, t = 0;
+        int n = std::sscanf(line + 1, "%lx %lx %lx %lx %lx", &p, &q, &r, &s, &t);
         if (line[0] == 'm' && n == 2) {
             b.write(p, q);
         } else if (line[0] == 'r' && n == 1) {
@@ -257,14 +268,14 @@ int main(int argc, char** argv) {
             std::fflush(stdout);
         } else if (line[0] == 's' && n == 2) {
             b.state(p, q);
-        } else if (line[0] == 'g' && n == 4) {
-            b.go(p, q, r, s);
+        } else if (line[0] == 'g' && n == 5) {
+            b.go(p, q, r, s, t);
             std::fflush(stdout);
-        } else if (line[0] == 'v' && n == 4) {
-            b.answer(p, q, r, s);
+        } else if (line[0] == 'v' && n == 3) {
+            b.answer(p, q, r);
             std::fflush(stdout);
         } else if (line[0] == 'x') {
-            for (unsigned k = 0; k < 141; k++) std::printf("%lx%c", static_cast<unsigned long>(b.state(k)), k == 140 ? '\n' : ' ');
+            for (unsigned k = 0; k < 140; k++) std::printf("%lx%c", static_cast<unsigned long>(b.state(k)), k == 139 ? '\n' : ' ');
             std::fflush(stdout);
         } else if (line[0] == 'd' && n == 1) {
             for (uint64_t a = 0; a < p; a++) std::printf("%lx\n", static_cast<unsigned long>(b.read(a)));

@@ -59,10 +59,12 @@ An ALU consumer can execute 1 cycle after its producer. Branch misprediction pen
 | `kb11_eis.sv` | `MUL`, `DIV`, `ASH`, and `ASHC` unit (two instances) |
 | `kb11_fpu.sv` | FP11-C floating-point unit |
 | `kb11_mem.sv` | Cache line refill and store drain over the PS AXI HP port |
-| `kb11_link.sv` | The handshake of a run: start, limit, stop, and the reason of the stop |
-| `kb11_regs.sv` | PS register interface on AXI |
+| `kb11_forget.sv` | The lines of a `FORGET`, one in each clock |
+| `kb11_regs.sv` | PS registers |
 | `kb11_panel.sv` | Front-panel lamp signals |
 | `rtl/common/unibus/unibus_cells.sv` | Shadow memory for device registers |
+| `rtl/common/pl/pl_link.sv` | The handshake of a run: start, limit, stop, and the reason of the stop |
+| `rtl/common/pl/pl_port.sv`, `pl_trace.sv` | AXI slave of the PS registers; trace ring and clock counter |
 | `kb11_pl.sv`, `kb11_top.sv` | Top-level integration (simulation and FPGA wrapper) |
 
 **Microarchitecture sizing.**
@@ -153,8 +155,8 @@ The comparisons did not change the clock: the setup slack stayed within 0.1 ns (
 
 **The clock.** **[measured]** 2027-01-02, Vivado 2025.2.1 (`make synth-pdp11`, complete core with FP11-C FPU and HDMI front panel at 100 MHz):
 
-- Utilization: 33,910 LUTs (621 for the HDMI front panel), 14,513 registers, 45 RAMB36, 20 RAMB18, and 8 DSP blocks.
-- Setup slack at 10 ns: `+0.004 ns` for speed grade `-1`, `+1.686 ns` for speed grade `-2`; hold timing passes for `-1`.
+- Utilization: 34,018 LUTs (621 for the HDMI front panel), 14,469 registers, 45 RAMB36, 20 RAMB18, and 8 DSP blocks.
+- Setup slack at 10 ns: `+0.006 ns` for speed grade `-1`, `+1.724 ns` for speed grade `-2`; hold timing passes for `-1`.
 
 **The speed grade.** The PYNQ-Z2 carries a `-1` part. Design decision (2026-12-29): Vivado optimizes for `-1`, hold timing must pass for `-1`, and setup signoff uses `-2`. This preserves timing headroom for microarchitecture features while still keeping paths close to `-1` limits. `build.sh` reports both slacks.
 
@@ -215,11 +217,11 @@ Measured execution latencies in `kb11_fpu.sv` (from dispatch to result, counted 
 The PS/PL boundary follows NeoKS10 ([`../pdp10/core.md`](../pdp10/core.md), "PS integration"). `kb11-machine` runs all devices and timing, `kb11-core-soft` handles fallback instructions, and `kb11-core-pl` drives the hardware (selected via `neokb11 --cpu pl`, or `--pl-model FILE` for Verilator). [`regmap.md`](regmap.md) defines the register interface.
 
 - **Time.** Instruction count drives device timing, identical to `kb11-core-soft`. The PS programs an instruction limit up to the next scheduled device event, handles the event when the core stops, and resumes the core. Both CPUs therefore fire device events at identical instructions and share compatible recordings.
-- **Stop from outside.** `LIMIT` is only for events whose instruction is known in advance: a device event or the next probe for an idle loop. It has 24 bits, so a run without such an event can have 16,777,215 instructions. Events that no count can predict (a network frame, a key, a console command, a look at the wall clock) end a run with `CTRL.STOP`. The core then stops after the next instruction that completes, on the same path as the instruction limit, so an interrupt in progress is never cut between its vector and its handler. The thread that sends a request to the engine sets a flag, and the PS reads that flag while it polls `STATUS`. Records stay exact, because the input is stamped with the instruction count at which the core stopped.
+- **Stop from outside.** `LIMIT` is only for events whose instruction is known in advance: a device event or the next probe for an idle loop. It has 24 bits, so a run without such an event can have 16,777,215 instructions. Events that no count can predict (a network frame, a key, a console command, a look at the wall clock) end a run with the command `STOP`. The core then stops after the next instruction that completes, on the same path as the instruction limit, so an interrupt in progress is never cut between its vector and its handler. The thread that sends a request to the engine sets a flag, and the PS reads that flag while it polls `STATUS`. Records stay exact, because the input is stamped with the instruction count at which the core stopped.
 - **Interrupt level.** The PS gives the core the highest level that a device or `PIRQ` requests, with each start. It stays the same for the run, because only work of the PS can change it. The core compares it with its own priority, which the program can lower in the middle of a run, and stops before the next instruction.
 - **Device registers.** An access either has its result in the shadow memory, or the core stops before the instruction and `kb11-core-soft` does all of it ("The registers of the devices").
 - **Unhandled CPU registers.** Registers absent from PL hardware (such as `MMR3`) have no entry in the shadow memory, so `kb11-core-soft` does these instructions too.
-- **Proofs.** `make formal` proves properties of `kb11_link.sv` and `unibus_cells.sv` without a bound: each start gives one run, no stop is lost or goes into the next run, the limit, the interrupt level and the memory do not change in a run, each line of a FORGET is invalidated exactly once before the next run, and a RESET ends any run. The queue of the accesses loses nothing, and takes only writes and at most one read with an effect per run. The proof of `kb11_link.sv` assumes two rules of the core; assertions in the RTL check them in the co-simulation.
+- **Proofs.** `make formal` proves properties of `pl_link.sv`, `kb11_forget.sv`, and `unibus_cells.sv` without a bound: each start gives one run, no stop is lost or goes into the next run, the limit, the interrupt level and the memory do not change in a run, each line of a FORGET is invalidated exactly once before the next run, and a RESET ends any run. The queue of the accesses loses nothing, and takes only writes and at most one read with an effect per run. The proof of `pl_link.sv` assumes two rules of the core; assertions in the RTL check them in the co-simulation.
 - **State sync.** The PS reads GPRs and MMU registers only when `kb11-core-soft` needs to step an instruction or the operator inspects state; normal limit stops require no state transfer. FPU accumulators and `FPS` are synced only when an instruction can touch them.
   - The PS reads the first 16 words of `STATE` in two bursts, which takes 1.1 µs. It writes back only the words that changed, because writing all 16 in bursts takes about 2 µs **[measured]** (2027-01-02, global timer of the Cortex-A9).
   - `kb11-core-soft` marks the pages whose registers it can have changed, so the PS does not compare all 64 pages at each start.

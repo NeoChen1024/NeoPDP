@@ -59,6 +59,23 @@ pub fn io_write(m: &mut Machine, a: u32, value: u64, byte: bool) -> Result<(), F
     }
 }
 
+/// An access that the core in the PL did without the devices (docs/pdp10/core.md, "The registers of
+/// the devices"): now they get it, a read or a write of the bits of `mask`. If it has an effect, the caller must do
+/// [`Machine::service`] or [`Machine::service_requests`] before the next instruction.
+pub fn posted(m: &mut Machine, a: u32, write: Option<(u64, u16)>) {
+    let now = m.now_ns();
+    let Machine { io, mem, .. } = m;
+    match write {
+        Some((word, mask)) => {
+            io.write(mem, now, a, word, mask);
+        }
+        None => {
+            io.read(mem, a, now);
+        }
+    }
+    m.device_reads();
+}
+
 /// The bus cycle of an I/O instruction. Returns the new C(AC) of a read, or
 /// the word of a write.
 pub fn cycle(m: &mut Machine, c: IoCycle) -> Result<W36, Fault> {

@@ -6,7 +6,10 @@
 //! after the other (`--test-threads=1`).
 
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 
+use ks10_core_pl::machine::Counts;
+use ks10_core_pl::regmap::core as map;
 use ks10_core_pl::{Error, Machine};
 use ks10_core_soft::Machine as Soft;
 use ks10_core_soft::flags::Flags;
@@ -14,6 +17,8 @@ use ks10_machine::debug::{Break, Mode};
 use pdp10::{Half, W36};
 
 const NOP: u64 = 0o300000_000000; // CAI
+/// No other thread ends a run.
+static NEVER: AtomicBool = AtomicBool::new(false);
 
 /// The same machine two times: a program at 1000, words in memory, and the ACs
 /// from 1 on.
@@ -76,7 +81,7 @@ fn lamps_after(
     set(b);
     let end = b.count + count;
     while b.count < end {
-        b.step_idle(end).unwrap();
+        b.step_idle(end, &NEVER).unwrap();
     }
     let mut lamps = [0; ks10_panel::table::LAMPS];
     b.brightness(&mut lamps);
@@ -179,7 +184,7 @@ fn the_pi_lamps_of_the_panel() {
 
 fn same(a: &mut Soft, b: &mut Machine, count: u64) {
     while b.count < count {
-        b.step_idle(count).unwrap();
+        b.step_idle(count, &NEVER).unwrap();
     }
     while a.count < count {
         a.step_idle(count).unwrap();
@@ -209,8 +214,12 @@ fn io_instructions() {
         return;
     };
     same(&mut a, &mut b, 9);
-    assert_eq!(b.counts.io, 7);
-    assert_eq!(b.counts.on_the_ps, 0);
+    // The write of 1 and that of @3001 wait for the next stop, and the read of the DZ11 stops the core. The reads of the
+    // page RAM and the memory status register have no cells.
+    assert_eq!(
+        (b.counts.posted, b.counts.works, b.counts.on_the_ps),
+        (3, 1, 4)
+    );
     assert_ne!(b.ac[2], W36::ZERO);
     assert_ne!(b.ac[6].get() >> 32, 0);
     // A word with bits 0 to 3 clear, after the answer with them.
@@ -218,7 +227,11 @@ fn io_instructions() {
         m.blocks[4][4] = W36::wrap(3);
     }
     same(&mut a, &mut b, 14);
-    assert_eq!((b.counts.io, b.counts.on_the_ps), (8, 1), "the page fail");
+    assert_eq!(
+        (b.counts.posted, b.counts.on_the_ps),
+        (3, 5),
+        "the page fail"
+    );
 }
 
 // The trace has the PC words after the last instructions.
@@ -244,7 +257,7 @@ fn an_instruction_without_an_end() {
         let Some((mut a, mut b)) = both(&[w], &[], &[]) else {
             return;
         };
-        b.patience = 20_000;
+        b.core.patience = 20_000;
         same(&mut a, &mut b, 2);
         assert_eq!(b.counts.on_the_ps, 2);
     }
@@ -271,7 +284,7 @@ fn the_ps_takes_over() {
     });
     b.debug.on = true;
     let stop = loop {
-        if let Err(e) = b.step_idle(1000) {
+        if let Err(e) = b.step_idle(1000, &NEVER) {
             break e;
         }
     };
@@ -363,7 +376,7 @@ fn writes_of_the_ps() {
             b.pc = Half::wrap(0o1000);
             b.mem.set(at as usize, W36::wrap(n));
             let c = b.count;
-            b.step_idle(c + 2).unwrap();
+            b.step_idle(c + 2, &NEVER).unwrap();
             b.sync();
             assert_eq!(b.ac[1].get(), n, "the word at {at:o}");
         }
@@ -376,14 +389,13 @@ fn clocks_of_this_machine() {
     let Some((_, mut b)) = both(&[0o254000_001000], &[], &[]) else {
         return;
     };
-    assert_eq!(b.clocks(), (0, 0));
+    assert_eq!(b.clocks(), 0);
     b.sync();
     b.pc = Half::wrap(0o1000);
     let c = b.count;
-    b.step_idle(c + 1000).unwrap();
-    let (clocks, io) = b.clocks();
+    b.step_idle(c + 1000, &NEVER).unwrap();
+    let clocks = b.clocks();
     assert!((1000..10_000).contains(&clocks), "{clocks} clocks");
-    assert_eq!(io, 0);
 }
 
 /// Without input and I/O, the core stops only at the ticks of the 1 ms clock.
@@ -396,7 +408,7 @@ fn starts_without_work_of_the_ps() {
     b.pc = Half::wrap(0o1000);
     b.timer.per_ms = 25_000;
     let (c, starts) = (b.count, b.counts.starts);
-    b.step_idle(c + 250_000).unwrap();
+    b.step_idle(c + 250_000, &NEVER).unwrap();
     let starts = b.counts.starts - starts;
     assert!((10..=12).contains(&starts), "{starts} starts");
 }
@@ -416,11 +428,11 @@ fn the_idle_loop_after_a_short_work() {
         b.ac[3] = W36::wrap(AOJA);
         b.pc = Half::wrap(3);
         let c = b.count;
-        assert!(b.step_idle(c + 1000).unwrap() > 900);
+        assert!(b.step_idle(c + 1000, &NEVER).unwrap() > 900);
         b.sync();
         b.pc = Half::wrap(0o1000);
         let (c, logic) = (b.count, b.counts.logic);
-        b.step_idle(c + 20_000).unwrap();
+        b.step_idle(c + 20_000, &NEVER).unwrap();
         let logic = b.counts.logic - logic;
         assert!(
             (2..=256).contains(&logic),
@@ -429,4 +441,324 @@ fn the_idle_loop_after_a_short_work() {
         b.sync();
         assert_eq!((b.count, b.ac[2].get()), (c + 20_000, 5));
     }
+}
+
+/// What the core says about itself.
+#[test]
+fn the_description_of_the_core() {
+    let Some((_, mut b)) = both(&[], &[], &[]) else {
+        return;
+    };
+    let v = b.core.read(map::CAPS);
+    let all = [
+        map::caps::CLK_MHZ,
+        map::caps::CACHE_LOG2,
+        map::caps::TRACE_LOG2,
+    ];
+    assert_eq!(all.map(|f| f.get(v)), [100, 14, 9], "{v:08x}");
+}
+
+/// Addresses without a word in CELLS: the PS does the instruction, also where the bits of the address are those of a
+/// register with a word.
+#[test]
+fn addresses_without_a_cell() {
+    let (word, byte) = (0o712100_003000, 0o722100_003000); // IORD and IORDB 2,@3000
+    for (instruction, address) in [
+        (word, 3 << 18 | 0o763300), // as the status register 763100 of the adapter
+        (word, 3 << 18 | 0o763500),
+        (word, 3 << 18 | 0o763700),
+        (byte, 3 << 18 | 0o763100), // the adapter has an address for each word, and no bytes
+        (byte, 3 << 18 | 0o763101),
+        (word, 2 << 18 | 0o776700), // as the disk
+        (word, 5 << 18 | 0o776700),
+        (word, 1 << 18 | 0o756700),
+        (word, 1 << 18 | 0o736700),
+        (word, 0o100000), // the memory status register
+    ] {
+        let Some((mut a, mut b)) = both(&[instruction], &[(0o3000, address)], &[]) else {
+            return;
+        };
+        same(&mut a, &mut b, 1);
+        let c = b.counts;
+        assert_eq!((c.posted, c.on_the_ps), (0, 1), "{address:o}");
+        same(&mut a, &mut b, 4);
+    }
+}
+
+/// A program of random I/O instructions, xorshift.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 20) % n
+    }
+
+    fn one_in(&mut self, n: u64) -> bool {
+        self.below(n) == 0
+    }
+
+    fn pick<T: Copy>(&mut self, all: &[T]) -> T {
+        all[self.below(all.len() as u64) as usize]
+    }
+
+    /// The words for an access to a register: the AC gets a word that gives the device work, and then the I/O
+    /// instruction comes, in one of its forms. `at` is the place of these words in memory.
+    fn access(&mut self, registers: &[u32], at: u64) -> Vec<u64> {
+        use ks10_machine::devregs::{CHAOS, DISK, DZ0, TAPE, ch11, dz11, rh11, tm03, uba};
+        let ac = 1 + self.below(7);
+        let mut word = self.below(1 << 18);
+        let mut a = self.pick(registers);
+        let adapter = self.pick(&[1, 3]) << 18;
+        match self.below(12) {
+            0 | 1 => {
+                a = DISK.at(rh11::CS1);
+                word = self.pick(&[0o171, 0o161, 0o105, 0o111, 0o121, 0o100, 0o40100]);
+            }
+            2 => (a, word) = (DISK.at(rh11::CS2), if self.one_in(8) { word } else { 0 }),
+            3 => {
+                a = TAPE.at(tm03::CS1);
+                word = self.pick(&[0o161, 0o171, 0o107, 0o111, 0o127, 0o131]);
+            }
+            // The adapter gets its PI levels, and seldom INIT.
+            4 => {
+                let init = if self.one_in(8) { uba::sta::INI } else { 0 };
+                (a, word) = (adapter | uba::STA, word & 0o600077 | init);
+            }
+            // The buffers are in the pages 20 to 27.
+            5 | 6 => {
+                a = adapter | (uba::PAGE + self.below(4) as u32);
+                word = uba::page::W_VAL | 0o20 | word & 7;
+            }
+            7 => (a, word) = (DZ0.at(dz11::CSR), 0o40140 | word & 0o10020),
+            8 => (a, word) = (DZ0.at(dz11::TCR), word & 0o377),
+            9 => (a, word) = (CHAOS.at(ch11::CSR), word & 0o765),
+            _ => {}
+        }
+        let own = a & 0o777000 == 0o763000;
+        let byte = !own && self.one_in(4);
+        let a = u64::from(a) + if byte { self.below(2) } else { 0 };
+        let read = self.one_in(2);
+        let op = match (read, a >> 18, self.one_in(3)) {
+            (true, _, true) => 0o712,
+            (false, _, true) => 0o713,
+            (true, 3, _) => 0o710,
+            (true, ..) => 0o711,
+            (false, 3, _) => 0o714,
+            (false, ..) => 0o715,
+        };
+        let (indirect, op) = (op & 7 == 2 || op & 7 == 3, op + if byte { 0o10 } else { 0 });
+        let instruction = |op: u64, ac: u64, e: u64| op << 27 | ac << 23 | e & 0o777777;
+        let mut code = vec![instruction(0o201, ac, word)]; // MOVEI
+        if word >> 16 != 0 || self.one_in(4) {
+            code.push(instruction(0o505, ac, self.below(1 << 18))); // HRLI: the devices do not see it
+        }
+        // The address is the word after a JRST around it.
+        if indirect {
+            let here = at + code.len() as u64;
+            code.extend([instruction(0o254, 0, here + 2), a]);
+            code.push(instruction(op, ac, here + 1));
+        } else {
+            code.push(instruction(op, ac, a));
+        }
+        code
+    }
+}
+
+/// Random programs with the devices: accesses to all registers, transfers to the memory, interrupts, input from the
+/// host, and stops at random times. `ks10-core-soft` must have the same state at the same counts.
+#[test]
+fn random_programs_with_devices() {
+    use ks10_machine::devregs::{DISK, MARKS, rh11};
+    const TABLE: usize = 0o3000;
+    const HANDLERS: usize = 0o4000;
+    let there = |a: u32| a >> 18 != DISK.adapter || a < DISK.at(rh11::BAE) || a >= DISK.at(0o100);
+    let registers: Vec<u32> = MARKS
+        .iter()
+        .map(|m| m.address)
+        .filter(|&a| there(a))
+        .collect();
+    let run = |seed: u64| -> Option<Counts> {
+        let mut rng = Random(seed * 0x9E37_79B9);
+        let mut words = vec![(0o101, TABLE as u64), (0o103, TABLE as u64)];
+        for n in 0..0o100 {
+            // JSR to the handler: it can look at a register, and JRST 12,@ dismisses the interrupt.
+            let at = HANDLERS + 0o20 * n;
+            words.push((TABLE + n, 0o264 << 27 | at as u64));
+            let mut code = vec![0o350000_002500 | n as u64]; // AOS
+            if rng.one_in(2) {
+                code.extend(rng.access(&registers, at as u64 + 2));
+            }
+            code.push(0o254520_000000 | at as u64);
+            words.extend((at + 1..).zip(code));
+        }
+        let mut program = Vec::new();
+        while program.len() < 0o600 {
+            match rng.below(4) {
+                0 => program.push(0o350000_002400 | rng.below(64)), // AOS
+                1 => program.push(0o270000_020000 | rng.below(8) << 23 | rng.below(0o4000)), // ADD from a buffer
+                _ => program.extend(rng.access(&registers, 0o1000 + program.len() as u64)),
+            }
+        }
+        program.push(0o254000_001000);
+        let (mut a, mut b) = both(&[], &words, &[])?;
+        let on = !rng.one_in(4);
+        // With all levels, a request that nothing ends takes most of the time of some programs.
+        let active = 0o177
+            & if rng.one_in(3) {
+                0o177
+            } else {
+                rng.below(128) as u8
+            };
+        for m in [&mut a, &mut *b] {
+            for (at, &w) in (0o1000..).zip(&program) {
+                m.mem.set(at, W36::wrap(w));
+            }
+            for (name, tape) in [("disk", false), ("tape", true)] {
+                let path = std::env::temp_dir()
+                    .join(format!("ks10-pl-{name}-{seed}-{}", std::process::id()));
+                let mut options = std::fs::File::options();
+                let file = options
+                    .read(true)
+                    .write(true)
+                    .create_new(true)
+                    .open(&path)
+                    .unwrap();
+                std::fs::remove_file(path).unwrap();
+                match tape {
+                    true => m.io.tape.attach(0, file, false),
+                    false => m.io.attach_disk(0, file, false),
+                }
+            }
+            (m.pi.on, m.pi.active) = (on, active);
+            m.timer.per_ms = 1700;
+            m.wake();
+        }
+        let mut count = 0;
+        while count < 12_000 {
+            count += 1 + rng.below(400);
+            b.core.stop_after = rng.one_in(3).then(|| 1 + rng.below(2000));
+            same(&mut a, &mut b, count);
+            let cells = |m: &Soft| {
+                (0..MARKS.len())
+                    .map(|n| m.io.cell(n, m.now_ns()))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(cells(&a), cells(&b), "seed {seed} at {count}");
+            assert_eq!(
+                a.device_deadline(),
+                b.device_deadline(),
+                "seed {seed} at {count}"
+            );
+            // The host: characters for a terminal line, or a message.
+            let (line, byte) = (rng.below(8) as usize, rng.below(256) as u8);
+            let what = rng.below(6);
+            for m in [&mut a, &mut *b] {
+                match what {
+                    0 => {
+                        let l = &mut m.io.dz.lines[line];
+                        (l.carrier, l.lpr) = (true, l.lpr | 0o10000);
+                        l.input.push_back(byte);
+                    }
+                    1 => m.io.chaos.arrive(vec![byte.into(), 0, 0, 0]),
+                    _ => continue,
+                }
+                m.wake();
+            }
+        }
+        println!("seed {seed}: {:?}", b.counts);
+        Some(b.counts)
+    };
+    // The board has one core, and a comparison of its memory is slow.
+    let board = std::env::var("KS10_PL_MODEL").is_ok_and(|m| m == "board");
+    let (threads, seeds) = if board { (1, 4) } else { (6, 24) };
+    let all: Vec<_> = std::thread::scope(|s| {
+        let parts = (0..threads).map(|k| {
+            let seeds = (1..=seeds).filter(move |seed| seed % threads == k);
+            s.spawn(move || seeds.map(run).collect::<Vec<_>>())
+        });
+        let parts: Vec<_> = parts.collect();
+        parts
+            .into_iter()
+            .flat_map(|t| t.join().unwrap())
+            .flatten()
+            .collect()
+    });
+    if all.is_empty() {
+        return;
+    }
+    // The programs must use what they test.
+    let sum = |f: fn(&Counts) -> u64| all.iter().map(f).sum::<u64>();
+    let (posted, works) = (sum(|c| c.posted), sum(|c| c.works));
+    assert!(
+        works > 200 * seeds && posted > works + 200 * seeds,
+        "{posted} accesses, {works} stops"
+    );
+}
+
+/// The queue of the accesses has 16 places. Of 40 writes of the page RAM without a stop between them, the PS does those
+/// that find it full, and none is lost.
+#[test]
+fn more_writes_than_places() {
+    let writes: Vec<u64> = (0..0o40).map(|n| 0o715040_763000 + n).collect(); // IOWRQ 1,763000+n
+    let Some((mut a, mut b)) = both(&writes, &[], &[0o40123]) else {
+        return;
+    };
+    same(&mut a, &mut b, 0o50);
+    assert!(a.io.uba[1].page[..0o40].iter().all(|&w| w == 0o40123));
+    assert_eq!(a.io.uba[1].page, b.io.uba[1].page);
+    // 16 in the queue, one on the PS, and the rest in the queue.
+    assert_eq!((b.counts.posted, b.counts.on_the_ps), (31, 1));
+}
+
+/// [`Machine::step_idle`], and another thread asks for a stop after some time.
+fn step_with_a_stop(b: &mut Machine, limit: u64) {
+    let waiting = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            waiting.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        b.step_idle(limit, &waiting).unwrap();
+    });
+}
+
+/// Another thread asks for a stop: the run ends soon, at the boundary of an instruction, and goes on later.
+#[test]
+fn a_stop_from_outside() {
+    // ADDI 1,1 and JRST 1000
+    let Some((mut a, mut b)) = both(&[0o271040_000001, 0o254000_001000], &[], &[]) else {
+        return;
+    };
+    for m in [&mut a, &mut *b] {
+        m.timer.per_ms = 1 << 40;
+        m.wake();
+    }
+    step_with_a_stop(&mut b, 1 << 39);
+    let count = b.count;
+    assert!((1..1 << 39).contains(&count), "{count} instructions");
+    // No run starts while the request waits.
+    let starts = b.counts.starts;
+    b.step_idle(1 << 39, &AtomicBool::new(true)).unwrap();
+    assert_eq!((b.count, b.counts.starts), (count, starts));
+    same(&mut a, &mut b, count);
+    same(&mut a, &mut b, count + 11);
+}
+
+/// The requests of other threads come more often than the patience of the driver ends. An instruction without an end
+/// then gives the PS the next step, so that the count of the guest goes on.
+#[test]
+fn a_stop_in_an_instruction_without_an_end() {
+    // CAI and MOVE 1,@1001
+    let Some((mut a, mut b)) = both(&[NOP, 0o200060_001001], &[], &[]) else {
+        return;
+    };
+    b.core.patience = u64::MAX;
+    step_with_a_stop(&mut b, 100);
+    assert_eq!((b.count, b.counts.on_the_ps), (1, 0));
+    step_with_a_stop(&mut b, 100);
+    assert_eq!((b.count, b.counts.on_the_ps), (2, 1));
+    same(&mut a, &mut b, 2);
 }

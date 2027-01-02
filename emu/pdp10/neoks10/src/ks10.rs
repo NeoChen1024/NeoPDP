@@ -107,8 +107,12 @@ impl engine::Machine for Ks10 {
     const ESCAPES: &'static [u8] = &[ESCAPE, CONSOLE_ESCAPE];
     const QUIET: u64 = QUIET;
 
+    /// The engine can stop the core in the PL at any time.
     fn batch(&self) -> Option<u64> {
-        Some(10_000)
+        match self.cpu {
+            Cpu::Pl(_) => None,
+            _ => Some(10_000),
+        }
     }
 
     fn count(&self) -> u64 {
@@ -123,8 +127,8 @@ impl engine::Machine for Ks10 {
         self.cpu.step()
     }
 
-    fn step_idle(&mut self, limit: u64, _: &AtomicBool) -> Result<u64, String> {
-        self.cpu.step_idle(limit)
+    fn step_idle(&mut self, limit: u64, waiting: &AtomicBool) -> Result<u64, String> {
+        self.cpu.step_idle(limit, waiting)
     }
 
     fn wake(&mut self) {

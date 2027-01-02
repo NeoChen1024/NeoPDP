@@ -65,7 +65,9 @@ pub struct Way {
 }
 
 /// Run the core from the state that it has, follow each record, and do the I/O
-/// instructions here for the core. `bus` has the requests that the core has.
+/// instructions here for the core. `bus` has the requests that the core gets, and after the run those
+/// that it must get next. They stay the same in a run: an I/O instruction that changes them, or the
+/// work of a device, ends the run.
 /// `None`: `m` is at `stop`. After an error, `out` has the records that `m` did
 /// not do.
 pub fn run(
@@ -77,6 +79,8 @@ pub fn run(
     mut seen: impl FnMut(&Record),
 ) -> Result<Option<Cause>, Failure> {
     let start = m.count;
+    b.requests = *bus;
+    let mut next = *bus;
     let mut cause = b.go(way.n, way.wait, way.clocks, out)?;
     let mut io: Option<(u8, [W36; 16], Half, Vec<u32>)> = None;
     loop {
@@ -93,7 +97,7 @@ pub fn run(
                 let mut left = out.records.split_off(k);
                 left.extend(out.divided.take());
                 while let Cause::Io(_) = cause {
-                    cause = b.answer_io(None, 0, way.n, out)?;
+                    cause = b.answer_io(None, false, out)?;
                     left.append(&mut out.records);
                     left.extend(out.divided.take());
                 }
@@ -103,6 +107,15 @@ pub fn run(
             seen(r);
         }
         let Cause::Io(c) = cause else {
+            let device = event(m, *bus) == Some(true);
+            if cause.for_the_ps() && device != (cause == Cause::Interrupt) {
+                return Err(format!(
+                    "{}: {cause:?} in the core, an interrupt here: {device}",
+                    m.pc
+                )
+                .into());
+            }
+            *bus = next;
             return Ok(Some(cause));
         };
         let old = (m.cur_block, m.ac, m.pc);
@@ -111,7 +124,7 @@ pub fn run(
             Err(e) => {
                 // The page fail for no device halted.
                 while let Cause::Io(_) = cause {
-                    cause = b.answer_io(None, 0, way.n, out)?;
+                    cause = b.answer_io(None, false, out)?;
                 }
                 return Err(e.into());
             }
@@ -123,7 +136,7 @@ pub fn run(
             // The core gives up, and the PS does the instruction again. Here it
             // is done.
             out.failed = Some(changed(m, writes));
-            return Ok(Some(b.answer_io(None, *bus, way.n, out)?));
+            return Ok(Some(b.answer_io(None, false, out)?));
         }
         // With a force check bit or ECC OFF, the core does not go on
         // (docs/pdp10/core.md, "PS integration"). A random program must not set them.
@@ -134,9 +147,10 @@ pub fn run(
         // The number of the AC does not matter: a write gives the same word.
         let answer = m.debug.io_answer.unwrap_or(c.word);
         let more = if m.service_requests() { most(m) } else { 0 };
-        *bus = m.io.requests();
+        next = m.io.requests();
+        let stop = next != *bus || m.count - start + more < way.n;
         io = Some((old.0, old.1, old.2, writes));
-        cause = b.answer_io(Some(answer), *bus, way.n.min(m.count - start + more), out)?;
+        cause = b.answer_io(Some(answer), stop, out)?;
     }
 }
 
@@ -146,12 +160,20 @@ fn stops(s: Stop) -> String {
 
 /// The word at a virtual address, or 0 if there is no access.
 fn word_at(m: &Machine, a: Half) -> W36 {
+    word_in(m, a, false)
+}
+
+/// The same, in the previous context with `previous`.
+fn word_in(m: &Machine, a: Half, previous: bool) -> W36 {
     let k = a.get() as usize;
     if k < 16 {
-        return m.ac[k];
+        return m.ac_get(k, previous);
     }
     // The entry of the table can be older than the page table in memory.
-    let user = m.flags.is_user();
+    let user = match previous {
+        true => m.flags.has(Flags::USERIO),
+        false => m.flags.is_user(),
+    };
     let entry = m.pager.table[k >> 9];
     let p = if m.paging && entry.valid && entry.user == user {
         Some(entry.page << 9 | k as u32 & 0o777)
@@ -291,7 +313,12 @@ pub fn hand_over(
     }
     let got = State::of(m);
     if got != want {
-        return Err(format!("the PS, here: {}", got.differences(&want)).into());
+        return Err(format!(
+            "{} with E {e}: the PS, here: {}; done before: {r:?}",
+            word.halves_text(),
+            got.differences(&want)
+        )
+        .into());
     }
     for a in left.keys() {
         changed.entry(*a).or_insert(left[a]);
@@ -476,19 +503,22 @@ fn with_address(m: &Machine) -> (W36, Half) {
 
 fn address_of(m: &Machine, mut w: W36) -> (W36, Half) {
     let mut e = Half::ZERO;
+    // The bit E1 of an XCTR: the address of its instruction comes from the previous context.
+    let mut previous = false;
     for _ in 0..100 {
-        let index = w.field(14, 17) as usize;
+        let index = w.field(14, 17);
         let base = if index == 0 {
             0
         } else {
-            m.ac[index].rh().get()
+            word_in(m, Half::wrap(index), previous).rh().get()
         };
         e = Half::wrap(w.field(18, 35) + base);
         if w.bit(13) {
             // An indirect word: the operation stays.
-            let next = word_at(m, e).get() & 0o37_777777;
+            let next = word_in(m, e, previous).get() & 0o37_777777;
             w = W36::wrap(w.get() & !0o37_777777 | next);
         } else if matches!(w.field(0, 8), 0o102 | 0o103 | 0o256) {
+            previous = w.field(0, 8) != 0o256 && w.field(9, 12) & 0o10 != 0;
             w = word_at(m, e);
         } else {
             break;

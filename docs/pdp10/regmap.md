@@ -7,41 +7,37 @@ the start of the register window on M_AXI_GP0.
 
 ## Block `core`
 
-The pipelined core with its memory bridge (docs/pdp10/core.md, "PS integration"). The PS gives it the state and a limit, does the I/O instructions, and does the instructions that the logic does not have.
+The pipelined core with its memory bridge (docs/pdp10/core.md, "PS integration"). The PS gives it the state and a limit, does the work of the devices between two runs, and does the instructions that the logic does not have. An access to a device never waits for the PS.
 
-- ID: 0x50445058. Version: 3.
+- ID: 0x50445058. Version: 4.
 - Window: 0x100000 bytes.
 - HP memory: 0x1F000000, 0x1000000 bytes. The reserved region of the board interface: docs/pl-interface.md of https://github.com/NeoChen1024/PYNQ-Z2, tag pl-interface-v1. A word of the guest memory has 8 bytes (docs/pdp10/memory-word.md).
 
 | Offset | Name | Access | Reset | Description |
 |---|---|---|---|---|
 | 0x000 | ID | ro | 0x50445058 | Constant. Identifies the design. Read it before any other register. |
-| 0x004 | VERSION | ro | 0x00000003 | Version of this register map. |
+| 0x004 | VERSION | ro | 0x00000004 | Version of this register map. |
 | 0x008 | BUILD | ro | 0x00000000 | The first 32 bits of the git commit of the build. The Vivado script sets it. |
 | 0x00C | CAPS | ro | 0x00000000 | The sizes of this bitstream. |
-| 0x010 | CTRL | wo | 0x00000000 | Commands. A write with more than one bit is not permitted. |
-| 0x014 | STATUS | ro | 0x00000000 | The state of the core, with the I/O instruction that waits. The other fields have a meaning only if STATE is IO. |
-| 0x018 | DONE | ro | 0x00000000 | The number of instructions, interrupts and traps since RUN. |
-| 0x01C | LIMIT | rw | 0x00000000 | The core stops when DONE has this value. Write it only while STATE is not RUNS, and not below DONE. |
-| 0x020 | IO_DATA | ro | 0x00000000 | Bits 31:0 of C(AC) of the I/O instruction. |
-| 0x024 | WORD_HI | wo | 0x00000000 | Bits 35:32 of the next write of IO_REPLY or of a word of STATE. That write clears it. |
-| 0x028 | IO_REPLY | wo | 0x00000000 | Bits 31:0 of the new C(AC) of an I/O read. A write of any word ends an I/O write. |
-| 0x02C | PC_FLAGS | ro | 0x00000000 | The PC and the flags, while the core is stopped. |
-| 0x030 | DIRTY | ro | 0x00000000 | What the core wrote since RUN. |
-| 0x034 | CLEAR | wo | 0x00000000 | Clear lines of the cache, after the PS wrote the memory. Only while STATE is PS or BOUNDARY. The answer to the write waits for the CLEAR before it. |
-| 0x038 | GUEST_BASE | rw | 0x00000000 | The byte address of word 0 of the guest memory, a multiple of 8 MiB. Only while STATE is PS or BOUNDARY. |
-| 0x03C | GUEST_PAGES | rw | 0x00000000 | The size of the guest memory, in pages of 512 words. Only while STATE is PS or BOUNDARY. |
-| 0x040 | IRQ_EN | rw | 0x00000000 | The interrupt to the PS. |
-| 0x044 | TRACE_POS | ro | 0x00000000 | The place in TRACE of the next word. |
-| 0x048 | CLOCKS_LO | ro | 0x00000000 | The clocks in which the core ran, bits 31:0. A read keeps CLOCKS_HI for the next read of it. |
-| 0x04C | CLOCKS_HI | ro | 0x00000000 | Bits 63:32 of the same number. |
-| 0x050 | IO_CLOCKS_LO | ro | 0x00000000 | The part of CLOCKS in which an I/O instruction waited for the PS, bits 31:0. A read keeps IO_CLOCKS_HI. |
-| 0x054 | IO_CLOCKS_HI | ro | 0x00000000 | Bits 63:32 of the same number. |
-| 0x058 | PANEL | rw | 0x00000000 | The lamps of the front panel that the PS knows (docs/common/front-panel.md). In each field, the most significant bit is the left lamp of the signal in spec/pdp10/panel.toml. |
-| 0x05C | PANEL_MIPS | rw | 0x00000000 | The number of the front panel. |
-| 0x800 | STATE | rw | | 512 words of 32 bits. The state of the core, while it is stopped. Word k has its bits 31:0 at 2k and its bits 35:32 at 2k+1. The words 0 to 177 (octal) are the 8 AC blocks. Word 200 plus n is ST_n of rtl/pdp10/core/pdp10_pkg.sv. A write at 2k writes the word, with WORD_HI. ST_BUS, the requests of the devices, can also change while STATE is IO. |
+| 0x010 | GUEST_BASE | rw | 0x00000000 | The byte address of word 0 of the guest memory, a multiple of 8 MiB. Only while the core is stopped. |
+| 0x014 | IRQ_EN | rw | 0x00000000 | The interrupt to the PS. |
+| 0x018 | GUEST_PAGES | rw | 0x00000000 | The size of the guest memory, in pages of 512 words. Only while the core is stopped. |
+| 0x040 | CMD | wo | 0x00000000 | A command for the core. |
+| 0x044 | STATUS | ro | 0x00000000 | The state of the core. One read gives all that the PS needs to know after a run. |
+| 0x048 | POSTED | ro | 0x00000000 | The oldest access to a register that the PS has not seen. The accesses are in the order of the program. A read of the program is here only if READ_STOPS is its mark in CELLS. |
+| 0x04C | POSTED_WORD | ro | 0x00000000 | The word of the access in POSTED. A read takes the access out. |
+| 0x050 | FORGET | wo | 0x00000000 | The PS changed lines of the memory, so they go out of the cache. Only while the core is stopped. The next write of any register waits for its end. |
+| 0x054 | WORD_HI | wo | 0x00000000 | Bits 35:32 of the next write of a word of STATE. That write clears it. |
+| 0x058 | PC_FLAGS | ro | 0x00000000 | The PC and the flags, while the core is stopped. |
+| 0x080 | CLOCKS_LO | ro | 0x00000000 | The clocks in which the core ran, bits 31:0. A read keeps CLOCKS_HI for the next read of it. |
+| 0x084 | CLOCKS_HI | ro | 0x00000000 | Bits 63:32 of the same number. |
+| 0x088 | TRACE_POS | ro | 0x00000000 | The place in TRACE of the next word. |
+| 0x100 | PANEL | rw | 0x00000000 | The lamps of the front panel that the PS knows (docs/common/front-panel.md). In each field, the most significant bit is the left lamp of the signal in spec/pdp10/panel.toml. |
+| 0x104 | PANEL_MIPS | rw | 0x00000000 | The number of the front panel. |
+| 0x800 | STATE | rw | | 512 words of 32 bits. The state of the core, only while it is stopped. Each word of the guest has two words here: the bits 31:0, and then the bits 35:32. A write of the first one writes both, with WORD_HI. rtl/pdp10/core/pdp10_pkg.sv has the same numbers as ST_*, without the 8 AC blocks. |
 | 0x1000 | TRACE | ro | | 512 words of 32 bits. The last instructions, in a ring: the PC word after each one. Bits 17:0 are the PC, bits 30:18 the flags, and bit 31 is 1 for an interrupt or a trap. |
 | 0x1800 | PANEL_LAMPS | ro | | 256 words of 32 bits. The brightness of the lamps of the front panel, from 0 to 255: word n is lamp n of spec/pdp10/panel.toml. |
+| 0x8000 | CELLS | wo | | 8192 words of 32 bits. The registers of the devices. Bit 12 of the number of a word is 0 for the Unibus adapter 1 and 1 for the adapter 3. The other bits are the bits 12:1 of the Unibus address, whose bits 17:13 are 1. The registers of the adapter itself have one address for each word, not one for each byte: for the addresses 763000 to 763177 (octal), the bits 8 to 0 of the number are a 0, a 0 and the bits 6:0 of the address. The marks say what the core does with an access. Without a mark for it, or for another address, the core stops before the instruction, and the PS does that. Write it only while the core is stopped. A reset of the PL does not clear it. |
 
 ### CAPS
 
@@ -51,25 +47,58 @@ The pipelined core with its memory bridge (docs/pdp10/core.md, "PS integration")
 | 12:8 | CACHE_LOG2 | ro | The base-2 logarithm of the words of the cache. |
 | 20:16 | TRACE_LOG2 | ro | The base-2 logarithm of the words of TRACE. |
 
-### CTRL
+### IRQ_EN
 
 | Bits | Name | Access | Description |
 |---|---|---|---|
-| 0 | RUN | wo | Start at the PC. The start waits for the end of a CLEAR. Only while STATUS.STATE is PS or BOUNDARY. |
-| 1 | STOP | wo | Stop before the next instruction. |
-| 2 | RESET | wo | Stop at once, for a core that does not stop. The instruction in progress can be incomplete. The page table is empty after it. |
-| 3 | NO_DEVICE | wo | The answer to an I/O instruction whose address has no device. The core stops before the instruction. |
+| 0 | STOPPED | rw | 1: the interrupt is 1 while STATE is not RUNS. |
+
+### GUEST_PAGES
+
+| Bits | Name | Access | Description |
+|---|---|---|---|
+| 11:0 | PAGES | rw | The number of pages. |
+
+### CMD
+
+| Bits | Name | Access | Description |
+|---|---|---|---|
+| 3:0 | OP | wo | RUN: start at the PC, only while the core is stopped. The start waits for the end of a FORGET. STOP: stop before the next instruction, also in one that has no end, such as an address that is indirect through itself. The PS can write it at any time, and a core that has stopped ignores it. RESET: stop at once, for a core that does not stop. The instruction in progress can be incomplete, and the page table is empty after it. STOP and RESET have no other field. Values: RUN = 1, STOP = 2, RESET = 3. |
+| 10:4 | REQUESTS | wo | With RUN: the PI levels on which the devices request an interrupt. The most significant bit is level 1. They stay the same for the run. |
+| 31:13 | LIMIT | wo | With RUN: the core stops after this number of instructions, interrupts and traps. |
 
 ### STATUS
 
 | Bits | Name | Access | Description |
 |---|---|---|---|
-| 21:0 | ADDRESS | ro | The I/O address. |
-| 22 | WRITE | ro | 1: a write. |
-| 23 | BYTE | ro | 1: a byte instruction (720 to 725). |
-| 27:24 | DATA_HI | ro | Bits 35:32 of C(AC). |
-| 29:28 | STATE | ro | The core has stopped only when all its stores are in the memory. Values: RUNS = 0, IO = 1, PS = 2, BOUNDARY = 3. |
-| 30 | BUS_ERROR | ro | 1: the memory port gave an error for a store. It stays until the reset of the PL. |
+| 1:0 | STATE | ro | RUNS: also before the first clock of a run. The others are the reasons of a stop. END: between two instructions, because of LIMIT, of STOP, or of an access with a mark in CELLS. INSTRUCTION: before an instruction that the PS does. INTERRUPT: before an interrupt of a device, which the PS does. The core has stopped only when all its stores are in the memory. Values: RUNS = 0, END = 1, INSTRUCTION = 2, INTERRUPT = 3. |
+| 2 | POSTED | ro | The register POSTED has an access. |
+| 3 | BUS_ERROR | ro | 1: the memory port gave an error for a store. It stays until the reset of the PL. |
+| 4 | SYS | ro | The core wrote the executive state since RUN: STATE from UBR to QUANTUM. |
+| 12:5 | BLOCKS | ro | Bit n: the core wrote an AC of block n since RUN. |
+| 31:13 | DONE | ro | The number of instructions, interrupts and traps since RUN. |
+
+### POSTED
+
+| Bits | Name | Access | Description |
+|---|---|---|---|
+| 12:0 | PLACE | ro | The number of the word of CELLS. |
+| 29:28 | BYTES | ro | The bytes of a write: bit 0 is the low byte. 0: a read. |
+| 30 | MORE | ro | 1: there is another access after this one. |
+| 31 | VALID | ro | 0: there is no access. |
+
+### POSTED_WORD
+
+| Bits | Name | Access | Description |
+|---|---|---|---|
+| 17:0 | WORD | ro | The word of a write. Most registers have only the 16 bits on the right. |
+
+### FORGET
+
+| Bits | Name | Access | Description |
+|---|---|---|---|
+| 16:0 | LINE | wo | The first line: the word address without its 3 low bits. |
+| 27:17 | LINES | wo | The number of lines, from 1 to 1024. 1024 clears the complete cache. |
 
 ### WORD_HI
 
@@ -83,32 +112,6 @@ The pipelined core with its memory bridge (docs/pdp10/core.md, "PS integration")
 |---|---|---|---|
 | 17:0 | PC | ro | The PC. |
 | 30:18 | FLAGS | ro | Bits 0 to 12 of the PC word. |
-
-### DIRTY
-
-| Bits | Name | Access | Description |
-|---|---|---|---|
-| 7:0 | BLOCKS | ro | Bit n: an AC of block n. |
-| 8 | SYS | ro | The executive state, STATE from ST_UBR to ST_QUANTUM. |
-
-### CLEAR
-
-| Bits | Name | Access | Description |
-|---|---|---|---|
-| 16:0 | LINE | wo | The first line: the word address without its 3 low bits. |
-| 27:17 | LINES | wo | The number of lines. 1024 clears the complete cache. |
-
-### GUEST_PAGES
-
-| Bits | Name | Access | Description |
-|---|---|---|---|
-| 11:0 | PAGES | rw | The number of pages. |
-
-### IRQ_EN
-
-| Bits | Name | Access | Description |
-|---|---|---|---|
-| 0 | STOPPED | rw | 1: the interrupt is 1 while STATE is not RUNS. |
 
 ### PANEL
 
@@ -127,3 +130,29 @@ The pipelined core with its memory bridge (docs/pdp10/core.md, "PS integration")
 | Bits | Name | Access | Description |
 |---|---|---|---|
 | 22:0 | LAMPS | rw | The signal mips of spec/pdp10/panel.toml, with its left lamp in the most significant bit. |
+
+### STATE
+
+| Word | Name | Description |
+|---|---|---|
+| 0 to 255 | BLOCKS | The 8 AC blocks. |
+| 256 to 257 | PC | The PC. |
+| 258 to 259 | FLAGS | The flags, in their places of a PC word. |
+| 260 to 261 | UBR | As RDUBR gives it: the user base register, and the AC blocks. |
+| 262 to 263 | EBR | As RDEBR gives it. |
+| 264 to 271 | DBR | The page table pointers DBR1 to DBR4 of ITS. |
+| 272 to 273 | APR | As RDAPR gives it. |
+| 274 to 275 | PI | As RDPI gives it. |
+| 276 to 277 | PCST | As RDPCST gives it: the pointer of the PC samples of ITS. |
+| 278 to 279 | QUANTUM | The quantum timer of ITS. |
+| 282 to 283 | SWEEP | A write of any word clears the page table of the core. A read has no use. |
+
+### A word of CELLS
+
+| Bits | Name | Access | Description |
+|---|---|---|---|
+| 15:0 | WORD | wo | The word of a read. |
+| 16 | READ | wo | A read takes WORD. |
+| 17 | POST | wo | A write goes to POSTED. With READ and without POST_STOPS, it also changes WORD. |
+| 18 | READ_STOPS | wo | With READ: the read also goes to POSTED, and the core stops after the instruction. |
+| 19 | POST_STOPS | wo | With POST: the core stops after the instruction. |

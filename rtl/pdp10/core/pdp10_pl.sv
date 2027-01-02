@@ -59,7 +59,8 @@ module pdp10_pl
 );
   logic bus_error;
   always_ff @(posedge clk) bus_error <= !rst && (bus_error || bvalid && bresp != 0);
-  logic rst_core, run, start, stopped, stop_instr, st_we, clr;
+  logic rst_core, run, start, stopped, stop_instr, stop_irq, st_we, clr;
+  logic [6:0] bus;
   logic [31:0] limit, done, base;
   logic [8:0] dirty;
   logic [30:0] pc_word;

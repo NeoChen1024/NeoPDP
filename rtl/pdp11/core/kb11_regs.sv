@@ -1,9 +1,7 @@
 // The registers of the core of the PDP-11 on M_AXI_GP0 (spec/pdp11/regmap.toml;
 // docs/pdp11/core.md, "The core and the PS"), and the accesses of the core to the devices.
 //
-// The slave answers each request. It takes one read and one write at a time, and a burst adds 4
-// to the address for each beat. A write waits only for the end of the FORGET before it, which
-// is one clock for each line.
+// A write waits only for the end of the FORGET before it, which is one clock for each line.
 
 /* verilator lint_off IMPORTSTAR */
 import core_regmap_pkg::*;
@@ -87,21 +85,26 @@ module kb11_regs #(
 );
   localparam int TRACE_LOG2 = $clog2(TRACE_DEPTH);
 
+  // ------------------------------------------------- the port
+  logic we, ready, fetch, slow;
+  logic [19:0] wa, ra;
+  logic [31:0] own, word;
+  pl_port port (.*, .busy(1'b0));
+
   // ------------------------------------------------- the start and the stop of the core
-  logic we, w_ready, halted, cell_stop;
-  logic [19:0] wa;
-  logic [2:0] code;
-  kb11_link link (
+  logic halted, cell_stop;
+  logic [STATUS_STATE_WIDTH-1:0] code;
+  pl_link #(
+      .REQUEST(CMD_IRQ_LEVEL_WIDTH)
+  ) link (
       .clk(clk),
       .reset(rst),
       .command(we && 32'(wa) == CMD_OFFSET),
       .op(s_wdata[CMD_OP_LSB+:CMD_OP_WIDTH]),
-      .level(s_wdata[CMD_IRQ_LEVEL_LSB+:CMD_IRQ_LEVEL_WIDTH]),
+      .requests(s_wdata[CMD_IRQ_LEVEL_LSB+:CMD_IRQ_LEVEL_WIDTH]),
       .most(s_wdata[CMD_LIMIT_LSB+:CMD_LIMIT_WIDTH]),
-      .forgets(we && 32'(wa) == FORGET_OFFSET),
-      .line(s_wdata[FORGET_LINE_LSB+:FORGET_LINE_WIDTH]),
-      .lines(s_wdata[FORGET_LINES_LSB+:FORGET_LINES_WIDTH]),
-      .ready(w_ready),
+      .busy(forget),
+      .ready(ready),
       .halted(halted),
       .code(code),
       .reset_core(rst_core),
@@ -109,12 +112,19 @@ module kb11_regs #(
       .limit(limit),
       .request(request),
       .stop(stop),
-      .forget(forget),
-      .forget_at(forget_at),
       .stopped(stopped),
       .instruction(cause == kb11_pkg::STOP_INSTRUCTION),
       .interrupt(cause == kb11_pkg::STOP_INTERRUPT),
       .last(cell_stop)
+  );
+  kb11_forget memory_lines (
+      .clk(clk),
+      .reset(rst),
+      .start(we && 32'(wa) == FORGET_OFFSET && halted),
+      .line(s_wdata[FORGET_LINE_LSB+:FORGET_LINE_WIDTH]),
+      .lines(s_wdata[FORGET_LINES_LSB+:FORGET_LINES_WIDTH]),
+      .forget(forget),
+      .forget_at(forget_at)
   );
   logic bus_error;
   always_ff @(posedge clk) bus_error <= !rst && (bus_error || error);
@@ -151,16 +161,7 @@ module kb11_regs #(
   );
 
   // ----------------------------------------------------------------- writes
-  enum logic [1:0] {
-    W_ADDR,
-    W_DATA,
-    W_RESP
-  } ws;
   logic irq_en, w_state, w_cells;
-  assign s_awready = ws == W_ADDR;
-  assign s_wready = ws == W_DATA && w_ready;
-  assign s_bvalid = ws == W_RESP;
-  assign we = s_wready && s_wvalid;
   assign w_state = we && 32'(wa) >= STATE_OFFSET && 32'(wa) < STATE_OFFSET + 4 * STATE_DEPTH;
   assign w_cells = we && 32'(wa) >= CELLS_OFFSET && 32'(wa) < CELLS_OFFSET + 4 * CELLS_DEPTH;
   always_ff @(posedge clk) begin
@@ -170,20 +171,6 @@ module kb11_regs #(
     cell_set <= w_cells && halted;
     cell_at <= wa[13:2];
     cell_data <= s_wdata[19:0];
-    unique case (ws)
-      W_ADDR:
-      if (s_awvalid) begin
-        wa <= {s_awaddr[19:2], 2'b00};
-        s_bid <= s_awid;
-        ws <= W_DATA;
-      end
-      W_DATA:
-      if (we) begin
-        wa <= wa + 20'd4;
-        if (s_wlast) ws <= W_RESP;
-      end
-      default: if (s_bready) ws <= W_ADDR;
-    endcase
     if (we)
       case (32'(wa))
         GUEST_BASE_OFFSET: if (halted) base <= s_wdata;
@@ -210,7 +197,6 @@ module kb11_regs #(
     if (run) hold <= 1'b0;
     irq <= irq_en && code != STATUS_STATE_RUNS;
     if (rst) begin
-      ws <= W_ADDR;
       {irq_en, irq, set_valid, cell_set} <= '0;
       base <= '0;
       for (int b = 0; b < kb11_pkg::BREAKS; b++) breaks[b] <= '0;
@@ -220,45 +206,32 @@ module kb11_regs #(
     end
   end
 
-  // ------------------------------------------------- the counters, the trace
-  logic [63:0] clocks;
-  logic [31:0] clocks_hi;
-  logic [TRACE_LOG2-1:0] pos;
-  logic last_valid;
-  logic [31:0] last;
-  (* ram_style = "block" *) logic [31:0] trace[1<<TRACE_LOG2];
-  logic [31:0] trace_q;
-  logic [19:0] ra;  // of a read
-  always_ff @(posedge clk) begin
-    if (!halted && !run) clocks <= clocks + 64'd1;
-    last_valid <= record != '0;
-    last <= {record_ps, record_pc};
-    if (last_valid) begin
-      trace[pos] <= last;
-      pos <= pos + 1'b1;
-    end
-    trace_q <= trace[ra[2+:TRACE_LOG2]];
-    if (rst) {clocks, pos, last_valid} <= '0;
-  end
-
   // ------------------------------------------------------------------ reads
-  enum logic [1:0] {
-    R_ADDR,
-    R_FETCH,  // one register before the word
-    R_WAIT,
-    R_DATA
-  } rs;
-  logic [ 3:0] left;
-  logic [31:0] own;
+  logic [TRACE_LOG2-1:0] pos;
+  logic [31:0] trace_q, clocks, clocks_hi;
+  pl_trace #(
+      .LOG2(TRACE_LOG2)
+  ) trace (
+      .clk(clk),
+      .rst(rst),
+      .valid(record != '0),
+      .word({record_ps, record_pc}),
+      .next(pos),
+      .at(ra[2+:TRACE_LOG2]),
+      .q(trace_q),
+      .running(!halted && !run),
+      .keep(fetch && 32'(ra) == CLOCKS_LO_OFFSET),
+      .clocks(clocks),
+      .clocks_hi(clocks_hi)
+  );
   logic r_state, r_trace, r_lamps;
   assign r_state = 32'(ra) >= STATE_OFFSET && 32'(ra) < STATE_OFFSET + 4 * STATE_DEPTH;
   assign r_trace = 32'(ra) >= TRACE_OFFSET && 32'(ra) < TRACE_OFFSET + 4 * TRACE_DEPTH;
   assign r_lamps = 32'(ra) >= PANEL_LAMPS_OFFSET && 32'(ra) < PANEL_LAMPS_OFFSET + 4 * PANEL_LAMPS_DEPTH;
   assign lamp_a = ra[9:2];
-  assign s_arready = rs == R_ADDR;
-  assign s_rvalid = rs == R_DATA;
-  assign s_rlast = left == 0;
   assign get_at = ra[8:2];
+  assign slow = r_state || r_trace || r_lamps;
+  assign word = r_lamps ? 32'(lamp_q) : r_trace ? trace_q : get_data;
   always_comb
     case (32'(ra))
       ID_OFFSET: own = ID_VALUE;
@@ -271,7 +244,7 @@ module kb11_regs #(
       GUEST_BASE_OFFSET: own = base;
       IRQ_EN_OFFSET: own = 32'(irq_en);
       TRACE_POS_OFFSET: own = 32'(pos);
-      CLOCKS_LO_OFFSET: own = clocks[31:0];
+      CLOCKS_LO_OFFSET: own = clocks;
       CLOCKS_HI_OFFSET: own = clocks_hi;
       BREAK0_OFFSET: own = 32'(breaks[0]);
       BREAK1_OFFSET: own = 32'(breaks[1]);
@@ -289,36 +262,6 @@ module kb11_regs #(
       PANEL_MIPS_OFFSET: own = 32'(mips);
       default: own = '0;
     endcase
-  always_ff @(posedge clk) begin
-    posted_next <= 1'b0;
-    unique case (rs)
-      R_ADDR:
-      if (s_arvalid) begin
-        ra <= {s_araddr[19:2], 2'b00};
-        left <= s_arlen;
-        s_rid <= s_arid;
-        rs <= R_FETCH;
-      end
-      R_FETCH: begin
-        s_rdata <= own;
-        if (32'(ra) == CLOCKS_LO_OFFSET) clocks_hi <= clocks[63:32];
-        if (32'(ra) == POSTED_OFFSET) posted_next <= posted;
-        rs <= r_state || r_trace || r_lamps ? R_WAIT : R_DATA;
-      end
-      R_WAIT: begin
-        s_rdata <= r_lamps ? 32'(lamp_q) : r_trace ? trace_q : get_data;
-        rs <= R_DATA;
-      end
-      default:
-      if (s_rready) begin
-        left <= left - 4'd1;
-        ra <= ra + 20'd4;
-        rs <= s_rlast ? R_ADDR : R_FETCH;
-      end
-    endcase
-    if (rst) begin
-      rs <= R_ADDR;
-      posted_next <= 1'b0;
-    end
-  end
+  // The read of POSTED takes it out, one clock after the word.
+  always_ff @(posedge clk) posted_next <= !rst && fetch && 32'(ra) == POSTED_OFFSET && posted;
 endmodule

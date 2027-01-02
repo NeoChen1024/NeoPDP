@@ -96,15 +96,15 @@ impl Pair {
                 return Ok(true);
             }
             let here = State::of(m);
-            if cause == Cause::Limit {
+            if matches!(cause, Cause::Limit | Cause::Request) {
                 follow::inside(m, out)?;
             }
             if cause != Cause::Time && out.divided.is_none() && core != here {
                 return Err(format!("the core, here: {}", core.differences(&here)));
             }
             match cause {
-                Cause::Limit => return Ok(true),
-                Cause::Instruction => {}
+                Cause::Limit | Cause::Request => return Ok(true),
+                Cause::Instruction | Cause::Interrupt => {}
                 _ => return Err(format!("no stop at {}: {cause:?}", m.pc)),
             }
             let event = follow::event(m, bus).is_some();

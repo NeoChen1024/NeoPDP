@@ -28,12 +28,13 @@ The NeoKS10 PL core is a custom 6-stage in-order pipelined PDP-10 (`F D A M X W`
 - `BLT`, `XCT`, `JSR`, `JSP`, `JSA`, `JRA`, `JFCL`, and `JRST` variants except `HALT` and `XPCW`;
 - `LUUO`, `MUUO`, `XCTR`, `XCTRI`, `UMOVE`, `UMOVEM`;
 - Executive ops (`WRAPR`, `WRPI`, `RDPI`, APR/PI tests, `RDUBR`, `WRUBR`, `RDEBR`, `WREBR`, `CLRPT`, `CLRCSH`, `RDPCST`, `WRPCST`, `LDBR`, `SDBR`, `SPM`, `LPMR`);
-- ITS I/O instructions (`710`–`725` except `BLTBU`/`BLTUB`) wait in X for the PS bus cycle;
+- ITS I/O instructions (`710`–`725` except `BLTBU`/`BLTUB`) on the registers that have a shadow word ("The registers of the devices");
 - ITS page-table refills, non-vectored `JSR` interrupts, and overflow traps.
 
 **PS fallback cases** (core drains the pipeline and stops before the instruction so `ks10-core-soft` executes it; under `XCT`/`XCTR`, the core stops before the `XCT`):
 
 - `EXTEND`, `ADJBP`, `DMUL`, `DDIV`, `BLTBU`, `BLTUB`, `HALT`, `XPCW`;
+- I/O instructions on all other addresses, such as the memory status register and missing devices;
 - `APRID`, `RDAPR`, timer/interval/halt-status-block instructions (`RDTIM`, `WRINT`, `RDHSB`, etc.);
 - Page faults, one-proceed traps, vectored interrupts, non-`JSR` interrupts, and ECC errors;
 - Rare executive edge cases (`JRSTF` enabling one-proceed, `WRAPR` interrupting the 8080, `WRPI` with reserved bits, unmapped process table, multi-pass trap instructions).
@@ -53,6 +54,9 @@ The NeoKS10 PL core is a custom 6-stage in-order pipelined PDP-10 (`F D A M X W`
 | `pdp10_ram.sv` | Single cache block RAM wrapper |
 | `pdp10_cpu.sv` | Core + memory bridge |
 | `pdp10_regs.sv` | PS register block (`spec/pdp10/regmap.toml`, `Block core`) |
+| `pdp10_cells.sv` | I/O address and byte of an I/O instruction to the number of a shadow word |
+| `rtl/common/unibus/unibus_cells.sv` | Shadow words of the device registers and the queue of accesses, shared with NeoKB11 |
+| `rtl/common/pl/` | AXI slave (`pl_port.sv`), start and stop of a run (`pl_link.sv`), trace ring and clock counter (`pl_trace.sv`), shared with NeoKB11 |
 | `pdp10_panel.sv` | Front-panel lamp signal tap |
 | `pdp10_pl.sv` | Core + registers + panel (simulation and board wrapper) |
 | `pdp10_top.sv` | PYNQ-Z2 top-level with PS7 and HDMI panel |
@@ -183,25 +187,33 @@ The built core uses full forwarding and target prediction (form 4). Setting RTL 
 
 ## PS integration
 
-`emu/pdp10/ks10-core-pl` wraps `ks10-core-soft`'s `Machine` (devices, 8080 console, timer, instruction count) and drives the PL over `spec/pdp10/regmap.toml` (`Block core`, [`regmap.md`](regmap.md)).
+`emu/pdp10/ks10-core-pl` wraps `ks10-core-soft`'s `Machine` (devices, 8080 console, timer, instruction count) and drives the PL over `spec/pdp10/regmap.toml` (`Block core`, [`regmap.md`](regmap.md)). The protocol is that of NeoKB11 ([`../pdp11/core.md`](../pdp11/core.md), "The core and the PS"): one command `RUN` with the limit and the interrupt requests, `STOP` at any time, and no wait of the core for the PS within a run. Both drivers use `plio::core` for the run, and both cores the same RTL modules for the handshake, the register port, and the device registers.
 
-**Stop states (`STATUS`):**
+**Why a run ended (`STATUS.STATE`):**
 
 | State | Cause | PS action |
 |---|---|---|
-| `PS` | Unsupported opcode, vectored interrupt, page fault, or ECC error | Sync dirty state, execute one instruction on `ks10-core-soft`, write changes back |
-| `BOUNDARY` | Reached programmed instruction `LIMIT` (next device event) or PS stop request | Service 8080, timer, and due device events |
-| `IO` | I/O instruction waiting in X | Execute Unibus cycle in `ks10-machine` and return result (or abort on NXM so `ks10-core-soft` takes page fault) |
+| `INSTRUCTION` | Unsupported opcode, I/O address without a shadow word, page fault, or ECC error | Sync dirty state, execute one instruction on `ks10-core-soft`, write changes back |
+| `INTERRUPT` | Interrupt of a device before the next instruction | The same: `ks10-core-soft` takes the vector from the device |
+| `END` | Reached `LIMIT` (next device event), `STOP` from the PS, or a device access with a stop mark | Give the devices their accesses, and service 8080, timer, and due device events |
 
-- **Deterministic timing.** Time lives on the PS. The PS sets `LIMIT` to the next device event's instruction count (under `--pace fast`, 1 ms ticks occur every `--mips` × 1,000 instructions, default 25 MIPS; under `--pace normal`, ticks follow the host wall clock). Device requests update only while the core is stopped or waiting in `IO`, so identical recordings replay bit-for-bit between `--cpu pl` and `--cpu soft`.
-- **Minimal state sync.** Dirty bits per AC block and executive state let the PS transfer only modified registers. `ks10-core-soft` executes directly whenever breakpoints, watchpoints, one-proceed, force-check-bits, or `ECC OFF` are active. After 200 ms without retiring an instruction, the driver requests a stop to break infinite guest loops.
+- **Deterministic timing.** Time lives on the PS. The PS sets `LIMIT` to the next device event's instruction count (under `--pace fast`, 1 ms ticks occur every `--mips` × 1,000 instructions, default 25 MIPS; under `--pace normal`, ticks follow the host wall clock). Device requests stay the same for a run: an access that can change one ends the run, and the next `RUN` brings the new requests. So identical recordings replay bit-for-bit between `--cpu pl` and `--cpu soft`.
+- **Minimal state sync.** Dirty bits per AC block and executive state let the PS transfer only modified registers. `ks10-core-soft` executes directly whenever breakpoints, watchpoints, one-proceed, force-check-bits, or `ECC OFF` are active. An instruction can be endless (an indirect address that points to itself). After 200 ms without a retired instruction, or if the host asks for a stop first, the driver sends `STOP`, and `ks10-core-soft` does the next step so that guest time goes on.
 - **Fast disk DMA and idle detection.** Bulk disk transfers write full 64-bit words with table-computed check bits when no ECC errors exist (avoiding halfword uncached RMW cycles). After detecting the ITS idle loop, the driver caps the first resume burst at 256 instructions and doubles it on successive resumes so `--pace fast` catches re-entry promptly.
-- **Register block (`regmap.md`).** Includes ID/version, run/stop/limit/count, compact I/O command/status, processor state array, cache line clear, DDR base/size, 512-entry last-PC trace ring, cycle/I/O-wait counters, and front-panel registers (`PANEL`, `PANEL_MIPS`, `PANEL_LAMPS`). GP0 MMIO latency is 150 ns per read and 120 ns per write **[measured]** ([`data/gp0-latency.csv`](data/gp0-latency.csv)).
+- **Host events.** The thread that brings a key or a network frame sets a flag, and the driver sends `STOP` when it sees this flag between two reads of `STATUS`. The input gets the instruction count at which the core stopped, so a record stays exact.
+- **Register block (`regmap.md`).** Includes ID/version, command/status, the queue of device accesses, the shadow words (`CELLS`), the processor state array, cache line invalidation (`FORGET`), DDR base/size, a 512-entry last-PC trace ring, a cycle counter, and front-panel registers (`PANEL`, `PANEL_MIPS`, `PANEL_LAMPS`). GP0 MMIO latency is 150 ns per read and 120 ns per write **[measured]** ([`data/gp0-latency.csv`](data/gp0-latency.csv)).
+
+**The registers of the devices.** `unibus_cells.sv` has a shadow word of 16 bits and four marks for each register in the top 8 KiB of the two Unibus adapters (1 and 3), 8,192 words in total. [`../pdp11/core.md`](../pdp11/core.md) ("The registers of the devices") describes the marks: an access either has its result at once, goes into a 16-entry queue for the PS with or without a stop after the instruction, or is an instruction for the PS. The same crate (`unibus-devices`) decides the marks for both machines, from `quiet` and `early` in `spec/pdp10/devices.toml` and `spec/common/unibus.toml`.
+
+- **Numbers of the words.** The Unibus has an address for each byte, but the adapter's own registers (763000–763177) have one for each word. `pdp10_cells.sv` packs both into one index; the description of `CELLS` in `regmap.toml` defines it.
+- **18-bit writes.** The page RAM of an adapter takes 18 bits of the AC, so the queue has words of 18 bits. Its words have only `POST`: a write goes into the queue, and a read is an instruction for the PS.
+- **Mix of ITS.** **[measured]** 2027-01-02, counted in `ks10-core-soft`: of 58,003 I/O instructions of a boot, login, and MIDAS, 84.5% need no stop, 15.5% end the run after the instruction, and one is for the PS. With a TCP session and terminal lines, 28% of 14,980 end the run.
+- **Tests.** `ks10-machine`'s `cells` test checks the marks with random device work, and `ks10-core-pl`'s `small` runs random I/O programs with transfers, interrupts, input, and stops at random times on both the PL model and `ks10-core-soft`.
 
 ## The comparison
 
 - **Verilator lockstep (`make cosim-core`, `make diag-core`, `make its-boot-core`).** The core emits a per-pass retirement record (PC, mode, instruction word, written ACs, flags, next PC, memory writes, exceptions); `ks10-cosim` steps `ks10-core-soft` in lockstep, validating state, I/O bus cycles, and partial-stop recovery across three configs (full cache, 64-word cache, form 1), random AXI latency, injected ECC errors, and a hand-checked cycle-count table. `make its-boot-core` verifies ITS boot, login, and MIDAS assembly of STINK across 8 parallel segments.
-- **PS driver co-simulation (`make cosim-pl`, `make its-boot-pl`).** Exercises `ks10-core-pl` and `pdp10_regs.sv` (formally proved via `make formal MODULE=pdp10_regs`) over the Verilator model against `ks10-core-soft`, checking state equivalence and `--cpu pl` → `--cpu soft` replay.
+- **PS driver co-simulation (`make cosim-pl`, `make its-boot-pl`).** Exercises `ks10-core-pl` and `pdp10_regs.sv` and the modules under it (proved with `make formal`, modules `pdp10_regs`, `pl_link`, and `unibus_cells`) over the Verilator model against `ks10-core-soft`, checking state equivalence and `--cpu pl` → `--cpu soft` replay.
 - **Board verification.** `neoks10 run --cpu pl --pace fast --record FILE --stats` produces a state/memory hash that replays identically on `--cpu soft`. `KS10_PL_MODEL=board` runs `ks10-core-pl`'s `small` and `its_boot` tests directly on the PYNQ-Z2.
 - **Implementation-defined cases.** `impldef.md` still lists `open` for 14 pipelined cases; in all of them, the core matches `ks10-core-soft` so co-simulation requires no masks.
 
@@ -231,14 +243,14 @@ Before building the core, a standalone routing harness (`archive/core-path/`, Vi
 
 Five stages missed 100 MHz because AC read, EA addition (with indirect/byte/stack muxing), and TLB lookup fell in one cycle; 7 stages cut period by only 5% while adding 8%–9% CPI. Six stages achieved the fastest instruction throughput and closed timing at 100 MHz.
 
-**Built design synthesis (`make synth`).** **[measured]** 2026-12-25, Vivado 2025.2.1, complete core + memory bridge (HP0) + registers (GP0) at 10 ns:
+**Built design synthesis (`make synth`).** **[measured]** 2027-01-02, Vivado 2025.2.1, complete core + memory bridge (HP0) + registers (GP0) + HDMI front panel at 10 ns, speed grade `-1`:
 
-- **Timing:** `+0.10 ns` setup slack at 100 MHz (longest path: X to FPU alignment, 9.73 ns; 70%–85% routing delay). Targeting 8 ns reached 9.13 ns.
-- **Utilization:** ~11,100 LUTs, 4,800 registers, 18 DSP blocks, and 39.5 RAMB36 (pipeline + ACs + BTB: 3,400 LUTs; FPU: 3,300 LUTs, 12 DSPs; `pdp10_long`: 1,200 LUTs, 6 DSPs; `pdp10_sys`: 1,100 LUTs; `pdp10_page`: 1,000 LUTs; `pdp10_regs`: 600 LUTs; `pdp10_mem`: 500 LUTs). Adding the HDMI front panel adds ~740 LUTs and 8 RAMB36 ([`front-panel.md`](../common/front-panel.md)).
+- **Timing:** `+0.011 ns` setup slack and `+0.049 ns` hold slack at 100 MHz (longest path: from the address in stage A to the block RAM of the data cache, 9.26 ns, 68% of it routing). Vivado stops as soon as it reaches 10 ns, so the slack is not the limit: with a target of 8 ns, a build of 2026-12-25 reached 9.13 ns.
+- **Utilization:** 11,986 LUTs, 5,265 registers, 18 DSP blocks, 47 RAMB36, and 12 RAMB18 (pipeline + ACs + BTB: 3,400 LUTs; FPU: 3,300 LUTs, 12 DSPs; `pdp10_long`: 1,200 LUTs, 6 DSPs; `pdp10_sys`: 1,100 LUTs; `pdp10_page`: 1,000 LUTs; `pdp10_regs`: 730 LUTs, and 5.5 RAMB36 for the shadow words; `pdp10_mem`: 500 LUTs). The HDMI front panel has ~740 LUTs and 8 RAMB36 of this ([`front-panel.md`](../common/front-panel.md)).
 
 ## Board performance
 
-**[measured]** 2026-12-25–26 on the PYNQ-Z2 at 100 MHz (`neoks10 run --cpu pl --pace fast`):
+**[measured]** on the PYNQ-Z2 at 100 MHz (`neoks10 run --cpu pl --pace fast`), 2026-12-25–26 if not stated otherwise:
 
 | Workload | Result | Notes |
 |---|---|---|
@@ -247,15 +259,19 @@ Five stages missed 100 MHz because AC read, EA addition (with indirect/byte/stac
 | ITS boot and login (`--mips 30`, commit `9995495`) | **4.73 s** | With fast word-wide disk DMA and adaptive idle-loop burst sizing |
 | MUDDLE `FILE-COMPILE` of `COMBAT;MASTER` (99M instructions, `--mips 30`) | **4.10 s** (2.65 s in PL) | Disk-intensive workload |
 
+These rows are from the earlier protocol, in which the core waited for the PS at each I/O instruction. **[measured]** 2027-01-02, with the current one: ITS boot, login, and MIDAS STINK on the board (26.8M instructions, `--mips 30`, two runs) take 2.70 clocks per instruction, with 25,100 accesses to devices, 9,235 stops for them, and 4,223 steps on the PS. The final state equals that of `ks10-core-soft`.
+
 ## Design decisions
 
-Key architectural decisions governing the current core (2026-12-25):
+Key architectural decisions governing the current core (2026-12-25 if not stated otherwise):
 
 - **6-stage pipeline (`F D A M X W`) at 100 MHz.** Best instruction-time product and clean `-1` timing closure ("The timing experiment").
 - **Hardware single- and double-precision FPU.** Even at 1.2% FP mix (MacLisp), 10 µs PS fallbacks would add 12 CPI and cut speed 6×.
 - **Match `ks10-core-soft` on all implementation-defined cases** (including saving old flags on `MOVNM` page fault) so co-simulation requires no masks.
 - **16 Ki-word dual-copy write-through cache, 16-word write queue, critical-word-first fill.** A 32 Ki-word cache gained only 2%–3% while doubling BRAM and failing 10 ns timing (−0.38 ns); draining all AXI write responses before a miss costs only 0.5%–0.8% CPI while avoiding associative store-queue address comparisons.
-- **PS handles ECC errors, page faults, vectored interrupts, and device registers.** Waiting in X for PS I/O bus cycles (~3.0 µs average) leaves at most 7% speedup on the table compared with moving KS10 device registers into PL.
+- **PS handles ECC errors, page faults, and vectored interrupts.** They are rare, and each is a clean stop before the instruction.
+- **Interrupts without a vector stay in the core** (2027-01-02). The APR and program requests of ITS use `JSR` through the process table, and need no device.
+- **The PS/PL protocol of NeoKB11** (2027-01-02). The core used to wait in X for the PS at each I/O instruction (~3.0 µs average). With the shadow words, 84.5% of them need nothing from the PS before the next regular stop, at the cost of 5.5 RAMB36. The reason is not speed but one protocol, one set of RTL modules, and one driver loop for both machines.
 - **Device requests update only at PS stops.** Preserves exact instruction-count determinism across `--cpu pl` and `--cpu soft` without hardware async interrupt injection (longest `BLT` delays interrupts by at most ~5 ms).
 - **BTB with W-stage redirect and SP-indexed return table.** W-stage misprediction redirect trades 1 cycle of penalty (+2% CPI) to remove the X-to-fetch critical path; indexing returns by low stack-pointer bits survives direct `SP` manipulation and `AOS` skip-returns.
 - **Single-issue over dual-issue.** Prototype dual-issue gained ~1% while failing 10 ns timing, whereas single-lane forwarding and dirty-tracked TLB clears delivered far larger speedups at 100 MHz ([`dual-issue.md`](dual-issue.md)).

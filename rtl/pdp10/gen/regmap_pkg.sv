@@ -2,11 +2,11 @@
 /* verilator lint_off DECLFILENAME */
 /* verilator lint_off UNUSEDPARAM */
 
-// The pipelined core with its memory bridge (docs/pdp10/core.md, "PS integration"). The PS gives it the state and a limit, does the I/O instructions, and does the instructions that the logic does not have.
+// The pipelined core with its memory bridge (docs/pdp10/core.md, "PS integration"). The PS gives it the state and a limit, does the work of the devices between two runs, and does the instructions that the logic does not have. An access to a device never waits for the PS.
 package core_regmap_pkg;
   localparam [31:0] WINDOW_BYTES = 32'h00100000;
   localparam [31:0] ID_VALUE = 32'h50445058;
-  localparam [31:0] VERSION_VALUE = 32'h00000003;
+  localparam [31:0] VERSION_VALUE = 32'h00000004;
   // The reserved region of the board interface: docs/pl-interface.md of https://github.com/NeoChen1024/PYNQ-Z2, tag pl-interface-v1. A word of the guest memory has 8 bytes (docs/pdp10/memory-word.md).
   localparam [31:0] HP_BASE = 32'h1F000000;
   localparam [31:0] HP_SIZE = 32'h01000000;
@@ -19,7 +19,7 @@ package core_regmap_pkg;
 
   // VERSION (ro): Version of this register map.
   localparam [31:0] VERSION_OFFSET = 32'h00000004;
-  localparam [31:0] VERSION_RESET = 32'h00000003;
+  localparam [31:0] VERSION_RESET = 32'h00000004;
   localparam [31:0] VERSION_MASK = 32'hFFFFFFFF;
 
   // BUILD (ro): The first 32 bits of the git commit of the build. The Vivado script sets it.
@@ -41,80 +41,117 @@ package core_regmap_pkg;
   localparam [31:0] CAPS_TRACE_LOG2_WIDTH = 32'd5;
   localparam [31:0] CAPS_TRACE_LOG2_MASK = 32'h001F0000;
 
-  // CTRL (wo): Commands. A write with more than one bit is not permitted.
-  localparam [31:0] CTRL_OFFSET = 32'h00000010;
-  localparam [31:0] CTRL_RESET = 32'h00000000;
-  localparam [31:0] CTRL_MASK = 32'h0000000F;
-  localparam [31:0] CTRL_RUN_LSB = 32'd0;
-  localparam [31:0] CTRL_RUN_WIDTH = 32'd1;
-  localparam [31:0] CTRL_RUN_MASK = 32'h00000001;
-  localparam [31:0] CTRL_STOP_LSB = 32'd1;
-  localparam [31:0] CTRL_STOP_WIDTH = 32'd1;
-  localparam [31:0] CTRL_STOP_MASK = 32'h00000002;
-  localparam [31:0] CTRL_RESET_LSB = 32'd2;
-  localparam [31:0] CTRL_RESET_WIDTH = 32'd1;
-  localparam [31:0] CTRL_RESET_MASK = 32'h00000004;
-  localparam [31:0] CTRL_NO_DEVICE_LSB = 32'd3;
-  localparam [31:0] CTRL_NO_DEVICE_WIDTH = 32'd1;
-  localparam [31:0] CTRL_NO_DEVICE_MASK = 32'h00000008;
+  // GUEST_BASE (rw): The byte address of word 0 of the guest memory, a multiple of 8 MiB. Only while the core is stopped.
+  localparam [31:0] GUEST_BASE_OFFSET = 32'h00000010;
+  localparam [31:0] GUEST_BASE_RESET = 32'h00000000;
+  localparam [31:0] GUEST_BASE_MASK = 32'hFFFFFFFF;
 
-  // STATUS (ro): The state of the core, with the I/O instruction that waits. The other fields have a meaning only if STATE is IO.
-  localparam [31:0] STATUS_OFFSET = 32'h00000014;
+  // IRQ_EN (rw): The interrupt to the PS.
+  localparam [31:0] IRQ_EN_OFFSET = 32'h00000014;
+  localparam [31:0] IRQ_EN_RESET = 32'h00000000;
+  localparam [31:0] IRQ_EN_MASK = 32'h00000001;
+  localparam [31:0] IRQ_EN_STOPPED_LSB = 32'd0;
+  localparam [31:0] IRQ_EN_STOPPED_WIDTH = 32'd1;
+  localparam [31:0] IRQ_EN_STOPPED_MASK = 32'h00000001;
+
+  // GUEST_PAGES (rw): The size of the guest memory, in pages of 512 words. Only while the core is stopped.
+  localparam [31:0] GUEST_PAGES_OFFSET = 32'h00000018;
+  localparam [31:0] GUEST_PAGES_RESET = 32'h00000000;
+  localparam [31:0] GUEST_PAGES_MASK = 32'h00000FFF;
+  localparam [31:0] GUEST_PAGES_PAGES_LSB = 32'd0;
+  localparam [31:0] GUEST_PAGES_PAGES_WIDTH = 32'd12;
+  localparam [31:0] GUEST_PAGES_PAGES_MASK = 32'h00000FFF;
+
+  // CMD (wo): A command for the core.
+  localparam [31:0] CMD_OFFSET = 32'h00000040;
+  localparam [31:0] CMD_RESET = 32'h00000000;
+  localparam [31:0] CMD_MASK = 32'hFFFFE7FF;
+  localparam [31:0] CMD_OP_LSB = 32'd0;
+  localparam [31:0] CMD_OP_WIDTH = 32'd4;
+  localparam [31:0] CMD_OP_MASK = 32'h0000000F;
+  localparam [3:0] CMD_OP_RUN = 4'd1;
+  localparam [3:0] CMD_OP_STOP = 4'd2;
+  localparam [3:0] CMD_OP_RESET = 4'd3;
+  localparam [31:0] CMD_REQUESTS_LSB = 32'd4;
+  localparam [31:0] CMD_REQUESTS_WIDTH = 32'd7;
+  localparam [31:0] CMD_REQUESTS_MASK = 32'h000007F0;
+  localparam [31:0] CMD_LIMIT_LSB = 32'd13;
+  localparam [31:0] CMD_LIMIT_WIDTH = 32'd19;
+  localparam [31:0] CMD_LIMIT_MASK = 32'hFFFFE000;
+
+  // STATUS (ro): The state of the core. One read gives all that the PS needs to know after a run.
+  localparam [31:0] STATUS_OFFSET = 32'h00000044;
   localparam [31:0] STATUS_RESET = 32'h00000000;
-  localparam [31:0] STATUS_MASK = 32'h7FFFFFFF;
-  localparam [31:0] STATUS_ADDRESS_LSB = 32'd0;
-  localparam [31:0] STATUS_ADDRESS_WIDTH = 32'd22;
-  localparam [31:0] STATUS_ADDRESS_MASK = 32'h003FFFFF;
-  localparam [31:0] STATUS_WRITE_LSB = 32'd22;
-  localparam [31:0] STATUS_WRITE_WIDTH = 32'd1;
-  localparam [31:0] STATUS_WRITE_MASK = 32'h00400000;
-  localparam [31:0] STATUS_BYTE_LSB = 32'd23;
-  localparam [31:0] STATUS_BYTE_WIDTH = 32'd1;
-  localparam [31:0] STATUS_BYTE_MASK = 32'h00800000;
-  localparam [31:0] STATUS_DATA_HI_LSB = 32'd24;
-  localparam [31:0] STATUS_DATA_HI_WIDTH = 32'd4;
-  localparam [31:0] STATUS_DATA_HI_MASK = 32'h0F000000;
-  localparam [31:0] STATUS_STATE_LSB = 32'd28;
+  localparam [31:0] STATUS_MASK = 32'hFFFFFFFF;
+  localparam [31:0] STATUS_STATE_LSB = 32'd0;
   localparam [31:0] STATUS_STATE_WIDTH = 32'd2;
-  localparam [31:0] STATUS_STATE_MASK = 32'h30000000;
+  localparam [31:0] STATUS_STATE_MASK = 32'h00000003;
   localparam [1:0] STATUS_STATE_RUNS = 2'd0;
-  localparam [1:0] STATUS_STATE_IO = 2'd1;
-  localparam [1:0] STATUS_STATE_PS = 2'd2;
-  localparam [1:0] STATUS_STATE_BOUNDARY = 2'd3;
-  localparam [31:0] STATUS_BUS_ERROR_LSB = 32'd30;
+  localparam [1:0] STATUS_STATE_END = 2'd1;
+  localparam [1:0] STATUS_STATE_INSTRUCTION = 2'd2;
+  localparam [1:0] STATUS_STATE_INTERRUPT = 2'd3;
+  localparam [31:0] STATUS_POSTED_LSB = 32'd2;
+  localparam [31:0] STATUS_POSTED_WIDTH = 32'd1;
+  localparam [31:0] STATUS_POSTED_MASK = 32'h00000004;
+  localparam [31:0] STATUS_BUS_ERROR_LSB = 32'd3;
   localparam [31:0] STATUS_BUS_ERROR_WIDTH = 32'd1;
-  localparam [31:0] STATUS_BUS_ERROR_MASK = 32'h40000000;
+  localparam [31:0] STATUS_BUS_ERROR_MASK = 32'h00000008;
+  localparam [31:0] STATUS_SYS_LSB = 32'd4;
+  localparam [31:0] STATUS_SYS_WIDTH = 32'd1;
+  localparam [31:0] STATUS_SYS_MASK = 32'h00000010;
+  localparam [31:0] STATUS_BLOCKS_LSB = 32'd5;
+  localparam [31:0] STATUS_BLOCKS_WIDTH = 32'd8;
+  localparam [31:0] STATUS_BLOCKS_MASK = 32'h00001FE0;
+  localparam [31:0] STATUS_DONE_LSB = 32'd13;
+  localparam [31:0] STATUS_DONE_WIDTH = 32'd19;
+  localparam [31:0] STATUS_DONE_MASK = 32'hFFFFE000;
 
-  // DONE (ro): The number of instructions, interrupts and traps since RUN.
-  localparam [31:0] DONE_OFFSET = 32'h00000018;
-  localparam [31:0] DONE_RESET = 32'h00000000;
-  localparam [31:0] DONE_MASK = 32'hFFFFFFFF;
+  // POSTED (ro): The oldest access to a register that the PS has not seen. The accesses are in the order of the program. A read of the program is here only if READ_STOPS is its mark in CELLS.
+  localparam [31:0] POSTED_OFFSET = 32'h00000048;
+  localparam [31:0] POSTED_RESET = 32'h00000000;
+  localparam [31:0] POSTED_MASK = 32'hF0001FFF;
+  localparam [31:0] POSTED_PLACE_LSB = 32'd0;
+  localparam [31:0] POSTED_PLACE_WIDTH = 32'd13;
+  localparam [31:0] POSTED_PLACE_MASK = 32'h00001FFF;
+  localparam [31:0] POSTED_BYTES_LSB = 32'd28;
+  localparam [31:0] POSTED_BYTES_WIDTH = 32'd2;
+  localparam [31:0] POSTED_BYTES_MASK = 32'h30000000;
+  localparam [31:0] POSTED_MORE_LSB = 32'd30;
+  localparam [31:0] POSTED_MORE_WIDTH = 32'd1;
+  localparam [31:0] POSTED_MORE_MASK = 32'h40000000;
+  localparam [31:0] POSTED_VALID_LSB = 32'd31;
+  localparam [31:0] POSTED_VALID_WIDTH = 32'd1;
+  localparam [31:0] POSTED_VALID_MASK = 32'h80000000;
 
-  // LIMIT (rw): The core stops when DONE has this value. Write it only while STATE is not RUNS, and not below DONE.
-  localparam [31:0] LIMIT_OFFSET = 32'h0000001C;
-  localparam [31:0] LIMIT_RESET = 32'h00000000;
-  localparam [31:0] LIMIT_MASK = 32'hFFFFFFFF;
+  // POSTED_WORD (ro): The word of the access in POSTED. A read takes the access out.
+  localparam [31:0] POSTED_WORD_OFFSET = 32'h0000004C;
+  localparam [31:0] POSTED_WORD_RESET = 32'h00000000;
+  localparam [31:0] POSTED_WORD_MASK = 32'h0003FFFF;
+  localparam [31:0] POSTED_WORD_WORD_LSB = 32'd0;
+  localparam [31:0] POSTED_WORD_WORD_WIDTH = 32'd18;
+  localparam [31:0] POSTED_WORD_WORD_MASK = 32'h0003FFFF;
 
-  // IO_DATA (ro): Bits 31:0 of C(AC) of the I/O instruction.
-  localparam [31:0] IO_DATA_OFFSET = 32'h00000020;
-  localparam [31:0] IO_DATA_RESET = 32'h00000000;
-  localparam [31:0] IO_DATA_MASK = 32'hFFFFFFFF;
+  // FORGET (wo): The PS changed lines of the memory, so they go out of the cache. Only while the core is stopped. The next write of any register waits for its end.
+  localparam [31:0] FORGET_OFFSET = 32'h00000050;
+  localparam [31:0] FORGET_RESET = 32'h00000000;
+  localparam [31:0] FORGET_MASK = 32'h0FFFFFFF;
+  localparam [31:0] FORGET_LINE_LSB = 32'd0;
+  localparam [31:0] FORGET_LINE_WIDTH = 32'd17;
+  localparam [31:0] FORGET_LINE_MASK = 32'h0001FFFF;
+  localparam [31:0] FORGET_LINES_LSB = 32'd17;
+  localparam [31:0] FORGET_LINES_WIDTH = 32'd11;
+  localparam [31:0] FORGET_LINES_MASK = 32'h0FFE0000;
 
-  // WORD_HI (wo): Bits 35:32 of the next write of IO_REPLY or of a word of STATE. That write clears it.
-  localparam [31:0] WORD_HI_OFFSET = 32'h00000024;
+  // WORD_HI (wo): Bits 35:32 of the next write of a word of STATE. That write clears it.
+  localparam [31:0] WORD_HI_OFFSET = 32'h00000054;
   localparam [31:0] WORD_HI_RESET = 32'h00000000;
   localparam [31:0] WORD_HI_MASK = 32'h0000000F;
   localparam [31:0] WORD_HI_BITS_LSB = 32'd0;
   localparam [31:0] WORD_HI_BITS_WIDTH = 32'd4;
   localparam [31:0] WORD_HI_BITS_MASK = 32'h0000000F;
 
-  // IO_REPLY (wo): Bits 31:0 of the new C(AC) of an I/O read. A write of any word ends an I/O write.
-  localparam [31:0] IO_REPLY_OFFSET = 32'h00000028;
-  localparam [31:0] IO_REPLY_RESET = 32'h00000000;
-  localparam [31:0] IO_REPLY_MASK = 32'hFFFFFFFF;
-
   // PC_FLAGS (ro): The PC and the flags, while the core is stopped.
-  localparam [31:0] PC_FLAGS_OFFSET = 32'h0000002C;
+  localparam [31:0] PC_FLAGS_OFFSET = 32'h00000058;
   localparam [31:0] PC_FLAGS_RESET = 32'h00000000;
   localparam [31:0] PC_FLAGS_MASK = 32'h7FFFFFFF;
   localparam [31:0] PC_FLAGS_PC_LSB = 32'd0;
@@ -124,76 +161,23 @@ package core_regmap_pkg;
   localparam [31:0] PC_FLAGS_FLAGS_WIDTH = 32'd13;
   localparam [31:0] PC_FLAGS_FLAGS_MASK = 32'h7FFC0000;
 
-  // DIRTY (ro): What the core wrote since RUN.
-  localparam [31:0] DIRTY_OFFSET = 32'h00000030;
-  localparam [31:0] DIRTY_RESET = 32'h00000000;
-  localparam [31:0] DIRTY_MASK = 32'h000001FF;
-  localparam [31:0] DIRTY_BLOCKS_LSB = 32'd0;
-  localparam [31:0] DIRTY_BLOCKS_WIDTH = 32'd8;
-  localparam [31:0] DIRTY_BLOCKS_MASK = 32'h000000FF;
-  localparam [31:0] DIRTY_SYS_LSB = 32'd8;
-  localparam [31:0] DIRTY_SYS_WIDTH = 32'd1;
-  localparam [31:0] DIRTY_SYS_MASK = 32'h00000100;
-
-  // CLEAR (wo): Clear lines of the cache, after the PS wrote the memory. Only while STATE is PS or BOUNDARY. The answer to the write waits for the CLEAR before it.
-  localparam [31:0] CLEAR_OFFSET = 32'h00000034;
-  localparam [31:0] CLEAR_RESET = 32'h00000000;
-  localparam [31:0] CLEAR_MASK = 32'h0FFFFFFF;
-  localparam [31:0] CLEAR_LINE_LSB = 32'd0;
-  localparam [31:0] CLEAR_LINE_WIDTH = 32'd17;
-  localparam [31:0] CLEAR_LINE_MASK = 32'h0001FFFF;
-  localparam [31:0] CLEAR_LINES_LSB = 32'd17;
-  localparam [31:0] CLEAR_LINES_WIDTH = 32'd11;
-  localparam [31:0] CLEAR_LINES_MASK = 32'h0FFE0000;
-
-  // GUEST_BASE (rw): The byte address of word 0 of the guest memory, a multiple of 8 MiB. Only while STATE is PS or BOUNDARY.
-  localparam [31:0] GUEST_BASE_OFFSET = 32'h00000038;
-  localparam [31:0] GUEST_BASE_RESET = 32'h00000000;
-  localparam [31:0] GUEST_BASE_MASK = 32'hFFFFFFFF;
-
-  // GUEST_PAGES (rw): The size of the guest memory, in pages of 512 words. Only while STATE is PS or BOUNDARY.
-  localparam [31:0] GUEST_PAGES_OFFSET = 32'h0000003C;
-  localparam [31:0] GUEST_PAGES_RESET = 32'h00000000;
-  localparam [31:0] GUEST_PAGES_MASK = 32'h00000FFF;
-  localparam [31:0] GUEST_PAGES_PAGES_LSB = 32'd0;
-  localparam [31:0] GUEST_PAGES_PAGES_WIDTH = 32'd12;
-  localparam [31:0] GUEST_PAGES_PAGES_MASK = 32'h00000FFF;
-
-  // IRQ_EN (rw): The interrupt to the PS.
-  localparam [31:0] IRQ_EN_OFFSET = 32'h00000040;
-  localparam [31:0] IRQ_EN_RESET = 32'h00000000;
-  localparam [31:0] IRQ_EN_MASK = 32'h00000001;
-  localparam [31:0] IRQ_EN_STOPPED_LSB = 32'd0;
-  localparam [31:0] IRQ_EN_STOPPED_WIDTH = 32'd1;
-  localparam [31:0] IRQ_EN_STOPPED_MASK = 32'h00000001;
-
-  // TRACE_POS (ro): The place in TRACE of the next word.
-  localparam [31:0] TRACE_POS_OFFSET = 32'h00000044;
-  localparam [31:0] TRACE_POS_RESET = 32'h00000000;
-  localparam [31:0] TRACE_POS_MASK = 32'hFFFFFFFF;
-
   // CLOCKS_LO (ro): The clocks in which the core ran, bits 31:0. A read keeps CLOCKS_HI for the next read of it.
-  localparam [31:0] CLOCKS_LO_OFFSET = 32'h00000048;
+  localparam [31:0] CLOCKS_LO_OFFSET = 32'h00000080;
   localparam [31:0] CLOCKS_LO_RESET = 32'h00000000;
   localparam [31:0] CLOCKS_LO_MASK = 32'hFFFFFFFF;
 
   // CLOCKS_HI (ro): Bits 63:32 of the same number.
-  localparam [31:0] CLOCKS_HI_OFFSET = 32'h0000004C;
+  localparam [31:0] CLOCKS_HI_OFFSET = 32'h00000084;
   localparam [31:0] CLOCKS_HI_RESET = 32'h00000000;
   localparam [31:0] CLOCKS_HI_MASK = 32'hFFFFFFFF;
 
-  // IO_CLOCKS_LO (ro): The part of CLOCKS in which an I/O instruction waited for the PS, bits 31:0. A read keeps IO_CLOCKS_HI.
-  localparam [31:0] IO_CLOCKS_LO_OFFSET = 32'h00000050;
-  localparam [31:0] IO_CLOCKS_LO_RESET = 32'h00000000;
-  localparam [31:0] IO_CLOCKS_LO_MASK = 32'hFFFFFFFF;
-
-  // IO_CLOCKS_HI (ro): Bits 63:32 of the same number.
-  localparam [31:0] IO_CLOCKS_HI_OFFSET = 32'h00000054;
-  localparam [31:0] IO_CLOCKS_HI_RESET = 32'h00000000;
-  localparam [31:0] IO_CLOCKS_HI_MASK = 32'hFFFFFFFF;
+  // TRACE_POS (ro): The place in TRACE of the next word.
+  localparam [31:0] TRACE_POS_OFFSET = 32'h00000088;
+  localparam [31:0] TRACE_POS_RESET = 32'h00000000;
+  localparam [31:0] TRACE_POS_MASK = 32'hFFFFFFFF;
 
   // PANEL (rw): The lamps of the front panel that the PS knows (docs/common/front-panel.md). In each field, the most significant bit is the left lamp of the signal in spec/pdp10/panel.toml.
-  localparam [31:0] PANEL_OFFSET = 32'h00000058;
+  localparam [31:0] PANEL_OFFSET = 32'h00000100;
   localparam [31:0] PANEL_RESET = 32'h00000000;
   localparam [31:0] PANEL_MASK = 32'h03FFFFFF;
   localparam [31:0] PANEL_IMP_LSB = 32'd0;
@@ -219,17 +203,39 @@ package core_regmap_pkg;
   localparam [31:0] PANEL_RUN_MASK = 32'h02000000;
 
   // PANEL_MIPS (rw): The number of the front panel.
-  localparam [31:0] PANEL_MIPS_OFFSET = 32'h0000005C;
+  localparam [31:0] PANEL_MIPS_OFFSET = 32'h00000104;
   localparam [31:0] PANEL_MIPS_RESET = 32'h00000000;
   localparam [31:0] PANEL_MIPS_MASK = 32'h007FFFFF;
   localparam [31:0] PANEL_MIPS_LAMPS_LSB = 32'd0;
   localparam [31:0] PANEL_MIPS_LAMPS_WIDTH = 32'd23;
   localparam [31:0] PANEL_MIPS_LAMPS_MASK = 32'h007FFFFF;
 
-  // STATE (rw): The state of the core, while it is stopped. Word k has its bits 31:0 at 2k and its bits 35:32 at 2k+1. The words 0 to 177 (octal) are the 8 AC blocks. Word 200 plus n is ST_n of rtl/pdp10/core/pdp10_pkg.sv. A write at 2k writes the word, with WORD_HI. ST_BUS, the requests of the devices, can also change while STATE is IO.
+  // STATE (rw): The state of the core, only while it is stopped. Each word of the guest has two words here: the bits 31:0, and then the bits 35:32. A write of the first one writes both, with WORD_HI. rtl/pdp10/core/pdp10_pkg.sv has the same numbers as ST_*, without the 8 AC blocks.
   localparam [31:0] STATE_OFFSET = 32'h00000800;
   localparam [31:0] STATE_DEPTH = 32'd512;
   localparam [31:0] STATE_WIDTH = 32'd32;
+  // STATE.BLOCKS, 256 words: The 8 AC blocks.
+  localparam [31:0] STATE_BLOCKS_AT = 32'd0;
+  // STATE.PC, 2 words: The PC.
+  localparam [31:0] STATE_PC_AT = 32'd256;
+  // STATE.FLAGS, 2 words: The flags, in their places of a PC word.
+  localparam [31:0] STATE_FLAGS_AT = 32'd258;
+  // STATE.UBR, 2 words: As RDUBR gives it: the user base register, and the AC blocks.
+  localparam [31:0] STATE_UBR_AT = 32'd260;
+  // STATE.EBR, 2 words: As RDEBR gives it.
+  localparam [31:0] STATE_EBR_AT = 32'd262;
+  // STATE.DBR, 8 words: The page table pointers DBR1 to DBR4 of ITS.
+  localparam [31:0] STATE_DBR_AT = 32'd264;
+  // STATE.APR, 2 words: As RDAPR gives it.
+  localparam [31:0] STATE_APR_AT = 32'd272;
+  // STATE.PI, 2 words: As RDPI gives it.
+  localparam [31:0] STATE_PI_AT = 32'd274;
+  // STATE.PCST, 2 words: As RDPCST gives it: the pointer of the PC samples of ITS.
+  localparam [31:0] STATE_PCST_AT = 32'd276;
+  // STATE.QUANTUM, 2 words: The quantum timer of ITS.
+  localparam [31:0] STATE_QUANTUM_AT = 32'd278;
+  // STATE.SWEEP, 2 words: A write of any word clears the page table of the core. A read has no use.
+  localparam [31:0] STATE_SWEEP_AT = 32'd282;
 
   // TRACE (ro): The last instructions, in a ring: the PC word after each one. Bits 17:0 are the PC, bits 30:18 the flags, and bit 31 is 1 for an interrupt or a trap.
   localparam [31:0] TRACE_OFFSET = 32'h00001000;
@@ -240,4 +246,24 @@ package core_regmap_pkg;
   localparam [31:0] PANEL_LAMPS_OFFSET = 32'h00001800;
   localparam [31:0] PANEL_LAMPS_DEPTH = 32'd256;
   localparam [31:0] PANEL_LAMPS_WIDTH = 32'd32;
+
+  // CELLS (wo): The registers of the devices. Bit 12 of the number of a word is 0 for the Unibus adapter 1 and 1 for the adapter 3. The other bits are the bits 12:1 of the Unibus address, whose bits 17:13 are 1. The registers of the adapter itself have one address for each word, not one for each byte: for the addresses 763000 to 763177 (octal), the bits 8 to 0 of the number are a 0, a 0 and the bits 6:0 of the address. The marks say what the core does with an access. Without a mark for it, or for another address, the core stops before the instruction, and the PS does that. Write it only while the core is stopped. A reset of the PL does not clear it.
+  localparam [31:0] CELLS_OFFSET = 32'h00008000;
+  localparam [31:0] CELLS_DEPTH = 32'd8192;
+  localparam [31:0] CELLS_WIDTH = 32'd32;
+  localparam [31:0] CELLS_WORD_LSB = 32'd0;
+  localparam [31:0] CELLS_WORD_WIDTH = 32'd16;
+  localparam [31:0] CELLS_WORD_MASK = 32'h0000FFFF;
+  localparam [31:0] CELLS_READ_LSB = 32'd16;
+  localparam [31:0] CELLS_READ_WIDTH = 32'd1;
+  localparam [31:0] CELLS_READ_MASK = 32'h00010000;
+  localparam [31:0] CELLS_POST_LSB = 32'd17;
+  localparam [31:0] CELLS_POST_WIDTH = 32'd1;
+  localparam [31:0] CELLS_POST_MASK = 32'h00020000;
+  localparam [31:0] CELLS_READ_STOPS_LSB = 32'd18;
+  localparam [31:0] CELLS_READ_STOPS_WIDTH = 32'd1;
+  localparam [31:0] CELLS_READ_STOPS_MASK = 32'h00040000;
+  localparam [31:0] CELLS_POST_STOPS_LSB = 32'd19;
+  localparam [31:0] CELLS_POST_STOPS_WIDTH = 32'd1;
+  localparam [31:0] CELLS_POST_STOPS_MASK = 32'h00080000;
 endpackage : core_regmap_pkg

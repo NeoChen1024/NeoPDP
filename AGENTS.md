@@ -80,7 +80,7 @@ three-way split:
 | `emu/common/` | `plio` (board/Verilator PL I/O), `engine` (loop, console, socket, scripts, record/replay, NAT), `unibus-devices` (DZ11, RH11/RH70, UDA50, DEUNA, tape images), `front-panel`, `front-panel-window` |
 | `emu/pdp10/` | `pdp10`, `ks10-machine`, `ks10-core-soft`, `ks10-core-uop`, `ks10-core-pl`, `ks10-perf`, `ks10-cosim`, `ks10-csl`, `neoks10`, `ks10-panel`, `neoks10-panel` |
 | `emu/pdp11/` | `kb11-core-soft`, `kb11-machine`, `kb11-core-pl`, `kb11-perf`, `kb11-cosim`, `kb11-debug`, `kdb`, `kb11-mca`, `neokb11-exec`, `neokb11`, `kb11-panel`, `neokb11-panel` |
-| `rtl/` | SystemVerilog cores (`pdp10/core/`, `pdp11/core/`, `pdp11/core-path/`), shared peripherals (`common/unibus/`, `common/panel/`), and generated packages (`*/gen/`) |
+| `rtl/` | SystemVerilog cores (`pdp10/core/`, `pdp11/core/`, `pdp11/core-path/`), shared parts (`common/unibus/`, `common/pl/` for the registers of the PS, `common/panel/`), and generated packages (`*/gen/`) |
 | `tb/` | Verilator co-simulation testbenches, mutation testing (`tb/mutate.py`), SymbiYosys proofs, cache model (`pdp10/cachesim/`), and generated headers |
 | `fpga/` | Vivado build scripts and constraints for the PYNQ-Z2 |
 | `archive/` | Retired work (`ucode-core/`, `memprobe/`, `core-path/`). Do not maintain or build on it in place; copy anything needed into a live directory |

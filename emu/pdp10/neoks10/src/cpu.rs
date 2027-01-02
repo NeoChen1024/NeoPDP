@@ -4,6 +4,7 @@
 //! `ks10-machine` (docs/pdp10/emulator.md, "Program structure").
 
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 
 use ks10_machine::boot::{self, BootError};
 use ks10_machine::console::Console;
@@ -114,14 +115,14 @@ impl Cpu {
         let Cpu::Pl(m) = self else {
             return None;
         };
-        let (clocks, io) = m.clocks();
+        let clocks = m.clocks();
         let c = m.counts;
         Some(format!(
-            "{} instructions in the logic, {:.3} clocks for each one with the waits for the PS, {:.3} without; {} I/O instructions, {} steps on the PS, {} starts",
+            "{} instructions in the logic, {:.3} clocks for each one; {} accesses to devices, {} stops for them, {} steps on the PS, {} starts",
             c.logic,
             clocks as f64 / c.logic.max(1) as f64,
-            (clocks - io) as f64 / c.logic.max(1) as f64,
-            c.io,
+            c.posted,
+            c.works,
             c.on_the_ps,
             c.starts,
         ))
@@ -176,10 +177,12 @@ impl Cpu {
 
     /// The devices, for an input of the host.
     pub fn io(&mut self) -> &mut Io {
-        match self.view_mut() {
+        let io = match self.view_mut() {
             ViewMut::Soft(m) => &mut m.io,
             ViewMut::Uop(m) => &mut m.io,
-        }
+        };
+        io.touch_all();
+        io
     }
 
     pub fn io_ref(&self) -> &Io {
@@ -396,11 +399,12 @@ impl Cpu {
     }
 
     /// [`Cpu::step`], and the passes of the idle loop at once up to the
-    /// device time `limit`. Returns the passes done at once.
-    pub fn step_idle(&mut self, limit: u64) -> Result<u64, String> {
+    /// device time `limit`. Returns the passes done at once. The core in the PL also
+    /// ends it soon after another thread sets `waiting`.
+    pub fn step_idle(&mut self, limit: u64, waiting: &AtomicBool) -> Result<u64, String> {
         match self {
             Cpu::Soft(m) => m.step_idle(limit).map_err(soft_stop),
-            Cpu::Pl(m) => m.step_idle(limit).map_err(pl_stop),
+            Cpu::Pl(m) => m.step_idle(limit, waiting).map_err(pl_stop),
             // The passes at once must not pass a stop of the operator, as
             // in `ks10-core-soft`.
             Cpu::Uop(m) if m.debug.brk.is_some() || m.debug.watch.is_some() => {

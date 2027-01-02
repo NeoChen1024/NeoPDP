@@ -7,12 +7,14 @@ the formal tasks of the module if they exist. A mutant is killed if a test
 fails. A mutant that does not compile is not counted.
 
 Usage: mutate.py --module NAME [--count N] [--seed S] [--jobs J] [--match REGEX]
-  NAME is a file NAME.sv in rtl/pdp10/core, rtl/pdp11/core or rtl/common/panel. With --match,
+  NAME is a file NAME.sv in rtl/pdp10/core, rtl/pdp11/core or a directory of rtl/common. With --match,
   only the lines whose code matches REGEX get mutants (for the code of a new
   behaviour).
+  A module with a proof (PROOFS) has that as its first test.
   For rtl/pdp10/core, the test is ks10-cosim with tb/pdp10/core (seeds 1 to 3); `make
-  mutate` builds it. For pdp10_regs and pdp10_panel, the tests are the proof of
-  the registers and emu/pdp10/ks10-core-pl/tests/small.rs. For rtl/pdp11/core, the test
+  mutate` builds it. For its parts that only the PS uses, the test is
+  emu/pdp10/ks10-core-pl/tests/small.rs. For rtl/common/pl and rtl/common/unibus, it is this one
+  and the same for the PDP-11. For rtl/pdp11/core, the test
   is kb11-cosim with tb/pdp11/core (seeds 1 to 3), and the clocks of tests/pdp11/clocks/ if
   `make gcc-pdp11` ran. For the other modules of
   rtl/common/panel, the test is emu/pdp10/ks10-panel/tests/pl.rs.
@@ -65,8 +67,10 @@ CORE_RTL = ["rtl/pdp10/core/pdp10_pkg.sv", "rtl/pdp10/gen/pdp10_ops_pkg.sv", "rt
             "rtl/pdp10/core/pdp10_float.sv", "rtl/pdp10/core/pdp10_sys.sv", "rtl/pdp10/core/pdp10_page.sv",
             "rtl/pdp10/core/pdp10_core.sv", "rtl/pdp10/gen/ks10_ecc_pkg.sv", "rtl/pdp10/core/pdp10_ram.sv", "rtl/pdp10/core/pdp10_mem.sv",
             "rtl/pdp10/core/pdp10_cpu.sv"]
-PL_RTL = CORE_RTL + ["rtl/pdp10/gen/regmap_pkg.sv", "rtl/pdp10/gen/panel_pkg.sv", "rtl/pdp10/core/pdp10_panel.sv",
-                     "rtl/common/panel/panel_lamps.sv", "rtl/pdp10/core/pdp10_regs.sv", "rtl/pdp10/core/pdp10_pl.sv"]
+COMMON_PL_RTL = ["rtl/common/pl/pl_port.sv", "rtl/common/pl/pl_link.sv", "rtl/common/pl/pl_trace.sv",
+                 "rtl/common/unibus/unibus_cells.sv", "rtl/common/panel/panel_lamps.sv"]
+PL_RTL = CORE_RTL + ["rtl/pdp10/gen/regmap_pkg.sv", "rtl/pdp10/gen/panel_pkg.sv"] + COMMON_PL_RTL + [
+    f"rtl/pdp10/core/pdp10_{name}.sv" for name in ("panel", "cells", "regs", "pl")]
 PANEL_RTL = ["rtl/pdp10/gen/panel_pkg.sv", "rtl/common/panel/panel_video.sv", "rtl/common/panel/panel_tmds.sv", "rtl/common/panel/panel_dvi.sv",
              "rtl/common/panel/panel_lamps.sv", "tb/common/panel/panel_sim.sv"]
 COSIM = ROOT / "emu/target/release/ks10-cosim"
@@ -75,8 +79,8 @@ COSIM_SEEDS = (1, 2, 3)
 # 501: stops from outside
 KB11_SEEDS = (1, 101, 201, 301, 401, 501, 2, 102, 202, 351, 502, 3, 103, 203)
 KB11_RTL = [f"rtl/pdp11/core/kb11_{name}.sv" for name in ("pkg", "decode", "split", "alu", "queue", "eis", "fpu", "fetch", "dcache", "banks", "core")]
-KB11_PL_RTL = KB11_RTL + ["rtl/pdp11/gen/regmap_pkg.sv", "rtl/pdp11/gen/panel_pkg.sv", "rtl/common/unibus/unibus_cells.sv",
-                          "rtl/common/panel/panel_lamps.sv"] + [f"rtl/pdp11/core/kb11_{name}.sv" for name in ("panel", "mem", "link", "regs", "pl")]
+KB11_PL_RTL = KB11_RTL + ["rtl/pdp11/gen/regmap_pkg.sv", "rtl/pdp11/gen/panel_pkg.sv"] + COMMON_PL_RTL + [
+    f"rtl/pdp11/core/kb11_{name}.sv" for name in ("panel", "mem", "forget", "regs", "pl")]
 KB11_COSIM = ROOT / "emu/target/release/kb11-cosim"
 KB11_MCA = ROOT / "emu/target/release/kb11-mca"
 KB11_TOOLS = ROOT / "build/pdp11-gcc/bin"
@@ -160,31 +164,24 @@ def driver_test(package, name, env):
     return "survived"
 
 
-def test_regs_mutant(text, workdir, module="rtl/pdp10/core/pdp10_regs"):
-    """As test_panel_mutant, for the registers of the core and the signals of the panel: the proof of the registers, then the
-    driver of the PS with short programs."""
+def test_pdp10_pl_mutant(source, text, workdir):
+    """As test_panel_mutant, for the parts of the PDP-10 core that the PS uses: the driver of the PS with short programs."""
     tree = Path(workdir)
-    for rel in PL_RTL + ["tb/common/pl/tb_pl.cpp", "tb/common/pl/axi_memory.h", "tb/pdp10/gen/regmap.h", "tb/pdp10/core/pdp10_regs.sby",
-                         "tb/pdp10/core/pdp10_regs_formal.sv"]:
+    for rel in PL_RTL + ["tb/common/pl/tb_pl.cpp", "tb/common/pl/axi_memory.h", "tb/pdp10/gen/regmap.h"]:
         (tree / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / rel, tree / rel)
-    (tree / f"{module}.sv").write_text(text)
+    (tree / source).write_text(text)
     rc, out = run(["nice", "-n", "19", "verilator", "--cc", "--exe", "--build", "-j", "2", "-Wno-fatal", "--assert",
-                   "--top-module", "pdp10_pl", "--prefix", "Vpl", "-Mdir", "obj", "-o", "../tb_pl", "-CFLAGS", "-O1", "-CFLAGS", "-std=c++17",
+                   "--top-module", "pdp10_pl", "--prefix", "Vpl", "-Mdir", "obj_pl10", "-o", "../tb_pl10", "-CFLAGS", "-O1", "-CFLAGS", "-std=c++17",
                    "-CFLAGS", "-DBEATS=8", "-CFLAGS", f"-I{tree}/tb/pdp10/gen", "-CFLAGS", f"-I{tree}/tb/common/pl"] + PL_RTL
                   + ["tb/common/pl/tb_pl.cpp"], tree, 600)
     if rc != 0:
         return "invalid: does not compile"
-    rc, out = run(["nice", "-n", "19", "sby", "-f", "-d", "formal", "pdp10_regs.sby", "prove"], tree / "tb/pdp10/core", 600)
-    if rc is not None and rc != 0:
-        return "killed: formal" if "failed assertion" in out else "invalid: formal tools fail"
-    return driver_test("ks10-core-pl", "small", {"KS10_PL_MODEL": f"{tree}/tb_pl"})
+    return driver_test("ks10-core-pl", "small", {"KS10_PL_MODEL": f"{tree}/tb_pl10"})
 
 
 def test_core_mutant(module, text, workdir):
     """As test_panel_mutant, for a module of rtl/pdp10/core."""
-    if module == "pdp10_regs":
-        return test_regs_mutant(text, workdir)
     tree = Path(workdir)
     for rel in CORE_RTL + ["tb/pdp10/core/tb_core.cpp", "tb/common/pl/axi_memory.h"]:
         (tree / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -262,18 +259,32 @@ def test_kb11_pl_mutant(source, text, workdir):
 
 
 def test_proof(source, sby, text, workdir):
-    """The proof of a module that has one. Only the unbounded part: it also fails if it cannot decide."""
+    """The proof of a module that has one, with the files that it names. Only the unbounded part: it also fails if it cannot
+    decide."""
+    home = (ROOT / sby).parent
+    # The sections of the file: the lines after their names.
+    parts = re.split(r"^\[(\w+)\]\n", (ROOT / sby).read_text(), flags=re.M)
+    section = {name: [line.split() for line in lines.splitlines() if line] for name, lines in zip(parts[1::2], parts[2::2])}
+    tasks = [line[0] for line in section["tasks"] if line[0].startswith("prove")]
+    files = [(home / line[-1]).resolve().relative_to(ROOT) for line in section["files"]]
     tree = Path(workdir)
-    for rel in [source, "rtl/pdp11/gen/regmap_pkg.sv", sby, sby.replace(".sby", "_formal.sv")]:
+    for rel in [*map(str, files), sby]:
         (tree / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / rel, tree / rel)
     (tree / source).write_text(text)
-    rc, _ = run(["nice", "-n", "19", "sby", "-f", "-d", "formal", Path(sby).name, "prove"], (tree / sby).parent, 600)
-    return "survived" if rc == 0 else "killed: proof"
+    for task in tasks:
+        rc, _ = run(["nice", "-n", "19", "sby", "-f", "-d", f"formal_{task}", Path(sby).name, task], (tree / sby).parent, 600)
+        if rc != 0:
+            return "killed: proof" if rc is not None else "killed: proof timeout"
+    return "survived"
 
 
-KB11_PL_ONLY = ("kb11_mem", "kb11_link", "kb11_regs", "kb11_panel")
-PROOFS = {"unibus_cells": "tb/common/unibus/unibus_cells.sby", "kb11_link": "tb/pdp11/core/kb11_link.sby"}
+# The parts that only the PS uses.
+PDP10_PL_ONLY = ("pdp10_regs", "pdp10_cells", "pdp10_panel")
+KB11_PL_ONLY = ("kb11_mem", "kb11_forget", "kb11_regs", "kb11_panel")
+REGS_PROOF = "tb/pdp10/core/pdp10_regs.sby"
+PROOFS = {"unibus_cells": "tb/common/unibus/unibus_cells.sby", "pl_link": "tb/common/pl/pl_link.sby", "pl_port": REGS_PROOF,
+          "kb11_forget": "tb/pdp11/core/kb11_forget.sby", "pdp10_regs": REGS_PROOF, "pdp10_cells": REGS_PROOF}
 
 
 def main(argv=None):
@@ -285,7 +296,7 @@ def main(argv=None):
     ap.add_argument("--match", help="mutate only the lines whose code matches this regular expression")
     args = ap.parse_args(argv)
 
-    parts = {"core": "rtl/pdp10/core", "kb11": "rtl/pdp11/core", "unibus": "rtl/common/unibus", "panel": "rtl/common/panel"}
+    parts = {"core": "rtl/pdp10/core", "kb11": "rtl/pdp11/core", "unibus": "rtl/common/unibus", "pl": "rtl/common/pl", "panel": "rtl/common/panel"}
     part = next((p for p, d in parts.items() if (ROOT / d / f"{args.module}.sv").exists()), "panel")
     src = ROOT / parts[part] / f"{args.module}.sv"
     if not src.exists():
@@ -296,30 +307,37 @@ def main(argv=None):
     rng = random.Random(args.seed)
     chosen = rng.sample(cands, min(args.count, len(cands)))
     where = f" in lines that match {args.match!r}" if args.match else ""
-    if args.module in ("pdp10_regs", "pdp10_panel"):
-        tests = "emu/pdp10/ks10-core-pl/tests/small.rs; formal yes"
+    small10, small11 = "emu/pdp10/ks10-core-pl/tests/small.rs", "emu/pdp11/kb11-core-pl/tests/small.rs"
+    shared = part in ("unibus", "pl")
+    if args.module in PDP10_PL_ONLY:
+        tests = small10
     elif part == "panel":
-        tests = "emu/pdp10/ks10-panel/tests/pl.rs; formal no"
-    elif part == "unibus" or args.module in KB11_PL_ONLY:
-        tests = f"emu/pdp11/kb11-core-pl/tests/small.rs; formal {'yes' if args.module in PROOFS else 'no'}"
+        tests = "emu/pdp10/ks10-panel/tests/pl.rs"
+    elif shared:
+        tests = f"{small10}, {small11}"
+    elif args.module in KB11_PL_ONLY:
+        tests = small11
     elif part == "kb11":
         clocks = "the clocks" if KB11_TOOLS.is_dir() else "the clocks SKIPPED (make gcc-pdp11)"
-        tests = f"cosim seeds {KB11_SEEDS}, {clocks}, emu/pdp11/kb11-core-pl/tests/small.rs; formal no"
+        tests = f"cosim seeds {KB11_SEEDS}, {clocks}, {small11}"
     else:
-        tests = f"cosim seeds {COSIM_SEEDS}; formal no"
+        tests = f"cosim seeds {COSIM_SEEDS}"
+    tests += f"; formal {'yes' if args.module in PROOFS else 'no'}"
     print(f"{args.module}: {len(cands)} possible mutants{where}, testing {len(chosen)} "
           f"(seed {args.seed}; {tests})")
 
     def test(mtext):
         with tempfile.TemporaryDirectory(prefix="mutant-") as d:
-            if args.module == "pdp10_panel":
-                return test_regs_mutant(mtext, d, "rtl/pdp10/core/pdp10_panel")
             source = f"{parts[part]}/{args.module}.sv"
             if args.module in PROOFS:
                 result = test_proof(source, PROOFS[args.module], mtext, d)
                 if result != "survived":
                     return result
-            if part == "unibus" or args.module in KB11_PL_ONLY:
+            if shared or args.module in PDP10_PL_ONLY:
+                result = test_pdp10_pl_mutant(source, mtext, d)
+                if result != "survived" or not shared:
+                    return result
+            if shared or args.module in KB11_PL_ONLY:
                 return test_kb11_pl_mutant(source, mtext, d)
             if part == "kb11":
                 result = test_kb11_mutant(args.module, mtext, d)

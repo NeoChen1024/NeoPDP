@@ -1,0 +1,32 @@
+# Proof of the start and the stop of a core (tb/common/pl/pl_link_formal.sv), with the commands and the
+# states of each register map:
+#   prove: each RUN gives one run, and the PS sees its end and its reason; a stop is never lost and
+#     never goes into the next run; the limit and the requests for an interrupt do not change in a
+#     run; a RESET ends each run (unbounded)
+#   cover: the properties are not empty
+[tasks]
+prove_pdp10 prove pdp10
+prove_pdp11 prove pdp11
+cover pdp11
+
+[options]
+prove: mode prove
+prove: depth 8
+cover: mode cover
+cover: depth 30
+
+[engines]
+smtbmc
+
+[script]
+pdp10: read_verilog -sv -formal regmap_pdp10.sv
+pdp11: read_verilog -sv -formal regmap_pdp11.sv
+read_verilog -sv -formal pl_link.sv
+read_verilog -sv -formal pl_link_formal.sv
+prep -top pl_link_formal
+
+[files]
+regmap_pdp10.sv ../../../rtl/pdp10/gen/regmap_pkg.sv
+regmap_pdp11.sv ../../../rtl/pdp11/gen/regmap_pkg.sv
+../../../rtl/common/pl/pl_link.sv
+pl_link_formal.sv

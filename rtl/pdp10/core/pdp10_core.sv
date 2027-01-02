@@ -13,7 +13,8 @@
 // - At an instruction that the logic does not have, at `run` 0, and after
 //   `limit` instructions, the core stops before the instruction with an empty
 //   pipeline. The PS then reads and writes the state through `st_*`.
-// - An I/O instruction waits in X until the PS gives its word.
+// - An I/O instruction is alone in the pipeline, and waits in X for its word. If `run` goes to 0
+//   before the word is there, this instruction is the last one.
 //
 // The memory ports: `*_en` starts an access at the clock edge. `*_ok` is 1
 // when the word of the last access is on `*_d`; both stay until the next
@@ -37,9 +38,11 @@ module pdp10_core
     input  logic run,
     output logic stopped,
     output logic stop_instr,  // the stop is for the instruction at the PC
-    // The core stops when `done` is `limit`. `limit` changes only while the core
-    // is stopped or waits for the PS, and is not below `done`.
+    output logic stop_irq,    // or for an interrupt of a device before it
+    // The core stops when `done` is `limit`. `limit` and `bus`, the requests of the devices,
+    // change only while the core is stopped.
     input  logic [31:0] limit,
+    input  logic [ 6:0] bus,
     output logic [31:0] done,   // the instructions since the start
     // What the core wrote since the start: each AC block, the executive state.
     output logic [ 8:0] dirty,
@@ -87,9 +90,8 @@ module pdp10_core
     input  logic  wm_ok,
     input  logic [11:0] mem_pages,  // the size of the memory, in pages of 512 words
 
-    // An I/O instruction. The request stays until `io_done`. The PS can write
-    // ST_BUS and `limit` before it. `io_bad`: no device answers.
-    input  logic        idle,      // the bridge has no work
+    // An I/O instruction. The request stays until `io_done`. `io_bad`: the PS does the
+    // instruction.
     output logic        io_req,
     output logic        io_write,
     output logic        io_byte,
@@ -210,6 +212,7 @@ module pdp10_core
   assign view.pi_requested = sys_pi[24:18];
   assign {view.pi_progress, view.pi_on, view.pi_active} = sys_pi[14:0];
   assign view.block = block;
+  assign view.bus = bus;
   assign view.paging = paging;
   pdp10_sys sys (
       .clk(clk),
@@ -224,7 +227,7 @@ module pdp10_core
       .word_1(x_t),
       .word_0(x_t_1),
       .level(ev_n),
-      .st_we((stopped || io_req) && st_we && st_a[7]),
+      .st_we(stopped && st_we && st_a[7]),
       .st_a(st_a[3:0]),
       .st_d(st_d),
       .st_q(st_sys),
@@ -238,7 +241,7 @@ module pdp10_core
       .upt(upt),
       .apr_word(sys_apr),
       .pi_word(sys_pi),
-      .bus(view.bus),
+      .bus(bus),
       .irq(irq),
       .irq_ps(irq_ps),
       .irq_n(irq_n)
@@ -691,12 +694,16 @@ module pdp10_core
     if (d_stop) ps_next <= 1'b0;
     if (start) running <= 1'b1;
     else if (d_stop) running <= 1'b0;
-    if (d_stop) stop_instr <= d_run || ps_next;
+    // A request of the PS to stop comes first.
+    if (d_stop) begin
+      stop_irq <= d_run && !ps_next && d_irq;
+      stop_instr <= ps_next || d_run && !d_irq;
+    end
     if (rst) begin
       f_valid <= 1'b0;
       ir_valid <= 1'b0;
       running <= 1'b0;
-      stop_instr <= 1'b0;
+      {stop_instr, stop_irq} <= '0;
       hold <= 1'b0;
       step <= '0;
       ev <= EV_NONE;
@@ -1097,9 +1104,8 @@ module pdp10_core
   assign d_store = x_wait && x_u.c.wr_e;
   assign d_a     = x_wait ? x_ad.pa : r_rd_a;
 
-  // The I/O instruction is alone. The bridge has no work, so the PS can read the
-  // memory.
-  assign io_req   = x_wait && x_io && idle;
+  // The I/O instruction is alone.
+  assign io_req   = x_wait && x_io;
   assign io_write = !x_u.c.wr_ac;
   assign io_byte  = x_u.c.io_byte;
   assign io_a     = x_u.c.rd_e ? x_b[21:0] : {2'd0, !x_u.c.when_[0], 1'b1, x_b[17:0]};

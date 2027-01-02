@@ -47,7 +47,7 @@ The PS maps guest DDR3 memory uncached so PS and PL remain coherent without cach
 | Shared specs | `spec/common/` | Shared Unibus register layouts (`unibus.toml`) and register-map / front-panel generators |
 | Instruction table | `spec/pdp10/instructions.toml` | Single ISA definition generating decoders, tables, and [`instructions.md`](instructions.md) |
 | Device register table | `spec/pdp10/devices.toml` | Single KS10 I/O register definition generating Rust constants and [`devices.md`](devices.md) |
-| Register map | `spec/pdp10/regmap.toml` | Single PS/PL register interface definition (`Block core`, version 3) for the pipelined core and front panel ([`regmap.md`](regmap.md)) |
+| Register map | `spec/pdp10/regmap.toml` | Single PS/PL register interface definition (`Block core`, version 4) for the pipelined core and front panel ([`regmap.md`](regmap.md)) |
 | Checkpoint state | `spec/pdp10/state.toml` | Processor state schema for checkpoints ([`state.md`](state.md), [`checkpoint.md`](checkpoint.md)) |
 | ECC check bits | `spec/pdp10/ecc.toml` | KS10 memory controller check-bit generator for Rust and SystemVerilog ([`memory-word.md`](memory-word.md)) |
 | Implementation differences | `spec/pdp10/impldef.toml` | Implementation-defined cases and differential test masks ([`impldef.md`](impldef.md)) |

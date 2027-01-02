@@ -12,6 +12,7 @@
 //! `KS10_PL_GRAIN` instructions.
 
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 
 use ks10_core_pl::Machine;
 use ks10_core_pl::machine::Counts;
@@ -19,6 +20,8 @@ use ks10_core_soft::Machine as Soft;
 use ks10_machine::boot;
 use ks10_machine::console::Script;
 
+/// No other thread ends a run.
+static NEVER: AtomicBool = AtomicBool::new(false);
 /// More instructions than the work has.
 const LIMIT: u64 = 1_000_000_000;
 
@@ -126,13 +129,13 @@ fn part(model: &Path, disk: &Path, k: usize, from: u64, to: u64) -> (Counts, u64
             break;
         }
         let limit = next(&mut b, &mut sb, to.min(check));
-        b.step_idle(limit)
+        b.step_idle(limit, &NEVER)
             .unwrap_or_else(|e| panic!("part {k}: {e:?} at {}", b.count));
         go_to(&mut a, &mut sa, b.count);
         assert_eq!(a.count, b.count);
     }
     assert!(a.mem.data() == b.mem.data(), "part {k}: the memory");
-    let (clocks, _) = b.clocks();
+    let clocks = b.clocks();
     println!("part {k}: equal from {from} to {to}, {:?}", b.counts);
     (b.counts, clocks)
 }
@@ -161,8 +164,9 @@ fn the_same_state_at_the_same_count() {
     let logic = sum(|c| c.logic);
     let clocks: u64 = results.iter().map(|r| r.1).sum();
     println!(
-        "the boot, the login and MIDAS: {logic} instructions and events in the logic, {} I/O instructions, {} steps on the PS, {} starts, {:.3} clocks for each one in the logic",
-        sum(|c| c.io),
+        "the boot, the login and MIDAS: {logic} instructions and events in the logic, {} accesses to devices, {} stops for them, {} steps on the PS, {} starts, {:.3} clocks for each one in the logic",
+        sum(|c| c.posted),
+        sum(|c| c.works),
         sum(|c| c.on_the_ps),
         sum(|c| c.starts),
         clocks as f64 / logic as f64

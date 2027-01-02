@@ -678,7 +678,7 @@ impl Machine {
 
     /// The device time of the devices of `ks10-machine`, in ns:
     /// [`INSTRUCTION_NS`] for each instruction.
-    pub(crate) fn now_ns(&self) -> u64 {
+    pub fn now_ns(&self) -> u64 {
         self.count.wrapping_mul(INSTRUCTION_NS)
     }
 

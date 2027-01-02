@@ -11,7 +11,7 @@ module pdp10_regs_formal (
   (* anyseq *) logic [31:0] s_wdata;
   (* anyseq *) logic [3:0] s_arlen;
   (* anyseq *) logic s_awvalid, s_wlast, s_wvalid, s_bready, s_arvalid, s_rready;
-  (* anyseq *) logic idle, stop_now, stop_instr, io_req, io_write, io_byte, rec_valid, bus_error;
+  (* anyseq *) logic idle, stop_now, stop_instr, stop_irq, io_starts, io_write, io_byte, rec_valid, bus_error;
   (* anyseq *) logic [31:0] done;
   (* anyseq *) logic [8:0] dirty;
   (* anyseq *) logic [30:0] pc_word;
@@ -21,7 +21,8 @@ module pdp10_regs_formal (
   logic s_awready, s_wready, s_bvalid, s_arready, s_rvalid, s_rlast, irq;
   logic [11:0] s_bid, s_rid;
   logic [31:0] s_rdata, limit, base;
-  logic rst_core, run, start, st_we, clr, io_done, io_bad;
+  logic rst_core, run, start, st_we, clr, io_req, io_done, io_bad;
+  logic [6:0] bus;
   logic [7:0] st_a;
   pdp10_pkg::word_t st_d, st_q, io_word;
   logic [11:0] mem_pages;
@@ -33,6 +34,12 @@ module pdp10_regs_formal (
   logic running, stopped;
   always_ff @(posedge clk) running <= !rst && !rst_core && (start || running && !stop_now);
   assign stopped = !running && idle && !clr;
+  // An I/O instruction: the request stays until its answer, and the core does not stop in it.
+  always_ff @(posedge clk) io_req <= !rst && !rst_core && running && (io_req ? !io_done : io_starts && !stop_now);
+  always_comb if (io_req) assume (!stop_now);
+  logic io_old;
+  always_ff @(posedge clk) io_old <= io_req && !io_done;
+  always_ff @(posedge clk) if (io_old) assume ($stable(io_write) && $stable(io_byte) && $stable(io_a) && $stable(io_d));
   // One word of the state.
   (* anyconst *) logic [7:0] k;
   (* anyconst *) pdp10_pkg::word_t v;
@@ -46,7 +53,7 @@ module pdp10_regs_formal (
   always_ff @(posedge clk) lamp_q <= lamp_a == lamp_n ? lamp_v : lamp_other;
 
   logic [1:0] f_state;  // 0 halted, 1 starts, 2 runs
-  logic f_clears;
+  logic f_forgets;
   logic [19:0] f_wa, f_ra;
   logic [3:0] f_left;
   pdp10_regs dut (.*);
@@ -108,19 +115,19 @@ module pdp10_regs_formal (
     if (rst) writes <= 1'b0;
     else if (s_awvalid && s_awready) writes <= 1'b1;
     else if (s_bvalid && s_bready) writes <= 1'b0;
-  logic clears;  // a CLEAR that the bridge did not get yet
+  logic clears;  // a FORGET that the bridge did not get yet
   logic takes;
-  assign takes = s_wvalid && s_wready && f_wa == CLEAR_OFFSET[19:0] && f_state == 2'd0;
+  assign takes = s_wvalid && s_wready && f_wa == FORGET_OFFSET[19:0] && f_state == 2'd0;
   always_ff @(posedge clk) clears <= !rst && (takes || clears && !clr);
   always_comb
     if (!init && !rst) begin
       assert (s_awready == !writes);
-      // The bridge gets each CLEAR, one time, while it has no work, and before the
-      // answer to the write.
+      // The bridge gets each FORGET, one time, while it has no work, and before the next
+      // write of any register.
       if (clr) assert (clears && !running);
-      if (s_bvalid) assert (!clears || clr);
-      assert (f_clears == (clears && !clr));
-      if (f_clears) assert (f_state == 2'd0 && writes && !running);
+      if (s_wready) assert (!clears || clr);
+      assert (f_forgets == (clears && !clr));
+      if (f_forgets) assert (f_state == 2'd0 && !running);
       // The start waits for the bridge.
       if (start) assert (stopped && !clears);
       if (f_state == 2'd2 || running) assert (!clr);
@@ -128,19 +135,23 @@ module pdp10_regs_formal (
     end
   always_ff @(posedge clk)
     if (!init && !$past(rst) && !rst) begin
-      // The limit and the memory do not change while the core runs, except that
-      // the limit can change while it waits for the PS.
-      if (running && $past(running) && !$past(io_req)) assert ($stable(limit));
-      if (running && $past(running)) assert ($stable(base) && $stable(mem_pages));
-      if (io_done) assert ($past(io_req && running || io_req && f_state == 2'd2));
-      // One answer for one request.
-      if ($past(io_done)) assert (!io_done || $past(io_req));
+      // The limit, the requests, the memory and the state do not change while the core runs.
+      if (running && $past(running)) assert ($stable(limit) && $stable(bus) && $stable(base) && $stable(mem_pages));
+      if (running) assert (!st_we);
+      // One answer for one request, after at most two clocks.
+      if (io_done) assert (io_req);
+      if (io_req && $past(io_req, 2) && $past(io_req)) assert (io_done || $past(io_done) || $past(io_done, 2));
+      // An instruction whose register has no cell is for the PS.
+      if (io_done && !((io_a[21:18] == 4'd1 || io_a[21:18] == 4'd3) && io_a[17:13] == 5'h1F)) assert (io_bad);
+      // A register has 16 bits, and a byte 8.
+      if (io_done && !io_bad && !io_write) assert (io_word[35:16] == 0 && (!io_byte || io_word[15:8] == 0));
     end
 
   always_ff @(posedge clk)
     if (!rst) begin
       cover (start && $past(clr, 3));
       cover (io_done && io_bad);
+      cover (io_done && !io_bad && !run);
       cover (s_rvalid && s_rready && s_rlast && $past(s_rvalid && s_rready, 3));
     end
 endmodule

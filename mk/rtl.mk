@@ -7,9 +7,11 @@ CORE_RTL = $(addprefix rtl/pdp10/, core/pdp10_pkg.sv gen/pdp10_ops_pkg.sv core/p
              core/pdp10_alu.sv core/pdp10_divide.sv core/pdp10_long.sv core/pdp10_float.sv core/pdp10_sys.sv \
              core/pdp10_page.sv core/pdp10_core.sv gen/ks10_ecc_pkg.sv core/pdp10_ram.sv core/pdp10_mem.sv \
              core/pdp10_cpu.sv)
+# The parts of the registers of a core that know no machine. They need the regmap_pkg.sv of one.
+PL_RTL = $(addprefix rtl/common/, pl/pl_port.sv pl/pl_link.sv pl/pl_trace.sv unibus/unibus_cells.sv panel/panel_lamps.sv)
 # Its registers and the lamps, for the PS.
-CORE_PL_RTL = rtl/pdp10/gen/regmap_pkg.sv rtl/pdp10/gen/panel_pkg.sv rtl/pdp10/core/pdp10_panel.sv \
-              rtl/common/panel/panel_lamps.sv rtl/pdp10/core/pdp10_regs.sv rtl/pdp10/core/pdp10_pl.sv
+CORE_PL_RTL = rtl/pdp10/gen/regmap_pkg.sv rtl/pdp10/gen/panel_pkg.sv $(PL_RTL) rtl/pdp10/core/pdp10_panel.sv \
+              rtl/pdp10/core/pdp10_cells.sv rtl/pdp10/core/pdp10_regs.sv rtl/pdp10/core/pdp10_pl.sv
 # The picture of a front panel, without the cells of the FPGA. It also needs the
 # panel_pkg.sv of a machine.
 PANEL_RTL = $(addprefix rtl/common/panel/, panel_video.sv panel_tmds.sv panel_dvi.sv)
@@ -17,9 +19,8 @@ PANEL_RTL = $(addprefix rtl/common/panel/, panel_video.sv panel_tmds.sv panel_dv
 KB11_RTL = $(addprefix rtl/pdp11/core/, kb11_pkg.sv kb11_decode.sv kb11_split.sv kb11_alu.sv kb11_queue.sv kb11_eis.sv kb11_fpu.sv kb11_fetch.sv kb11_dcache.sv kb11_banks.sv \
              kb11_core.sv)
 # Its registers, its memory and the lamps, for the PS.
-KB11_PL_RTL = rtl/pdp11/gen/regmap_pkg.sv rtl/pdp11/gen/panel_pkg.sv rtl/common/unibus/unibus_cells.sv \
-              rtl/common/panel/panel_lamps.sv \
-              $(addprefix rtl/pdp11/core/, kb11_panel.sv kb11_mem.sv kb11_link.sv kb11_regs.sv kb11_pl.sv)
+KB11_PL_RTL = rtl/pdp11/gen/regmap_pkg.sv rtl/pdp11/gen/panel_pkg.sv $(PL_RTL) \
+              $(addprefix rtl/pdp11/core/, kb11_panel.sv kb11_mem.sv kb11_forget.sv kb11_regs.sv kb11_pl.sv)
 
 .PHONY: check-rtl
 check-rtl:
@@ -152,7 +153,7 @@ cosim-panel: $(TB_PANEL_PDP10) $(TB_PANEL_PDP11) ## The picture of the front pan
 # SymbiYosys tasks, each with a limit of 600 s (the timeout option of the .sby file).
 # A timeout is not a pass. All modules run; the exit status is 1 if a task of any
 # module did not pass.
-FORMAL_MODULES = pdp10_mem pdp10_regs unibus_cells kb11_link
+FORMAL_MODULES = pdp10_mem pdp10_regs unibus_cells pl_link kb11_forget
 .PHONY: formal
 formal: ## The proofs of the files <MODULE>.sby in tb/, or all
 	@mkdir -p $(OUT)/formal

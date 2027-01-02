@@ -5,14 +5,16 @@ module unibus_cells_formal (
     input logic clk,
     input logic reset
 );
-  localparam int AT = 3, POSTS = 4;
+  localparam int AT = 3, POSTS = 4, WIDTH = 18;
   (* anyseq *) logic halted, valid, write, set, posted_next;
   (* anyseq *) logic [AT-1:0] at, set_at;
-  (* anyseq *) logic [15:0] data, set_word;
+  (* anyseq *) logic [WIDTH-1:0] data;
+  (* anyseq *) logic [15:0] set_word;
   (* anyseq *) logic [1:0] bytes;
   (* anyseq *) logic [3:0] set_marks;
   logic done, error, stop, posted, posted_more;
-  logic [15:0] word, posted_word;
+  logic [15:0] word;
+  logic [WIDTH-1:0] posted_word;
   logic [AT-1:0] posted_at;
   logic [1:0] posted_bytes;
   logic [1:0] f_state, f_first, f_next, f_place;
@@ -20,8 +22,8 @@ module unibus_cells_formal (
   logic [2:0] f_count;
   logic [19:0] f_read, f_cell;
   logic [AT-1:0] f_k;
-  logic [AT+17:0] f_post;
-  unibus_cells #(.PLACES(1 << AT), .POSTS(POSTS)) dut (.*);
+  logic [AT+WIDTH+1:0] f_post;
+  unibus_cells #(.PLACES(1 << AT), .WIDTH(WIDTH), .POSTS(POSTS)) dut (.*);
 
   logic init = 1'b1;
   always_ff @(posedge clk) init <= 1'b0;
@@ -93,7 +95,7 @@ module unibus_cells_formal (
   logic [2:0] ahead;  // the accesses before the picked one
   logic picked;
   logic [AT-1:0] p_at;
-  logic [15:0] p_data;
+  logic [WIDTH-1:0] p_data;
   logic [1:0] p_bytes;
   logic [2:0] count_next;
   assign count_next = count - 3'(posted_next) + 3'(f_puts);

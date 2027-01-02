@@ -190,7 +190,7 @@ Board numbers are at 100 MHz on a PYNQ-Z2; PC reference numbers are `--cpu soft`
   [4.5 MIPS](https://bitsavers.trailing-edge.com/pdf/foonly/Foonly_Product_Overview.pdf) for their ECL F1.
 * Boots ITS to login in ~5 seconds on the board (`--pace fast`), and rebuilds ITS from source in 33 minutes on the
   board (22 minutes on the PC).
-* Resource usage (core + HDMI front panel): ~12,000 LUTs, 48 block RAMs, and 18 DSP blocks on the Zynq-7020.
+* Resource usage (core + HDMI front panel): ~12,000 LUTs, 53 block RAMs, and 18 DSP blocks on the Zynq-7020.
 
 ### NeoKB11
 

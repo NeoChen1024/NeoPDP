@@ -717,6 +717,7 @@ dependencies = [
  "kb11-machine",
  "kb11-panel",
  "plio",
+ "unibus-devices",
 ]
 
 [[package]]
@@ -797,6 +798,7 @@ dependencies = [
  "ks10-panel",
  "pdp10",
  "plio",
+ "unibus-devices",
 ]
 
 [[package]]

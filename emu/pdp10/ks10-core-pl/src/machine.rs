@@ -10,17 +10,18 @@
 
 use std::ops::{Deref, DerefMut};
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use ks10_core_soft::Stop;
 use ks10_core_soft::io;
 use ks10_core_soft::machine::OneProc;
-use ks10_machine::debug::IoCycle;
+use ks10_machine::devregs::MARKS;
 use pdp10::W36;
 use plio::core::Core;
-use plio::mmio::barrier;
-use plio::place::{self, Place};
+use plio::place::{Place, on_board, on_model};
+use unibus_devices::cells::{Cell, Shadow, byte_mask};
 
+use crate::cells::{address, maps, place};
 use crate::place::{DESIGN, Mapped};
 use crate::regmap::core as map;
 use crate::state::{self, State};
@@ -54,8 +55,10 @@ pub struct Counts {
     pub starts: u64,
     /// The instructions, interrupts and traps in the logic.
     pub logic: u64,
-    /// The I/O instructions that waited for the PS.
-    pub io: u64,
+    /// The accesses to registers that the devices got after a run.
+    pub posted: u64,
+    /// The runs that ended because a device had to work after such an access.
+    pub works: u64,
     /// The instructions and events that the logic does not have.
     pub on_the_ps: u64,
 }
@@ -71,29 +74,25 @@ const LINES: u32 = 1024;
 /// The driver sees the idle loop only at a stop, and most work that ends it is
 /// short, for example a tick of the clock. Each next start has twice the number.
 const FIRST: u64 = 256;
-/// The most clocks of one command to a model.
-const CLOCKS: u64 = 1 << 20;
-/// The clocks in which an I/O instruction waited.
-const IO_CLOCKS: [plio::Reg; 2] = [map::IO_CLOCKS_LO, map::IO_CLOCKS_HI];
-/// The time of one clock of the core.
-const CLOCK_NS: u64 = 10;
+/// For a run that no other thread ends.
+static NEVER: AtomicBool = AtomicBool::new(false);
+const _: () =
+    assert!(map::cells::READ.mask() == Cell::READ && map::cells::POST.mask() == Cell::POST);
+const _: () = assert!(map::cells::READ_STOPS.mask() == Cell::READ_STOPS);
+const _: () = assert!(map::cells::POST_STOPS.mask() == Cell::POST_STOPS);
 
 pub struct Machine {
     m: ks10_core_soft::Machine,
-    pl: Core,
+    pub core: Core,
     known: State,
     stale: u32,
     /// The page table of the core can have old entries.
     sweep: bool,
     /// APR flags that a device set while the core has the APR.
     apr: u8,
+    /// The words of CELLS for [`MARKS`].
+    cells: Shadow<{ MARKS.len() }>,
     pub counts: Counts,
-    /// The clocks without a new instruction after which the core must stop: the
-    /// instruction has no end. The longest one is a BLT of 256 Ki words, with some
-    /// clocks for each word.
-    pub patience: u64,
-    /// IO_CLOCKS before this machine.
-    io_clocks_before: u64,
     /// The registers PANEL and PANEL_MIPS.
     panel: (u32, u32),
     /// The most instructions of the next start, after the idle loop ([`FIRST`]).
@@ -125,65 +124,63 @@ impl Machine {
     /// The core of the board.
     pub fn on_board() -> Result<Machine, String> {
         let m = ks10_core_soft::Machine::new();
-        let p = place::on_board(&DESIGN, 8 * m.mem.len())?;
+        let p = on_board(&DESIGN, 8 * m.mem.len())?;
         Machine::new(m, p)
     }
 
     /// The Verilator model `program`.
     pub fn on_model(program: &Path) -> Result<Machine, String> {
         let m = ks10_core_soft::Machine::new();
-        let p = place::on_model(&DESIGN, program, 8 * m.mem.len())?;
+        let p = on_model(&DESIGN, program, 8 * m.mem.len())?;
         Machine::new(m, p)
     }
 
     fn new(mut m: ks10_core_soft::Machine, p: Place) -> Result<Machine, String> {
-        let Place {
-            core: mut pl,
-            memory,
-        } = p;
+        let Place { mut core, memory } = p;
         m.mem.move_to(Box::new(Mapped(memory)));
         // Whatever ran before: stop it. The memory is new, and the cache is old.
-        pl.write(map::CTRL, map::ctrl::RESET.mask());
+        core.write(map::CMD, map::cmd::OP.of(map::cmd::op::RESET));
         let mut m = Machine {
             known: State::of(&m),
             m,
-            pl,
+            core,
             stale: 0,
             sweep: true,
             apr: 0,
+            cells: Shadow::default(),
             counts: Counts::default(),
-            patience: 20_000_000,
-            io_clocks_before: 0,
             panel: (0, 0),
             first: u64::MAX,
         };
-        let (stopped, _) = m.wait().map_err(|e| format!("{e:?}"))?;
-        if map::status::STATE.get(stopped) == map::status::state::IO {
-            return Err("the core does not stop".into());
-        }
         m.write(map::IRQ_EN, 1);
         m.write(map::PANEL, 0);
         m.write(map::PANEL_MIPS, 0);
         m.write(map::GUEST_BASE, map::HP_BASE);
         m.write(map::GUEST_PAGES, (m.m.mem.len() / 512) as u32);
-        m.clear(0, LINES);
+        m.core.forget(0, LINES);
+        for n in 0..map::CELLS.depth {
+            m.core.write32(map::CELLS.offset + 4 * n, 0);
+        }
+        for address in maps() {
+            m.write_cell(address, Cell::POST);
+        }
+        m.m.io.touch_all();
         for (k, w) in m.known.clone().words().enumerate() {
             m.write_state(k, w);
         }
         m.m.mem.take_lines();
-        m.pl.restart_clocks();
-        m.io_clocks_before = m.pl.counter(IO_CLOCKS);
-        m.pl.check()?;
+        m.core.restart_clocks();
+        m.core.check()?;
         Ok(m)
     }
 
     // ------------------------------------------------------- the registers
     fn read(&mut self, r: plio::Reg) -> u32 {
-        self.pl.read(r)
+        self.core.read(r)
     }
 
     fn write(&mut self, r: plio::Reg, v: u32) {
-        self.pl.write(r, v);
+        self.core.write(r, v);
     }
 
     fn write_state(&mut self, k: usize, w: W36) {
@@ -191,76 +188,17 @@ impl Machine {
         if hi != 0 {
             self.write(map::WORD_HI, hi);
         }
-        self.pl.write32(map::STATE.offset + 8 * k, w.get() as u32);
-    }
-
-    /// Clear `n` lines of the cache from `line` on.
-    fn clear(&mut self, line: u32, n: u32) {
-        let v = line << map::clear::LINE.lsb | n << map::clear::LINES.lsb;
-        self.write(map::CLEAR, v);
+        self.core.write32(map::STATE.offset + 8 * k, w.get() as u32);
     }
 
     /// Read the words of the state from `k` on into `known`.
     fn read_state(&mut self, k: usize, n: usize) {
         let mut v = [0; 32];
         let v = &mut v[..2 * n];
-        self.pl.read_many(map::STATE.offset + 8 * k, v);
+        self.core.read_many(map::STATE.offset + 8 * k, v);
         for (j, w) in v.as_chunks::<2>().0.iter().enumerate() {
             let w = u64::from(w[1]) << 32 | u64::from(w[0]);
             self.known.set(k + j, W36::wrap(w));
-        }
-    }
-
-    /// Wait until the core stops or has an I/O instruction. Returns STATUS, and
-    /// true if the core had to stop in an instruction without an end.
-    fn wait(&mut self) -> R<(u32, bool)> {
-        let mut done = None;
-        let mut clocks = 0;
-        let mut since = Instant::now();
-        let mut polls = 0u32;
-        let step = CLOCKS.min(self.patience);
-        loop {
-            let model = self.pl.clock_until_stop(step);
-            let s = match model {
-                Some(s) => s,
-                None => self.read(map::STATUS),
-            };
-            if map::status::BUS_ERROR.get(s) != 0 {
-                return fault("the memory port of the core gave an error");
-            }
-            if map::status::STATE.get(s) != map::status::state::RUNS {
-                if self.m.mem.format_errors() != 0 {
-                    return fault("a word of the guest memory has a format error");
-                }
-                return Ok((s, false));
-            }
-            self.pl.check().map_err(Error::Fault)?;
-            polls = polls.wrapping_add(1);
-            if model.is_none() && !polls.is_multiple_of(4096) {
-                continue;
-            }
-            // An address or an XCT without an end does no instruction.
-            let now = Some(self.read(map::DONE));
-            if now != done {
-                (done, clocks, since) = (now, 0, Instant::now());
-                continue;
-            }
-            clocks = match model {
-                Some(_) => clocks + step,
-                None => since.elapsed().as_nanos() as u64 / CLOCK_NS,
-            };
-            if clocks >= self.patience {
-                self.write(map::CTRL, map::ctrl::STOP.mask());
-                std::thread::sleep(Duration::from_millis(1));
-                let s = match self.pl.clock_until_stop(CLOCKS) {
-                    Some(s) => s,
-                    None => self.read(map::STATUS),
-                };
-                if map::status::STATE.get(s) == map::status::state::RUNS {
-                    return fault("the core does not stop");
-                }
-                return Ok((s, true));
-            }
         }
     }
 
@@ -269,7 +207,7 @@ impl Machine {
     fn sync_sys(&mut self) {
         if self.stale & SYS != 0 {
             self.stale &= !SYS;
-            self.read_state(state::SYS, state::BUS - state::SYS);
+            self.read_state(state::SYS, state::SYS_WORDS);
             self.known.put_sys(&mut self.m);
         }
         self.m.apr.flags |= std::mem::take(&mut self.apr);
@@ -297,8 +235,9 @@ impl Machine {
             }
         }
         self.stale &= !BLOCKS;
-        // The caller can change the page tables in memory.
+        // The caller can change the page tables in memory, and the devices.
         self.sweep = true;
+        self.m.io.touch_all();
     }
 
     /// Show the lamps of the front panel that the PS knows. `v` is the register
@@ -315,30 +254,80 @@ impl Machine {
 
     /// The brightness of the first lamps of the front panel, from 0 to 255.
     pub fn brightness(&mut self, lamps: &mut [u8]) {
-        self.pl.brightness(lamps);
+        self.core.brightness(lamps);
     }
 
     /// Give the core what changed since its last stop.
     fn push(&mut self) {
         let new = State::of(&self.m);
         let old = std::mem::replace(&mut self.known, new);
-        let new: Vec<_> = self.known.words().collect();
-        for (k, (o, n)) in old.words().zip(new).enumerate() {
-            if o != n {
-                self.write_state(k, n);
+        if old != self.known {
+            let new: Vec<_> = self.known.words().collect();
+            for (k, (o, n)) in old.words().zip(new).enumerate() {
+                if o != n {
+                    self.write_state(k, n);
+                }
             }
         }
         if std::mem::take(&mut self.sweep) {
             self.write_state(state::SWEEP, W36::ZERO);
         }
+        self.push_devices();
         let lines = self.m.mem.take_lines();
         if lines.len() >= LINES as usize / 2 {
-            self.clear(0, LINES);
+            self.core.forget(0, LINES);
             return;
         }
         for run in lines.chunk_by(|a, b| a + 1 == *b) {
-            self.clear(run[0], run.len() as u32);
+            self.core.forget(run[0], run.len() as u32);
         }
+    }
+
+    /// The registers of the devices that changed.
+    fn push_devices(&mut self) {
+        let now = self.m.now_ns();
+        for n in self.m.io.take_changed() {
+            let bits = self.m.io.cell(n, now).bits();
+            if self.cells.update(n, bits) {
+                self.write_cell(MARKS[n].address, bits);
+            }
+        }
+    }
+
+    fn write_cell(&mut self, address: u32, bits: u32) {
+        if let Some(place) = place(address) {
+            self.core.write32(map::CELLS.offset + 4 * place, bits);
+        }
+    }
+
+    /// Give the devices the accesses of the run, at the count of its last instruction. Returns true if one of them was
+    /// the reason of the stop.
+    fn take_posted(&mut self, status: u32) -> bool {
+        let mut works = false;
+        let mut more = map::status::POSTED.get(status) != 0;
+        let flags = self.m.apr.flags;
+        while more {
+            let mut two = [0; 2];
+            self.core.read_many(map::POSTED.offset, &mut two);
+            let [v, word] = two;
+            more = map::posted::MORE.get(v) != 0;
+            let a = address(map::posted::PLACE.get(v));
+            let bytes = map::posted::BYTES.get(v);
+            let mask = byte_mask(bytes);
+            let write = (bytes != 0).then_some((word.into(), mask));
+            io::posted(&mut self.m, a, write);
+            works |= match (write, MARKS.iter().position(|m| m.address == a)) {
+                (Some(_), Some(n)) => self.cells.wrote(n, word as u16, mask),
+                // The page RAM of an adapter.
+                (Some(_), None) => false,
+                (None, _) => true,
+            };
+            self.counts.posted += 1;
+        }
+        // The core has the APR.
+        self.apr |= self.m.apr.flags & !flags;
+        self.m.apr.flags = flags;
+        works
     }
 
     // ------------------------------------------------------------- the run
@@ -358,8 +347,10 @@ impl Machine {
     ///
     /// The machine is complete after it only for the count, the console, the
     /// devices, the timer and the memory. [`Machine::sync`] completes it.
-    pub fn step_idle(&mut self, limit: u64) -> R<u64> {
-        self.pl.take_cpu();
+    ///
+    /// It also ends if another thread sets `waiting`.
+    pub fn step_idle(&mut self, limit: u64, waiting: &AtomicBool) -> R<u64> {
+        self.core.take_cpu();
         let mut passes = 0;
         let limit = limit.min(self.m.debug.stop_at.unwrap_or(u64::MAX));
         if self.soft_only() || limit <= self.m.count {
@@ -367,7 +358,7 @@ impl Machine {
             self.counts.on_the_ps += 1;
             return Ok(self.m.step_idle(limit)?);
         }
-        while self.m.count < limit {
+        while self.m.count < limit && !waiting.load(Ordering::Relaxed) {
             let printed = self.m.console.output.len();
             self.sync_pc();
             if self.m.pc.get() < 16 {
@@ -390,7 +381,7 @@ impl Machine {
             if prints || until <= self.m.count {
                 until = self.m.count + 1;
             }
-            self.go(until.min(self.m.count.saturating_add(self.first)))?;
+            self.go(until.min(self.m.count.saturating_add(self.first)), waiting)?;
             self.first = self.first.saturating_mul(2);
             if prints || self.soft_only() {
                 break;
@@ -408,118 +399,70 @@ impl Machine {
 
     /// Do one instruction.
     pub fn step(&mut self) -> R<()> {
-        self.step_idle(self.m.count + 1).map(|_| ())
+        self.step_idle(self.m.count + 1, &NEVER).map(|_| ())
     }
 
     /// Run the core, at most to the count `until`, before which no device has
     /// work. If it stops for the PS, do that instruction too.
-    fn go(&mut self, until: u64) -> R<()> {
+    fn go(&mut self, until: u64, waiting: &AtomicBool) -> R<()> {
         self.push();
         let start = self.m.count;
-        let mut limit = u32::try_from(until - start).unwrap_or(1 << 30).min(1 << 30);
-        self.write(map::LIMIT, limit);
-        barrier();
-        self.write(map::CTRL, map::ctrl::RUN.mask());
+        let limit = (until - start).min(map::cmd::LIMIT.max().into()) as u32;
         self.counts.starts += 1;
-        let (state, endless) = loop {
-            let (s, endless) = self.wait()?;
-            let state = map::status::STATE.get(s);
-            if state != map::status::state::IO {
-                break (state, endless);
-            }
-            self.io(start, &mut limit, s);
-        };
-        barrier();
-        let done = self.read(map::DONE);
-        self.stale |= self.read(map::DIRTY) & (BLOCKS | SYS) | PC;
+        let run = map::cmd::OP.of(map::cmd::op::RUN)
+            | map::cmd::REQUESTS.of(self.m.io.requests().into())
+            | map::cmd::LIMIT.of(limit);
+        let end = self.core.run(run, waiting).map_err(Error::Fault)?;
+        if self.m.mem.format_errors() != 0 {
+            return fault("a word of the guest memory has a format error");
+        }
+        let s = end.status;
+        let done = map::status::DONE.get(s);
+        self.stale |= map::status::BLOCKS.get(s) | map::status::SYS.get(s) << 8 | PC;
         self.m.count = start + u64::from(done);
         self.m.pager.clear_all();
         self.counts.logic += u64::from(done);
-        self.pl.check().map_err(Error::Fault)?;
-        // The core stops at the limit, or before it for the PS.
-        let for_the_ps = state == map::status::state::PS || endless && done < limit;
-        if done > limit || for_the_ps == (done == limit) {
+        let works = self.take_posted(s);
+        self.counts.works += u64::from(works);
+        let state = map::status::STATE.get(s);
+        let early = done < limit;
+        let right = match state {
+            map::status::state::END => !early || works || end.asked || end.endless,
+            _ => early && !works,
+        };
+        if done > limit || !right {
             return fault(format!(
-                "the core stopped after {done} instructions with STATE {state}, the limit is {limit}"
+                "the core stopped after {done} instructions with STATUS {s:08x}, the limit is {limit}"
             ));
         }
-        if for_the_ps {
+        // An instruction without an end goes on for ever, also if the engine asks for a stop before the patience of
+        // the driver is over. Then the PS does it, so that the time of the guest goes on.
+        let stuck = early && (end.endless || end.asked && done == 0);
+        if state != map::status::state::END || stuck && !works {
             self.sync();
             self.counts.on_the_ps += 1;
             self.m.step()?;
+        } else if works {
+            // If the machine has no more work than new requests, the executive state stays in the core.
+            if self.apr != 0 || !self.m.service_requests() {
+                self.m.wake();
+            }
         }
         Ok(())
-    }
-
-    /// The bus cycle of the I/O instruction that waits. `start` is the
-    /// instruction count of the start of the core.
-    fn io(&mut self, start: u64, limit: &mut u32, s: u32) {
-        use map::status as st;
-        barrier();
-        self.counts.io += 1;
-        let done = self.read(map::DONE);
-        let write = st::WRITE.get(s) != 0;
-        let word = if write {
-            u64::from(st::DATA_HI.get(s)) << 32 | u64::from(self.read(map::IO_DATA))
-        } else {
-            0
-        };
-        // `ks10-core-soft` counts the instruction before it does it.
-        self.m.count = start + u64::from(done) + 1;
-        let flags = self.m.apr.flags;
-        let c = IoCycle {
-            address: st::ADDRESS.get(s),
-            write,
-            byte: st::BYTE.get(s) != 0,
-            word: W36::wrap(word),
-        };
-        let Ok(answer) = io::cycle(&mut self.m, c) else {
-            // The core stops, and `ks10-core-soft` does the page fail.
-            self.write(map::CTRL, map::ctrl::NO_DEVICE.mask());
-            return;
-        };
-        self.apr |= self.m.apr.flags & !flags;
-        self.m.apr.flags = flags;
-        // If the machine has more work than new requests, the core stops after
-        // the instruction.
-        let light = self.apr == 0
-            && !self.m.mem.has_lines()
-            && !self.soft_only()
-            && self.m.service_requests();
-        let end = match self.m.plain_until() {
-            Some(t) if light => u32::try_from(t - start).unwrap_or(u32::MAX).min(*limit),
-            _ => done + 1,
-        };
-        let bus = W36::wrap(self.m.io.requests().into());
-        if light && self.known.sys[state::BUS - state::SYS] != bus {
-            self.known.sys[state::BUS - state::SYS] = bus;
-            self.write_state(state::BUS, bus);
-        }
-        if end != *limit {
-            *limit = end;
-            self.write(map::LIMIT, end);
-        }
-        let hi = (answer.get() >> 32) as u32;
-        if !write && hi != 0 {
-            self.write(map::WORD_HI, hi);
-        }
-        self.write(map::IO_REPLY, answer.get() as u32);
     }
 
     /// The PC words after the last instructions in the logic, the last one at the
     /// end: the left half, the PC, and true for an interrupt or a trap.
     pub fn trace(&mut self) -> Vec<(u32, u32, bool)> {
-        let words = self.pl.trace();
+        let words = self.core.trace();
         words
             .iter()
             .map(|w| (w >> 18 << 5 & 0o777777, w & 0o777777, w >> 31 != 0))
             .collect()
     }
 
-    /// The clocks in which the core ran, and the part of them in which an I/O
-    /// instruction waited for the PS.
-    pub fn clocks(&mut self) -> (u64, u64) {
-        let run = self.pl.clocks();
-        (run, self.pl.counter(IO_CLOCKS) - self.io_clocks_before)
+    /// The clocks in which the core ran.
+    pub fn clocks(&mut self) -> u64 {
+        self.core.clocks()
     }
 }

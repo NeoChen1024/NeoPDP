@@ -7,15 +7,17 @@ use ks10_core_soft::flags::Flags;
 use ks10_core_soft::machine::context_word;
 use pdp10::{Half, W36};
 
-/// The number of the word ST_PC, after the 8 AC blocks. The flags are the next
-/// one.
-pub const PC: usize = 128;
-/// The first word of the executive state (ST_UBR).
-pub const SYS: usize = 130;
-/// The requests of the devices (ST_BUS), the last word.
-pub const BUS: usize = 140;
-/// A write clears the page table of the core (ST_SWEEP).
-pub const SWEEP: usize = 141;
+use crate::regmap::core::state as map;
+
+/// The number of the PC, after the 8 AC blocks. The flags are the next one. A word of the guest has two words in the
+/// register map.
+pub const PC: usize = map::PC / 2;
+/// The first word of the executive state.
+pub const SYS: usize = map::UBR / 2;
+/// The number of its words.
+pub const SYS_WORDS: usize = map::QUANTUM / 2 + 1 - SYS;
+/// A write clears the page table of the core.
+pub const SWEEP: usize = map::SWEEP / 2;
 
 /// The state of the processor, without the page table.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,8 +26,8 @@ pub struct State {
     pub pc: Half,
     /// The left half of the PC word.
     pub flags: u32,
-    /// The words from ST_UBR to ST_BUS of rtl/pdp10/core/pdp10_pkg.sv.
-    pub sys: [W36; 11],
+    /// The words from UBR to QUANTUM.
+    pub sys: [W36; SYS_WORDS],
 }
 
 impl State {
@@ -33,7 +35,6 @@ impl State {
         let mut acs = m.blocks;
         acs[usize::from(m.cur_block)] = m.ac;
         let [d1, d2, d3, d4] = m.dbr;
-        let bus = W36::wrap(u64::from(m.io.requests()));
         State {
             acs,
             pc: m.pc,
@@ -50,7 +51,6 @@ impl State {
                 m.pi.word(),
                 m.pcst,
                 m.timer.quan,
-                bus,
             ],
         }
     }
@@ -107,7 +107,7 @@ impl State {
         match k {
             0..PC => self.acs[k / 16][k % 16] = w,
             PC => self.pc = w.rh(),
-            129 => self.flags = (w.get() >> 18) as u32,
+            _ if k == PC + 1 => self.flags = (w.get() >> 18) as u32,
             _ => self.sys[k - SYS] = w,
         }
     }
@@ -124,9 +124,9 @@ impl State {
 
     /// The values that differ, for a message.
     pub fn differences(&self, other: &State) -> String {
-        const NAMES: [&str; 13] = [
+        const NAMES: [&str; 12] = [
             "PC", "flags", "UBR", "EBR", "DBR1", "DBR2", "DBR3", "DBR4", "APR", "PI", "PCST",
-            "quantum", "bus",
+            "quantum",
         ];
         let pairs = self.words().zip(other.words()).enumerate();
         pairs

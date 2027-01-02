@@ -7,14 +7,13 @@
 use std::ops::{Deref, DerefMut, RangeInclusive};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
 
 use kb11_core_soft::{Bus, IO_PAGE};
 use kb11_machine::devregs::{MARKS, memory};
 use kb11_machine::{Cell, Observed, Observer, State, Time, entry};
 use plio::core::Core;
-use plio::mmio::barrier;
 use plio::place::{self, Place};
+use unibus_devices::cells::{Shadow, byte_mask};
 
 use crate::place::{DESIGN, Mapped};
 use crate::regmap::core as map;
@@ -53,11 +52,6 @@ pub const NOT_PLAIN: u16 = 0o170400;
 const SWITCHES: u32 = 0o17_777_570;
 /// The requests of the program for an interrupt. A write changes the level that the core must know.
 const PIRQ: u32 = 0o17_777_772;
-/// A core that does not end an instruction in this time has an error.
-const PATIENCE: Duration = Duration::from_secs(2);
-/// The most clocks of one command to a model, and the clocks without an instruction after
-/// which a model does not work.
-const CLOCKS: u64 = 1 << 20;
 /// The most instructions of one start: the registers have this number of bits for them.
 const LONGEST: Time = map::cmd::LIMIT.max() as Time;
 /// The most idle time of one step, if no device has an event: the time of a WAIT has no other end.
@@ -89,7 +83,7 @@ pub struct Panel {
 
 pub struct Machine {
     m: kb11_machine::Machine,
-    pl: Core,
+    pub core: Core,
     /// The state that the core has, as far as the PS knows: the registers, the floating point, and the pages with their
     /// bit W.
     registers: state::Registers,
@@ -102,17 +96,13 @@ pub struct Machine {
     away: bool,
     floating_away: bool,
     /// The words of CELLS for [`MARKS`], and that for the switches.
-    cells: [u32; MARKS.len()],
+    cells: Shadow<{ MARKS.len() }>,
     switches: u32,
     /// The last values of the registers of the panel: PANEL, the three of PANEL_HOLD, PANEL_DEVICES
     /// and PANEL_MIPS.
     panel: [u32; 6],
     pub counts: Counts,
     marks: Marks,
-    /// For a test: a run gets one STOP after this number of clocks of a model, or of instructions on the board.
-    pub stop_after: Option<u64>,
-    /// The core got a STOP in this run.
-    stopping: bool,
 }
 
 /// The places at which the core stops for a debugger. The PS then does the instruction, and decides if the program stops
@@ -201,31 +191,26 @@ impl Machine {
     }
 
     fn new(mut m: kb11_machine::Machine, p: Place) -> R<Machine> {
-        let Place {
-            core: mut pl,
-            memory,
-        } = p;
+        let Place { mut core, memory } = p;
         // Whatever ran before: stop it. Its caches are empty after it.
-        pl.write(map::CMD, map::cmd::OP.of(map::cmd::op::RESET));
+        core.write(map::CMD, map::cmd::OP.of(map::cmd::op::RESET));
         m.bus.memory.move_to(Box::new(Mapped(memory)));
         m.set_look_pauses(LOOK_PAUSES);
         let mut m = Machine {
             m,
-            pl,
+            core,
             registers: [!0; _],
             floating: [!0; _],
             pages: [(!0, !0); _],
             written: !0,
             away: false,
             floating_away: false,
-            cells: [0; _],
+            cells: Shadow::default(),
             switches: 0,
             // No value of the registers, so the first call writes all.
             panel: [!0; 6],
             counts: Counts::default(),
             marks: Marks::default(),
-            stop_after: None,
-            stopping: false,
         };
         for (register, word) in Marks::default().words() {
             m.write(register, word);
@@ -237,7 +222,7 @@ impl Machine {
         m.write(map::IRQ_EN, 1);
         m.write(map::GUEST_BASE, map::HP_BASE);
         for n in 0..map::CELLS.depth {
-            m.pl.write32(map::CELLS.offset + 4 * n, 0);
+            m.core.write32(map::CELLS.offset + 4 * n, 0);
         }
         // The map tells no device of a write, and each transfer is later.
         for address in (memory::MAP..memory::MAP_END).step_by(2) {
@@ -247,71 +232,30 @@ impl Machine {
         for n in FIXED {
             m.write_state(PAGES + n, state::fixed_page(n));
         }
-        m.pl.restart_clocks();
-        m.pl.check()?;
+        m.core.restart_clocks();
+        m.core.check()?;
         Ok(m)
     }
 
     // ---- The registers ---------------------------------------------------------------
 
     fn read(&mut self, r: plio::Reg) -> u32 {
-        self.pl.read(r)
+        self.core.read(r)
     }
 
     fn write(&mut self, r: plio::Reg, v: u32) {
-        self.pl.write(r, v);
+        self.core.write(r, v);
     }
 
     fn read_state<const N: usize>(&mut self, first: usize) -> [u32; N] {
         let mut words = [0; N];
         let at = map::STATE.offset + 4 * first;
-        self.pl.read_many(at, &mut words);
+        self.core.read_many(at, &mut words);
         words
     }
 
     fn write_state(&mut self, n: usize, word: u32) {
-        self.pl.write32(map::STATE.offset + 4 * n, word);
-    }
-
-    /// Waits until the core stops. Returns STATUS.
-    fn wait(&mut self, waiting: &AtomicBool) -> R<u32> {
-        let mut last = None;
-        // The clock of the host takes more time than a register.
-        let mut since = None;
-        let mut polls = 0_u32;
-        loop {
-            let clocks = self.stop_after.unwrap_or(CLOCKS);
-            let model = self.pl.clock_until_stop(clocks);
-            let s = model.unwrap_or_else(|| self.read(map::STATUS));
-            if map::status::BUS_ERROR.get(s) != 0 {
-                return Err("the memory port of the core gave an error".into());
-            }
-            if map::status::STATE.get(s) != map::status::state::RUNS {
-                return Ok(s);
-            }
-            self.pl.check()?;
-            // The model ran for these clocks. On the board, the number is one of instructions.
-            let now = |n| model.is_some() || u64::from(map::status::DONE.get(s)) >= n;
-            let test = self.stop_after.is_some_and(now);
-            if test {
-                self.stop_after = None;
-            }
-            if !self.stopping && (test || waiting.load(Ordering::Relaxed)) {
-                self.write(map::CMD, map::cmd::OP.of(map::cmd::op::STOP));
-                self.stopping = true;
-            }
-            polls = polls.wrapping_add(1);
-            if model.is_none() && !polls.is_multiple_of(4096) {
-                continue;
-            }
-            // Each instruction has an end.
-            if last != Some(s) {
-                (last, since) = (Some(s), Some(Instant::now()));
-            } else if model.is_some() || since.is_some_and(|s| s.elapsed() > PATIENCE) {
-                let trace = self.trace();
-                return Err(format!("the core does not go on, STATUS {s:08x}; {trace}"));
-            }
-        }
+        self.core.write32(map::STATE.offset + 4 * n, word);
     }
 
     // ---- The front panel -------------------------------------------------------------
@@ -347,7 +291,7 @@ impl Machine {
 
     /// The brightness of the first lamps of the front panel, from 0 to 255.
     pub fn brightness(&mut self, lamps: &mut [u8]) {
-        self.pl.brightness(lamps);
+        self.core.brightness(lamps);
     }
 
     // ---- The state -------------------------------------------------------------------
@@ -438,16 +382,14 @@ impl Machine {
 
     /// The lines of the memory and the registers of the devices that changed.
     fn push_devices(&mut self) {
-        let (cells, pl) = (&mut self.cells, &mut self.pl);
+        let (cells, core) = (&mut self.cells, &mut self.core);
         for (line, count) in self.m.bus.memory.take_lines() {
-            for v in forgets(line, count) {
-                pl.write(map::FORGET, v);
-            }
+            core.forget(line, count);
         }
         self.m.bus.changed_cells(|n, cell| {
             let new = cell.bits();
-            if std::mem::replace(&mut cells[n], new) != new {
-                pl.write32(cell_at(MARKS[n].address), new);
+            if cells.update(n, new) {
+                core.write32(cell_at(MARKS[n].address), new);
             }
         });
         let switches = READ | POST | POST_STOPS | u32::from(self.m.cpu.switches);
@@ -457,7 +399,7 @@ impl Machine {
     }
 
     fn write_cell(&mut self, address: u32, word: u32) {
-        self.pl.write32(cell_at(address), word);
+        self.core.write32(cell_at(address), word);
     }
 
     /// Gives the devices the accesses of the run. Returns true if one of them was the reason of the stop. With
@@ -481,15 +423,7 @@ impl Machine {
             } else {
                 cpu.write_io(bus, address, word, bytes);
                 works |= match entry(address) {
-                    Some(n) if self.cells[n] & POST_STOPS != 0 => true,
-                    Some(n) => {
-                        // The logic did the write in its copy too, if a read takes the word from there.
-                        if self.cells[n] & READ != 0 {
-                            let mask = [0, 0xFF, 0xFF00, 0xFFFF][bytes as usize & 3];
-                            self.cells[n] = self.cells[n] & !mask | u32::from(word) & mask;
-                        }
-                        false
-                    }
+                    Some(n) => self.cells.wrote(n, word, byte_mask(bytes)),
                     None => matches!(address, PIRQ | SWITCHES),
                 };
             }
@@ -509,7 +443,7 @@ impl Machine {
     ///
     /// It also ends if another thread sets `waiting`: the core stops after its next instruction.
     pub fn step_idle(&mut self, until: Time, waiting: &AtomicBool) -> R<(State, Time)> {
-        self.pl.take_cpu();
+        self.core.take_cpu();
         let printed = self.m.bus.console.output.len();
         let mut waited = 0;
         while self.m.time() < until
@@ -670,21 +604,23 @@ impl Machine {
         self.push();
         let end = until.min(self.m.bus.quiet()).min(start + LONGEST);
         let limit = (end.max(start + 1) - start) as u32;
-        barrier();
         let level = self.m.cpu.request(&self.m.bus).into();
-        self.write(
-            map::CMD,
-            map::cmd::OP.of(map::cmd::op::RUN)
-                | map::cmd::IRQ_LEVEL.of(level)
-                | map::cmd::LIMIT.of(limit),
-        );
         self.panel[0] &= !map::panel::HOLD.mask();
         self.counts.starts += 1;
-        self.stopping = false;
-        let s = self.wait(waiting)?;
-        barrier();
+        let run = map::cmd::OP.of(map::cmd::op::RUN)
+            | map::cmd::IRQ_LEVEL.of(level)
+            | map::cmd::LIMIT.of(limit);
+        let end = self.core.run(run, waiting);
+        // Each instruction has an end.
+        let end = match end {
+            Ok(end) if !end.endless => end,
+            _ => {
+                let error = end.map_or_else(|e| e, |_| "the core does not go on".into());
+                return Err(format!("{error}; {}", self.trace()));
+            }
+        };
+        let s = end.status;
         (self.away, self.floating_away) = (true, true);
-        self.pl.check()?;
         let done = map::status::DONE.get(s);
         if done > limit {
             return Err(format!("{done} instructions, and the limit is {limit}"));
@@ -700,7 +636,7 @@ impl Machine {
         if state == map::status::state::END {
             let early = done < limit && !works;
             self.counts.stopped += u64::from(early);
-            return match early && !self.stopping || done == 0 {
+            return match early && !end.asked || done == 0 {
                 false => Ok(None),
                 true => Err(format!("a stop after {done} of {limit} instructions")),
             };
@@ -731,7 +667,7 @@ impl Machine {
     /// The PC and the PS after the last instructions in the logic, the last one at the end. One entry is for one or two
     /// instructions. Those of the PS are not here.
     pub fn last(&mut self) -> Vec<(u16, u16)> {
-        let words = self.pl.trace();
+        let words = self.core.trace();
         words
             .iter()
             .map(|w| (*w as u16, (w >> 16) as u16))
@@ -750,23 +686,13 @@ impl Machine {
 
     /// The clocks in which the core ran.
     pub fn clocks(&mut self) -> u64 {
-        self.pl.clocks()
+        self.core.clocks()
     }
 }
 
 /// The offset of the word of CELLS for the register at `address`.
 fn cell_at(address: u32) -> usize {
     map::CELLS.offset + 4 * ((address - IO_PAGE) as usize / 2)
-}
-
-/// The words for FORGET: these lines, in parts that fit its field. Two devices can write more than 256 KiB in one piece
-/// between two starts of the core.
-fn forgets(line: u32, count: u32) -> impl Iterator<Item = u32> {
-    let most = map::forget::LINES.max();
-    (0..count).step_by(most as usize).map(move |n| {
-        let part = most.min(count - n);
-        (line + n) << map::forget::LINE.lsb | part << map::forget::LINES.lsb
-    })
 }
 
 /// The numbers of the bits that are on.
@@ -776,29 +702,4 @@ fn ones(mut bits: u64) -> impl Iterator<Item = usize> {
         bits &= bits.wrapping_sub(1);
         (n < 64).then_some(n)
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // Each line goes out of the caches one time, also in the whole memory of 4 MiB.
-    #[test]
-    fn all_lines_fit_the_register() {
-        for (line, count) in [
-            (5, 1),
-            (0, 8191),
-            (0, 8192),
-            (100_000, 12_032),
-            (0, 1 << 17),
-        ] {
-            let mut next = line;
-            for v in forgets(line, count) {
-                assert_eq!(map::forget::LINE.get(v), next);
-                assert_ne!(map::forget::LINES.get(v), 0);
-                next += map::forget::LINES.get(v);
-            }
-            assert_eq!(next, line + count);
-        }
-    }
 }

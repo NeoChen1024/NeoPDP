@@ -3,7 +3,8 @@
 // writes the word of each register, with marks. An access always has its answer after two
 // clocks. Without a mark for it, this is an error: the processor stops before the instruction.
 module unibus_cells #(
-    parameter int PLACES = 4096,  // the words of the I/O page
+    parameter int PLACES = 4096,  // the registers
+    parameter int WIDTH  = 16,    // the bits of a write: a cell has the 16 bits on the right
     parameter int POSTS  = 16     // the accesses that can wait for the PS
 ) (
     input  logic                      clk,
@@ -13,7 +14,7 @@ module unibus_cells #(
     input  logic                      valid,
     input  logic                      write,
     input  logic [$clog2(PLACES)-1:0] at,
-    input  logic [15:0]               data,
+    input  logic [WIDTH-1:0]          data,
     input  logic [1:0]                bytes,
     output logic                      done,          // for one clock
     output logic                      error,
@@ -30,7 +31,7 @@ module unibus_cells #(
     output logic                      posted,
     output logic                      posted_more,   // another one is after it
     output logic [$clog2(PLACES)-1:0] posted_at,
-    output logic [15:0]               posted_word,
+    output logic [WIDTH-1:0]          posted_word,
     output logic [1:0]                posted_bytes,
     input  logic                      posted_next
 `ifdef FORMAL
@@ -46,7 +47,7 @@ module unibus_cells #(
     input  logic [$clog2(PLACES)-1:0] f_k,
     output logic [19:0]               f_cell,
     input  logic [$clog2(POSTS)-1:0]  f_place,
-    output logic [$clog2(PLACES)+17:0] f_post
+    output logic [$clog2(PLACES)+WIDTH+1:0] f_post
 `endif
 );
   localparam int AT = $clog2(PLACES);
@@ -72,7 +73,7 @@ module unibus_cells #(
   logic changes;  // a write of the processor that also changes the word
   assign put = set ? 2'b11 : changes ? bytes : 2'b00;
   assign put_at = set ? set_at : at;
-  assign put_word = set ? set_word : data;
+  assign put_word = set ? set_word : data[15:0];
   always_ff @(posedge clk) begin
     if (put[0]) low[put_at] <= {!set || set_marks[0], put_word[7:0]};
     if (put[1]) high[put_at] <= {!set || set_marks[1], put_word[15:8]};
@@ -83,7 +84,7 @@ module unibus_cells #(
   end
 
   // The place, the word and the bytes of each access.
-  (* ram_style = "distributed" *) logic [AT+17:0] posts_q[POSTS];
+  (* ram_style = "distributed" *) logic [AT+WIDTH+1:0] posts_q[POSTS];
   logic [POST-1:0] first, next;
   logic [POST:0] count;
   logic full, good, puts;

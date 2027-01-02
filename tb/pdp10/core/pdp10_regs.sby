@@ -1,6 +1,6 @@
 # Proof of the registers of the core (tb/pdp10/core/pdp10_regs_formal.sv):
-#   prove: the answers on the port, the reads of the state, and the order of
-#     CLEAR and the start (unbounded)
+#   prove: the answers on the port, the reads of the state, the order of FORGET and the
+#     start, and the answers to the I/O instructions (unbounded)
 #   cover: the properties are not empty
 [tasks]
 prove
@@ -19,6 +19,11 @@ cover: smtbmc
 [script]
 read_verilog -sv -formal pdp10_pkg.sv
 read_verilog -sv -formal regmap_pkg.sv
+read_verilog -sv -formal pl_port.sv
+read_verilog -sv -formal pl_link.sv
+read_verilog -sv -formal pl_trace.sv
+read_verilog -sv -formal unibus_cells.sv
+read_verilog -sv -formal pdp10_cells.sv
 read_verilog -sv -formal pdp10_regs.sv
 read_verilog -sv -formal pdp10_regs_formal.sv
 prep -top pdp10_regs_formal
@@ -26,5 +31,10 @@ prep -top pdp10_regs_formal
 [files]
 ../../../rtl/pdp10/core/pdp10_pkg.sv
 ../../../rtl/pdp10/gen/regmap_pkg.sv
+../../../rtl/common/pl/pl_port.sv
+../../../rtl/common/pl/pl_link.sv
+../../../rtl/common/pl/pl_trace.sv
+../../../rtl/common/unibus/unibus_cells.sv
+../../../rtl/pdp10/core/pdp10_cells.sv
 ../../../rtl/pdp10/core/pdp10_regs.sv
 pdp10_regs_formal.sv

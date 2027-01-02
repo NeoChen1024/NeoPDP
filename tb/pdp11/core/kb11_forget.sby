@@ -1,0 +1,29 @@
+# Proof of the lines of a FORGET (tb/pdp11/core/kb11_forget_formal.sv):
+#   prove: each line goes out of the caches one time, before the next run, and none during a run
+#     (unbounded)
+#   cover: the properties are not empty
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 8
+cover: mode cover
+cover: depth 20
+
+[engines]
+smtbmc
+
+[script]
+read_verilog -sv -formal regmap_pkg.sv
+read_verilog -sv -formal pl_link.sv
+read_verilog -sv -formal kb11_forget.sv
+read_verilog -sv -formal kb11_forget_formal.sv
+prep -top kb11_forget_formal
+
+[files]
+../../../rtl/pdp11/gen/regmap_pkg.sv
+../../../rtl/common/pl/pl_link.sv
+../../../rtl/pdp11/core/kb11_forget.sv
+kb11_forget_formal.sv

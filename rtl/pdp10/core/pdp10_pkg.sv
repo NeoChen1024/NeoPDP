@@ -160,7 +160,6 @@ package pdp10_pkg;
   localparam logic [3:0] ST_PI = 4'd9;     // as RDPI
   localparam logic [3:0] ST_PCST = 4'd10;
   localparam logic [3:0] ST_QUANTUM = 4'd11;
-  localparam logic [3:0] ST_BUS = 4'd12;   // the requests of the devices
   localparam logic [3:0] ST_SWEEP = 4'd13; // a write clears the page table
 
   // What the decoder gives for one pass.

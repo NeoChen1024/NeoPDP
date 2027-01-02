@@ -99,7 +99,7 @@ impl Rng {
             50 | 51 => 0o704 + self.below(2),
             45 => 0o254,
             46 => self.below(0o40),
-            47 => [0, 0o40 + self.below(0o40)][self.below(2) as usize],
+            47 => 0o40 + self.below(0o40),
             _ => FLOAT[self.below(FLOAT.len() as u64) as usize],
         };
         // IBP with an AC field is ADJBP, for the PS.
@@ -195,6 +195,8 @@ struct Counts {
     resets: u64,
     endless: u64,
     events: u64,
+    /// The interrupts of devices, which stop the core.
+    devices: u64,
     fails: u64,
     opcodes: BTreeMap<u64, u64>,
 }
@@ -834,11 +836,14 @@ fn case(
     };
     // Some cases end with a reset in the program.
     let reset = rng.below(8) == 0;
-    // The requests of devices, which the core gives to the PS.
-    let mut bus = match rng.below(4) {
+    // The requests of devices, which the core gives to the PS. `m` does not have them.
+    let requests = |rng: &mut Rng| match rng.below(4) {
         0 => rng.next() as u8 & 0o177,
         _ => 0,
     };
+    let mut bus = requests(rng);
+    // Else the first step is for the PS, which drops the requests.
+    m.service();
     let mut left = 200;
     while left > 0 {
         let most = follow::most(m).min(left);
@@ -846,9 +851,7 @@ fn case(
         if most == 0 {
             *out = Run::default();
         } else {
-            let mut state = State::of(m);
-            state.sys[10] = W36::wrap(u64::from(bus));
-            b.load(&state)?;
+            b.load(&core)?;
             let max = if reset { 1 + rng.below(300) } else { 1_000_000 };
             let way = follow::Way {
                 n: 1 + rng.below(most),
@@ -878,6 +881,7 @@ fn case(
                 Err(Failure::Stop(Stop::Halt { .. })) => return halted(m, b, out),
                 Err(e) => return Err(format!("{e:?}")),
             };
+            n.devices += u64::from(cause == Cause::Interrupt);
             if cause != Cause::Time {
                 n.all.0 += done;
                 n.all.1 += out.clocks;
@@ -903,8 +907,7 @@ fn case(
                 follow::divided(m, r);
             }
             core = b.state()?;
-            let mut here = State::of(m);
-            here.sys[10] = W36::wrap(u64::from(bus));
+            let here = State::of(m);
             match cause {
                 Cause::Time if reset => {
                     n.resets += 1;
@@ -932,12 +935,12 @@ fn case(
                     return Ok(());
                 }
                 Cause::Request | Cause::Limit => follow::inside(m, out)?,
-                Cause::Instruction | Cause::Io(_) => {}
+                Cause::Instruction | Cause::Interrupt | Cause::Io(_) => {}
             }
-            if core != here && (cause != Cause::Instruction || out.divided.is_none()) {
+            if core != here && (!cause.for_the_ps() || out.divided.is_none()) {
                 return Err(format!("the core, here: {}", core.differences(&here)));
             }
-            if cause != Cause::Instruction {
+            if !cause.for_the_ps() {
                 continue;
             }
         }
@@ -958,7 +961,7 @@ fn case(
                 // check bits. The core has no memory controller yet.
                 m.mem.write_status(0);
                 n.fails += u64::from(follow::had_page_fail(m));
-                bus = m.io.requests();
+                bus = requests(rng);
             }
             Err(Failure::Text(e)) => return Err(e),
             Err(Failure::Stop(Stop::Halt { .. })) => return halted(m, b, out),
@@ -1011,13 +1014,14 @@ fn main() -> Result<(), String> {
     let n = run(&tb, seed, records, no_clocks).map_err(|e| format!("FAIL, seed {seed}: {e}"))?;
     let missing: Vec<_> = (0..0o1000u64)
         .filter(|&op| in_logic(op) && !n.opcodes.contains_key(&op))
-        .map(|op| ins::OPS[op as usize].name)
+        .map(|op| format!("{op:03o} {}", ins::OPS[op as usize].name))
         .collect();
     println!(
-        "seed {seed}: {} records in {} cases, {} interrupts and traps, {} page fails, {} steps on the PS, {} resets, {} without an end; {:.2} clocks for each record, {:.2} without waits",
+        "seed {seed}: {} records in {} cases, {} interrupts and traps, {} interrupts of devices, {} page fails, {} steps on the PS, {} resets, {} without an end; {:.2} clocks for each record, {:.2} without waits",
         n.records,
         n.cases,
         n.events,
+        n.devices,
         n.fails,
         n.on_the_ps,
         n.resets,
@@ -1027,6 +1031,9 @@ fn main() -> Result<(), String> {
     );
     // A short run does not have each opcode. This is not a fault of the core,
     // so it must not look like one in a mutation test.
+    if n.devices == 0 && records >= ALL_OPCODES {
+        return Err(format!("seed {seed}: no interrupt of a device"));
+    }
     if !missing.is_empty() && records >= ALL_OPCODES {
         return Err(format!(
             "FAIL, seed {seed}: no record of {}",

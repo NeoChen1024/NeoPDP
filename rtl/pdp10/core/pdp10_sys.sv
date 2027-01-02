@@ -41,10 +41,12 @@ module pdp10_sys
     output phys_t      ept,    // the process tables
     output phys_t      upt,
 
-    // For the front panel: as RDAPR and RDPI, and the requests of the devices.
+    // The requests of the devices. The levels 1 to 7 are the bits 6 to 0.
+    input  logic [6:0] bus,
+
+    // For the front panel: as RDAPR and RDPI.
     output word_t      apr_word,
     output word_t      pi_word,
-    output logic [6:0] bus,
 
     // An interrupt that the next instruction must wait for.
     output logic       irq,
@@ -147,7 +149,6 @@ module pdp10_sys
         ST_PI: {pi_requested, pi_progress, pi_on, pi_active} <= {st_d[24:18], st_d[14:0]};
         ST_PCST: pcst <= st_d;
         ST_QUANTUM: quantum <= st_d;
-        ST_BUS: bus <= st_d[6:0];
         default: ;
       endcase
     end
@@ -164,13 +165,13 @@ module pdp10_sys
       ST_PI: st_q = pi_word;
       ST_PCST: st_q = pcst;
       ST_QUANTUM: st_q = quantum;
-      default: st_q = {29'd0, bus};
+      default: st_q = '0;
     endcase
   end
 
   // The interrupt: the first level with a request that is on, if no level in
   // progress is before it or equal. The register is late by one clock, but
-  // D has no instruction in the two clocks after a change.
+  // D has no instruction in the two clocks after a change, or after a start.
   logic [6:0] wants, first;
   assign wants = (pi_requested | bus
                   // The level 0 is no level: its bit is not in the word.

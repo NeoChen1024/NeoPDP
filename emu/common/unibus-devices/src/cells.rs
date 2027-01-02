@@ -70,6 +70,43 @@ impl Cell {
     }
 }
 
+/// The words of CELLS that the logic has, one for each entry of a table of [`Marks`].
+pub struct Shadow<const N: usize>([u32; N]);
+
+/// The memory CELLS is 0 at the start of a driver.
+impl<const N: usize> Default for Shadow<N> {
+    fn default() -> Self {
+        Self([0; N])
+    }
+}
+
+impl<const N: usize> Shadow<N> {
+    /// The entry must have `bits` ([`Cell::bits`]). Returns true if the logic has another word.
+    #[inline]
+    pub fn update(&mut self, n: usize, bits: u32) -> bool {
+        std::mem::replace(&mut self.0[n], bits) != bits
+    }
+
+    /// The program wrote the bits of `mask` of a register. The logic did this in its copy too, if a read takes the word
+    /// from there. Returns true if the device must work before the next instruction.
+    #[inline]
+    pub fn wrote(&mut self, n: usize, word: u16, mask: u16) -> bool {
+        let cell = &mut self.0[n];
+        if *cell & Cell::POST_STOPS != 0 {
+            return true;
+        }
+        if *cell & Cell::READ != 0 {
+            *cell = *cell & !u32::from(mask) | u32::from(word & mask);
+        }
+        false
+    }
+}
+
+/// The bits of a write, from the field BYTES of the register POSTED.
+pub fn byte_mask(bytes: u32) -> u16 {
+    [0, 0xFF, 0xFF00, 0xFFFF][bytes as usize & 3]
+}
+
 /// Entries of a table of [`Marks`], a bit for each: those whose cell can be another one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Changed(u64);
@@ -167,6 +204,25 @@ mod tests {
         };
         assert_eq!(bits(&early, Some(7), true), 0xF_0007);
         assert_eq!(Cell::default().bits(), 0);
+    }
+
+    #[test]
+    fn the_copy_of_the_logic() {
+        let mut s = Shadow::<2>::default();
+        assert!(!s.update(1, 0));
+        let plain = Cell::READ | Cell::POST | 0o1234;
+        assert!(s.update(1, plain) && !s.update(1, plain));
+        // The logic changed its word, so the PS need not write the same one.
+        assert!(!s.wrote(1, 0o177777, byte_mask(1)));
+        assert!(!s.update(1, Cell::READ | Cell::POST | 0o1377));
+        assert!(!s.wrote(1, 0, byte_mask(2)));
+        assert!(!s.update(1, Cell::READ | Cell::POST | 0o377));
+        // It did not change that of a write with an effect, or that of a register without reads.
+        for bits in [plain | Cell::POST_STOPS, Cell::POST] {
+            s.update(0, bits);
+            assert_eq!(s.wrote(0, 7, byte_mask(3)), bits & Cell::POST_STOPS != 0);
+            assert!(!s.update(0, bits));
+        }
     }
 
     #[test]

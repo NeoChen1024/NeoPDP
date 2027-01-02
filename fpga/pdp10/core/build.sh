@@ -34,6 +34,8 @@ fi
     "$root/rtl/pdp10/core/pdp10_ram.sv" "$root/rtl/pdp10/core/pdp10_mem.sv" \
     "$root/rtl/pdp10/core/pdp10_cpu.sv" "$root/rtl/pdp10/gen/regmap_pkg.sv" \
     "$root/rtl/pdp10/gen/panel_pkg.sv" "$root/rtl/pdp10/core/pdp10_panel.sv" "$root/rtl/common/panel/panel_lamps.sv" \
+    "$root/rtl/common/pl/pl_port.sv" "$root/rtl/common/pl/pl_link.sv" "$root/rtl/common/pl/pl_trace.sv" \
+    "$root/rtl/common/unibus/unibus_cells.sv" "$root/rtl/pdp10/core/pdp10_cells.sv" \
     "$root/rtl/common/panel/panel_video.sv" "$root/rtl/common/panel/panel_tmds.sv" "$root/rtl/common/panel/panel_dvi.sv" \
     "$root/rtl/common/panel/panel_hdmi.sv" \
     "$root/rtl/pdp10/core/pdp10_regs.sv" "$root/rtl/pdp10/core/pdp10_pl.sv" "$root/rtl/pdp10/core/pdp10_top.sv" \

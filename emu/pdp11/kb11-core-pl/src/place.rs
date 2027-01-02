@@ -1,47 +1,48 @@
 //! The guest memory in the memory of the PS.
 
-use std::fs::File;
-
 use kb11_machine::Region;
 use plio::mmio::Mapping;
 use plio::place::Design;
 
 use crate::regmap::core as map;
 
-pub const DESIGN: Design = Design {
+pub static DESIGN: Design = Design {
     window: map::WINDOW_BYTES,
-    id: map::ID.offset,
     base: map::HP_BASE,
     size: map::HP_SIZE,
+    id: (map::ID, map::ID_VALUE),
+    version: (map::VERSION, map::VERSION_VALUE),
+    clocks: [map::CLOCKS_LO, map::CLOCKS_HI],
+    trace: map::TRACE,
+    trace_position: map::TRACE_POS,
+    lamps: map::PANEL_LAMPS,
 };
 
 /// A word has 2 bytes, the low byte first.
-pub struct Mapped {
-    pub map: Mapping,
-    /// The lock of the PL, on the board.
-    pub _lock: Option<File>,
-}
+pub struct Mapped(pub Mapping);
 
 impl Region for Mapped {
     fn read(&self, address: usize) -> u16 {
-        self.map.read16(address)
+        self.0.read16(address)
     }
 
     fn write(&mut self, address: usize, word: u16) {
-        self.map.write16(address, word);
+        self.0.write16(address, word);
     }
 
     fn load(&self, address: usize, data: &mut [u8]) {
-        self.map.read_bytes(address, data);
+        self.0.read_bytes(address, data);
     }
 
     fn store(&mut self, address: usize, data: &[u8]) {
-        self.map.write_bytes(address, data);
+        self.0.write_bytes(address, data);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs::File;
+
     use super::*;
 
     #[test]
@@ -56,7 +57,7 @@ mod tests {
         file.set_len(4096).unwrap();
         let map = Mapping::new(&file, 0, 4096).unwrap();
         std::fs::remove_file(path).unwrap();
-        let mut m = Mapped { map, _lock: None };
+        let mut m = Mapped(map);
         let data: Vec<u8> = (1..=40).collect();
         for at in (0..16).step_by(2) {
             for length in (0..=data.len()).step_by(2) {

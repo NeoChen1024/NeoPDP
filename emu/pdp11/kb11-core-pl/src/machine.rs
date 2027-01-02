@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use kb11_core_soft::{Bus, IO_PAGE};
 use kb11_machine::devregs::{MARKS, memory};
 use kb11_machine::{Changed, Observed, Observer, State, Time};
-use plio::Regs;
+use plio::core::Core;
 use plio::mmio::barrier;
 use plio::place::{self, Place};
 
@@ -88,7 +88,7 @@ pub struct Panel {
 
 pub struct Machine {
     m: kb11_machine::Machine,
-    regs: Box<dyn Regs + Send>,
+    pl: Core,
     /// The state that the core has, as far as the PS knows: the registers, the floating point, and the pages with their
     /// bit W.
     registers: state::Registers,
@@ -107,14 +107,11 @@ pub struct Machine {
     /// and PANEL_MIPS.
     panel: [u32; 6],
     pub counts: Counts,
-    clocks_at_start: u64,
     marks: Marks,
     /// For a test: a run gets one STOP after this number of clocks of a model, or of instructions on the board.
     pub stop_after: Option<u64>,
     /// The core got a STOP in this run.
     stopping: bool,
-    /// The thread that runs the core polls it all the time. It takes a CPU of the board that Linux keeps free.
-    takes_cpu: bool,
 }
 
 /// The places at which the core stops for a debugger. The PS then does the instruction, and decides if the program stops
@@ -191,9 +188,7 @@ impl Machine {
     /// The core of the board, for a machine that did not run.
     pub fn on_board(m: kb11_machine::Machine) -> R<Machine> {
         let p = place::on_board(&DESIGN, m.bus.memory.bytes())?;
-        let mut m = Machine::new(m, p)?;
-        m.takes_cpu = true;
-        Ok(m)
+        Machine::new(m, p)
     }
 
     /// The Verilator model `program`.
@@ -205,26 +200,17 @@ impl Machine {
     }
 
     fn new(mut m: kb11_machine::Machine, p: Place) -> R<Machine> {
-        let mut regs = p.regs;
-        for (name, reg, want) in [
-            ("ID", map::ID, map::ID_VALUE),
-            ("VERSION", map::VERSION, map::VERSION_VALUE),
-        ] {
-            let v = regs.read32(reg.offset);
-            if v != want {
-                return Err(format!("{name} of the PL is {v:08X}, expected {want:08X}"));
-            }
-        }
+        let Place {
+            core: mut pl,
+            memory,
+        } = p;
         // Whatever ran before: stop it. Its caches are empty after it.
-        regs.write32(map::CMD.offset, map::cmd::OP.of(map::cmd::op::RESET));
-        m.bus.memory.move_to(Box::new(Mapped {
-            map: p.memory,
-            _lock: p.lock,
-        }));
+        pl.write(map::CMD, map::cmd::OP.of(map::cmd::op::RESET));
+        m.bus.memory.move_to(Box::new(Mapped(memory)));
         m.set_look_pauses(LOOK_PAUSES);
         let mut m = Machine {
             m,
-            regs,
+            pl,
             registers: [!0; _],
             floating: [!0; _],
             pages: [(!0, !0); _],
@@ -236,11 +222,9 @@ impl Machine {
             // No value of the registers, so the first call writes all.
             panel: [!0; 6],
             counts: Counts::default(),
-            clocks_at_start: 0,
             marks: Marks::default(),
             stop_after: None,
             stopping: false,
-            takes_cpu: false,
         };
         for (register, word) in Marks::default().words() {
             m.write(register, word);
@@ -252,7 +236,7 @@ impl Machine {
         m.write(map::IRQ_EN, 1);
         m.write(map::GUEST_BASE, map::HP_BASE);
         for n in 0..map::CELLS.depth {
-            m.regs.write32(map::CELLS.offset + 4 * n, 0);
+            m.pl.write32(map::CELLS.offset + 4 * n, 0);
         }
         // The map tells no device of a write, and each transfer is later.
         for address in (memory::MAP..memory::MAP_END).step_by(2) {
@@ -262,33 +246,30 @@ impl Machine {
         for n in FIXED {
             m.write_state(PAGES + n, state::fixed_page(n));
         }
-        // The counters go on from the program before this one.
-        m.clocks_at_start = m.clocks();
-        match m.regs.fault() {
-            Some(f) => Err(f),
-            None => Ok(m),
-        }
+        m.pl.restart_clocks();
+        m.pl.check()?;
+        Ok(m)
     }
 
     // ---- The registers ---------------------------------------------------------------
 
     fn read(&mut self, r: plio::Reg) -> u32 {
-        self.regs.read32(r.offset)
+        self.pl.read(r)
     }
 
     fn write(&mut self, r: plio::Reg, v: u32) {
-        self.regs.write32(r.offset, v);
+        self.pl.write(r, v);
     }
 
     fn read_state<const N: usize>(&mut self, first: usize) -> [u32; N] {
         let mut words = [0; N];
         let at = map::STATE.offset + 4 * first;
-        self.regs.read_many(at, &mut words);
+        self.pl.read_many(at, &mut words);
         words
     }
 
     fn write_state(&mut self, n: usize, word: u32) {
-        self.regs.write32(map::STATE.offset + 4 * n, word);
+        self.pl.write32(map::STATE.offset + 4 * n, word);
     }
 
     /// Waits until the core stops. Returns STATUS.
@@ -299,7 +280,7 @@ impl Machine {
         let mut polls = 0_u32;
         loop {
             let clocks = self.stop_after.unwrap_or(CLOCKS);
-            let model = self.regs.clock_until_stop(clocks);
+            let model = self.pl.clock_until_stop(clocks);
             let s = model.unwrap_or_else(|| self.read(map::STATUS));
             if map::status::BUS_ERROR.get(s) != 0 {
                 return Err("the memory port of the core gave an error".into());
@@ -307,9 +288,7 @@ impl Machine {
             if map::status::STATE.get(s) != map::status::state::RUNS {
                 return Ok(s);
             }
-            if let Some(f) = self.regs.fault() {
-                return Err(f);
-            }
+            self.pl.check()?;
             // The model ran for these clocks. On the board, the number is one of instructions.
             let now = |n| model.is_some() || u64::from(map::status::DONE.get(s)) >= n;
             let test = self.stop_after.is_some_and(now);
@@ -367,12 +346,7 @@ impl Machine {
 
     /// The brightness of the first lamps of the front panel, from 0 to 255.
     pub fn brightness(&mut self, lamps: &mut [u8]) {
-        let mut v = [0; map::PANEL_LAMPS.depth];
-        let v = &mut v[..lamps.len()];
-        self.regs.read_many(map::PANEL_LAMPS.offset, v);
-        for (b, v) in lamps.iter_mut().zip(v) {
-            *b = *v as u8;
-        }
+        self.pl.brightness(lamps);
     }
 
     // ---- The state -------------------------------------------------------------------
@@ -463,10 +437,10 @@ impl Machine {
 
     /// The lines of the memory and the registers of the devices that changed.
     fn push_devices(&mut self) {
-        let (cells, regs) = (&mut self.cells, &mut self.regs);
+        let (cells, pl) = (&mut self.cells, &mut self.pl);
         for (line, count) in self.m.bus.memory.take_lines() {
             for v in forgets(line, count) {
-                regs.write32(map::FORGET.offset, v);
+                pl.write(map::FORGET, v);
             }
         }
         self.m.bus.changed_cells(|n, cell| {
@@ -481,7 +455,7 @@ impl Machine {
             } | flag(cell.posts, POST)
                 | flag(cell.posts && cell.post_stops, POST_STOPS);
             if std::mem::replace(&mut cells[n], new) != new {
-                regs.write32(cell_at(MARKS[n].address), new);
+                pl.write32(cell_at(MARKS[n].address), new);
             }
         });
         let switches = READ | POST | POST_STOPS | u32::from(self.m.cpu.switches);
@@ -491,7 +465,7 @@ impl Machine {
     }
 
     fn write_cell(&mut self, address: u32, word: u32) {
-        self.regs.write32(cell_at(address), word);
+        self.pl.write32(cell_at(address), word);
     }
 
     /// Gives the devices the accesses of the run. Returns true if one of them was the reason of the stop. With
@@ -543,10 +517,7 @@ impl Machine {
     ///
     /// It also ends if another thread sets `waiting`: the core stops after its next instruction.
     pub fn step_idle(&mut self, until: Time, waiting: &AtomicBool) -> R<(State, Time)> {
-        if std::mem::take(&mut self.takes_cpu) {
-            // Without it the program only has less time if the board has other work.
-            let _ = plio::mmio::take_isolated_cpu();
-        }
+        self.pl.take_cpu();
         let printed = self.m.bus.console.output.len();
         let mut waited = 0;
         while self.m.time() < until
@@ -721,9 +692,7 @@ impl Machine {
         let s = self.wait(waiting)?;
         barrier();
         (self.away, self.floating_away) = (true, true);
-        if let Some(f) = self.regs.fault() {
-            return Err(f);
-        }
+        self.pl.check()?;
         let done = map::status::DONE.get(s);
         if done > limit {
             return Err(format!("{done} instructions, and the limit is {limit}"));
@@ -770,11 +739,11 @@ impl Machine {
     /// The PC and the PS after the last instructions in the logic, the last one at the end. One entry is for one or two
     /// instructions. Those of the PS are not here.
     pub fn last(&mut self) -> Vec<(u16, u16)> {
-        let mut v = vec![0; map::TRACE.depth];
-        self.regs.read_many(map::TRACE.offset, &mut v);
-        let at = self.read(map::TRACE_POS) as usize % v.len();
-        v.rotate_left(at);
-        v.iter().map(|w| (*w as u16, (w >> 16) as u16)).collect()
+        let words = self.pl.trace();
+        words
+            .iter()
+            .map(|w| (*w as u16, (w >> 16) as u16))
+            .collect()
     }
 
     /// The end of [`Machine::last`] as text.
@@ -789,8 +758,7 @@ impl Machine {
 
     /// The clocks in which the core ran.
     pub fn clocks(&mut self) -> u64 {
-        let (low, high) = (self.read(map::CLOCKS_LO), self.read(map::CLOCKS_HI));
-        (u64::from(low) | u64::from(high) << 32) - self.clocks_at_start
+        self.pl.clocks()
     }
 }
 

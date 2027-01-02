@@ -8,12 +8,14 @@
 //!   checks before the first register read).
 //! - [`afi`]: the 32-bit mode of the HP ports.
 //! - [`place`]: the board or the Verilator model of a design, with its memory.
+//! - [`core`]: a processor core in the PL, for the drivers of all machines.
 //! - [`Regs`]: the access to a register window, on the board
 //!   ([`board::RegWindow`]) or on the Verilator model of a design
 //!   ([`sim::PipeRegs`]).
 
 pub mod afi;
 pub mod board;
+pub mod core;
 #[allow(unsafe_code)]
 pub mod mmio;
 pub mod place;

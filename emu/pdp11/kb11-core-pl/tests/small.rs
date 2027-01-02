@@ -924,7 +924,7 @@ fn panel_registers(model: &std::ffi::OsString) {
         true => plio::place::on_board(&DESIGN, 0o1_000_000),
         false => plio::place::on_model(&DESIGN, model.as_ref(), 0o1_000_000),
     };
-    let mut regs = p.unwrap().regs;
+    let mut regs = p.unwrap().core;
     let all = [
         map::PANEL,
         map::PANEL_HOLD_LO,

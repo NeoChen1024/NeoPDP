@@ -17,10 +17,11 @@ use ks10_core_soft::io;
 use ks10_core_soft::machine::OneProc;
 use ks10_machine::debug::IoCycle;
 use pdp10::W36;
-use plio::Regs;
+use plio::core::Core;
 use plio::mmio::barrier;
+use plio::place::{self, Place};
 
-use crate::place::{self, Place};
+use crate::place::{DESIGN, Mapped};
 use crate::regmap::core as map;
 use crate::state::{self, State};
 
@@ -72,12 +73,14 @@ const LINES: u32 = 1024;
 const FIRST: u64 = 256;
 /// The most clocks of one command to a model.
 const CLOCKS: u64 = 1 << 20;
+/// The clocks in which an I/O instruction waited.
+const IO_CLOCKS: [plio::Reg; 2] = [map::IO_CLOCKS_LO, map::IO_CLOCKS_HI];
 /// The time of one clock of the core.
 const CLOCK_NS: u64 = 10;
 
 pub struct Machine {
     m: ks10_core_soft::Machine,
-    regs: Box<dyn Regs + Send>,
+    pl: Core,
     known: State,
     stale: u32,
     /// The page table of the core can have old entries.
@@ -89,14 +92,12 @@ pub struct Machine {
     /// instruction has no end. The longest one is a BLT of 256 Ki words, with some
     /// clocks for each word.
     pub patience: u64,
-    /// The counters of the clocks before this machine.
-    clocks_at_start: (u64, u64),
+    /// IO_CLOCKS before this machine.
+    io_clocks_before: u64,
     /// The registers PANEL and PANEL_MIPS.
     panel: (u32, u32),
     /// The most instructions of the next start, after the idle loop ([`FIRST`]).
     first: u64,
-    /// The thread that runs the core polls it all the time. It takes a CPU of the board that Linux keeps free.
-    takes_cpu: bool,
 }
 
 /// The front panel stays on the screen without this program: its lamps must
@@ -124,46 +125,37 @@ impl Machine {
     /// The core of the board.
     pub fn on_board() -> Result<Machine, String> {
         let m = ks10_core_soft::Machine::new();
-        let p = place::on_board(m.mem.len())?;
-        let mut m = Machine::new(m, p)?;
-        m.takes_cpu = true;
-        Ok(m)
+        let p = place::on_board(&DESIGN, 8 * m.mem.len())?;
+        Machine::new(m, p)
     }
 
     /// The Verilator model `program`.
     pub fn on_model(program: &Path) -> Result<Machine, String> {
         let m = ks10_core_soft::Machine::new();
-        let p = place::on_model(program, m.mem.len())?;
+        let p = place::on_model(&DESIGN, program, 8 * m.mem.len())?;
         Machine::new(m, p)
     }
 
     fn new(mut m: ks10_core_soft::Machine, p: Place) -> Result<Machine, String> {
-        let Place { mut regs, region } = p;
-        for (name, reg, want) in [
-            ("ID", map::ID, map::ID_VALUE),
-            ("VERSION", map::VERSION, map::VERSION_VALUE),
-        ] {
-            let v = regs.read32(reg.offset);
-            if v != want {
-                return Err(format!("{name} of the PL is {v:08X}, expected {want:08X}"));
-            }
-        }
-        m.mem.move_to(region);
+        let Place {
+            core: mut pl,
+            memory,
+        } = p;
+        m.mem.move_to(Box::new(Mapped(memory)));
         // Whatever ran before: stop it. The memory is new, and the cache is old.
-        regs.write32(map::CTRL.offset, map::ctrl::RESET.mask());
+        pl.write(map::CTRL, map::ctrl::RESET.mask());
         let mut m = Machine {
             known: State::of(&m),
             m,
-            regs,
+            pl,
             stale: 0,
             sweep: true,
             apr: 0,
             counts: Counts::default(),
             patience: 20_000_000,
-            clocks_at_start: (0, 0),
+            io_clocks_before: 0,
             panel: (0, 0),
             first: u64::MAX,
-            takes_cpu: false,
         };
         let (stopped, _) = m.wait().map_err(|e| format!("{e:?}"))?;
         if map::status::STATE.get(stopped) == map::status::state::IO {
@@ -179,21 +171,19 @@ impl Machine {
             m.write_state(k, w);
         }
         m.m.mem.take_lines();
-        // The counters go on from the program before this one.
-        m.clocks_at_start = m.clocks();
-        match m.regs.fault() {
-            Some(f) => Err(f),
-            None => Ok(m),
-        }
+        m.pl.restart_clocks();
+        m.io_clocks_before = m.pl.counter(IO_CLOCKS);
+        m.pl.check()?;
+        Ok(m)
     }
 
     // ------------------------------------------------------- the registers
     fn read(&mut self, r: plio::Reg) -> u32 {
-        self.regs.read32(r.offset)
+        self.pl.read(r)
     }
 
     fn write(&mut self, r: plio::Reg, v: u32) {
-        self.regs.write32(r.offset, v);
+        self.pl.write(r, v);
     }
 
     fn write_state(&mut self, k: usize, w: W36) {
@@ -201,7 +191,7 @@ impl Machine {
         if hi != 0 {
             self.write(map::WORD_HI, hi);
         }
-        self.regs.write32(map::STATE.offset + 8 * k, w.get() as u32);
+        self.pl.write32(map::STATE.offset + 8 * k, w.get() as u32);
     }
 
     /// Clear `n` lines of the cache from `line` on.
@@ -214,7 +204,7 @@ impl Machine {
     fn read_state(&mut self, k: usize, n: usize) {
         let mut v = [0; 32];
         let v = &mut v[..2 * n];
-        self.regs.read_many(map::STATE.offset + 8 * k, v);
+        self.pl.read_many(map::STATE.offset + 8 * k, v);
         for (j, w) in v.as_chunks::<2>().0.iter().enumerate() {
             let w = u64::from(w[1]) << 32 | u64::from(w[0]);
             self.known.set(k + j, W36::wrap(w));
@@ -230,7 +220,7 @@ impl Machine {
         let mut polls = 0u32;
         let step = CLOCKS.min(self.patience);
         loop {
-            let model = self.regs.clock_until_stop(step);
+            let model = self.pl.clock_until_stop(step);
             let s = match model {
                 Some(s) => s,
                 None => self.read(map::STATUS),
@@ -244,9 +234,7 @@ impl Machine {
                 }
                 return Ok((s, false));
             }
-            if let Some(f) = self.regs.fault() {
-                return fault(f);
-            }
+            self.pl.check().map_err(Error::Fault)?;
             polls = polls.wrapping_add(1);
             if model.is_none() && !polls.is_multiple_of(4096) {
                 continue;
@@ -264,7 +252,7 @@ impl Machine {
             if clocks >= self.patience {
                 self.write(map::CTRL, map::ctrl::STOP.mask());
                 std::thread::sleep(Duration::from_millis(1));
-                let s = match self.regs.clock_until_stop(CLOCKS) {
+                let s = match self.pl.clock_until_stop(CLOCKS) {
                     Some(s) => s,
                     None => self.read(map::STATUS),
                 };
@@ -327,12 +315,7 @@ impl Machine {
 
     /// The brightness of the first lamps of the front panel, from 0 to 255.
     pub fn brightness(&mut self, lamps: &mut [u8]) {
-        let mut v = [0; map::PANEL_LAMPS.depth];
-        let v = &mut v[..lamps.len()];
-        self.regs.read_many(map::PANEL_LAMPS.offset, v);
-        for (b, v) in lamps.iter_mut().zip(v) {
-            *b = *v as u8;
-        }
+        self.pl.brightness(lamps);
     }
 
     /// Give the core what changed since its last stop.
@@ -376,10 +359,7 @@ impl Machine {
     /// The machine is complete after it only for the count, the console, the
     /// devices, the timer and the memory. [`Machine::sync`] completes it.
     pub fn step_idle(&mut self, limit: u64) -> R<u64> {
-        if std::mem::take(&mut self.takes_cpu) {
-            // Without it the program only has less time if the board has other work.
-            let _ = plio::mmio::take_isolated_cpu();
-        }
+        self.pl.take_cpu();
         let mut passes = 0;
         let limit = limit.min(self.m.debug.stop_at.unwrap_or(u64::MAX));
         if self.soft_only() || limit <= self.m.count {
@@ -455,9 +435,7 @@ impl Machine {
         self.m.count = start + u64::from(done);
         self.m.pager.clear_all();
         self.counts.logic += u64::from(done);
-        if let Some(f) = self.regs.fault() {
-            return fault(f);
-        }
+        self.pl.check().map_err(Error::Fault)?;
         // The core stops at the limit, or before it for the PS.
         let for_the_ps = state == map::status::state::PS || endless && done < limit;
         if done > limit || for_the_ps == (done == limit) {
@@ -531,11 +509,9 @@ impl Machine {
     /// The PC words after the last instructions in the logic, the last one at the
     /// end: the left half, the PC, and true for an interrupt or a trap.
     pub fn trace(&mut self) -> Vec<(u32, u32, bool)> {
-        let mut v = vec![0; map::TRACE.depth];
-        self.regs.read_many(map::TRACE.offset, &mut v);
-        let at = self.read(map::TRACE_POS) as usize % v.len();
-        v.rotate_left(at);
-        v.iter()
+        let words = self.pl.trace();
+        words
+            .iter()
             .map(|w| (w >> 18 << 5 & 0o777777, w & 0o777777, w >> 31 != 0))
             .collect()
     }
@@ -543,12 +519,7 @@ impl Machine {
     /// The clocks in which the core ran, and the part of them in which an I/O
     /// instruction waited for the PS.
     pub fn clocks(&mut self) -> (u64, u64) {
-        let mut two = |lo, hi| u64::from(self.read(lo)) | u64::from(self.read(hi)) << 32;
-        let (run, io) = (
-            two(map::CLOCKS_LO, map::CLOCKS_HI),
-            two(map::IO_CLOCKS_LO, map::IO_CLOCKS_HI),
-        );
-        let (run_0, io_0) = self.clocks_at_start;
-        (run - run_0, io - io_0)
+        let run = self.pl.clocks();
+        (run, self.pl.counter(IO_CLOCKS) - self.io_clocks_before)
     }
 }

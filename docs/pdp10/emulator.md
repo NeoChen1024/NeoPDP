@@ -12,7 +12,7 @@ Workspace crates used by NeoKS10 (shared with NeoKB11 under `emu/pdp11/`):
 |---|---|---|
 | `engine` | `emu/common/engine` | Machine-independent main loop, operator console, control socket, scripts, recording/replay, Telnet, and NAT ([`engine.md`](../common/engine.md)) |
 | `unibus-devices` | `emu/common/unibus-devices` | Shared DZ11, RH11/RP06, and tape-image handling |
-| `plio` | `emu/common/plio` | Linux PL MMIO register window, reserved DDR region, and Verilator backend |
+| `plio` | `emu/common/plio` | Linux PL MMIO register window, reserved DDR region, Verilator backend, and the driver parts that all PL cores share (`plio::core`) |
 | `front-panel`, `front-panel-window` | `emu/common/front-panel*` | Machine-independent front-panel renderer and native window ([`front-panel.md`](../common/front-panel.md)) |
 | `pdp10` | `emu/pdp10/pdp10` | `Word` (36-bit), octal formatting, generated instruction decode (`spec/pdp10/instructions.toml`), and `impldef` masks |
 | `ks10-machine` | `emu/pdp10/ks10-machine` | Memory with KS10 ECC, debug stops, checkpoint schema, UBA/devices, 8080 console words, boot commands, SAV loader ([`machine.md`](machine.md)) |

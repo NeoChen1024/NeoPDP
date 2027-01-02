@@ -21,11 +21,12 @@ use std::fs::File;
 
 use crate::memory::{Memory, Read};
 use pdp10::{Half, W36};
+use unibus_devices::cells::{Cell, Changed};
 use unibus_devices::dz11::Dz11;
 use unibus_devices::rh11::{DriveType, Model, Rh11, Words};
 
 use crate::ch11::Ch11;
-use crate::devregs::{self, DISK, DZ0, Instance, uba};
+use crate::devregs::{self, CHAOS, DISK, DZ0, IMP, Instance, MARKS, TAPE, uba};
 use crate::imp::Imp;
 use crate::rh11::Mapped;
 use crate::tm03::Tm03;
@@ -155,6 +156,21 @@ pub struct Io {
     pub imp: Imp,
     /// Pending events, unordered.
     pub events: Vec<(u64, Event)>,
+    /// The entries of [`MARKS`] whose [`Io::cell`] can be another one since the last
+    /// [`Io::take_changed`]. This is no state of the machine.
+    #[serde(skip, default = "all_cells")]
+    changed: Changed,
+}
+
+fn all_cells() -> Changed {
+    Changed::all(&MARKS)
+}
+
+/// The cells of a device, and the status of the adapters, which shows its requests.
+const fn cells_of(i: Instance) -> Changed {
+    Changed::between(&MARKS, i.at(0), i.at(0o100))
+        .with(Changed::one(&MARKS, 1 << 18 | uba::STA))
+        .with(Changed::one(&MARKS, 3 << 18 | uba::STA))
 }
 
 impl Default for Io {
@@ -168,6 +184,7 @@ impl Default for Io {
             chaos: Ch11::new(devregs::CHAOS, 0o177002),
             imp: Imp::new(devregs::IMP),
             events: Vec::new(),
+            changed: all_cells(),
         }
     }
 }
@@ -270,6 +287,7 @@ impl Io {
             }
         }
         let (_, vec, which) = best?;
+        self.changed = all_cells();
         match which {
             0 => self.disk.acknowledge(),
             7 => self.tape.irq = false,
@@ -313,6 +331,7 @@ impl Io {
     /// the devices return to their state at power on, and the memory
     /// controller gets its reset.
     pub fn reset(&mut self, mem: &mut Memory) {
+        self.changed = all_cells();
         mem.reset();
         self.uba = Default::default();
         self.disk.reset();
@@ -347,20 +366,25 @@ impl Io {
             return Reply::Value(0);
         }
         if let Some(off) = disk_offset(a, ub) {
+            self.touch(DISK);
             return Reply::Value(u64::from(self.disk.read(off, now)));
         }
         if let Some(off) = self.tape.offset(a, ub) {
+            self.touch(TAPE);
             return Reply::Value(u64::from(self.tape.read(off)));
         }
         if let Some(off) = dz_offset(a, ub) {
+            self.touch(DZ0);
             return Reply::Value(u64::from(self.dz.read(off, now)));
         }
         if let Some(off) = self.chaos.offset(a, ub) {
+            self.touch(CHAOS);
             return Reply::Value(u64::from(self.chaos.read(off, now, &mut self.events)));
         }
         if let Some(off) = self.imp.offset(a, ub) {
             return Reply::Value(u64::from(self.imp.read(off)));
         }
+        self.changed = all_cells();
         self.uba[a as usize].status |= uba::sta::NXD;
         Reply::NoDevice
     }
@@ -398,10 +422,12 @@ impl Io {
             return true;
         }
         if let Some(off) = disk_offset(a, ub) {
+            self.touch(DISK);
             self.disk.write(off, value as u16, mask, now);
             return true;
         }
         if let Some(off) = self.tape.offset(a, ub) {
+            self.touch(TAPE);
             let Io {
                 uba, tape, events, ..
             } = self;
@@ -410,18 +436,22 @@ impl Io {
             return true;
         }
         if let Some(off) = dz_offset(a, ub) {
+            self.touch(DZ0);
             self.dz.write(off, value as u16, mask, now);
             return true;
         }
         if let Some(off) = self.chaos.offset(a, ub) {
+            self.touch(CHAOS);
             self.chaos.write(off, value as u16, mask);
             return true;
         }
         if let Some(off) = self.imp.offset(a, ub) {
+            self.touch(IMP);
             self.imp
                 .write(off, value as u16, mask, now, &mut self.events);
             return true;
         }
+        self.changed = all_cells();
         self.uba[a as usize].status |= uba::sta::NXD;
         false
     }
@@ -454,6 +484,7 @@ impl Io {
     /// NXD; any write clears PWR; DXF and the PI levels are set; INI
     /// resets the devices of the adapter.
     fn write_status(&mut self, a: u32, v: u64) {
+        self.changed = all_cells();
         let u = &mut self.uba[a as usize];
         let rc = uba::sta::TIM | uba::sta::BAD | uba::sta::PAR | uba::sta::NXD;
         let keep = u.status & rc & !v;
@@ -504,12 +535,65 @@ impl Io {
 
     /// Device work between instructions: the DZ11.
     pub fn poll(&mut self, now: u64) {
+        if self.dz.next() <= now {
+            self.touch(DZ0);
+        }
         self.dz.event(now);
     }
 
     /// An IP datagram for ITS comes from the IMP ([`Imp::arrive`]).
     pub fn imp_arrive(&mut self, datagram: &[u8]) {
         self.imp.arrive(datagram, &mut self.events);
+    }
+
+    fn touch(&mut self, i: Instance) {
+        const CELLS: [(Instance, Changed); 5] = [
+            (DISK, cells_of(DISK)),
+            (TAPE, cells_of(TAPE)),
+            (DZ0, cells_of(DZ0)),
+            (CHAOS, cells_of(CHAOS)),
+            (IMP, cells_of(IMP)),
+        ];
+        for (instance, cells) in CELLS {
+            if instance == i {
+                self.changed.add(cells);
+            }
+        }
+    }
+
+    /// Something outside of the processor and of the time can have changed the devices.
+    pub fn touch_all(&mut self) {
+        self.changed = all_cells();
+    }
+
+    /// The entries of [`MARKS`] that can have another [`Io::cell`] since the last call.
+    pub fn take_changed(&mut self) -> Changed {
+        std::mem::take(&mut self.changed)
+    }
+
+    /// What a processor can do with entry `n` of [`MARKS`] without the devices. It stays until
+    /// [`Io::take_changed`] has the entry.
+    pub fn cell(&self, n: usize, now: u64) -> Cell {
+        let marks = &MARKS[n];
+        let (a, ub) = (marks.address >> 18, marks.address & 0o777777);
+        let (word, writes) = if ub == uba::STA {
+            // The two bits at the left of the 16 do not fit a cell.
+            (u16::try_from(self.status(a)).ok(), false)
+        } else if let Some(off) = disk_offset(a, ub) {
+            self.disk.look(now)(off)
+        } else if let Some(off) = self.tape.offset(a, ub) {
+            let (reads, writes) = self.tape.quiet(off);
+            (reads.then(|| self.tape.peek(off)), writes)
+        } else if let Some(off) = dz_offset(a, ub) {
+            (Some(self.dz.peek(off)), false)
+        } else if let Some(off) = self.chaos.offset(a, ub) {
+            (Some(self.chaos.peek(off)), self.chaos.fills())
+        } else if let Some(off) = self.imp.offset(a, ub) {
+            (Some(self.imp.read(off)), true)
+        } else {
+            return Cell::default();
+        };
+        Cell::of(marks, word, writes)
     }
 
     /// Whether [`Io::run_events`] can have work now or later.
@@ -520,6 +604,7 @@ impl Io {
     /// Run the events that are due at `now`.
     pub fn run_events(&mut self, mem: &mut Memory, now: u64) {
         if self.disk.next() <= now {
+            self.touch(DISK);
             let a = DISK.adapter as usize;
             let uba = &self.uba[a];
             self.disk.event(now, &mut Mapped { uba, mem });
@@ -527,6 +612,11 @@ impl Io {
         }
         while let Some(k) = self.events.iter().position(|e| e.0 <= now) {
             let (_, ev) = self.events.swap_remove(k);
+            self.touch(match ev {
+                Event::Chaos => CHAOS,
+                Event::ImpInput(_) | Event::ImpOutput(_) => IMP,
+                Event::Tape(_) | Event::Rewind(..) => TAPE,
+            });
             match ev {
                 Event::Chaos => self.chaos.done(),
                 Event::ImpInput(serial) => {

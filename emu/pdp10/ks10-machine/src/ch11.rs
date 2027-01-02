@@ -174,28 +174,40 @@ impl Ch11 {
     }
 
     pub fn read(&mut self, off: u32, now: u64, events: &mut Vec<(u64, Event)>) -> u16 {
+        let word = self.peek(off);
         match off {
-            c::CSR => self.csr(),
-            c::MYN => self.address,
             c::RBF => {
-                let v = self.rcv.pop_front().unwrap_or(0);
+                self.rcv.pop_front();
                 if self.rcv.is_empty() {
                     self.rcv_bits = 0o7777;
                 }
-                v
             }
+            c::XMT if !self.busy && !self.xmt.is_empty() => {
+                self.busy = true;
+                self.tdn = false;
+                self.tx_irq = false;
+                events.push((now.wrapping_add(XMT_TIME), Event::Chaos));
+            }
+            _ => {}
+        }
+        word
+    }
+
+    /// The word of a read, without its effects.
+    pub fn peek(&self, off: u32) -> u16 {
+        match off {
+            c::CSR => self.csr(),
+            c::MYN | c::XMT => self.address,
+            c::RBF => self.rcv.front().copied().unwrap_or(0),
             c::RBC => self.rcv_bits,
-            c::XMT => {
-                if !self.busy && !self.xmt.is_empty() {
-                    self.busy = true;
-                    self.tdn = false;
-                    self.tx_irq = false;
-                    events.push((now.wrapping_add(XMT_TIME), Event::Chaos));
-                }
-                self.address
-            }
             _ => 0,
         }
+    }
+
+    /// A word for the transmit buffer has no other effect: it is not the first one of a message,
+    /// which ends the last transmission.
+    pub fn fills(&self) -> bool {
+        !self.xmt_new
     }
 
     pub fn write(&mut self, off: u32, value: u16, mask: u16) {

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use kb11_core_soft::{Bus, IO_PAGE};
 use kb11_machine::devregs::{MARKS, memory};
-use kb11_machine::{Changed, Observed, Observer, State, Time};
+use kb11_machine::{Cell, Observed, Observer, State, Time, entry};
 use plio::core::Core;
 use plio::mmio::barrier;
 use plio::place::{self, Place};
@@ -69,8 +69,9 @@ const LOOK_PAUSES: RangeInclusive<Time> = 1 << 16..=1 << 24;
 /// The bits of a word of CELLS.
 const READ: u32 = map::cells::READ.mask();
 const POST: u32 = map::cells::POST.mask();
-const READ_STOPS: u32 = map::cells::READ_STOPS.mask();
 const POST_STOPS: u32 = map::cells::POST_STOPS.mask();
+const _: () = assert!(READ == Cell::READ && POST == Cell::POST && POST_STOPS == Cell::POST_STOPS);
+const _: () = assert!(map::cells::READ_STOPS.mask() == Cell::READ_STOPS);
 
 /// What the PS gives to the front panel. The core shows its own state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -444,16 +445,7 @@ impl Machine {
             }
         }
         self.m.bus.changed_cells(|n, cell| {
-            let flag = |on: bool, bit: u32| if on { bit } else { 0 };
-            let quiet = cell.posts && !cell.post_stops;
-            let new = match cell.word {
-                // Without `plain`, the word after a quiet write is not that of the write.
-                Some(w) if !quiet || cell.plain => {
-                    READ | flag(cell.read_stops, READ_STOPS) | u32::from(w)
-                }
-                _ => 0,
-            } | flag(cell.posts, POST)
-                | flag(cell.posts && cell.post_stops, POST_STOPS);
+            let new = cell.bits();
             if std::mem::replace(&mut cells[n], new) != new {
                 pl.write32(cell_at(MARKS[n].address), new);
             }
@@ -488,7 +480,7 @@ impl Machine {
                 works = true;
             } else {
                 cpu.write_io(bus, address, word, bytes);
-                works |= match Changed::entry(address) {
+                works |= match entry(address) {
                     Some(n) if self.cells[n] & POST_STOPS != 0 => true,
                     Some(n) => {
                         // The logic did the write in its copy too, if a read takes the word from there.

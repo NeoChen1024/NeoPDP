@@ -219,6 +219,20 @@ impl Tm03 {
     }
 
     pub fn read(&mut self, off: u32) -> u16 {
+        if !self.quiet(off).0 {
+            self.cs2 |= t::cs2::NEF as u16;
+        }
+        self.peek(off)
+    }
+
+    /// If a read and a write have no effect on another register: the other ones need the formatter.
+    pub fn quiet(&self, off: u32) -> (bool, bool) {
+        let own = matches!(off, t::WC | t::BA | t::CS2 | t::AS);
+        (own || self.formatter(), matches!(off, t::WC | t::BA))
+    }
+
+    /// The word of a read, without its effects.
+    pub fn peek(&self, off: u32) -> u16 {
         match off {
             t::CS1 => {
                 let mut v = self.cs1;
@@ -228,7 +242,6 @@ impl Tm03 {
                 if self.formatter() {
                     v | self.cmd | t::cs1::DVA as u16
                 } else {
-                    self.cs2 |= t::cs2::NEF as u16;
                     v
                 }
             }
@@ -236,10 +249,7 @@ impl Tm03 {
             t::BA => self.ba,
             t::CS2 => self.cs2,
             t::AS => u16::from(self.attn),
-            _ if !self.formatter() => {
-                self.cs2 |= t::cs2::NEF as u16;
-                0
-            }
+            _ if !self.formatter() => 0,
             t::FC => self.fc,
             t::FS => self.fs(),
             t::ER => self.er,

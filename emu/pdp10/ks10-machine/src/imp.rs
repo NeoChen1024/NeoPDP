@@ -219,10 +219,10 @@ impl Imp {
                     }
                 }
             }
-            l::IWC => self.iwc = v,
-            l::ICA => self.ica = v,
-            l::OWC => self.owc = v,
-            l::OCA => self.oca = v,
+            l::IWC => self.iwc = self.iwc & !mask | v,
+            l::ICA => self.ica = self.ica & !mask | v,
+            l::OWC => self.owc = self.owc & !mask | v,
+            l::OCA => self.oca = self.oca & !mask | v,
             _ => {}
         }
     }

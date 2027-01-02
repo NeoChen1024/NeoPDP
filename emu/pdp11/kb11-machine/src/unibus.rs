@@ -1,14 +1,13 @@
 //! The memory, and the registers in the I/O page.
 
 use kb11_core_soft::{Bus, IO_PAGE};
+use unibus_devices::cells::{Cell, Changed};
 use unibus_devices::deuna::{Address, Deuna};
 use unibus_devices::dz11::Dz11;
 use unibus_devices::rh11::{Model, Rh11, Words};
 use unibus_devices::uda50::Uda50;
 
-use crate::devregs::{
-    MARKS, Marks, deuna, dl11, dl11_line, dz11, kw11l, memory, rh11, rk11, tm11, uda50,
-};
+use crate::devregs::{MARKS, deuna, dl11, dl11_line, dz11, kw11l, memory, rh11, rk11, tm11, uda50};
 use crate::memory::UnibusMemory;
 use crate::{Dl11, INSTRUCTION, Kw11l, Memory, Rk11, Time, Tm11};
 
@@ -17,97 +16,31 @@ const UNIBUS: u32 = 0o17_000_000;
 /// The units of the time in one second.
 const ONE_SECOND: Time = 1_000_000_000 / INSTRUCTION.as_nanos() as Time;
 
-/// A register, as a processor in the PL sees it: what an access does without the device
-/// (docs/pdp11/core.md, "The registers of the devices").
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Cell {
-    /// The word of a read, if the processor does not need the device for it. It stays until something changes the
-    /// device ([`Unibus::take_changed`]).
-    pub word: Option<u16>,
-    /// The read has an effect, and the device must learn of it before the next instruction.
-    pub read_stops: bool,
-    /// The device can get a write later.
-    pub posts: bool,
-    /// The same for a write as `read_stops`. Without it, a write changes only this register.
-    pub post_stops: bool,
-    /// A write sets all bits, and a read gives them back.
-    pub plain: bool,
+/// The entry of [`MARKS`] with the register at `address`.
+const fn one(address: u32) -> Changed {
+    Changed::one(&MARKS, address)
 }
 
-impl Cell {
-    /// The cell of a register whose device is there. `word` is that of a read, if the device can tell it now, and
-    /// `writes` tells if a write has no effect on another register.
-    #[inline]
-    fn of(marks: &Marks, word: Option<u16>, writes: bool) -> Self {
-        let quiet = marks.quiet_write && writes;
-        Self {
-            word: word.filter(|_| marks.quiet_read || marks.early_read),
-            read_stops: marks.early_read,
-            posts: marks.quiet_write || marks.early_write,
-            post_stops: !quiet,
-            plain: marks.plain && quiet,
-        }
+/// The entries of each block of 64 bytes of the I/O page. A device has its registers in one.
+const BLOCKS: [Changed; 128] = {
+    let mut blocks = [Changed::NONE; 128];
+    let mut n = 0;
+    while n < blocks.len() {
+        let first = IO_PAGE + 64 * n as u32;
+        blocks[n] = Changed::between(&MARKS, first, first + 64);
+        n += 1;
     }
-}
+    blocks
+};
 
-/// The entries of [`MARKS`] whose cell can be another one, a bit for each.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Changed(u64);
+/// The entries of the RH70.
+const MASSBUS: Changed = BLOCKS[(rh11::CS1 - IO_PAGE) as usize / 64];
 
-impl Changed {
-    const NONE: Self = Self(0);
-    const ALL: Self = Self(u64::MAX >> (64 - MARKS.len()));
-
-    /// The entry with the register at `address`.
-    const fn one(address: u32) -> Self {
-        let mut n = 0;
-        while n < MARKS.len() {
-            if MARKS[n].address == address & !1 {
-                return Self(1 << n);
-            }
-            n += 1;
-        }
-        Self::NONE
-    }
-
-    /// The entries of the RH70.
-    const MASSBUS: Self = Self::BLOCKS[(rh11::CS1 - IO_PAGE) as usize / 64];
-
-    /// The entries of each block of 64 bytes of the I/O page. A device has its registers in one.
-    const BLOCKS: [Self; 128] = {
-        let mut blocks = [Self::NONE; 128];
-        let mut n = 0;
-        while n < MARKS.len() {
-            blocks[(MARKS[n].address - IO_PAGE) as usize / 64].0 |= 1 << n;
-            n += 1;
-        }
-        blocks
-    };
-
-    fn add(&mut self, other: Self) {
-        self.0 |= other.0;
-    }
-
-    /// The number of the entry with the register at `address`.
-    pub fn entry(address: u32) -> Option<usize> {
-        let block = (address.checked_sub(IO_PAGE)? / 64) as usize;
-        let mut entries = *Self::BLOCKS.get(block)?;
-        entries.find(|&n| MARKS[n].address == address)
-    }
-
-    pub fn has(self, n: usize) -> bool {
-        self.0 >> n & 1 != 0
-    }
-}
-
-/// The numbers of the entries.
-impl Iterator for Changed {
-    type Item = usize;
-    fn next(&mut self) -> Option<usize> {
-        let n = self.0.trailing_zeros();
-        self.0 &= self.0.wrapping_sub(1);
-        (n < 64).then_some(n as usize)
-    }
+/// The number of the entry of [`MARKS`] with the register at `address`.
+pub fn entry(address: u32) -> Option<usize> {
+    let block = (address.checked_sub(IO_PAGE)? / 64) as usize;
+    let mut entries = *BLOCKS.get(block)?;
+    entries.find(|&n| MARKS[n].address == address)
 }
 
 /// The devices with events or interrupts, for [`Plan`].
@@ -233,7 +166,7 @@ impl Unibus {
             cache_control: 0,
             cache_maintenance: 0,
             last: Cycle::default(),
-            changed: Changed::ALL,
+            changed: Changed::all(&MARKS),
         };
         bus.plan();
         bus
@@ -319,30 +252,30 @@ impl Unibus {
 
     /// The device with the register at `address` can have changed.
     fn touch(&mut self, address: u32) {
-        self.changed
-            .add(Changed::BLOCKS[(address - IO_PAGE) as usize / 64]);
+        self.changed.add(BLOCKS[(address - IO_PAGE) as usize / 64]);
     }
 
     /// Before a write to the register at `address`: what it can change. False if that is only the register, and
     /// no event and no interrupt.
     fn touch_for_write(&mut self, address: u32, bits: u16) -> bool {
-        const CS1: Changed = Changed::one(rh11::CS1);
-        const CS2: Changed = Changed::one(rh11::CS2);
-        const DS: Changed = Changed::one(rh11::DS);
-        const BAE: Changed = Changed::one(rh11::BAE);
-        const CS3: Changed = Changed::one(rh11::CS3);
+        const CS1: Changed = one(rh11::CS1);
+        const CS2: Changed = one(rh11::CS2);
+        const DS: Changed = one(rh11::DS);
+        const BAE: Changed = one(rh11::BAE);
+        const CS3: Changed = one(rh11::CS3);
         match address {
             // The start of a transfer: also the errors, and if the drive takes a write.
             rh11::CS1 if self.massbus.starts_transfer(bits) => {
-                const START: Changed = {
-                    let drive = Changed::one(rh11::DS).0
-                        | Changed::one(rh11::ER1).0
-                        | Changed::one(rh11::AS).0
-                        | Changed::one(rh11::DA).0
-                        | Changed::one(rh11::OF).0
-                        | Changed::one(rh11::DC).0;
-                    Changed(CS1.0 | CS2.0 | CS3.0 | BAE.0 | drive)
-                };
+                const START: Changed = CS1
+                    .with(CS2)
+                    .with(CS3)
+                    .with(BAE)
+                    .with(DS)
+                    .with(one(rh11::ER1))
+                    .with(one(rh11::AS))
+                    .with(one(rh11::DA))
+                    .with(one(rh11::OF))
+                    .with(one(rh11::DC));
                 self.changed.add(START);
             }
             // The bits A17 and A16, and TRE, which also clears the errors of the others.
@@ -360,7 +293,7 @@ impl Unibus {
             rh11::AS => {
                 self.changed.add(CS1);
                 self.changed.add(DS);
-                self.changed.add(const { Changed::one(rh11::AS) });
+                self.changed.add(const { one(rh11::AS) });
             }
             rh11::BAE => {
                 self.changed.add(CS1);
@@ -369,8 +302,7 @@ impl Unibus {
             rh11::WC | rh11::BA | rh11::DA | rh11::OF | rh11::DC
                 if self.massbus.quiet(address - rh11::CS1).1 =>
             {
-                let entry = Changed::entry(address).map_or(0, |n| 1 << n);
-                self.changed.add(Changed(entry));
+                self.changed.add(one(address));
                 return false;
             }
             _ => self.touch(address),
@@ -381,7 +313,8 @@ impl Unibus {
     /// The cells of the devices that changed since the last call. Most of them are those of the RH70.
     pub fn changed_cells(&mut self, mut tell: impl FnMut(usize, Cell)) {
         let changed = self.take_changed();
-        let massbus = Changed(changed.0 & Changed::MASSBUS.0);
+        let rest = changed.without(MASSBUS);
+        let massbus = changed.without(rest);
         if massbus != Changed::NONE {
             let look = self.massbus.look(self.now);
             for n in massbus {
@@ -390,21 +323,19 @@ impl Unibus {
                 tell(n, Cell::of(marks, word, writes));
             }
         }
-        for n in Changed(changed.0 & !Changed::MASSBUS.0) {
+        for n in rest {
             tell(n, self.cell(n));
         }
     }
 
     /// After an event of the RH70: without an error, a transfer changes these registers.
     fn touch_after_transfer(&mut self) {
-        const DONE: Changed = {
-            let not = Changed::one(rh11::ER1).0
-                | Changed::one(rh11::ER2).0
-                | Changed::one(rh11::ER3).0
-                | Changed::one(rh11::AS).0
-                | Changed::one(rh11::DT).0;
-            Changed(Changed::MASSBUS.0 & !not)
-        };
+        const DONE: Changed = MASSBUS
+            .without(one(rh11::ER1))
+            .without(one(rh11::ER2))
+            .without(one(rh11::ER3))
+            .without(one(rh11::AS))
+            .without(one(rh11::DT));
         match self.massbus.special() {
             true => self.touch(rh11::CS1),
             false => self.changed.add(DONE),
@@ -431,6 +362,7 @@ impl Unibus {
                 let word = (marks.quiet_read && reads).then(|| self.read_register(address));
                 (word.flatten(), writes)
             }
+            dz11::CSR..=dz11::MSR => (Some(self.multiplexer.peek(address - dz11::CSR)), false),
             _ if marks.quiet_read => (self.read_register(address), true),
             _ => (None, true),
         };
@@ -446,7 +378,7 @@ impl Unibus {
     }
 
     pub(crate) fn wake(&mut self) {
-        self.changed = Changed::ALL;
+        self.changed = Changed::all(&MARKS);
         self.plan();
         self.next = self.now;
     }
@@ -529,7 +461,10 @@ impl Unibus {
                     }
                     self.send_frames();
                 }
-                Device::Multiplexer => self.multiplexer.event(now),
+                Device::Multiplexer => {
+                    self.touch(dz11::CSR);
+                    self.multiplexer.event(now);
+                }
             }
             self.ask(device);
         }
@@ -809,8 +744,8 @@ impl Bus for Unibus {
                 self.disk.acknowledge()
             }
             rh11::LEVEL if self.massbus.irq => {
-                self.changed.add(const { Changed::one(rh11::CS1) });
-                self.changed.add(const { Changed::one(rh11::CS3) });
+                self.changed.add(const { one(rh11::CS1) });
+                self.changed.add(const { one(rh11::CS3) });
                 self.massbus.acknowledge();
                 rh11::VECTOR
             }
@@ -866,7 +801,7 @@ impl Bus for Unibus {
             d.reset(self.now);
         }
         self.multiplexer.reset();
-        self.changed = Changed::ALL;
+        self.changed = Changed::all(&MARKS);
         self.plan();
     }
 

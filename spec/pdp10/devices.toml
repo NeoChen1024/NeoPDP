@@ -15,16 +15,22 @@
 # bits (default 1). `bp = true`: the ITS symbol is the left half of a byte
 # pointer (position, size) and not a mask. `lh = true`: the ITS symbol is a
 # left half value.
+#
+# spec/common/unibus.toml describes `quiet`, `early` and `plain`. `adapters` are the
+# adapters that have the registers of a device. A register with a `count` has the same
+# marks for each of its addresses, at all times: the driver of the core in the PL sets
+# them.
 
 [[device]]
 name = "uba"
 title = "Unibus adapter"
 source = "ksdefs.194"
+adapters = [1, 3]
 # The adapter registers are at KS10 I/O addresses, one register for each
 # address (not Unibus byte addresses).
 registers = [
-  { name = "PAGE", its = "UBAPAG", addr = 0o763000, count = 64, title = "Paging RAM (UBALEN entries)" },
-  { name = "STA", its = "UBASTA", addr = 0o763100, title = "Status" },
+  { name = "PAGE", its = "UBAPAG", addr = 0o763000, count = 64, title = "Paging RAM (UBALEN entries)", quiet = "w" },
+  { name = "STA", its = "UBASTA", addr = 0o763100, title = "Status", quiet = "r", early = "w" },
   { name = "MNT", its = "UBAMNT", addr = 0o763101, title = "Maintenance" },
 ]
 
@@ -145,20 +151,20 @@ title = "RH11 Massbus controller and TM03 formatter"
 source = "tm03s.defs5"
 base_instance = "tape"
 registers = [
-  { name = "CS1", its = "%TMCS1", offset = 0o0, title = "Control and status 1" },
-  { name = "WC", its = "%TMWC", offset = 0o2, title = "Word count" },
-  { name = "BA", its = "%TMBA", offset = 0o4, title = "Unibus address" },
-  { name = "FC", its = "%TMFC", offset = 0o6, title = "Frame count" },
-  { name = "CS2", its = "%TMCS2", offset = 0o10, title = "Control and status 2" },
-  { name = "FS", its = "%TMFS", offset = 0o12, title = "Formatter status" },
-  { name = "ER", its = "%TMERR", offset = 0o14, title = "Error" },
-  { name = "AS", its = "%TMASN", offset = 0o16, title = "Attention summary" },
+  { name = "CS1", its = "%TMCS1", offset = 0o0, title = "Control and status 1", quiet = "r", early = "w" },
+  { name = "WC", its = "%TMWC", offset = 0o2, title = "Word count", quiet = "rw", plain = true },
+  { name = "BA", its = "%TMBA", offset = 0o4, title = "Unibus address", quiet = "rw" },
+  { name = "FC", its = "%TMFC", offset = 0o6, title = "Frame count", quiet = "r", early = "w" },
+  { name = "CS2", its = "%TMCS2", offset = 0o10, title = "Control and status 2", quiet = "r", early = "w" },
+  { name = "FS", its = "%TMFS", offset = 0o12, title = "Formatter status", quiet = "r" },
+  { name = "ER", its = "%TMERR", offset = 0o14, title = "Error", quiet = "r" },
+  { name = "AS", its = "%TMASN", offset = 0o16, title = "Attention summary", quiet = "r", early = "w" },
   { name = "CC", its = "%TMCCR", offset = 0o20, title = "Check character" },
   { name = "DB", its = "%TMBUF", offset = 0o22, title = "Data buffer" },
-  { name = "MR", its = "%TMMNT", offset = 0o24, title = "Maintenance" },
-  { name = "DT", its = "%TMTYP", offset = 0o26, title = "Drive type" },
+  { name = "MR", its = "%TMMNT", offset = 0o24, title = "Maintenance", quiet = "r", early = "w" },
+  { name = "DT", its = "%TMTYP", offset = 0o26, title = "Drive type", quiet = "r" },
   { name = "SN", its = "%TMSER", offset = 0o30, title = "Serial number" },
-  { name = "TC", its = "%TMTC", offset = 0o32, title = "Tape control" },
+  { name = "TC", its = "%TMTC", offset = 0o32, title = "Tape control", quiet = "r", early = "w" },
 ]
 
 [[device.fields]]
@@ -307,11 +313,11 @@ title = "CH11 Chaosnet interface"
 source = "ch11.defs1"
 base_instance = "chaos"
 registers = [
-  { name = "CSR", its = "CAICSR", offset = 0o0, adapter_in_its = true, title = "Command and status" },
-  { name = "MYN", its = "CAIMYN", offset = 0o2, adapter_in_its = true, title = "My host number (read); write buffer (write)" },
-  { name = "RBF", its = "CAIRBF", offset = 0o4, adapter_in_its = true, title = "Read buffer" },
-  { name = "RBC", its = "CAIRBC", offset = 0o6, adapter_in_its = true, title = "Receive bit count" },
-  { name = "XMT", its = "CAIXMT", offset = 0o12, adapter_in_its = true, title = "Read: start the transmission; gives my host number" },
+  { name = "CSR", its = "CAICSR", offset = 0o0, adapter_in_its = true, title = "Command and status", quiet = "r", early = "w" },
+  { name = "MYN", its = "CAIMYN", offset = 0o2, adapter_in_its = true, title = "My host number (read); write buffer (write)", quiet = "rw" },
+  { name = "RBF", its = "CAIRBF", offset = 0o4, adapter_in_its = true, title = "Read buffer", early = "r" },
+  { name = "RBC", its = "CAIRBC", offset = 0o6, adapter_in_its = true, title = "Receive bit count", quiet = "r" },
+  { name = "XMT", its = "CAIXMT", offset = 0o12, adapter_in_its = true, title = "Read: start the transmission; gives my host number", early = "r" },
 ]
 
 [[device.fields]]
@@ -338,14 +344,14 @@ title = "ACC LH/DH IMP interface (input and output side)"
 source = "lhdh.defs5"
 base_instance = "imp"
 registers = [
-  { name = "ICS", its = "%LHICS", offset = 0o0, title = "Input control and status" },
+  { name = "ICS", its = "%LHICS", offset = 0o0, title = "Input control and status", quiet = "r", early = "w" },
   { name = "IDB", its = "%LHIDB", offset = 0o2, title = "Input data buffer" },
-  { name = "ICA", its = "%LHICA", offset = 0o4, title = "Input current word address" },
-  { name = "IWC", its = "%LHIWC", offset = 0o6, title = "Input word count" },
-  { name = "OCS", its = "%LHOCS", offset = 0o10, title = "Output control and status" },
+  { name = "ICA", its = "%LHICA", offset = 0o4, title = "Input current word address", quiet = "rw", plain = true },
+  { name = "IWC", its = "%LHIWC", offset = 0o6, title = "Input word count", quiet = "rw", plain = true },
+  { name = "OCS", its = "%LHOCS", offset = 0o10, title = "Output control and status", quiet = "r", early = "w" },
   { name = "ODB", its = "%LHODB", offset = 0o12, title = "Output data buffer" },
-  { name = "OCA", its = "%LHOCA", offset = 0o14, title = "Output current word address" },
-  { name = "OWC", its = "%LHOWC", offset = 0o16, title = "Output word count" },
+  { name = "OCA", its = "%LHOCA", offset = 0o14, title = "Output current word address", quiet = "rw", plain = true },
+  { name = "OWC", its = "%LHOWC", offset = 0o16, title = "Output word count", quiet = "r", early = "w" },
 ]
 
 [[device.fields]]

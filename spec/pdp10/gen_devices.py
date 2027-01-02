@@ -23,7 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "common"))
 
-from gen_unibus import DeviceError, common_devices, field_mask, validate  # noqa: E402
+from gen_unibus import DeviceError, common_devices, field_mask, render_marks, validate  # noqa: E402
 
 SOURCE = "spec/pdp10/devices.toml"
 OUT_RS = "emu/pdp10/ks10-machine/src/devregs.rs"
@@ -76,6 +76,8 @@ def render_rust(data: dict) -> str:
         "//! device; field constants are masks of the register, with `_LSB` for",
         "//! the number of the low bit of fields wider than one bit.",
         "",
+        "use unibus_devices::cells::Marks;",
+        "",
     ]
     for dev in data["device"]:
         if dev.get("common"):
@@ -126,6 +128,13 @@ def render_rust(data: dict) -> str:
     out.append("    pub br: u32,")
     out.append("}")
     out.append("")
+    out.append("impl Instance {")
+    out.append("    /// The I/O address of a register, with the adapter in bits 14 to 17.")
+    out.append("    pub const fn at(&self, register: u32) -> u32 {")
+    out.append("        self.adapter << 18 | (self.base + register)")
+    out.append("    }")
+    out.append("}")
+    out.append("")
     for i in data.get("instance", []):
         out.append(f"/// {i['sources']}.")
         out.append(
@@ -133,7 +142,17 @@ def render_rust(data: dict) -> str:
             f"base: {oct_(i['base'])}, vector: {oct_(i['vector'])}, br: {i['br']} }};"
         )
     out.append("")
-    return "\n".join(out)
+    return "\n".join(out + render_marks(rows_of_marks(data)))
+
+
+def rows_of_marks(data: dict) -> list:
+    """The registers of each device of the configuration, and those of each adapter. A register
+    with a count is a memory: it has no row."""
+    devices = {d["name"]: d for d in data["device"]}
+    rows = [(f"{a} << 18 | {d['name']}::{r['name']}", r) for d in data["device"] for a in d.get("adapters", [])
+            for r in d["registers"] if "count" not in r]
+    return rows + [(f"{i['name'].upper()}.at({i['device']}::{r['name']})", r) for i in data.get("instance", [])
+                   for r in devices[i["device"]]["registers"]]
 
 
 def render_md(data: dict) -> str:

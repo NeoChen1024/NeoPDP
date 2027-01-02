@@ -3,6 +3,8 @@
 //! The device registers of the PDP-11/70: physical addresses, and the masks of
 //! the fields.
 
+use unibus_devices::cells::Marks;
+
 /// DL11: the console terminal (PH, pages 4-136 to 4-141).
 pub mod dl11 {
     /// Receiver status.
@@ -399,18 +401,7 @@ pub mod uda50 {
     pub const LEVEL: u16 = 0o5;
 }
 
-/// What an access to a register needs from its device (`quiet`, `early` and `plain` in
-/// spec/common/unibus.toml). `Unibus::cell` has the conditions of the devices.
-#[derive(Clone, Copy, Debug)]
-pub struct Marks {
-    pub address: u32,
-    pub quiet_read: bool,
-    pub quiet_write: bool,
-    pub early_read: bool,
-    pub early_write: bool,
-    pub plain: bool,
-}
-
+/// What an access to each register needs from its device. The machine has the conditions.
 pub const MARKS: [Marks; 42] = [
     Marks {
         address: dl11::RCSR,
@@ -670,7 +661,7 @@ pub const MARKS: [Marks; 42] = [
     },
     Marks {
         address: dz11::CSR,
-        quiet_read: false,
+        quiet_read: true,
         quiet_write: false,
         early_read: false,
         early_write: true,
@@ -680,13 +671,13 @@ pub const MARKS: [Marks; 42] = [
         address: dz11::RBUF,
         quiet_read: false,
         quiet_write: false,
-        early_read: false,
+        early_read: true,
         early_write: true,
         plain: false,
     },
     Marks {
         address: dz11::TCR,
-        quiet_read: false,
+        quiet_read: true,
         quiet_write: false,
         early_read: false,
         early_write: true,
@@ -694,7 +685,7 @@ pub const MARKS: [Marks; 42] = [
     },
     Marks {
         address: dz11::MSR,
-        quiet_read: false,
+        quiet_read: true,
         quiet_write: false,
         early_read: false,
         early_write: true,

@@ -32,10 +32,10 @@ name = "dz11"
 title = "DZ11 asynchronous multiplexer (8 lines)"
 source = "UG, 3.2"
 registers = [
-  { name = "CSR", offset = 0o0, title = "Control and status", early = "w" },
-  { name = "RBUF", offset = 0o2, title = "Receiver buffer (read); line parameters (write)", early = "w" },
-  { name = "TCR", offset = 0o4, title = "Transmitter control, data terminal ready", early = "w" },
-  { name = "MSR", offset = 0o6, title = "Modem status (read); transmitter data (write)", early = "w" },
+  { name = "CSR", offset = 0o0, title = "Control and status", quiet = "r", early = "w" },
+  { name = "RBUF", offset = 0o2, title = "Receiver buffer (read); line parameters (write)", early = "rw" },
+  { name = "TCR", offset = 0o4, title = "Transmitter control, data terminal ready", quiet = "r", early = "w" },
+  { name = "MSR", offset = 0o6, title = "Modem status (read); transmitter data (write)", quiet = "r", early = "w" },
 ]
 
 [[device.fields]]

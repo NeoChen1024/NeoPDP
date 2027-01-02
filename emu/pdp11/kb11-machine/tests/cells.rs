@@ -5,7 +5,7 @@
 use std::fs::File;
 
 use kb11_core_soft::Bus;
-use kb11_machine::devregs::{MARKS, rh11, rk11, tm11, uda50};
+use kb11_machine::devregs::{MARKS, dz11, rh11, rk11, tm11, uda50};
 use kb11_machine::{Cell, DiskType, DriveType, Machine};
 
 /// An empty image without a name.
@@ -48,7 +48,7 @@ fn the_marks_are_right() {
     for _ in 0..200_000 {
         // Work for the devices: a random write to a register, and some time.
         let word = next(0x1_0000) as u16;
-        match next(12) {
+        match next(15) {
             0 => m.bus.write(
                 rh11::CS1,
                 [0o71, 0o61, 0o5, 0o7, 0o11, 0o21, 0o100, 0o40100][next(8) as usize],
@@ -77,6 +77,18 @@ fn the_marks_are_right() {
             8 => m.bus.read(uda50::IP).map(|_| ()),
             9 if next(50) == 0 => {
                 m.bus.reset();
+                Some(())
+            }
+            // The scanner with the receivers, a line for the transmitter, and the terminals.
+            12 if next(8) == 0 => m.bus.write(dz11::CSR, word & 0o50160 | 0o40),
+            12 => m.bus.write(dz11::RBUF, word & 7 | 0o17470),
+            13 => m.bus.write(dz11::TCR, word & 0o3),
+            14 => {
+                let line = &mut m.bus.lines().lines[next(8) as usize];
+                line.carrier = word & 1 != 0;
+                line.input.extend([word as u8]);
+                // As the engine does after an input.
+                m.wake();
                 Some(())
             }
             _ => Some(()),

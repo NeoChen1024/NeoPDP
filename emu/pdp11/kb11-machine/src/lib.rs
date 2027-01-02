@@ -37,7 +37,8 @@ pub use memory::{Memory, Region};
 pub use observe::{Observed, Observer};
 pub use rk11::{DRIVES, Rk11};
 pub use tm11::Tm11;
-pub use unibus::{Cell, Changed, Cycle, Unibus};
+pub use unibus::{Cycle, Unibus, entry};
+pub use unibus_devices::cells::{Cell, Changed};
 
 /// The time that each instruction takes. This is a choice and not a
 /// measurement of a KB11 (docs/pdp11/architecture.md, "Time").

@@ -19,6 +19,7 @@ use std::fs::File;
 use std::io;
 use std::os::unix::fs::FileExt;
 
+pub mod cells;
 #[rustfmt::skip]
 pub mod devregs;
 pub mod deuna;

@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use kb11_core_pl::regmap::core::state::modes;
 use kb11_core_soft::{Bus, Cpu, IO_PAGE, Mapping};
 use kb11_machine::devregs::MARKS;
-use kb11_machine::{Changed, Unibus};
+use kb11_machine::{Unibus, entry};
 
 use crate::bench::{self, Bench, Kind, Mark, Marks, R, Request, Store};
 use crate::program::{self, PROGRAM, Random};
@@ -138,7 +138,7 @@ impl Words for Unibus {
 
     fn mark(&mut self, request: &Request) -> Mark {
         let address = IO_PAGE | u32::from(request.address);
-        let Some(n) = Changed::entry(address) else {
+        let Some(n) = entry(address) else {
             return Mark::Refuse;
         };
         let cell = self.cell(n);

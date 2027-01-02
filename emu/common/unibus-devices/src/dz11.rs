@@ -94,7 +94,7 @@ pub struct Dz11 {
     pub tx_irq: bool,
     /// The condition of the receive interrupt at the last look.
     rx_cond: bool,
-    /// CLR is on up to this time.
+    /// CLR is on up to this time, if it is not 0.
     clear_until: u64,
     /// The units of time in one second.
     second: u64,
@@ -219,8 +219,12 @@ impl Dz11 {
 
     /// The first time at which [`Dz11::event`] has work.
     pub fn next(&self) -> u64 {
+        let clear = match self.clear_until {
+            0 => u64::MAX,
+            time => time,
+        };
         if !self.on(d::csr::MSE) {
-            return u64::MAX;
+            return clear;
         }
         let (maintenance, ready) = (self.on(d::csr::MAINT), self.on(d::csr::TRDY));
         let times = self.lines.iter().enumerate().map(|(n, l)| {
@@ -234,11 +238,14 @@ impl Dz11 {
                 .unwrap_or(u64::MAX)
                 .min(transmit.unwrap_or(u64::MAX))
         });
-        times.min().unwrap_or(u64::MAX)
+        times.min().unwrap_or(u64::MAX).min(clear)
     }
 
     /// The work that is due at the time `now`.
     pub fn event(&mut self, now: u64) {
+        if self.clear_until <= now {
+            self.clear_until = 0;
+        }
         // Without MSE, the scanner takes nothing from the receivers.
         for n in 0..if self.on(d::csr::MSE) { 8 } else { 0 } {
             let maintenance = self.on(d::csr::MAINT);
@@ -263,7 +270,9 @@ impl Dz11 {
 
     /// Moves the times of the device with `shift`.
     pub fn shift_time(&mut self, shift: impl Fn(u64) -> u64) {
-        self.clear_until = shift(self.clear_until);
+        if self.clear_until != 0 {
+            self.clear_until = shift(self.clear_until);
+        }
         for l in &mut self.lines {
             for time in [&mut l.empty_at, &mut l.idle_at, &mut l.receive_at] {
                 *time = shift(*time);
@@ -280,7 +289,8 @@ impl Dz11 {
             d::CSR if now < self.clear_until => self.status() | d::csr::CLR,
             d::CSR => self.status(),
             d::RBUF => {
-                let word = self.silo.pop_front().unwrap_or(0);
+                let word = self.peek(offset);
+                self.silo.pop_front();
                 self.alarm = 0;
                 if let Some(next) = self.lines.iter_mut().find_map(|l| l.waiting.take()) {
                     self.store(next);
@@ -291,6 +301,16 @@ impl Dz11 {
                 self.update_rx();
                 word
             }
+            _ => self.peek(offset),
+        }
+    }
+
+    /// The word of a read, without its effects. It stays until the next write, read of RBUF, or event.
+    pub fn peek(&self, offset: u32) -> u16 {
+        match offset {
+            d::CSR if self.clear_until != 0 => self.status() | d::csr::CLR,
+            d::CSR => self.status(),
+            d::RBUF => self.silo.front().copied().unwrap_or(0),
             d::TCR => self.tcr,
             _ => self.msr(),
         }
@@ -393,6 +413,23 @@ mod tests {
     fn ready(z: &mut Dz11) -> Option<u16> {
         let csr = z.read(d::CSR, 0);
         (csr & csr::TRDY != 0).then_some((csr & csr::TLINE) >> 8)
+    }
+
+    // The end of CLR is an event, so that a copy of CSR outside of the device stays right up to it.
+    #[test]
+    fn the_end_of_a_reset_is_an_event() {
+        let mut z = Dz11::new(SECOND);
+        assert_eq!(z.next(), u64::MAX);
+        z.write(d::CSR, csr::CLR, WORD, 100);
+        assert_eq!(z.next(), 115);
+        z.event(114);
+        assert_eq!((z.peek(d::CSR), z.read(d::CSR, 114)), (csr::CLR, csr::CLR));
+        z.shift_time(|t| t + 1000);
+        assert_eq!(z.next(), 1115);
+        z.event(1115);
+        assert_eq!((z.peek(d::CSR), z.read(d::CSR, 1115)), (0, 0));
+        z.shift_time(|t| t + 1000);
+        assert_eq!(z.next(), u64::MAX);
     }
 
     // UG, 3.3.7: each line has two buffers, so TRDY comes again at once for the second

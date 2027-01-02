@@ -31,7 +31,5 @@ in the relevant doc) or rejected.
 
 ## PL core
 
-- **Store ring sizing:** Evaluate a 32-entry store ring against the current
-  16-entry ring (LUTs, 100 MHz timing, IPC).
 - **Seed regression audit:** Re-verify `tests/pdp11/core-seeds.txt` against
   their original bugs under current pipeline timing.

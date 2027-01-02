@@ -84,7 +84,7 @@ def functions(report):
 
 
 def main():
-    p = argparse.ArgumentParser(usage=__doc__)
+    p = argparse.ArgumentParser(usage=__doc__.replace("%", "%%"))
     for name in "--out", "--exec", "--root":
         p.add_argument(name, type=Path, required=True)
     p.add_argument("--samples", type=int, default=12)

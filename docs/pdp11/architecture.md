@@ -30,6 +30,7 @@ Running `neokb11 [OPTION...] DISK...` attaches the disk images to units 0, 1, an
 | `kb11-machine` | Physical memory, Unibus map, primary and secondary DL11, KW11-L, RK11, and TM11; imports DZ11, RH70, UDA50, DEUNA, and tape image handling from `unibus-devices` |
 | `kb11-core-pl` | PS driver for the PL core ([`core.md`](core.md), "The core and the PS") |
 | `kb11-perf` | Performance model for design-space exploration ([`perf-model.md`](perf-model.md)) |
+| `kb11-soft-jit` | Translates the instructions of `kb11-core-soft` into those of the host, for `neokb11-exec --jit` ([`jit.md`](jit.md)) |
 | `kb11-cosim` | Instruction-by-instruction co-simulation against `kb11-core-soft` (`make cosim-pdp11`, `make diag-core-pdp11`) |
 | `kb11-debug` | The names, the lines and the calls of a program of 2.11BSD or Unix |
 | `kdb` | The debugger for these programs, over the control socket of `neokb11` ([`debugger.md`](debugger.md)) |

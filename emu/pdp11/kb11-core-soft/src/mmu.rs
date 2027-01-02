@@ -58,7 +58,7 @@ pub enum Mapping {
 
 /// The part of a page that a reference can use without a look at the registers.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Window {
     /// The physical address of the page.
     pub base: u32,
@@ -397,15 +397,6 @@ impl Mmu {
             out[16 + p] = clamp(self.windows.0[1][(d_base | p) % 64]);
         }
         out
-    }
-
-    /// Whether the current mode uses a separate D space under active relocation.
-    pub(crate) fn jit_data_space(&self, ps: u16) -> bool {
-        if self.mmr0 & ENABLE == 0 {
-            return false;
-        }
-        let mode = usize::from(ps >> 14);
-        self.mmr3 & [4, 2, 0, 1][mode] != 0
     }
 
     /// The index in `pages`.

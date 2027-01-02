@@ -608,7 +608,8 @@ impl Writer<'_> {
             // A division near the limits of its result.
             40 => {
                 let divisor = self.number() as i16;
-                let near = [0, -1, divisor, divisor / 2, -divisor, -(divisor / 2), 1];
+                let minus = divisor.wrapping_neg();
+                let near = [0, -1, divisor, divisor / 2, minus, -(divisor / 2), 1];
                 let high = self.rng.pick(&near).wrapping_sub(self.rng.below(2) as i16);
                 let low = self.number();
                 self.put(0o012700 | r, &[high as u16]);

@@ -4,7 +4,7 @@
 //! - `S0`: `&mut JitContext`
 //! - `S1`: `ctx.ram_ptr` (`*mut u8`, base of guest physical RAM)
 //! - `S2`: `&ctx.windows[0]` (24 × 8-byte `Window`: I-read, D-read, D-write)
-//! - `S3`: `ctx.smc_ptr` (`*const u8`, 8 KiB self-modifying-code bitmap)
+//! - `S3`: `ctx.areas_ptr` (`*const u8`, the areas with translated code, [`crate::code_map`])
 //! - `S4`: remaining instruction budget (`i32` sign-extended in machine word)
 //! - `S5`: PDP-11 condition codes (`N=8, Z=4, V=2, C=1`, upper bits always 0)
 //! - `R0..R5`: scratch registers
@@ -50,7 +50,6 @@ pub struct ChainExit {
 /// Output of compiling one [`BlockIr`] into the [`CodeArena`].
 pub struct CompiledBlock {
     pub entry: CodeAddr,
-    pub code_size: usize,
     pub exits: [Option<ChainExit>; 2],
 }
 
@@ -62,7 +61,7 @@ pub fn emit_stubs(arena: &mut CodeArena) -> Result<Stubs, Error> {
     // Load pinned context pointers and hot scalar state.
     c.op1(Op1::MovP, Reg::S1, Arg::Mem1(Reg::S0, OFF_RAM_PTR));
     c.op2(Op2::Add, Reg::S2, Reg::S0, Arg::Imm(OFF_WINDOWS));
-    c.op1(Op1::MovP, Reg::S3, Arg::Mem1(Reg::S0, OFF_SMC_PTR));
+    c.op1(Op1::MovP, Reg::S3, Arg::Mem1(Reg::S0, OFF_AREAS_PTR));
     c.op1(Op1::MovS32, Reg::S4, Arg::Mem1(Reg::S0, OFF_BUDGET));
     c.op1(Op1::MovU32, Reg::S5, Arg::Mem1(Reg::S0, OFF_CC));
 
@@ -94,13 +93,24 @@ pub fn emit_stubs(arena: &mut CodeArena) -> Result<Stubs, Error> {
     c.op1(Op1::MovU32, Reg::R4, Arg::Mem1(Reg::R2, OFF_WIN_BASE));
     c.op2(Op2::Add, Reg::R4, Reg::R4, Reg::R3);
 
-    // Build expected dispatch tag in `R3`: `pa | (v_page << 22) | mode_tag`.
-    c.op2(Op2::Shl, Reg::R1, Reg::R1, Arg::Imm(22));
-    c.op2(Op2::Or, Reg::R3, Reg::R4, Reg::R1);
+    // Build expected dispatch tag in `R3` (`make_tag`).
+    c.op2(
+        Op2::Lshr,
+        Reg::R3,
+        Reg::R4,
+        Arg::Imm(TAG_PHYS_SHIFT as isize),
+    );
+    c.op2(
+        Op2::Shl,
+        Reg::R3,
+        Reg::R3,
+        Arg::Imm(TAG_PHYS_PLACE as isize),
+    );
+    c.op2(Op2::Or, Reg::R3, Reg::R3, Reg::R0);
     c.op1(Op1::MovU32, Reg::R5, Arg::Mem1(Reg::S0, OFF_MODE_TAG));
     c.op2(Op2::Or, Reg::R3, Reg::R3, Reg::R5);
 
-    // Probe direct-mapped dispatch table at `(pa >> 1) & DISPATCH_MASK`.
+    // Probe direct-mapped dispatch table (`slot_of`).
     c.op2(Op2::Lshr, Reg::R1, Reg::R4, Arg::Imm(1));
     c.op2(Op2::And, Reg::R1, Reg::R1, Arg::Imm(DISPATCH_MASK as isize));
     c.op1(Op1::MovP, Reg::R2, Arg::Mem1(Reg::S0, OFF_DISPATCH_PTR));
@@ -258,9 +268,8 @@ extern "C" fn helper_fpp_set_mode(ctx: &mut JitContext, code: u32) -> u32 {
         _ => Op::Setl,
     };
     ctx.fpp.jit_set_mode(op);
-    let kernel = (ctx.mode_tag >> 25) & 1 != 0;
     let (fp_double, fp_long) = ctx.fpp.jit_modes();
-    ctx.mode_tag = mode_tag(kernel, fp_double, fp_long);
+    ctx.mode_tag = mode_tag(is_kernel(ctx.mode_tag), fp_double, fp_long);
     0
 }
 
@@ -420,6 +429,8 @@ struct PendingChain {
 
 struct Emitter {
     c: Compiler,
+    /// The decoder knows that the instruction at work can leave the block ([`DecodedInsn::can_bail`]).
+    can_bail: bool,
     stubs: Stubs,
     block_id: u32,
     start_vpc: u16,
@@ -433,6 +444,10 @@ struct Emitter {
 
 impl Emitter {
     fn bail(&mut self, jump: Jump, insn_index: usize, pc: u16, exit_code: usize) {
+        debug_assert!(
+            self.can_bail,
+            "the condition codes of the instruction before {pc:o} are not there"
+        );
         self.bails.push(PendingBail {
             jump,
             insn_index,
@@ -514,7 +529,7 @@ impl Emitter {
         self.c.op2(Op2::Add, va_reg, va_reg, t2);
 
         if is_write {
-            self.emit_smc_check(va_reg, t1, t2, insn_index, pc);
+            self.emit_smc_check(va_reg, t1, t2, 1, insn_index, pc);
         }
     }
 
@@ -559,24 +574,37 @@ impl Emitter {
         }
 
         if is_write {
-            self.emit_smc_check(pa_reg, t1, t2, insn_index, pc);
+            self.emit_smc_check(pa_reg, t1, t2, 1, insn_index, pc);
         }
     }
 
-    /// Two-stage 8 KiB SMC check for a write at physical address `pa_reg`:
-    /// 1. Fast path: test the 512 B byte `smc[pa >> 9] == 0`.
-    /// 2. Cold path: test the exact 64 B line bit `(byte >> ((pa >> 6) & 7)) & 1`.
-    fn emit_smc_check(&mut self, pa_reg: Reg, t1: Reg, t2: Reg, insn_index: usize, pc: u16) {
+    /// Leaves the block if one of the `words` words (1, 2 or 4) at the physical address `pa_reg` is in a block, before the
+    /// write ([`crate::code_map`]). `kb11-core-soft` then does the write, and the caller flushes.
+    fn emit_smc_check(
+        &mut self,
+        pa_reg: Reg,
+        t1: Reg,
+        t2: Reg,
+        words: usize,
+        insn_index: usize,
+        pc: u16,
+    ) {
+        // More words can reach into the next byte of a table.
+        let load = if words == 1 { Op1::MovU8 } else { Op1::MovU16 };
         self.c.op2(Op2::Lshr, t1, pa_reg, Arg::Imm(9));
-        self.c.op1(Op1::MovU8, t2, Arg::Mem2(Reg::S3, t1, 0));
+        self.c.op1(load, t2, Arg::Mem2(Reg::S3, t1, 0));
         let j_hot = self.c.cmp_jump(Cond::Equal, false, t2, Arg::Imm(0));
 
-        self.c.op2(Op2::Lshr, t1, pa_reg, Arg::Imm(6));
+        self.c.op2(Op2::Lshr, t1, pa_reg, Arg::Imm(4));
+        self.c.op1(Op1::MovP, t2, Arg::Mem1(Reg::S0, OFF_WORDS_PTR));
+        self.c.op1(load, t2, Arg::Mem2(t2, t1, 0));
+        self.c.op2(Op2::Lshr, t1, pa_reg, Arg::Imm(1));
         self.c.op2(Op2::And, t1, t1, Arg::Imm(7));
         self.c.op2(Op2::Lshr, t2, t2, t1);
-        self.c.op2u(Op2::And, Flags::ZERO, t2, Arg::Imm(1));
+        let bits = (1 << words) - 1;
+        self.c.op2u(Op2::And, Flags::ZERO, t2, Arg::Imm(bits));
         let j_smc = self.c.jump_if(Cond::NotEqual);
-        self.bail(j_smc, insn_index, pc, EXIT_SMC);
+        self.bail(j_smc, insn_index, pc, EXIT_SOFT);
 
         let ok = self.c.label();
         self.c.set_label(j_hot, ok);
@@ -858,9 +886,7 @@ impl Emitter {
                     self.c.op1(Op1::MovS8, Reg::R0, val_reg);
                     self.c.op2(Op2::And, Reg::R0, Reg::R0, Arg::Imm(0xffff));
                 } else if byte {
-                    // Preserve high byte of `next_pc`? Handled via `load_old` + low byte write:
-                    // caller writes via `ctx.r[7]` when byte op targets PC.
-                    self.c.op1(Op1::MovU8, Reg::R0, val_reg);
+                    unreachable!("`commit_store_pc_byte_aware` has the other half of the PC");
                 } else if val_reg != Reg::R0 {
                     self.c.op1(Op1::Mov, Reg::R0, val_reg);
                 }
@@ -1261,8 +1287,10 @@ impl Emitter {
                 );
                 self.c
                     .op1(Op1::MovU16, Reg::R0, Arg::Mem1(Reg::Sp, SLOT_SRC_VAL));
+                // A byte goes only to the low half of a register: its high half then comes from the step of the source, as in
+                // `BISB (R1)+,R1`.
                 let dst_reg = match dst {
-                    Operand::Reg(r) => Some(r),
+                    Operand::Reg(r) if !byte => Some(r),
                     _ => None,
                 };
                 self.commit_staged(src_staged, dst_staged, dst_reg, Reg::R2);
@@ -1860,10 +1888,7 @@ impl Emitter {
         self.c.op2(Op2::Add, va_reg, va_reg, t2);
 
         if is_write {
-            self.emit_smc_check(va_reg, t1, t2, insn_index, pc);
-            // Multi-word write may straddle a 64-byte SMC line; check the last word too.
-            self.c.op2(Op2::Add, t3, va_reg, Arg::Imm(span_bytes - 2));
-            self.emit_smc_check(t3, t1, t2, insn_index, pc);
+            self.emit_smc_check(va_reg, t1, t2, span_bytes as usize / 2, insn_index, pc);
         }
     }
 
@@ -2760,6 +2785,7 @@ pub fn emit_block(
 
     let mut em = Emitter {
         c,
+        can_bail: true,
         stubs,
         block_id,
         start_vpc: ir.start_vpc,
@@ -2783,6 +2809,7 @@ pub fn emit_block(
 
     // Emit each instruction in the block.
     for (idx, insn) in ir.insns.iter().enumerate() {
+        em.can_bail = insn.can_bail;
         em.emit_insn(idx, insn);
     }
 
@@ -2817,7 +2844,7 @@ pub fn emit_block(
         chain_jumps[ch.slot] = Some((ch.target_vpc, ch.jump));
     }
 
-    // Cold section: deduplicated bailout stubs (`EXIT_BUDGET`, `EXIT_SOFT`, `EXIT_SMC`).
+    // Cold section: deduplicated bailout stubs (`EXIT_BUDGET`, `EXIT_SOFT`, `EXIT_TRAP`).
     // Group identical `(insn_index, pc, exit_code)` so multiple checks in one instruction
     // share one tiny stub.
     let mut grouped: Vec<(usize, u16, usize, Vec<Jump>)> = Vec::new();
@@ -2863,7 +2890,6 @@ pub fn emit_block(
 
     Ok(CompiledBlock {
         entry: built.entry(),
-        code_size: built.size(),
         exits,
     })
 }

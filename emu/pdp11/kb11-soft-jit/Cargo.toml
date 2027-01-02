@@ -13,3 +13,6 @@ workspace = true
 [dependencies]
 kb11-core-soft = { path = "../kb11-core-soft" }
 sljit = { path = "../../common/sljit" }
+
+[dev-dependencies]
+kb11-cosim = { path = "../kb11-cosim" }

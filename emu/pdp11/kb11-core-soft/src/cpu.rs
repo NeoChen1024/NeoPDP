@@ -415,13 +415,10 @@ impl Cpu {
         self.mmu.jit_windows(self.ps, ram_bytes)
     }
 
-    /// `(mode, d_space_on)` key components for JIT code cache entries.
+    /// The stack limit counts for the generated code.
     #[inline]
-    pub fn jit_mode_key(&self) -> (u8, u8) {
-        (
-            self.mode() as u8,
-            u8::from(self.mmu.jit_data_space(self.ps)),
-        )
+    pub fn jit_kernel(&self) -> bool {
+        self.kernel()
     }
 
     /// Lowest safe kernel stack write address (`stack_limit + 0o400`, saturating).

@@ -88,6 +88,9 @@ pub struct DecodedInsn {
     pub dst: Option<Operand>,
     /// Bitmask of `NZVC` needed after this instruction.
     pub live_cc: u8,
+    /// It can leave the block before its end, or with a trap, so that the condition codes of the instructions before it
+    /// must be there.
+    pub can_bail: bool,
 }
 
 /// How control leaves the end of a decoded basic block.
@@ -451,6 +454,7 @@ pub fn decode_block(
                     src: None,
                     dst: None,
                     live_cc: CC_ALL,
+                    can_bail: false,
                 });
                 pc = cursor;
                 end = BlockEnd::Branch(target);
@@ -480,6 +484,7 @@ pub fn decode_block(
                     src: None,
                     dst: None,
                     live_cc: CC_ALL,
+                    can_bail: false,
                 });
                 pc = cursor;
                 end = BlockEnd::CondBranch {
@@ -505,6 +510,7 @@ pub fn decode_block(
                     src: None,
                     dst: None,
                     live_cc: CC_ALL,
+                    can_bail: false,
                 });
                 pc = cursor;
                 end = BlockEnd::CondBranch {
@@ -534,6 +540,7 @@ pub fn decode_block(
                     src: None,
                     dst: Some(dst),
                     live_cc: CC_ALL,
+                    can_bail: false,
                 });
                 pc = cursor;
                 end = BlockEnd::Dynamic;
@@ -571,6 +578,7 @@ pub fn decode_block(
                     src: None,
                     dst: Some(dst),
                     live_cc: CC_ALL,
+                    can_bail: false,
                 });
                 pc = cursor;
                 end = BlockEnd::Dynamic;
@@ -588,6 +596,7 @@ pub fn decode_block(
                     src: None,
                     dst: None,
                     live_cc: CC_ALL,
+                    can_bail: false,
                 });
                 pc = cursor;
                 end = BlockEnd::Dynamic;
@@ -715,6 +724,7 @@ pub fn decode_block(
             src,
             dst,
             live_cc: CC_ALL,
+            can_bail: false,
         });
         pc = next_pc;
         if terminates {
@@ -738,7 +748,8 @@ pub fn decode_block(
         live = (live & !writes) | reads;
         // If this instruction can bail out to `kb11-core-soft` (memory access),
         // the preceding instruction's flags must be materialized before it!
-        if insn_can_bail(insn) {
+        insn.can_bail = insn_can_bail(insn);
+        if insn.can_bail {
             live = CC_ALL;
         }
     }
@@ -765,6 +776,9 @@ fn insn_can_bail(insn: &DecodedInsn) -> bool {
             insn.op,
             Op::Jsr
                 | Op::Rts
+                | Op::Ldf
+                | Op::Cmpf
+                | Op::Tstf
                 | Op::Addf
                 | Op::Subf
                 | Op::Mulf

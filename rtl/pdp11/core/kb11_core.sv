@@ -2171,6 +2171,9 @@ module kb11_core
   assign record_ps = status_word(status, flags);
   assign record_pc = pc;
 
+  // kb11_link sees the end of a run in `stopped`, so it goes off in the clock after the start.
+  always_ff @(posedge clk) if (!reset && state != S_STOPPED) assert (!stopped);
+
   // The comparison in two parts gives the same as that of the complete addresses.
   always_ff @(posedge clk)
     if (m_valid && m_good && !flush)

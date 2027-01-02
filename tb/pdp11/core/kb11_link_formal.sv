@@ -27,7 +27,8 @@ module kb11_link_formal (
   always_comb if (init) assume (reset);
 
   // ------------------------------------------------- the core
-  // After its reset it needs some time. `stopped` goes off in the clock after the start.
+  // After its reset it needs some time. `stopped` goes off in the clock after the start: kb11_core.sv
+  // has an assertion for the simulation of the real core.
   enum logic [1:0] {SETTLES, WAITS, WORKS} core;
   assign stopped = core == WAITS;
   always_ff @(posedge clk) begin
@@ -48,7 +49,7 @@ module kb11_link_formal (
       // The registers give one write at a time, and only while `ready`.
       assume (!(command && forgets));
       if (command || forgets) assume (ready);
-      // Only a run has an access with a stop.
+      // Only a run has an access with a stop (an assertion in kb11_link.sv, for the real core).
       if (last) assume (core == WORKS && !halted);
     end
 
@@ -71,10 +72,13 @@ module kb11_link_formal (
       if (run) assert (is_in_run && core != WORKS);
       else if (halted) assert (!is_in_run && core != WORKS);
       else assert (core == (is_in_run ? WORKS : WAITS));
-      if (!halted) assert (!forget && ready);
+      if (!halted) assert (!forget && ready == !reset_core);
     end
   always_ff @(posedge clk)
-    if (!init && !reset && !$past(reset) && !reset_core && !$past(reset_core)) begin
+    if (!init && !reset && !$past(reset)) begin
+      // A RESET ends each run, also if the core does not end it. No command comes in its clock.
+      if ($past(command && op == CMD_OP_RESET)) assert (reset_core && !ready);
+      if ($past(reset_core)) assert (halted && !reset_core && core == SETTLES);
       // The PS sees the end one clock after the core.
       if ($past(!halted && !is_in_run)) assert (halted);
       if (halted) assert (code != STATUS_STATE_RUNS && !run);
@@ -98,7 +102,8 @@ module kb11_link_formal (
     else if (forget && forget_at == l) must <= 1'b0;
   always_comb
     if (!init && !reset) begin
-      if (must) assert (forget && 17'(l - forget_at) < 17'(f_left));
+      // No line goes out two times, or without a request. So FORGET needs one clock for each line.
+      assert (must == (forget && 17'(l - forget_at) < 17'(f_left)));
       if (run) assert (!must);
     end
 
@@ -107,6 +112,8 @@ module kb11_link_formal (
       cover (halted && $past(!halted) && $past(stop, 3) && code == STATUS_STATE_END);
       cover (halted && $past(!halted) && code == STATUS_STATE_INTERRUPT);
       cover (run && $past(forget, 2));
-      cover (halted && $past(command && op == CMD_OP_STOP));
+      // A STOP in the last clock of a run, and a RUN after it.
+      cover (run && !stop && $past(starts && stop));
+      cover (halted && $past(reset_core && core == WORKS && !ends));
     end
 endmodule

@@ -84,7 +84,7 @@ module unibus_cells_formal (
       if (done && !write && $past(had_read)) assert (error);
       if (done && !write && $past(had_read)) assert (!$past(stop));
       // An error leaves nothing behind.
-      if (done && error) assert (!$past(stop));
+      if (done && error) assert (!$past(stop) && !$past(f_puts));
     end
 
   // ------------------------------------------------- the queue
@@ -122,9 +122,11 @@ module unibus_cells_formal (
         assert (f_post == {p_at, p_data, p_bytes});
       end
       if (picked && ahead == 3'd0) assert (posted_at == p_at && posted_bytes == p_bytes && (p_bytes == 2'b00 || posted_word == p_data));
-      // An access with a stop is in the queue, and so is each good write.
+      // An access with a stop is in the queue, and so is each good write. Nothing else is there: only
+      // one read in a run, and never one without an effect.
       if (stop) assert (f_puts);
-      if (ours && age == 2'd1 && write && good) assert (f_puts);
+      if (f_puts) assert (age == 2'd1 && (write || stop && !had_read));
+      if (ours && age == 2'd1) assert (f_puts == (good && (write || read_stops)));
       assert (f_next == f_first + count[1:0]);
       assert (f_had_read == had_read);
       assert (f_state == age);
@@ -141,7 +143,10 @@ module unibus_cells_formal (
   always_ff @(posedge clk)
     if (!reset) begin
       cover (picked && ahead == 3'd0 && posted_next && p_bytes == 2'b00 && $past(posted_next, 2));
-      cover (full && done && error && ours && posts);
+      cover ($past(full) && done && error && ours && write && posts);
+      cover ($past(full && !had_read) && done && error && ours && !write && reads && read_stops);
+      cover (f_puts && posted_next);
+      cover (ours && age == 2'd2 && !error && write && reads && post_stops);
       cover (had_read && done && !error && write);
       cover (had_read && done && error && !write && ours && reads);
     end

@@ -1,7 +1,8 @@
 # Proof of the registers of the devices (tb/common/unibus/unibus_cells_formal.sv):
 #   prove: an access has its answer after two clocks, and that of its marks; an access that needs
 #     its device stops the run and is in the queue; after a read with an effect, no read of the
-#     same run gets a word; the queue loses nothing and keeps the order (unbounded)
+#     same run gets a word; the queue loses nothing, keeps the order, and has only writes and the
+#     read with an effect (unbounded)
 #   cover: the properties are not empty
 [tasks]
 prove

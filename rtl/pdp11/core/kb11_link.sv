@@ -50,8 +50,8 @@ module kb11_link (
   assign halted = state == HALTED;
   assign run = state == STARTS;
   assign forget = left != '0;
-  // A start waits for the end of the FORGET before it.
-  assign ready = !forget;
+  // A start waits for the end of the FORGET before it, and for the clock of a RESET.
+  assign ready = !forget && !reset_core;
   assign do_run = command && op == CMD_OP_RUN && halted;
   always_comb begin
     if (!halted) code = STATUS_STATE_RUNS;
@@ -83,6 +83,8 @@ module kb11_link (
       {limit, request, left} <= '0;
     end
   end
+  // A rule of the core that the proof takes as given: only a run has accesses.
+  always_ff @(posedge clk) if (!reset && last) assert (state == RUNS && !stopped);
 `ifdef FORMAL
   assign f_state = state;
   assign f_left = left;

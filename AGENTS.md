@@ -150,9 +150,8 @@ Key verification rules:
   benchmark target (`make mips`, `make perf-exec-pdp11`,
   `make perf-kernel-pdp11`, `make libfm-clocks-pdp11`, etc.).
 - After changes to `kb11cc` or 2.11BSD libraries, run the corresponding targets
-  (`system-pdp11`, `native-pdp11`, `kernel-lto-pdp11`, `libc-pdp11`,
-  `libfm-pdp11`). Use `make cross` to cross-build and test ARMv7 board
-  binaries under `qemu-arm`.
+  (`system-pdp11`, `native-pdp11`, `libc-pdp11`, `libfm-pdp11`). Use
+  `make cross` to cross-build and test ARMv7 board binaries under `qemu-arm`.
 - Run CPU-heavy jobs (synthesis, formal proofs, ITS build) with `nice -n 19`.
 - Never modify files that a running test or synthesis job is reading.
 - State in the commit message which verification rows actually ran. Never claim

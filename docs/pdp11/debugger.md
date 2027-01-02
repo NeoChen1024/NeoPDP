@@ -87,9 +87,8 @@ The Makefile of the kernel of 2.11BSD calls `as` and `ld` itself. `make native-p
 without them:
 
 ```
-mkdir /usr/k; cp /usr/local/lib/kb11cc/kld /usr/k/ld; PATH=/usr/k:$PATH; export PATH
 cd /usr/src/sys/conf; ./config NEOKB11; cd ../NEOKB11
-make CC="/usr/local/bin/kb11cc -trad -vol -g" AS="/usr/local/lib/kb11cc/kas -g -V"
+make CC="cc -g" AS="as -g -V"
 ```
 
 ## Expressions

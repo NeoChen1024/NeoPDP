@@ -13,7 +13,7 @@ for i in 1 2 3; do echo $i; done | sort -r | sed -n 1,2p
 cat words | sort | uniq -c | sort -rn | sed -n 1,5p
 
 # More than a pipe can hold, with reads and writes of different lengths.
-cat /usr/include/*.h | sum; cat /usr/include/*.h | (sleep 1; dd bs=700 2>x) | sum; cat /usr/include/*.h | sort | wc; rm x
+cat /usr/dict/words | sum; cat /usr/dict/words | (sleep 1; dd bs=700 2>x) | sum; cat /usr/dict/words | sort | wc; rm x
 
 sleep 1 & wait; echo done
 
@@ -51,7 +51,7 @@ cp d/f d/h; mv d/h d/i; rm d/g; ls d; rmdir d/e; rmdir d; test -d d; echo $?
 cat no-such-file; ls no-such-file; cd no-such-directory
 
 # Patterns: the shells look into the directory with an empty name.
-echo *.c [xy]*; ls m*; echo /usr/include/st*.h; for i in /usr/include/sys/[a-c]*.h; do basename $i .h; done; echo no*match
+echo *.c [xy]*; ls m*; echo /usr/include/sy*.h; for i in /usr/include/sys/[a-c]*.h; do basename $i .h; done; echo no*match
 csh -f -c 'echo *.c {a,b}c; ls m*'
 
 cd /usr/include/sys; cat ../a*.h t[a-t]*.h | wc; echo ../s[a-e]*

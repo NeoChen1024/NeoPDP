@@ -118,14 +118,14 @@ exec-pdp11: $(BSD_ROOT).stamp $(BSD)/system.dsk neokb11 neokb11-exec ## Programs
 	$(NICE) $(PYTHON) tests/pdp11/exec/exec.py --out $(OUT)/exec --neokb11 $(BIN)/neokb11 --exec $(BIN)/neokb11-exec \
 	    --disk $(BSD)/net.dsk --root $(BSD_ROOT)
 	$(NICE) $(PYTHON) tests/pdp11/exec/exec.py --out $(OUT)/exec-original --neokb11 $(BIN)/neokb11 --exec $(BIN)/neokb11-exec \
-	    --disk $(BSD)/system.dsk --root $(BSD_ROOT) --libraries
+	    --disk $(BSD)/system.dsk --root $(BSD_ROOT) --no-compilers
 cosim-exec-pdp11: $(BSD_ROOT).stamp $(TB_KB11_MCA) neokb11-exec ## All instructions of some programs of 2.11BSD on the core of the PDP-11
 	$(NICE) sh tests/pdp11/exec/rtl.sh $(BIN)/neokb11-exec $(BSD_ROOT) $(TB_KB11_MCA) $(OUT)/exec-rtl
 perf-exec-pdp11: $(BSD_ROOT).stamp $(TB_KB11_MCA) neokb11-exec ## The clocks of common programs of 2.11BSD on the core, by function (WORKLOADS)
 	$(NICE) $(PYTHON) tests/pdp11/exec/perf.py --out $(OUT)/perf-exec --exec $(BIN)/neokb11-exec --root $(BSD_ROOT) $(WORKLOADS)
 
 # The same workloads in 2.11BSD on the complete machine: the functions of its kernel (docs/pdp11/mca.md, "The kernel").
-# KERNEL_DISK is another disk, for example that of bsd-cc.
+# KERNEL_DISK is another disk, for example that of native-pdp11.
 KERNEL_DISK ?= $(BSD)/net.dsk
 KERNEL_JOBS ?= $(shell expr $$(nproc) / 2)
 .PHONY: perf-kernel-pdp11
@@ -158,36 +158,6 @@ native-pdp11: $(NATIVE) neokb11 kdb ## kb11cc compiles itself and the kernel in 
 	$(NICE) $(PYTHON) tests/pdp11/211bsd/net.py $(BIN)/neokb11 $< $(OUT)/native-deuna deuna
 	$(NICE) $(PYTHON) tests/pdp11/211bsd/lines.py $(BIN)/neokb11 $< $(OUT)/native-lines
 	$(NICE) $(PYTHON) tests/pdp11/211bsd/debugger.py $(BIN)/neokb11 $(BIN)/kdb $< $(NATIVE:.dsk=.logs)/unix $(OUT)/native-kdb
-
-# A kernel with the whole-program optimization of kb11cc: a test of kb11cc, which no other target uses
-.PHONY: kernel-lto-pdp11
-LTO_DISK = $(OUT)/kernel-lto/lto.dsk
-$(LTO_DISK): tests/pdp11/211bsd/kernel_lto.py tests/pdp11/211bsd/units.sh $(wildcard 3rdparty/kb11cc/src/*) $(BSD)/net.dsk $(BSD_ROOT).stamp | neokb11 neokb11-exec
-	$(MAKE) -C 3rdparty/kb11cc
-	$(NICE) $(PYTHON) tests/pdp11/211bsd/kernel_lto.py --neokb11 $(BIN)/neokb11 --exec $(BIN)/neokb11-exec --disk $(BSD)/net.dsk \
-	    --root $(BSD_ROOT) --kb11cc 3rdparty/kb11cc --out $(@D)
-kernel-lto-pdp11: $(LTO_DISK) neokb11 neokb11-exec ## A kernel of 2.11BSD from kb11cc -lto, as a test: the network, the lines and all scripts of exec-pdp11 with it
-	$(NICE) $(PYTHON) tests/pdp11/211bsd/net.py $(BIN)/neokb11 $< $(OUT)/lto-slip slip
-	$(NICE) $(PYTHON) tests/pdp11/211bsd/net.py $(BIN)/neokb11 $< $(OUT)/lto-deuna deuna
-	$(NICE) $(PYTHON) tests/pdp11/211bsd/lines.py $(BIN)/neokb11 $< $(OUT)/lto-lines
-	$(NICE) $(PYTHON) tests/pdp11/exec/exec.py --out $(OUT)/exec-lto --neokb11 $(BIN)/neokb11 --exec $(BIN)/neokb11-exec \
-	    --disk $< --root $(BSD_ROOT)
-
-# This disk with kb11cc in the place of cc, and all programs from it
-.PHONY: bsd-cc
-CC_DISK = $(BSD)/cc.dsk
-CC_ROOT = $(OUT)/211bsd-cc-root
-$(CC_DISK): tests/pdp11/211bsd/world.py tests/pdp11/211bsd/compiler.sh $(NATIVE) | neokb11
-	$(NICE) $(PYTHON) tests/pdp11/211bsd/world.py --neokb11 $(BIN)/neokb11 --disk $(NATIVE) --out $@
-$(CC_ROOT).stamp: $(CC_DISK) tests/pdp11/211bsd/guest.py | neokb11
-	$(NICE) $(PYTHON) tests/pdp11/211bsd/guest.py root $(BIN)/neokb11 $< $(CC_ROOT)
-	touch $@
-bsd-cc: $(CC_ROOT).stamp neokb11 neokb11-exec ## 2.11BSD with kb11cc in the place of cc, which builds itself again: 211bsd-install/cc.dsk
-	$(NICE) $(PYTHON) tests/pdp11/exec/exec.py --out $(OUT)/exec-cc --neokb11 $(BIN)/neokb11 --exec $(BIN)/neokb11-exec \
-	    --disk $(CC_DISK) --root $(CC_ROOT)
-	$(NICE) $(PYTHON) tests/pdp11/211bsd/net.py $(BIN)/neokb11 $(CC_DISK) $(OUT)/cc-slip slip
-	$(NICE) $(PYTHON) tests/pdp11/211bsd/net.py $(BIN)/neokb11 $(CC_DISK) $(OUT)/cc-deuna deuna
-	$(NICE) $(PYTHON) tests/pdp11/211bsd/lines.py $(BIN)/neokb11 $(CC_DISK) $(OUT)/cc-lines
 
 .PHONY: libfm-pdp11 libfm-clocks-pdp11
 LIBFM = $(OUT)/libfm

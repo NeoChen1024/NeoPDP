@@ -253,10 +253,9 @@ def main():
     good = breaks[2] - breaks[0] <= 2000 + 1024
     print(f"malloc, the block at the end: {breaks[2] - breaks[0]} bytes more: {'good' if good else 'wrong'}")
     wrong += not good
-    for name in STANDARD.split():
-        shutil.copy(library / name, out)
-    for name in HEADERS.split():
-        shutil.copy(a.sources.parent / "include" / name, out)
+    for file in [library / n for n in STANDARD.split()] + [a.sources.parent / "include" / n for n in HEADERS.split()]:
+        (out / file.name).unlink(missing_ok=True)  # it can be read-only, as in the system
+        shutil.copy(file, out)
     bad = standard(execute, r, a.count // 5)
     print(f"strtod, memmove, bsearch, atexit: {len(bad)} errors{''.join(chr(10) + b for b in bad[:10])}")
     wrong += len(bad)

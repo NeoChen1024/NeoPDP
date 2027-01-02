@@ -2,7 +2,7 @@
 
 Four benchmark programs run in 2.11BSD. They come from three compilers:
 
-- `cc -O` is the C compiler of 2.11BSD. It shows the speed of the software of that time.
+- `cc -O` is the original C compiler of 2.11BSD (`/usr/old/cc` in 2.11BSD for NeoKB11). It shows the speed of the software of that time.
 - [`kb11cc`](https://github.com/NeoChen1024/kb11cc) is the compiler of this project. It also runs in 2.11BSD.
 - GCC is a modern cross-compiler.
 

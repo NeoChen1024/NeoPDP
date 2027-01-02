@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The complete 2.11BSD from another C compiler, for `make system-pdp11`. All of it runs in neokb11-exec.
 
-Four systems build all programs of /usr/src: `cc` with the compiler of 2.11BSD, `new` with kb11cc, `lto` with kb11cc -lto, its
-preprocessor, assembler and linker, and `tools` with the compiler of 2.11BSD again, but with the programs of `new`: its shell, make,
+Four systems build all programs of /usr/src: `cc` with the former compiler of 2.11BSD, `new` with kb11cc, `lto` with kb11cc -lto, its
+preprocessor, assembler and linker, and `tools` with the former compiler again, but with the programs of `new`: its shell, make,
 compiler, linker, yacc and so on, and with kas as its assembler. Then:
 
 1. `new` and `lto` have each program that `cc` has.
@@ -52,12 +52,14 @@ FULL = {
 DATES = re.compile(r"usr\.lib/lib[FIU]77/|usr\.sbin/named/named/version\.c|ucb/pascal/pi/(Version|pi$)")
 LIMITS = re.compile(r"games/boggle/boggle$")
 
+# /bin/cc of 2.11BSD for NeoKB11 is kb11cc.
+FORMER = 'exec /usr/old/cc "$@"'
+
 # The programs of /usr/src with another name in the system.
 INSTALLED = {
     "lib/c0": "lib/ccom/c0",
     "lib/c1": "lib/ccom/c1",
     "lib/c2": "lib/c2/c2",
-    "lib/cpp": "lib/cpp/cpp",
     "usr/ucb/mkstr": "ucb/mkstr/mkstr",
 }
 PLACES = """bin sbin lib etc libexec usr/bin usr/ucb usr/sbin usr/lib usr/libexec usr/local usr/local/bin usr/new usr/lib/uucp
@@ -154,7 +156,7 @@ class System:
         names = set(variable(libraries / "Makefile", "SUBDIR") + variable(libraries / "Makefile", "LIBDIR"))
         self.step([(f"usr.lib/{p}",) for p in sorted(names) if (libraries / p / "Makefile").exists()])
         self.job("usr.lib", "make -k install")
-        jobs = [(f"lib/{p}",) for p in ("ccom", "c2", "cpp")]
+        jobs = [(f"lib/{p}",) for p in ("ccom", "c2")]
         for d in "bin sbin ucb usr.bin usr.sbin libexec games local new share etc".split():
             jobs += [
                 (f"{d}/{s}",) for s in variable(self.src / d / "Makefile", "SUBDIR") if (self.src / d / s / "Makefile").exists()
@@ -337,9 +339,9 @@ def main():
     steps = {
         "sources": lambda: sources(a),
         "compiler": lambda: compiler(a),
-        "cc": old.build,
+        "cc": lambda: old.build(compiler=FORMER),
         "new": lambda: new.build(compiler='exec /usr/local/bin/kb11cc -O -trad "$@"'),
-        "tools": lambda: tools.build(tools=new, own=[("kas", "bin/as")]),
+        "tools": lambda: tools.build(compiler=FORMER, tools=new, own=[("kas", "bin/as")]),
         "lto": lambda: lto.build(
             compiler='exec /usr/local/bin/kb11cc -O -trad -lto "$@"',
             own=[("kcpp", "lib/cpp"), ("kas", "bin/as"), ("kld", "bin/ld")],

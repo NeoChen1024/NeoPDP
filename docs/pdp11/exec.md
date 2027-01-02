@@ -109,8 +109,8 @@ Ctrl-C ends the program.
 and text, `cc`, `as`, `ld`, `make`, `lex` and `yacc`, and programs that test signals, pipes and memory. `vi` gets the same
 keys in both systems.
 
-Then the scripts run in the 2.11BSD of the distribution. The output of its programs must be that of the programs of 2.11BSD
-for NeoKB11, which have other libraries. Only a program that a script compiles, and its size, can be another one.
+Then the scripts run in the 2.11BSD of the distribution, without those for the compilers. The output of its programs must be that
+of the programs of 2.11BSD for NeoKB11, which come from another compiler and have other libraries.
 
 ### The complete system
 
@@ -118,9 +118,9 @@ for NeoKB11, which have other libraries. Only a program that a script compiles, 
 of `make bsd-install`, and runs for some minutes on a computer with many cores. `tests/pdp11/system/system.py` makes four
 systems, with one process for each directory:
 
-- `cc` has the programs from the compiler of 2.11BSD.
+- `cc` has the programs from the former compiler of 2.11BSD, `/usr/old/cc`.
 - `new` has the programs from `kb11cc -O -trad`.
-- `tools` has the programs from the compiler of 2.11BSD, but the shell, `make`, the compiler, the linker and the other tools
+- `tools` has the programs from the former compiler too, but the shell, `make`, the compiler, the linker and the other tools
   for this are those of `new`, and the assembler is `kas` of `kb11cc`.
 - `lto` has the programs from `kb11cc -O -trad -lto`, which optimizes each complete program. The preprocessor, the assembler and
   the linker of this system are `kcpp`, `kas` and `kld`.
@@ -131,47 +131,24 @@ Then there are three checks:
 2. The scripts of `tests/pdp11/system/scripts` and `tests/pdp11/exec/commands` and the 19 workloads give the same output and
    the same files with the programs of `cc`, `new` and `lto`.
 3. `tools` has the same files as `cc`, byte for byte. The exceptions are files with a date, and `boggle`: the second pass
-   of the compiler of 2.11BSD needs a little more memory for it than its program from `kb11cc` leaves.
+   of the former compiler needs a little more memory for it than its program from `kb11cc` leaves.
 
 
 ### The compiler and the kernel
 
-`make native-pdp11` runs `kb11cc` in 2.11BSD, on the emulator (`tests/pdp11/211bsd/native.py`):
+[2.11BSD for NeoKB11](https://github.com/NeoChen1024/2.11BSD) has `kb11cc` as its compiler: `/bin/cc`, `/lib/cpp`, `/bin/as` and
+`/bin/ld` come from it, and `NEOKB11` is a kernel with its whole-program optimization. The former compiler is `/usr/old/cc`.
 
-1. The compiler of 2.11BSD makes `kb11cc`. This one compiles its own sources, and the result does it again. The second and the
-   third compiler must be the same.
-2. The third compiler makes a kernel with `-trad -vol -g`, with `kas` and `kld`. The disk `native.dsk` has both.
+`make native-pdp11` runs the `kb11cc` of this repository in that system, on the emulator (`tests/pdp11/211bsd/native.py`):
+
+1. `/usr/old/cc` makes `kb11cc`. This one compiles its own sources, and the result does it again. The second and the third
+   compiler must be the same.
+2. The third compiler makes the kernel `NEOKB11` with `-g`. The disk `native.dsk` has both.
 3. The `kdb` of the third compiler runs the program of `tests/pdp11/211bsd/kdb/`, which has overlays and a signal, and reads its
    core file.
 4. With this kernel, the tests of the network (SLIP and DEUNA) and of the terminal lines must pass.
 5. `ps` of [`kdb`](debugger.md) must show the same processes as `ps` of 2.11BSD, and `bt` all their calls in the kernel
    (`tests/pdp11/211bsd/debugger.py`). `kdb -k` in 2.11BSD must show the same.
-
-The kernel of the distribution cannot come from `kb11cc`: a part of `in_cksum` in C knows the registers of its variables. In the
-sources of [2.11BSD for NeoKB11](https://github.com/NeoChen1024/2.11BSD), this function is in assembly, `make CC=...` gives the
-compiler to all Makefiles of the kernel, and the overlays have room for the code from `kb11cc`, which is 2 % larger.
-
-### A kernel with `-lto`
-
-`make kernel-lto-pdp11` builds the kernel with the whole-program optimization of `kb11cc` (`tests/pdp11/211bsd/kernel_lto.py`).
-This kernel is only a test of `kb11cc`: no other disk has it. The usual kernel is without `-lto`, because the gain is less than
-1 % and the build has more steps
-([`docs/linker.md`](https://github.com/NeoChen1024/kb11cc/blob/master/docs/linker.md) of `kb11cc`, "The kernel").
-
-1. `neokb11-exec` runs the build, and the disk `build/kernel-lto/lto.dsk` has the result.
-2. With this kernel, the tests of the network (SLIP and DEUNA) and of the terminal lines must pass.
-3. The scripts of `make exec-pdp11` must give the same in 2.11BSD with this kernel and in `neokb11-exec`.
-
-### 2.11BSD with `kb11cc` as its compiler
-
-`make bsd-cc` makes the disk `cc.dsk` from `native.dsk`. In 2.11BSD, `tests/pdp11/211bsd/compiler.sh` puts `kb11cc` in the
-place of `/bin/cc`, `kcpp` in the place of `/lib/cpp`, `kas` in the place of `/bin/as`, and `kld` in the place of `/bin/ld`. The old
-programs stay there with the end `.orig`. The Makefiles of `/usr/src` do not install the old programs again.
-
-Then the system builds and installs its libraries and programs. With the name `cc`, `kb11cc` optimizes each complete program
-(`-lto`), so the Makefiles do not change. `cc -nlto` is without this.
-With this system, the scripts of `make exec-pdp11` must give the same in 2.11BSD and in `neokb11-exec`, and the tests of the
-network and the terminal lines must pass. `make system-pdp11` compares programs from `kb11cc` with those from `cc`.
 
 ### Other tests
 

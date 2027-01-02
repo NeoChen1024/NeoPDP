@@ -1,6 +1,7 @@
 """Commands in 2.11BSD on the emulator, with files that go in and come back on tapes."""
 
 import io
+import re
 import shutil
 import struct
 import subprocess
@@ -109,13 +110,21 @@ def run(neokb11, disk, work, lines, files=None, results=None, keep=None, limit=N
     return text[text.index("PS1=ok:") :]
 
 
+def errors(text):
+    """The lines of a log of `make` with an error. A Makefile can say that a command is permitted to fail."""
+    text = re.sub(r"^Undefined:\n(?:_\w+\n)+(?=\*\*\* Exit \d+ \(ignored\))", "", text, flags=re.M)
+    pattern = r"\*\*\* .*(?<!\(ignored\))$|^Undefined|not remade|: too (big|large|long)|: not found$|cannot open"
+    pattern += "|no optimization of the program|file system full"
+    return [line for line in text.splitlines() if re.search(pattern, line)]
+
+
 def root(neokb11, disk, directory):
     """The files of 2.11BSD that neokb11-exec needs, in the new directory `directory`."""
     # /usr/include/sys is a link to /sys/h, and /sys one to /usr/src/sys.
     sources = "man/man1 lib/libc usr.lib/libom " + " ".join(
         f"sys/{d}" for d in "h pdp pdpif pdpuba net netinet netns netimp".split()
     )
-    names = "bin lib sbin etc usr/bin usr/ucb usr/lib usr/include usr/libexec usr/share usr/local usr/sbin usr/new usr/libdata usr/dict sys"
+    names = "bin lib sbin etc usr/bin usr/ucb usr/lib usr/include usr/libexec usr/share usr/local usr/sbin usr/new usr/old usr/libdata usr/dict sys"
     # A line for the terminal of 2.11BSD has less than 256 characters.
     lines = ["cd /", f"n='{names}'", f'for i in {sources}; do n=\\"$n usr/src/$i\\"; done', "tar cf /dev/rmt0 $n"]
     run(neokb11, disk, directory.with_name(directory.name + ".guest"), lines, results=directory, links="tar")

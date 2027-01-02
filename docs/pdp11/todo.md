@@ -7,12 +7,6 @@ in the relevant doc) or rejected.
 
 - **`iperf1nh` in [2.11BSD-Ports](https://github.com/NeoChen1024/2.11BSD-Ports):**
   Build it natively in 2.11BSD; so far it is only cross-built.
-- **The next tape:** Build the complete system and the kernel with `kb11cc -O -lto`
-  (design decision, 2027-01-02), except for programs that fail with it. Ship
-  `kb11cc` on the tape.
-- **LTO for the NEOKB11 kernel:** Build the shipped kernel with `kb11cc -O -lto`.
-  Its makefiles need the units of `kernel_lto.py`: the `spl` script on the assembly
-  of each unit, and the names that the other half of the kernel uses.
 - **Kernel hot paths:** Profile and optimize `fmove` and overlay switching
   (`ovhndlr`) without weakening any MMU/PDR checks.
 - **`libc`:** Evaluate optimizing `offtime` (13% of `ls -lR`), and decide

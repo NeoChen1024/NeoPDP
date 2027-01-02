@@ -120,7 +120,7 @@ Tests use 2.11BSD patch level 500 from two installation tapes, which `make refer
 
 | Image | Tape | Contents |
 |---|---|---|
-| `net.dsk` (`make bsd-install`) | The release of [2.11BSD for NeoKB11](https://github.com/NeoChen1024/2.11BSD) that `third-party.lock` pins | Faster libraries ([`libc.md`](libc.md), [`libfm.md`](libfm.md)) in all programs, a kernel with DEUNA, SLIP and DZ11 (`tty00`–`tty07` logins), NAT addresses, and `/tmp` on the disk in memory. It is on an RA92 |
+| `net.dsk` (`make bsd-install`) | The release of [2.11BSD for NeoKB11](https://github.com/NeoChen1024/2.11BSD) that `third-party.lock` pins | All programs and the kernel built with `kb11cc -O -lto`, faster libraries ([`libc.md`](libc.md), [`libfm.md`](libfm.md)), a kernel with DEUNA, SLIP and DZ11 (`tty00`–`tty07` logins), NAT addresses, and `/tmp` on the disk in memory. It is on an RA92 |
 | `system.dsk` | The distribution from TUHS | Stock system with `GENERIC` kernel (TM11, RK11, RH70; no networking), on an RP06. The tests compare the other system with it |
 
 The [2.11BSD repository](https://github.com/NeoChen1024/2.11BSD) is the primary source of all changes to the system. Its `README.md` lists them, and its `tools/` make the tape. No patch removes a check of the kernel or of the memory management. Two kernel patches avoid writes to PARs and PDRs: on the core in the PL, younger loads wait for such a write ([`core.md`](core.md)).

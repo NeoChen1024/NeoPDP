@@ -183,7 +183,7 @@ class Bench:
         for f in fetch(["/t10k-"]):
             (files / ("t10k.im" if "images" in f.name else "t10k.lb")).write_bytes(gzip.decompress(f.read_bytes()))
         lines = [
-            "cd s; cc -O -i -o ../cm.cc core_*.c; cc -O -o ../wh.cc whetstone.c -lm; cc -O -i -o ../mn.cc mnist.c",
+            "PATH=/usr/old:$PATH; cd s; cc -O -i -o ../cm.cc core_*.c; cc -O -o ../wh.cc whetstone.c -lm; cc -O -i -o ../mn.cc mnist.c",
             "ranlib libmo.a; cc -O -o ../who.cc whetstone.c libmo.a",
             "cd dry; cc -O -o ../../dry.cc dry.c; cd ../..; rm -r s",
             "test -f cm.cc -a -f dry.cc -a -f mn.cc -a -f wh.cc -a -f who.cc && echo all are there",

@@ -100,7 +100,8 @@ emu/target/release/neoks10-panel --control ~/its/neoks10.sock
 ```
 
 [2.11BSD for NeoKB11](https://github.com/NeoChen1024/2.11BSD) has an installation tape with faster libraries and a kernel for
-this machine, including networking. `make bsd-install` installs it onto an RA92 image in less than a minute:
+this machine, including networking. Its compiler is [`kb11cc`](https://github.com/NeoChen1024/kb11cc), which also built the
+whole system. `make bsd-install` installs it onto an RA92 image in less than a minute:
 
 ```shell
 make references                         # the tape, and also the DEC manuals
@@ -196,7 +197,7 @@ Board numbers are at 100 MHz on a PYNQ-Z2; PC reference numbers are `--cpu soft`
 * Real workloads on the board: 77 MIPS in a Unix V5 session (72 MIPS compiling its own kernel in 2 seconds), 61 MIPS on
   RT-11 file work, and 86 MIPS compiling the 2.11BSD kernel (3.13 billion instructions in 36 seconds, vs. 70 seconds on
   the PC interpreter).
-* 2.11BSD benchmarks on the board, from `cc -O` / [`kb11cc`](https://github.com/NeoChen1024/kb11cc) `-O -lto` / patched
+* 2.11BSD benchmarks on the board, from the original `cc -O` / [`kb11cc`](https://github.com/NeoChen1024/kb11cc) `-O -lto` / patched
   GCC 16 `-O2` (full tables and reproduction via `make bench-pdp11` in
   [docs/pdp11/benchmarks.md](docs/pdp11/benchmarks.md)):
   * CoreMark: 57.8 / 273.3 / 238.1 iterations/s (2.73 CoreMark/MHz with `kb11cc`).

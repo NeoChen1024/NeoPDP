@@ -1,0 +1,15 @@
+[package]
+name = "sljit"
+version = "0.1.0"
+description = "Safe Rust wrapper and executable code arena over the SLJIT compiler"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# mmap and munmap for the executable code arena.
+libc = "0.2"

@@ -4,8 +4,17 @@
 //! Each vector goes to a HALT. So the processor stops at each trap of the program, and the caller does the work of the
 //! kernel. The address of the HALT tells which trap it was.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use kb11_core_soft::{Bus, Cpu};
 use kb11_cosim::machine::Words;
+use kb11_soft_jit::RamBus;
+
+static NEXT_SPACE_ID: AtomicU64 = AtomicU64::new(1);
+
+fn next_space_id() -> u64 {
+    NEXT_SPACE_ID.fetch_add(1, Ordering::Relaxed)
+}
 
 pub const SPACE: u32 = 0o200_000;
 const DATA: u32 = SPACE;
@@ -52,9 +61,12 @@ pub struct Overlays {
     pub now: u16,
 }
 
-#[derive(Clone)]
 pub struct Space {
     words: Vec<u16>,
+    /// Unique identifier for this memory image (changes on new image or clone).
+    pub id: u64,
+    /// Physical ranges written externally by the host since the last JIT entry.
+    dirty: Vec<(u32, u32)>,
     /// The instructions are in their own space.
     pub separate: bool,
     /// The end of the text in the data space, if the text is there and cannot change.
@@ -66,9 +78,30 @@ pub struct Space {
     pub overlays: Overlays,
 }
 
+impl Clone for Space {
+    fn clone(&self) -> Self {
+        Self {
+            words: self.words.clone(),
+            id: next_space_id(),
+            dirty: Vec::new(),
+            separate: self.separate,
+            text: self.text,
+            end: self.end,
+            stack: self.stack,
+            overlays: self.overlays,
+        }
+    }
+}
+
 impl Words for Space {
     fn words(&self) -> &[u16] {
         &self.words
+    }
+}
+
+impl RamBus for Space {
+    fn words_mut(&mut self) -> &mut [u16] {
+        &mut self.words
     }
 }
 
@@ -123,12 +156,31 @@ impl Space {
         }
         Self {
             words,
+            id: next_space_id(),
+            dirty: Vec::new(),
             separate,
             text,
             end: 0,
             stack: SPACE,
             overlays,
         }
+    }
+
+    /// Record a host-side write to physical range `[pa .. pa + len)` for JIT coherence.
+    #[inline]
+    pub fn mark_dirty(&mut self, pa: u32, len: u32) {
+        if len != 0 {
+            self.dirty.push((pa, len));
+        }
+    }
+
+    /// Drain host-written physical ranges since the last call.
+    pub fn take_dirty(&mut self) -> std::vec::Drain<'_, (u32, u32)> {
+        self.dirty.drain(..)
+    }
+
+    pub fn clear_dirty(&mut self) {
+        self.dirty.clear();
     }
 
     /// Where the bytes of a segment go.
@@ -183,7 +235,9 @@ impl Space {
     }
 
     pub fn set_word(&mut self, address: u16, word: u16) {
-        self.write(Self::at(address & !1), word);
+        let pa = Self::at(address & !1);
+        self.write(pa, word);
+        self.mark_dirty(pa, 2);
     }
 
     /// Two words, the high one first.
@@ -205,6 +259,17 @@ impl Space {
     pub fn set_bytes(&mut self, address: u16, bytes: &[u8]) {
         for (n, &byte) in (0..=u16::MAX).zip(bytes) {
             self.write_byte(Self::at(address.wrapping_add(n)), byte);
+        }
+        if !bytes.is_empty() {
+            let start = u32::from(address);
+            let len = bytes.len().min(u16::MAX as usize + 1) as u32;
+            if start + len <= SPACE {
+                self.mark_dirty(DATA + start, len);
+            } else {
+                // Wrapped around 64 KiB boundary.
+                self.mark_dirty(DATA + start, SPACE - start);
+                self.mark_dirty(DATA, start + len - SPACE);
+            }
         }
     }
 
@@ -242,8 +307,13 @@ impl Space {
         if end < self.text || end.next_multiple_of(PAGE) > self.stack / PAGE * PAGE {
             return false;
         }
-        for address in (self.end.min(end)..self.end.max(end)).map(|a| a as u16) {
+        let lo = self.end.min(end);
+        let hi = self.end.max(end);
+        for address in (lo..hi).map(|a| a as u16) {
             self.write_byte(Self::at(address), 0);
+        }
+        if hi > lo {
+            self.mark_dirty(DATA + lo, hi - lo);
         }
         self.end = end;
         true

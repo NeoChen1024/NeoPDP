@@ -119,7 +119,10 @@ impl System {
             // The text can only change with request 4.
             5 if !p.space.has(address, 2, true) => None,
             4 | 5 => physical(p, request == 4, address)
-                .and_then(|at| p.space.write(at, data))
+                .and_then(|at| {
+                    p.space.mark_dirty(at, 2);
+                    p.space.write(at, data)
+                })
                 .map(|()| data),
             6 => set_user_word(p, address & !1, data).map(|()| data),
             7 | 9 if usize::from(data) < SIGNALS => {

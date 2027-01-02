@@ -23,6 +23,7 @@ neokb11-exec vi hello.c
 - `/tmp`, `/usr/tmp` and `/var/tmp` are new directories for each run.
 - `--env NAME=TEXT` sets a variable. The environment of the host does not go to the program. `TERM` is `vt100`.
 - The exit status is that of the program. If a signal ends the program, the status is 128 and the number of the signal.
+- `--jit` accelerates guest execution with `kb11-soft-jit` (SLJIT); cannot be combined with `--detail` or `--function`.
 - `--stats` prints the number of the instructions and their rate.
 - `--detail` gives the clocks on the core in the PL ("The clocks on the core").
 

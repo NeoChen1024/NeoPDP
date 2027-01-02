@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kb11_core_soft::State as Processor;
+use kb11_soft_jit::Jit;
 
 use crate::detail::{Recorder, steps};
 use crate::error::*;
@@ -60,6 +61,10 @@ pub struct System {
     pub instructions: u64,
     /// The samples for the core in the PL.
     pub detail: Option<Recorder>,
+    /// Optional SLJIT accelerator (`--jit`).
+    pub jit: Option<Jit>,
+    /// Space ID currently mirrored in `jit`.
+    jit_space_id: u64,
 }
 
 fn long(value: u32) -> [u16; 2] {
@@ -90,6 +95,8 @@ impl System {
             told: Vec::new(),
             instructions: 0,
             detail: None,
+            jit: None,
+            jit_space_id: 0,
         }
     }
 
@@ -237,9 +244,27 @@ impl System {
             }
             let p = &mut self.processes[n];
             let start = Instant::now();
-            let done = match &mut self.detail {
-                Some(detail) => detail.steps(p, left),
-                None => steps(p, left),
+            let done = match (&mut self.detail, &mut self.jit) {
+                (Some(detail), _) => detail.steps(p, left),
+                (None, Some(jit)) => {
+                    if self.jit_space_id != p.space.id {
+                        jit.flush();
+                        self.jit_space_id = p.space.id;
+                        p.space.clear_dirty();
+                    } else {
+                        for (pa, len) in p.space.take_dirty() {
+                            jit.invalidate_phys(pa, len);
+                        }
+                    }
+                    let n = jit.run(&mut p.cpu, &mut p.space, left);
+                    // Match `detail::steps`, which does not count the trap vector's HALT.
+                    if p.cpu.state() == Processor::Halt {
+                        n.saturating_sub(1)
+                    } else {
+                        n
+                    }
+                }
+                (None, None) => steps(p, left),
             };
             left -= done;
             p.time += start.elapsed();

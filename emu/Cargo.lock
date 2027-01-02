@@ -1023,6 +1023,7 @@ dependencies = [
  "kb11-cosim",
  "kb11-debug",
  "kb11-mca",
+ "kb11-soft-jit",
 ]
 
 [[package]]

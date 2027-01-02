@@ -11,6 +11,7 @@ mod space;
 mod system;
 mod terminal;
 mod trace;
+mod translators;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -19,9 +20,9 @@ use std::time::Instant;
 use detail::Recorder;
 use kb11_debug::symbols::Library;
 use kb11_mca::programs::{Run, report};
-use kb11_soft_jit::Jit;
 use names::Names;
 use system::System;
+use translators::Translators;
 
 const USAGE: &str = "usage: neokb11-exec [OPTION...] PROGRAM [ARGUMENT...]
 
@@ -179,7 +180,7 @@ fn run(mut arguments: std::iter::Peekable<impl Iterator<Item = String>>) -> Resu
     if detail || options.function.is_some() {
         system.detail = Some(Recorder::new(options, library));
     } else if use_jit {
-        system.jit = Some(Jit::new().map_err(|e| format!("jit init failed: {e}"))?);
+        system.jit = Some(Translators::new()?);
     }
     let bytes = |list: Vec<String>| list.into_iter().map(String::into_bytes).collect();
     let start = Instant::now();
@@ -192,7 +193,7 @@ fn run(mut arguments: std::iter::Peekable<impl Iterator<Item = String>>) -> Resu
             n as f64 / time / 1e6
         );
         if let Some(jit) = &system.jit {
-            let s = jit.stats;
+            let s = jit.stats();
             eprintln!(
                 "neokb11-exec: jit {} insns, soft {} insns, {} blocks, {} chains, {} flushes, {} smc",
                 s.jit_instructions,

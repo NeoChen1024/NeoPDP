@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kb11_core_soft::State as Processor;
-use kb11_soft_jit::Jit;
 
 use crate::detail::{Recorder, steps};
 use crate::error::*;
@@ -20,6 +19,7 @@ use crate::names::Names;
 use crate::process::*;
 use crate::space::Space;
 use crate::terminal::Terminal;
+use crate::translators::Translators;
 
 /// The instructions of a process before the next one runs.
 const TURN: u64 = 1_000_000;
@@ -61,10 +61,8 @@ pub struct System {
     pub instructions: u64,
     /// The samples for the core in the PL.
     pub detail: Option<Recorder>,
-    /// Optional SLJIT accelerator (`--jit`).
-    pub jit: Option<Jit>,
-    /// Space ID currently mirrored in `jit`.
-    jit_space_id: u64,
+    /// The translators of `--jit`.
+    pub jit: Option<Translators>,
 }
 
 fn long(value: u32) -> [u16; 2] {
@@ -96,7 +94,6 @@ impl System {
             instructions: 0,
             detail: None,
             jit: None,
-            jit_space_id: 0,
         }
     }
 
@@ -243,27 +240,14 @@ impl System {
                 _ => return,
             }
             let p = &mut self.processes[n];
+            if self.jit.is_none() {
+                // Nobody needs the list, and it must not grow.
+                p.space.clear_dirty();
+            }
             let start = Instant::now();
             let done = match (&mut self.detail, &mut self.jit) {
                 (Some(detail), _) => detail.steps(p, left),
-                (None, Some(jit)) => {
-                    if self.jit_space_id != p.space.id {
-                        jit.flush();
-                        self.jit_space_id = p.space.id;
-                        p.space.clear_dirty();
-                    } else {
-                        for (pa, len) in p.space.take_dirty() {
-                            jit.invalidate_phys(pa, len);
-                        }
-                    }
-                    let n = jit.run(&mut p.cpu, &mut p.space, left);
-                    // Match `detail::steps`, which does not count the trap vector's HALT.
-                    if p.cpu.state() == Processor::Halt {
-                        n.saturating_sub(1)
-                    } else {
-                        n
-                    }
-                }
+                (None, Some(jit)) => jit.steps(p, left),
                 (None, None) => steps(p, left),
             };
             left -= done;

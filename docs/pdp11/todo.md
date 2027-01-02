@@ -5,14 +5,8 @@ in the relevant doc) or rejected.
 
 ## 2.11BSD & Ports
 
-- **`iperf1nh` in [2.11BSD-Ports](https://github.com/NeoChen1024/2.11BSD-Ports):**
-  Build it natively in 2.11BSD; so far it is only cross-built.
 - **Kernel hot paths:** Profile and optimize `fmove` and overlay switching
   (`ovhndlr`) without weakening any MMU/PDR checks.
-- **`libc`:** Evaluate optimizing `offtime` (13% of `ls -lR`), and decide
-  whether `malloc` needs smaller-than-1 KiB `sbrk` retries or heap shrinking.
-- **`libtmpmem`:** Build a portable C89 paged-memory library only when a
-  toolchain pass or port actually hits the 64 KiB data limit.
 
 ## Debugger (`kdb`)
 
@@ -26,3 +20,11 @@ in the relevant doc) or rejected.
 - **Enhanced `kdb`:** Track optimized (`-O`) variables across address ranges,
   unwind supervisor-mode (networking) stack frames in `bt PID`, and consider a
   TUI or Debug Adapter Protocol front end.
+
+## Software JIT
+
+- **`kb11-soft-jit` (SLJIT):** Add `3rdparty/sljit` behind a thin machine-agnostic
+  Rust wrapper (`emu/common/sljit/`) and build a basic-block JIT wrapping
+  `kb11-core-soft` as fallback/oracle (physical-PC cache, `Window` fast-path,
+  8 KiB SMC click bitmap, backward `NZVC` liveness). Start with `neokb11-exec`,
+  then full-system `neokb11 --cpu jit`.

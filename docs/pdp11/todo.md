@@ -23,8 +23,9 @@ in the relevant doc) or rejected.
 
 ## Software JIT
 
-- **`kb11-soft-jit` (SLJIT):** Add `3rdparty/sljit` behind a thin machine-agnostic
-  Rust wrapper (`emu/common/sljit/`) and build a basic-block JIT wrapping
-  `kb11-core-soft` as fallback/oracle (physical-PC cache, `Window` fast-path,
-  8 KiB SMC click bitmap, backward `NZVC` liveness). Start with `neokb11-exec`,
-  then full-system `neokb11 --cpu jit`.
+- **`neokb11 --cpu jit`:** Use `kb11-soft-jit` ([`jit.md`](jit.md)) for the
+  complete machine. Each write of a device into the memory has to reach
+  `Jit::invalidate_phys`.
+- **Remove single blocks:** An invalidation removes all blocks. For programs that
+  change their own instructions, and for the disk transfers of a system, consider
+  the removal of only the blocks that contain the changed words.

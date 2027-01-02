@@ -57,14 +57,15 @@ pub enum Mapping {
 }
 
 /// The part of a page that a reference can use without a look at the registers.
-#[derive(Clone, Copy, Debug, Default)]
-struct Window {
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Window {
     /// The physical address of the page.
-    base: u32,
+    pub base: u32,
     /// The first offset in the page, and the number of bytes from there. An empty window
     /// permits nothing.
-    start: u16,
-    size: u16,
+    pub start: u16,
+    pub size: u16,
 }
 
 /// The windows of each page, for reads and for writes. [`Mmu::relocate`] opens one if the
@@ -344,6 +345,58 @@ impl Mmu {
         let window = self.windows.0[0][self.page(address, Space::I, ps)];
         let offset = address % PAGE;
         (offset.wrapping_sub(window.start) < window.size).then(|| window.base + u32::from(offset))
+    }
+
+    /// The 24 active translation windows (8 I-read, 8 D-read, 8 D-write) for the
+    /// current mode, clamped to `ram_bytes` and excluding the I/O page.
+    pub(crate) fn jit_windows(&self, ps: u16, ram_bytes: u32) -> [Window; 24] {
+        let clamp = |w: Window| -> Window {
+            if w.size == 0 {
+                return Window::default();
+            }
+            let first = w.base.saturating_add(u32::from(w.start));
+            if first >= ram_bytes {
+                return Window::default();
+            }
+            let avail = (ram_bytes - first).min(u32::from(u16::MAX)) as u16;
+            let size = w.size.min(avail) & !1;
+            if size == 0 {
+                Window::default()
+            } else {
+                Window {
+                    base: w.base,
+                    start: w.start,
+                    size,
+                }
+            }
+        };
+        let mut out = [Window::default(); 24];
+        if self.mmr0 & MAINTENANCE != 0 || self.frozen() {
+            return out;
+        }
+        if self.mmr0 & ENABLE == 0 {
+            // Unmapped 16-bit mode: pages 0..=6 map 1:1 to low RAM; page 7 is the I/O page.
+            for p in 0..7 {
+                let w = clamp(Window {
+                    base: (p as u32) * u32::from(PAGE),
+                    start: 0,
+                    size: PAGE,
+                });
+                out[p] = w;
+                out[8 + p] = w;
+                out[16 + p] = w;
+            }
+            return out;
+        }
+        let ps_hi = usize::from(ps >> 12);
+        let i_base = usize::from(self.first[Space::I as usize][ps_hi]);
+        let d_base = usize::from(self.first[Space::D as usize][ps_hi]);
+        for p in 0..8 {
+            out[p] = clamp(self.windows.0[0][(i_base | p) % 64]);
+            out[8 + p] = clamp(self.windows.0[0][(d_base | p) % 64]);
+            out[16 + p] = clamp(self.windows.0[1][(d_base | p) % 64]);
+        }
+        out
     }
 
     /// The index in `pages`.

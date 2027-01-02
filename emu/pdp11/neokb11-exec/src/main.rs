@@ -11,6 +11,7 @@ mod space;
 mod system;
 mod terminal;
 mod trace;
+mod translators;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -21,6 +22,7 @@ use kb11_debug::symbols::Library;
 use kb11_mca::programs::{Run, report};
 use names::Names;
 use system::System;
+use translators::Translators;
 
 const USAGE: &str = "usage: neokb11-exec [OPTION...] PROGRAM [ARGUMENT...]
 
@@ -29,6 +31,7 @@ PROGRAM is the name of an executable file in the root directory, or a name witho
   --root DIR        the root directory of the program (default build/211bsd-root)
   --work DIR        the directory of the host that the program has as /work, and in which it starts (default .)
   --env NAME=TEXT   a variable of the environment
+  --jit             accelerate guest execution with SLJIT (experimental)
   --stats           at the end, the number of the instructions and their rate
 
   --detail          the clocks on the core in the PL: samples of the run on its Verilator model, and a report on
@@ -56,9 +59,10 @@ const WORK: &str = "/work";
 const PATH: &str = "/bin:/usr/bin:/usr/ucb:/usr/local/bin:/etc:/sbin:/usr/sbin";
 
 fn run(mut arguments: std::iter::Peekable<impl Iterator<Item = String>>) -> Result<u8, String> {
-    let (mut root, mut work, mut stats) = (
+    let (mut root, mut work, mut stats, mut use_jit) = (
         PathBuf::from("build/211bsd-root"),
         PathBuf::from("."),
+        false,
         false,
     );
     let mut detail = false;
@@ -97,6 +101,7 @@ fn run(mut arguments: std::iter::Peekable<impl Iterator<Item = String>>) -> Resu
                 environment.retain(|old: &String| !old.starts_with(name));
                 environment.push(new);
             }
+            "--jit" => use_jit = true,
             "--stats" => stats = true,
             "--detail" => detail = true,
             "--function" => options.function = Some(value()?),
@@ -143,6 +148,9 @@ fn run(mut arguments: std::iter::Peekable<impl Iterator<Item = String>>) -> Resu
             .find(|name| found(name))
             .ok_or(format!("{program}: not found"))?
     };
+    if use_jit && (detail || options.function.is_some()) {
+        return Err("--jit cannot be combined with --detail or --function".into());
+    }
     if (detail || options.function.is_some()) && !std::path::Path::new(&options.testbench).is_file()
     {
         return Err(format!(
@@ -171,6 +179,8 @@ fn run(mut arguments: std::iter::Peekable<impl Iterator<Item = String>>) -> Resu
     let mut system = System::new(names);
     if detail || options.function.is_some() {
         system.detail = Some(Recorder::new(options, library));
+    } else if use_jit {
+        system.jit = Some(Translators::new()?);
     }
     let bytes = |list: Vec<String>| list.into_iter().map(String::into_bytes).collect();
     let start = Instant::now();
@@ -182,6 +192,18 @@ fn run(mut arguments: std::iter::Peekable<impl Iterator<Item = String>>) -> Resu
             "neokb11-exec: {n} instructions in {time:.3} s, {:.0} MIPS",
             n as f64 / time / 1e6
         );
+        if let Some(jit) = &system.jit {
+            let s = jit.stats();
+            eprintln!(
+                "neokb11-exec: jit {} insns, soft {} insns, {} blocks, {} chains, {} flushes, {} smc",
+                s.jit_instructions,
+                s.soft_instructions,
+                s.blocks_compiled,
+                s.chain_patches,
+                s.flushes,
+                s.smc_hits
+            );
+        }
     }
     let instructions = system.instructions;
     if let Some(detail) = &mut system.detail {

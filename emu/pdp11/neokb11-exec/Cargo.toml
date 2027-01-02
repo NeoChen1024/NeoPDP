@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 kb11-core-soft = { path = "../kb11-core-soft" }
+kb11-soft-jit = { path = "../kb11-soft-jit" }
 crossterm = { version = "0.29.0", default-features = false }
 kb11-cosim = { path = "../kb11-cosim" }
 kb11-mca = { path = "../kb11-mca" }

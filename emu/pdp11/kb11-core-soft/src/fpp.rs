@@ -405,6 +405,177 @@ impl Fpp {
         self.set(n, bits);
         self.set_codes(bits, code == OVERFLOW);
     }
+
+    /// LDF, LDCDF, CMPF, MODF, ADDF, SUBF, MULF or DIVF with a source that is already there.
+    fn operate(&mut self, op: Op, n: usize, source: u64, memory: bool) {
+        if memory && self.undefined(source) {
+            return;
+        }
+        match op {
+            Op::Ldf => {
+                self.set(n, source);
+                self.set_codes(source, false);
+            }
+            Op::Ldcdf => {
+                let result = self.convert(source, !self.on(DOUBLE));
+                self.set(n, result.bits);
+                self.set_codes(result.bits, result.overflow);
+            }
+            Op::Cmpf => self.compare(n, source),
+            Op::Modf => self.modulo(n, source),
+            Op::Subf => self.arithmetic(op, n, source ^ SIGN),
+            _ => self.arithmetic(op, n, source),
+        }
+    }
+
+    /// TSTF, with the first word of its operand.
+    fn test(&mut self, bits: u64, memory: bool) {
+        self.set_codes(bits, false);
+        if memory {
+            self.undefined(bits);
+        }
+    }
+
+    // ---- Software JIT hooks --------------------------------------------------------
+
+    /// `(double_precision, long_integer)` mode bits from FPS.
+    #[inline]
+    pub fn jit_modes(&self) -> (bool, bool) {
+        (self.on(DOUBLE), self.on(LONG))
+    }
+
+    /// Execute `SETF`, `SETD`, `SETI`, or `SETL`.
+    #[inline]
+    pub fn jit_set_mode(&mut self, op: Op) {
+        match op {
+            Op::Setf => self.status &= !DOUBLE,
+            Op::Setd => self.status |= DOUBLE,
+            Op::Seti => self.status &= !LONG,
+            Op::Setl => self.status |= LONG,
+            _ => unreachable!(),
+        }
+    }
+
+    /// Read accumulator `n` masked to current precision (`STF`/`STD`).
+    #[inline]
+    pub fn jit_get_ac(&self, n: usize) -> u64 {
+        self.get(n)
+    }
+
+    /// Copy accumulator `src` into accumulator `dst` in current precision (`STF`/`STD` to AC).
+    #[inline]
+    pub fn jit_stf_reg(&mut self, src: usize, dst: usize) {
+        let bits = self.get(src);
+        self.set(dst, bits);
+    }
+
+    /// Write all 64 bits of accumulator `n` (`STCFD` to register, EFPA test 7).
+    #[inline]
+    pub fn jit_set_ac_raw(&mut self, n: usize, bits: u64) {
+        self.ac[n] = bits;
+    }
+
+    /// Set FPS condition codes after `CLRF`/`CLRD`.
+    #[inline]
+    pub fn jit_clrf_codes(&mut self) {
+        self.set_codes(0, false);
+    }
+
+    /// Execute `CLRF`/`ABSF`/`NEGF` on accumulator `n`.
+    pub fn jit_single_reg(&mut self, op: Op, n: usize, pc: u16) {
+        self.instruction = pc;
+        let old = self.get(n);
+        let new = match op {
+            Op::Clrf => 0,
+            Op::Absf if old & EXPONENT == 0 => 0,
+            Op::Absf => old & !SIGN,
+            Op::Negf if old & EXPONENT == 0 => 0,
+            Op::Negf => old ^ SIGN,
+            _ => unreachable!(),
+        };
+        self.set(n, new);
+        self.set_codes(new, false);
+    }
+
+    /// Execute `ABSF`/`NEGF` on a memory operand given its first word `old_w0`.
+    /// Returns `(new_w0, write_zero_all_words, trap)`.
+    pub fn jit_single_mem(&mut self, op: Op, pc: u16, old_w0: u16) -> (u16, bool, bool) {
+        self.instruction = pc;
+        let old = u64::from(old_w0) << 48;
+        let zero = old & EXPONENT == 0;
+        let new = if zero {
+            0
+        } else if op == Op::Absf {
+            old & !SIGN
+        } else {
+            old ^ SIGN
+        };
+        self.set_codes(new, false);
+        self.undefined(old);
+        ((new >> 48) as u16, zero, self.trap)
+    }
+
+    /// Execute `TSTF`/`TSTD` given the first word (shifted to top 16 bits) or AC bits.
+    /// Returns `self.trap`.
+    pub fn jit_tstf(&mut self, pc: u16, bits: u64, memory: bool) -> bool {
+        self.instruction = pc;
+        self.test(bits, memory);
+        self.trap
+    }
+
+    /// Execute `LDF`, `LDCDF`, `CMPF`, `MODF`, `ADDF`, `SUBF`, `MULF`, or `DIVF`.
+    /// Returns `self.trap`.
+    pub fn jit_alu(&mut self, op: Op, n: usize, pc: u16, source: u64, memory: bool) -> bool {
+        self.instruction = pc;
+        self.operate(op, n, source, memory);
+        self.trap
+    }
+
+    /// Execute `STCFD` conversion from accumulator `n`; returns `(bits, trap)`.
+    pub fn jit_stcfd(&mut self, n: usize, pc: u16) -> (u64, bool) {
+        self.instruction = pc;
+        let result = self.convert(self.get(n), self.on(DOUBLE));
+        self.set_codes(result.bits, result.overflow);
+        (result.bits, self.trap)
+    }
+
+    /// Execute `LDCIF` from integer `value` (high 16 bits for short, all 32 for long).
+    pub fn jit_ldcif(&mut self, n: usize, pc: u16, value: u32) {
+        self.instruction = pc;
+        self.load_integer(n, value);
+    }
+
+    /// Execute `STCFI` from accumulator `n`. Returns `(value, cc, trap)`.
+    pub fn jit_stcfi(&mut self, n: usize, pc: u16) -> (u32, u16, bool) {
+        self.instruction = pc;
+        let (value, error) = self.to_integer(n);
+        let n_bit = if (value as i32) < 0 { PS_N } else { 0 };
+        let z_bit = if value == 0 { PS_Z } else { 0 };
+        let c_bit = if error { PS_C } else { 0 };
+        let cc = n_bit | z_bit | c_bit;
+        self.status = self.status & !CODES | cc;
+        if error && self.on(TRAP_CONVERSION) {
+            self.exception(CONVERSION);
+        }
+        (value, cc, self.trap)
+    }
+
+    /// Execute `LDEXP` on accumulator `n`. Returns `self.trap`.
+    pub fn jit_ldexp(&mut self, n: usize, pc: u16, source: u16) -> bool {
+        self.instruction = pc;
+        self.load_exponent(n, source);
+        self.trap
+    }
+
+    /// Execute `STEXP` on accumulator `n`. Returns `(exponent_u16, cc)`.
+    pub fn jit_stexp(&mut self, n: usize) -> (u16, u16) {
+        let exponent = ((self.ac[n] & EXPONENT) >> 55) as i32 - EXCESS;
+        let n_bit = if exponent < 0 { PS_N } else { 0 };
+        let z_bit = if exponent == 0 { PS_Z } else { 0 };
+        let cc = n_bit | z_bit;
+        self.status = self.status & !CODES | cc;
+        (exponent as u16, cc)
+    }
 }
 
 /// The number of the words of an operand. An immediate operand has one word, and
@@ -604,10 +775,7 @@ impl Cpu {
                 // The first word is sufficient (MM, page 3-18).
                 let place = self.floating_place(bus, word, if double { 8 } else { 4 })?;
                 let bits = self.read_floating(bus, place, 1)?;
-                self.fpp.set_codes(bits, false);
-                if memory {
-                    self.fpp.undefined(bits);
-                }
+                self.fpp.test(bits, memory);
             }
             Op::Absf => self.floating_single(bus, word, double, |bits| bits & !SIGN)?,
             Op::Negf => self.floating_single(bus, word, double, |bits| bits ^ SIGN)?,
@@ -621,24 +789,7 @@ impl Cpu {
             | Op::Ldcdf => {
                 let double = double != (op == Op::Ldcdf);
                 let source = self.floating_source(bus, word, double)?;
-                if memory && self.fpp.undefined(source) {
-                    return Ok(());
-                }
-                match op {
-                    Op::Ldf => {
-                        self.fpp.set(n, source);
-                        self.fpp.set_codes(source, false);
-                    }
-                    Op::Ldcdf => {
-                        let result = self.fpp.convert(source, double);
-                        self.fpp.set(n, result.bits);
-                        self.fpp.set_codes(result.bits, result.overflow);
-                    }
-                    Op::Cmpf => self.fpp.compare(n, source),
-                    Op::Modf => self.fpp.modulo(n, source),
-                    Op::Subf => self.fpp.arithmetic(op, n, source ^ SIGN),
-                    _ => self.fpp.arithmetic(op, n, source),
-                }
+                self.fpp.operate(op, n, source, memory);
             }
             Op::Stf => self.floating_store(bus, word, double, self.fpp.get(n))?,
             Op::Stcfd => {

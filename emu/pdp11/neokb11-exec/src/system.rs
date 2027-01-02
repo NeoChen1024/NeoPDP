@@ -19,6 +19,7 @@ use crate::names::Names;
 use crate::process::*;
 use crate::space::Space;
 use crate::terminal::Terminal;
+use crate::translators::Translators;
 
 /// The instructions of a process before the next one runs.
 const TURN: u64 = 1_000_000;
@@ -60,6 +61,8 @@ pub struct System {
     pub instructions: u64,
     /// The samples for the core in the PL.
     pub detail: Option<Recorder>,
+    /// The translators of `--jit`.
+    pub jit: Option<Translators>,
 }
 
 fn long(value: u32) -> [u16; 2] {
@@ -90,6 +93,7 @@ impl System {
             told: Vec::new(),
             instructions: 0,
             detail: None,
+            jit: None,
         }
     }
 
@@ -236,10 +240,15 @@ impl System {
                 _ => return,
             }
             let p = &mut self.processes[n];
+            if self.jit.is_none() {
+                // Nobody needs the list, and it must not grow.
+                p.space.clear_dirty();
+            }
             let start = Instant::now();
-            let done = match &mut self.detail {
-                Some(detail) => detail.steps(p, left),
-                None => steps(p, left),
+            let done = match (&mut self.detail, &mut self.jit) {
+                (Some(detail), _) => detail.steps(p, left),
+                (None, Some(jit)) => jit.steps(p, left),
+                (None, None) => steps(p, left),
             };
             left -= done;
             p.time += start.elapsed();

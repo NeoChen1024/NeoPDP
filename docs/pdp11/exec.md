@@ -23,6 +23,7 @@ neokb11-exec vi hello.c
 - `/tmp`, `/usr/tmp` and `/var/tmp` are new directories for each run.
 - `--env NAME=TEXT` sets a variable. The environment of the host does not go to the program. `TERM` is `vt100`.
 - The exit status is that of the program. If a signal ends the program, the status is 128 and the number of the signal.
+- `--jit` translates the instructions of the program to those of the host ([`jit.md`](jit.md)). Each memory has its own translated code, for up to 8 processes that take turns. It does not work with `--detail` or `--function`.
 - `--stats` prints the number of the instructions and their rate.
 - `--detail` gives the clocks on the core in the PL ("The clocks on the core").
 
@@ -105,7 +106,7 @@ Ctrl-C ends the program.
 ## The test
 
 `make exec-pdp11` runs the scripts of `tests/pdp11/exec/commands` in 2.11BSD on the emulator, and again with
-`neokb11-exec`. Each output and each file that they make must be the same. The scripts use the shells, the tools for files
+`neokb11-exec`, without and with `--jit`. Each output and each file that they make must be the same. The scripts use the shells, the tools for files
 and text, `cc`, `as`, `ld`, `make`, `lex` and `yacc`, and programs that test signals, pipes and memory. `vi` gets the same
 keys in both systems.
 

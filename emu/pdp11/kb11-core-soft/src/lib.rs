@@ -18,4 +18,4 @@ pub mod view;
 
 pub use cpu::{Bus, CoreState, Cpu, IO_PAGE, State};
 pub use fpp::Fpp;
-pub use mmu::Mapping;
+pub use mmu::{Mapping, Window};

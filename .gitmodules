@@ -11,3 +11,6 @@
 [submodule "3rdparty/kb11cc"]
 	path = 3rdparty/kb11cc
 	url = https://github.com/NeoChen1024/kb11cc.git
+[submodule "3rdparty/sljit"]
+	path = 3rdparty/sljit
+	url = https://github.com/zherczeg/sljit.git

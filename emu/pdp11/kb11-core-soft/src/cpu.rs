@@ -1,7 +1,7 @@
 //! The state of the processor, its access to the memory, and the traps.
 
 use crate::fpp::Fpp;
-use crate::mmu::{Mapping, Mmu, Space};
+use crate::mmu::{Mapping, Mmu, Space, Window};
 
 /// The physical address of the I/O page: the top 8 KiB of the 22 bits.
 pub const IO_PAGE: u32 = 0o17_760_000;
@@ -399,6 +399,39 @@ impl Cpu {
     /// The Stack Limit register.
     pub fn stack_limit(&self) -> u16 {
         self.stack_limit
+    }
+
+    // ---- Software JIT hooks --------------------------------------------------------
+
+    /// True if a JIT burst can run without first servicing traps or interrupts.
+    #[inline]
+    pub fn jit_can(&self, bus: &impl Bus) -> bool {
+        let priority = (self.ps >> 5 & 7) as u8;
+        self.core_can() && self.program_level() <= priority && bus.request() <= priority
+    }
+
+    /// Active translation windows (8 I-read, 8 D-read, 8 D-write) clamped to `ram_bytes`.
+    pub fn jit_windows(&self, ram_bytes: u32) -> [Window; 24] {
+        self.mmu.jit_windows(self.ps, ram_bytes)
+    }
+
+    /// The stack limit counts for the generated code.
+    #[inline]
+    pub fn jit_kernel(&self) -> bool {
+        self.kernel()
+    }
+
+    /// Lowest safe kernel stack write address (`stack_limit + 0o400`, saturating).
+    #[inline]
+    pub fn jit_stack_guard(&self) -> u16 {
+        self.stack_limit.saturating_add(0o400)
+    }
+
+    /// Commit registers and condition codes produced by a JIT burst.
+    #[inline]
+    pub fn jit_commit(&mut self, regs: [u16; 8], cc: u16) {
+        self.r = regs;
+        self.ps = self.ps & !PS_CC | (cc & PS_CC);
     }
 
     /// As [`Cpu::step`], after an interrupt whose vector the core has got already.

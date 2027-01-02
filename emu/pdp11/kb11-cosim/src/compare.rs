@@ -349,7 +349,7 @@ pub fn compare<B: Words>(
     };
     counts.stops += 1;
     counts.marks += u64::from(m.due);
-    if !m.due && !refused && !m.for_the_ps(word) {
+    if !m.due && !refused && !m.changes_watched_number(word) && !m.for_the_ps(word) {
         return Err(format!(
             "the core left {}, which it has; {}",
             word.map_or("an interrupt".into(), |w| format!("{w:06o}")),

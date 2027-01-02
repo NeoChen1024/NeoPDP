@@ -1,54 +1,58 @@
 # Random programs of kb11-cosim that found an error of the core. `make cosim-pdp11` runs them.
 # Each line: the caches (large, small), the seed, the first program and the last one. A program
-# before the last one makes the lines of the caches that the error needs.
+# before the last one makes the lines of the caches, or the state of the core, that the error needs.
+#
+# A program finds its error only with the clocks of the core at that time. All these programs find
+# it in the core of 2027-01-02, with the error put back. After a change of the clocks, others can be
+# necessary.
 #
 # A load from a register took the word of a line in the data cache: the line came with an address
 # of 22 bits, and 18 bits gave the register the same address.
-large 603 840 848
+large 609 104 135
 # MUL: the low half left its queue before the high half, and the next MUL took the unit.
-small 43 341 341
-# The same error, if the core has two of these units. The program above does not find it then.
 small 1011 103 103
 # If all places for the stores were full, the oldest one had its look in the instruction cache a
 # second time, and new ones had none.
-large 4667 10 10
+large 610 233 264
+large 622 79 110
 # A load with its answer waited for a store, the store for a line of the instruction cache, and
 # this line for the load.
-small 506 40 40
-# This one found no error. It is the only test of a store to an instruction that is in the core, if
-# another line already took the place of its line in the instruction cache (`gone`, kb11_fetch.sv).
-small 1115 306 306
+large 220 36 36
+# No error of the core. It is a test of a store to an instruction that is in the core, if another
+# line already took the place of its line in the instruction cache (`gone`, kb11_fetch.sv).
+small 372 51 51
 # SPL, one more instruction, and then an interrupt that waited: the core also did the instructions
 # after that one, which had already left the front end.
-large 3 147 147
+large 284 186 186
+# The same, if the front end starts again between the SPL and the interrupt.
+large 251 21 21
 # No error of the core: STCFD onto the kernel stack with its second word at 177776. The core left it
 # to the PS, and the comparison did not permit this.
 large 1101f 289 289
-# The window was full, and the oldest place waited for a register of a device. The number of its base
-# was 64 places before the next free one, which took the mark of its word away: the core stopped.
-large 225 239 239
-large 226 367 367
 # A load took a device for its address, before the core knew the address of an older store that changed
 # its page.
 large 228 112 112
-# SPL let an interrupt come, and then the front end started again: the core did more than one instruction
-# before the interrupt. The programs before the last one make the entries of the table of targets.
-large 224 0 109
-# No error of the core. It is the only test of two stores to the PS in the window: the end of the
-# first one must not take the mark of the flags for the second one away.
-large 231 273 273
+# No error of the core. It is a test of two stores to the PS in the window: the end of the first one
+# must not take the mark of the flags for the second one away.
+large 621 94 94
 # MFPI went into the core together with a MOV before it, and did not wait for a store to the PS before
 # both: it used the old previous mode.
-large 255 137 137
-# A place that waited in Q lost its source: the number 32 after the source set the same busy bit, and the
-# place waited without an end.
-small 113 60 60
+large 274 10 10
 # STCFI of a number that is too large, to two words of the memory: the core waited for the data of the
 # first store, and the mark of the error was at the second one.
-large 114 32 32
+small 121 9 9
 # No error of the core. A store of a byte must not hide a store of the word from a load of the other byte.
 large 5 134 134
-# No error of the core. A store and a younger load of the same byte get their addresses in the same clock.
-large 407 7 7
+# No error of the core. A store and a younger load get their addresses in the same clock: of the same
+# word, and of the two bytes of a word.
+small 423 194 194
+small 414 84 84
 # No error of the core. All starts again in the clock in which a store hides an older one: it must not hide it then.
-large 403 17 17
+large 425 82 82
+large 423 346 346
+# No error of the core: the record of the floating point for the comparison had 8 places, and a loop of
+# short instructions filled it.
+small 123 116 117
+# No error of the core: BICB R0,#N with a watchpoint for reads of N. The core leaves it to the PS, and the
+# comparison did not permit this.
+large 420 415 415

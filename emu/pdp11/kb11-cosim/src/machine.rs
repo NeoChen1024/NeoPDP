@@ -413,6 +413,16 @@ impl<'a, B: Words> Machine<'a, B> {
             .any(|&(at, write)| self.marks.watched(at, write))
     }
 
+    /// The core can leave this instruction to the PS for a watched word, and the PS then finds no hit: the instruction
+    /// changes its own number. The core reads that word as data, and for `kb11-core-soft` it is a fetch.
+    pub fn changes_watched_number(&self, word: Option<u16>) -> bool {
+        let references = &self.memory.references;
+        word.is_some_and(|w| w & 0o77 == 0o27)
+            && references
+                .iter()
+                .any(|&(at, write)| write && self.marks.watched(at, false))
+    }
+
     /// Does the traps and interrupts that wait, and then one instruction.
     pub fn step_alone(&mut self) {
         (self.memory.quiet, self.memory.vector) = (false, None);

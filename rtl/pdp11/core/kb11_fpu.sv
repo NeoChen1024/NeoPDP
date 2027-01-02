@@ -733,17 +733,21 @@ module kb11_fpu
     wait_t       change;
     logic [63:0] result;
   } change_t;
-  change_t changes[8];
-  logic [2:0] change_in, change_out;
+  // A result leaves `waits` when it is certain, and is here until the end of its instruction.
+  localparam int CHANGES = WINDOW;
+  typedef logic [$clog2(CHANGES)-1:0] change_at_t;
+  change_t changes[CHANGES];
+  change_at_t change_in, change_out;
+  always_ff @(posedge clk) if (push && !reset) assert (change_in + 1'b1 != change_out);
   always_ff @(posedge clk) begin
-    logic [2:0] out;
+    change_at_t out;
     out = change_out;
     if (push) begin
       changes[change_in] <= '{'{part.num, part.num + 6'(part.ahead), push_second || writes,
           writes_low, to_at, new_status}, to_data};
-      if (!flush) change_in <= change_in + 3'd1;
+      if (!flush) change_in <= change_in + 1'b1;
     end
-    if (flush) change_in <= change_in - 3'(wait_count - wait_stays);
+    if (flush) change_in <= change_in - change_at_t'(wait_count) + change_at_t'(wait_stays);
     for (int i = 0; i < 2; i++)
       if (ended[i])
         for (int k = 0; k < 2; k++)
@@ -754,7 +758,7 @@ module kb11_fpu
               if (changes[out].change.writes_low)
                 record_ac[changes[out].change.to][31:0] <= changes[out].result[31:0];
             end
-            out = out + 3'd1;
+            out = out + 1'b1;
           end
     change_out <= out;
     if (set_valid && set_at < 4'd12) record_ac[set_at[3:1]][32*set_at[0]+:32] <= set_data;

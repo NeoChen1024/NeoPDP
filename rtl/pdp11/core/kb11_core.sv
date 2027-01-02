@@ -637,6 +637,15 @@ module kb11_core
     end
   end
 
+  // A place that waits in Q has its sources in `busy`: until it leaves, a bit can only go off.
+  logic q_stays;
+  logic [WINDOW-1:0] busy_before[BANKS];
+  always_ff @(posedge clk) begin
+    q_stays <= q_valid != '0 && !q_fire && !reset;
+    busy_before <= busy;
+    if (q_stays && !reset) for (int b = 0; b < BANKS; b++) assert ((busy[b] & ~busy_before[b]) == '0);
+  end
+
   // What the end of a place and its branch need, for the even and the odd numbers.
   ended_t h_ended[2];
   branch_t g_branch[2];
@@ -1514,6 +1523,9 @@ module kb11_core
     end
     if (reset) s_covered <= '0;
   end
+  // The store that hides another one from the loads is there as long as the hidden one.
+  always_ff @(posedge clk)
+    if (!reset) for (int k = 0; k < STORES; k++) assert (!(s_valid[k] && s_covered[k]) || s_valid[s_covered_by[k]]);
   logic check_now;
   // If the ring is full, the place after the last store has the oldest one, which had its look.
   logic [STORES-1:0] s_checked;

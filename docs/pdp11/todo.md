@@ -28,8 +28,3 @@ in the relevant doc) or rejected.
 - **Enhanced `kdb`:** Track optimized (`-O`) variables across address ranges,
   unwind supervisor-mode (networking) stack frames in `bt PID`, and consider a
   TUI or Debug Adapter Protocol front end.
-
-## PL core
-
-- **Seed regression audit:** Re-verify `tests/pdp11/core-seeds.txt` against
-  their original bugs under current pipeline timing.

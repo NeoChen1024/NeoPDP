@@ -13,8 +13,6 @@ in the relevant doc) or rejected.
   whether `malloc` needs smaller-than-1 KiB `sbrk` retries or heap shrinking.
 - **`libtmpmem`:** Build a portable C89 paged-memory library only when a
   toolchain pass or port actually hits the 64 KiB data limit.
-- **Report upstream:** Prepare the fixes of faults in the official 2.11BSD for its
-  maintainer: inode numbers in the name cache, `malloc`, and network interrupts.
 
 ## Debugger (`kdb`)
 

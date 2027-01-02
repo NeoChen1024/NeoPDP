@@ -70,6 +70,8 @@ three-way split:
 - `common/`: machine-agnostic code and specs. Keep machine-specific facts out.
 - `pdp10/`: NeoKS10 parts.
 - `pdp11/`: NeoKB11 parts (must not depend on anything in `pdp10/`).
+- `vax/`: NeoVAX, a planned third machine. So far only the design in
+  `docs/vax/architecture.md` exists.
 
 | Path | Contents |
 |---|---|

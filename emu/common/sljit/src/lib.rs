@@ -1,8 +1,16 @@
-//! Machine-agnostic safe Rust interface to SLJIT (`3rdparty/sljit`).
+//! Machine-agnostic Rust interface to SLJIT (`3rdparty/sljit`).
 //!
 //! Together with `plio::mmio`, this crate isolates all `unsafe` FFI and
-//! executable memory management so JIT backends (`kb11-soft-jit`, and future
-//! machine JITs) remain 100% safe Rust.
+//! executable memory management, so a JIT backend (`kb11-soft-jit`) has no
+//! `unsafe` of its own.
+//!
+//! This does not make the backend safe. The functions here check their own
+//! handles and the bounds of the arena, but not the code that a backend emits:
+//! a wrong address or a wrong signature in it is as bad as in C. In
+//! particular, `CodeArena::call_ctx` and `CodeArena::call_trampoline` trust
+//! that the code has their signature and uses the context with its real type,
+//! and that a context contains only valid pointers. The tests of a backend
+//! have to show this.
 
 #[allow(unsafe_code)]
 mod arena;

@@ -79,7 +79,7 @@ three-way split:
 | `spec/` | Machine-readable specs and code/doc generators (`common/`, `pdp10/`, `pdp11/`) |
 | `emu/common/` | `plio` (board/Verilator PL I/O), `sljit` (SLJIT wrapper and executable code arena), `engine` (loop, console, socket, scripts, record/replay, NAT), `unibus-devices` (DZ11, RH11/RH70, UDA50, DEUNA, tape images), `front-panel`, `front-panel-window` |
 | `emu/pdp10/` | `pdp10`, `ks10-machine`, `ks10-core-soft`, `ks10-core-uop`, `ks10-core-pl`, `ks10-perf`, `ks10-cosim`, `ks10-csl`, `neoks10`, `ks10-panel`, `neoks10-panel` |
-| `emu/pdp11/` | `kb11-core-soft`, `kb11-machine`, `kb11-core-pl`, `kb11-perf`, `kb11-cosim`, `kb11-debug`, `kdb`, `kb11-mca`, `neokb11-exec`, `neokb11`, `kb11-panel`, `neokb11-panel` |
+| `emu/pdp11/` | `kb11-core-soft`, `kb11-soft-jit`, `kb11-machine`, `kb11-core-pl`, `kb11-perf`, `kb11-cosim`, `kb11-debug`, `kdb`, `kb11-mca`, `neokb11-exec`, `neokb11`, `kb11-panel`, `neokb11-panel` |
 | `rtl/` | SystemVerilog cores (`pdp10/core/`, `pdp11/core/`, `pdp11/core-path/`), shared parts (`common/unibus/`, `common/pl/` for the registers of the PS, `common/panel/`), and generated packages (`*/gen/`) |
 | `tb/` | Verilator co-simulation testbenches, mutation testing (`tb/mutate.py`), SymbiYosys proofs, cache model (`pdp10/cachesim/`), and generated headers |
 | `fpga/` | Vivado build scripts and constraints for the PYNQ-Z2 |

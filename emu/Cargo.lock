@@ -777,6 +777,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kb11-soft-jit"
+version = "0.1.0"
+dependencies = [
+ "kb11-core-soft",
+ "sljit",
+]
+
+[[package]]
 name = "kdb"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,15 @@
+[package]
+name = "kb11-soft-jit"
+version = "0.1.0"
+description = "SLJIT basic-block translator for the PDP-11/70 (KB11)"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+kb11-core-soft = { path = "../kb11-core-soft" }
+sljit = { path = "../../common/sljit" }
